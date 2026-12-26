@@ -1,11 +1,9 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useUpdateStore } from "../../stores/useUpdateStore";
-import { isMissingUpdaterCommand } from "../../utils/updateError";
 import { useSettingsStore } from "../../stores/useSettingsStore";
 import { openExternalUrl } from "../../utils/openExternal";
 import "./UpdateBanner.css";
-import { SUR_ANDROID } from "../../utils/plateforme";
 import { DocumentMarkdown } from "../chat/MarkdownRenderer";
 
 export function UpdateBanner() {
@@ -62,19 +60,19 @@ export function UpdateBanner() {
         <div className="sion-update-transfer-details">
           <span>{transfer}</span><span className="sion-update-percent">{percent === null ? "—" : `${percent} %`}</span>
         </div>
-        <div className="sion-update-progress" role="progressbar" aria-label={t("update.download")}
+        <div className="sion-update-progress" role="progressbar" aria-label={t("common.download")}
           aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent ?? undefined} aria-valuetext={transfer}>
           <span className={`sion-update-progress-fill${percent === null ? " sion-update-progress-fill--pending" : ""}`}
             style={{ width: percent === null ? "30%" : `${percent}%` }} />
         </div>
       </div>}
-      {status === "error" && <span role="alert">{isMissingUpdaterCommand(state.error) ? t("update.restartRequired") : <>{t("update.failed")} {state.error}</>}</span>}
+      {status === "error" && <span role="alert">{t("update.failed")} {state.error}</span>}
       {!busy && <button onClick={() => void (stagedPath ? state.install() : state.download())}>
-        {stagedPath ? (SUR_ANDROID ? t("update.install") : t("update.installRelaunch")) : t("update.download")}
+        {stagedPath ? (t("update.install")) : t("common.download")}
       </button>}
       <button onClick={() => setNotesOpen(true)}>{t("update.notes")}</button>
       {status === "error" && stagedPath && <button onClick={() => void state.download()}>{t("update.redownload")}</button>}
-      {status === "error" && <button onClick={() => void openExternalUrl(update.downloadUrl)}>{t("update.manual")}</button>}
+      {status === "error" && <button onClick={() => openExternalUrl(update.downloadUrl)}>{t("update.manual")}</button>}
       {!busy && <button onClick={state.dismiss}>{t("update.later")}</button>}
     </div>
     {notesOpen && <div style={{ position: "fixed", inset: 0, zIndex: 10000, background: "rgba(0,0,0,.6)", display: "grid", placeItems: "center", padding: 20 }}>
@@ -82,7 +80,7 @@ export function UpdateBanner() {
         {/* Keep close visible above long release notes. */}
         <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 8 }}>
           <button className="sion-update-notes-close" autoFocus onClick={() => setNotesOpen(false)}
-            title={t("update.close")} aria-label={t("update.close")}>✕</button>
+            title={t("common.close")} aria-label={t("common.close")}>✕</button>
           <span style={{ fontSize: 13, color: "var(--color-on-surface-variant)" }}>Sion {update.version}</span>
         </div>
         {/* GitHub release notes use Markdown; render its headings, emphasis and lists. */}
@@ -90,7 +88,7 @@ export function UpdateBanner() {
           {update.notes ? <DocumentMarkdown content={update.notes} /> : t("update.noNotes")}
         </div>
         <div style={{ display: "flex", gap: 12, marginTop: 16 }}>
-          <button onClick={() => void openExternalUrl(update.releaseUrl)}>{t("update.releasePage")}</button>
+          <button onClick={() => openExternalUrl(update.releaseUrl)}>{t("update.releasePage")}</button>
         </div>
       </section>
     </div>}

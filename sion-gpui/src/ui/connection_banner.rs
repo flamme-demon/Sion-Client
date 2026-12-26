@@ -1,8 +1,8 @@
-//! Bandeau d'état de connexion (ConnectionStatusBanner.tsx).
+//! Connection state banner.
 //!
-//! Il ne s'affiche que dégradé : Matrix d'abord (erreur, puis reprise), LiveKit
-//! ensuite et seulement en vocal. Posé en haut de la fenêtre, opaque, sans
-//! aucune zone cliquable : il ne doit jamais intercepter un clic.
+//! It only shows a degraded state: Matrix first (error, then resumption),
+//! LiveKit next and only in a voice room. Placed at the top of the window,
+//! opaque, without any clickable area: it must never intercept a click.
 use super::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -12,8 +12,8 @@ pub(super) enum BandeauConnexion {
     VocalReconnexion,
 }
 
-/// Priorité du bandeau, identique à Tauri : Matrix (erreur puis reprise), puis
-/// LiveKit uniquement si une session vocale est réellement établie.
+/// Priority of the banner: Matrix (error then resumption), then LiveKit only
+/// when a voice session is really established.
 pub(super) fn bandeau_connexion(
     etat: &EtatConnexion,
     restauration: bool,
@@ -29,10 +29,10 @@ pub(super) fn bandeau_connexion(
     }
 }
 
-/// L'espace de travail reste affiché tant qu'une session est connue : Tauri ne
-/// rend `<LoginPage/>` que sans `credentials`, pas sur une coupure réseau. Une
-/// identité inconnue (lancement hors ligne, jamais connecté dans ce processus)
-/// garde le formulaire, faute de compte à montrer.
+/// The workspace stays displayed as long as a session is known: a network cut
+/// does not bring the sign-in form back. An unknown identity (offline start,
+/// never connected in this process) keeps the form, for lack of an account to
+/// show.
 pub(super) fn affiche_espace(
     etat: &EtatConnexion,
     session_ouverte: bool,
@@ -44,8 +44,8 @@ pub(super) fn affiche_espace(
             && !matches!(etat, EtatConnexion::Deconnecte))
 }
 
-/// Le toast global ne sert qu'à une tentative de connexion ou de login : une
-/// erreur de synchro sur une session existante est portée par le bandeau.
+/// The global toast only serves a connection or sign-in attempt: a
+/// synchronisation error on an existing session is carried by the banner.
 pub(super) fn toast_erreur_connexion(
     login_busy: bool,
     restauration: bool,
@@ -55,13 +55,10 @@ pub(super) fn toast_erreur_connexion(
 }
 
 impl SionApp {
-    /// Peint le bandeau au-dessus du contenu. Aucun identifiant, aucun
-    /// écouteur, aucun `.occlude()` : la bande laisse passer les clics.
+    /// Paints the banner over the content. No identifier, no listener, no
+    /// `.occlude()`: the strip lets the clicks through.
     pub(super) fn render_connection_banner(&mut self) -> AnyElement {
-        #[cfg(feature = "native-voice")]
         let (vocal_connecte, vocal_reconnexion) = (self.voice.connected, self.voice.reconnecting);
-        #[cfg(not(feature = "native-voice"))]
-        let (vocal_connecte, vocal_reconnexion) = (false, false);
         let Some(bandeau) = bandeau_connexion(
             &self.connection,
             self.restoring,
@@ -159,7 +156,8 @@ mod tests {
             bandeau_connexion(&EtatConnexion::Connexion, false, false, false, false),
             None
         );
-        // Erreur de login sans session : ni bandeau ni doublon du toast.
+        // Sign-in error without a session: neither a banner nor a duplicate of
+        // the toast.
         assert_eq!(
             bandeau_connexion(&erreur(), false, false, false, false),
             None
@@ -177,15 +175,15 @@ mod tests {
             false,
             false
         ));
-        // Coupure réseau : session ouverte et identité connue, l'espace reste.
+        // Network cut: open session and known identity, the workspace stays.
         assert!(affiche_espace(&erreur(), true, true));
-        // Reconnexion : même chose.
+        // Reconnection: same thing.
         assert!(affiche_espace(&EtatConnexion::Connexion, true, true));
-        // Login raté : aucune session ouverte, le formulaire revient.
+        // Failed sign-in: no open session, the form comes back.
         assert!(!affiche_espace(&erreur(), false, true));
-        // Déconnexion explicite : le formulaire, même si la session traîne.
+        // Explicit sign-out: the form, even when the session lingers.
         assert!(!affiche_espace(&EtatConnexion::Deconnecte, true, true));
-        // Lancement hors ligne, jamais connecté : formulaire.
+        // Offline start, never connected: form.
         assert!(!affiche_espace(&erreur(), true, false));
     }
 

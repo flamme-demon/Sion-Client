@@ -18,40 +18,28 @@ use sion_matrix::EvenementSion;
 
 pub struct Session {
     stopped: Arc<AtomicBool>,
-    /// Fermé tant que le service vocal n'a pas revalidé le salon, la
-    /// génération, la session et le mute/PTT courants. Un segment lu avant
-    /// cette revalidation est jeté, jamais publié sous une session qui n'est
-    /// plus la sienne.
+    /// Closed until the voice service has validated the current room,
+    /// generation, session and mute/PTT again. A segment read before is thrown
+    /// away, never published under a session that is no longer its own.
     publish_allowed: Arc<AtomicBool>,
     reader: Option<std::thread::JoinHandle<()>>,
 }
 
-/// Type Matrix d'un segment de transcription (`crates/sion-asr/src/lib.rs`
-/// émet `{"type":"segment","text":…,"t0":…,"t1":…}`).
+/// Matrix type of a transcription segment (`crates/sion-asr/src/lib.rs` emits
+/// `{"type":"segment","text":…,"t0":…,"t1":…}`).
 pub(crate) const SEGMENT_EVENT_TYPE: &str = "com.sion.transcript";
-/// Type Matrix du cycle de vie d'une session de transcription.
+/// Matrix type of the life cycle of a transcription session.
 pub const SESSION_EVENT_TYPE: &str = "com.sion.transcript.session";
-/// `type` de `m.room.create` d'un salon de session (plan 3.1).
-#[allow(dead_code)] // Contrat du lot 0, consommé par la création au lot 1.
+/// `type` of the `m.room.create` of a session room.
 pub const TRANSCRIPT_ROOM_TYPE: &str = "com.sion.transcript";
-/// Marqueur v2 publié dans le **salon vocal** (démarrage, lien, fin).
+/// v2 marker published in the **voice room** (start, link, end).
 pub const V2_MARKER_EVENT_TYPE: &str = "com.sion.transcript.session.v2";
-/// Demande de join d'un retardataire, dans le salon vocal.
-#[allow(dead_code)] // Contrat du lot 0, consommé au lot 2.
+/// Join request of a latecomer, in the voice room.
 pub const JOIN_REQUEST_EVENT_TYPE: &str = "com.sion.transcript.request";
-/// État de lien dans le salon de session (repli de `m.room.create`).
-#[allow(dead_code)] // Contrat du lot 0, consommé au lot 2.
-pub const PARENT_STATE_EVENT_TYPE: &str = "com.sion.transcript.parent";
-/// Résumé de session, dans le salon de session.
-#[allow(dead_code)] // Contrat du lot 0, consommé au lot 3.
-pub const SUMMARY_EVENT_TYPE: &str = "com.sion.transcript.summary";
-/// Tombstone de suppression d'un salon de session.
-#[allow(dead_code)] // Contrat du lot 0, consommé au lot 4.
-pub const DELETED_STATE_EVENT_TYPE: &str = "com.sion.transcript.deleted";
 
-/// Salon vocal d'origine et salon de session figés au démarrage du lecteur :
-/// un segment n'est jamais publié dans un autre salon ni sous une autre
-/// session. `session_room` est la seule destination (plan 4.4).
+/// Original voice room and session room fixed when the reader starts: a segment
+/// is never published in another room nor under another session. `session_room`
+/// is the only destination.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct SegmentOrigin {
     pub voice_room: String,
@@ -59,7 +47,7 @@ pub(crate) struct SegmentOrigin {
     pub session: String,
 }
 
-/// Segment retenu pour publication, payload v1 déjà construit.
+/// Segment kept for publication, v1 payload already built.
 #[derive(Clone, Debug)]
 pub(crate) struct OutgoingSegment {
     pub room: String,
@@ -68,8 +56,8 @@ pub(crate) struct OutgoingSegment {
     pub duration_ms: i64,
 }
 
-/// Résultat d'une livraison, en métadonnées seulement : ni le texte ni un
-/// identifiant de contenu n'y figurent.
+/// Result of a delivery, as metadata only: neither the text nor a content
+/// identifier is there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct SegmentDelivery {
     pub text_chars: usize,
@@ -78,13 +66,13 @@ pub(crate) struct SegmentDelivery {
     pub elapsed_ms: u128,
 }
 
-/// Décide ce qu'une ligne de sortie ASR produit. `None` = rien à publier :
-/// ligne d'un autre type (`ready`, `error`, bruit), texte vide, identifiant de
-/// session absent, porte fermée ou arrêt en cours.
+/// Decides what a line of ASR output gives. `None` = nothing to publish: line
+/// of another type (`ready`, `error`, noise), empty text, missing session
+/// identifier, closed gate or stop in progress.
 ///
-/// L'arrêt en cours ne doit jamais rejeter un segment pendant que la session
-/// vit : c'est la porte `publish_allowed` qui porte l'autorisation, `stopped`
-/// seulement la sortie du lecteur.
+/// A stop in progress must never reject a segment while the session lives: the
+/// `publish_allowed` gate carries the permission, `stopped` only the exit of
+/// the reader.
 pub(crate) fn outgoing_segment(
     line: &str,
     origin: &SegmentOrigin,
@@ -127,10 +115,10 @@ pub(crate) fn outgoing_segment(
     })
 }
 
-/// Frontière utilisée par le lecteur : décide puis livre au transport, au même
-/// point que `core.envoyer_evenement` en production. Le test injecte un
-/// transport factice et vérifie le salon, le type et le payload réellement
-/// transmis ; sur un refus, le transport n'est jamais invoqué.
+/// Border used by the reader: decides then hands over to the transport, at the
+/// same point as `core.envoyer_evenement` in production. The test injects a
+/// fake transport and checks the room, the type and the payload really passed
+/// on; on a refusal, the transport is never called.
 pub(crate) fn deliver_segment<T>(
     line: &str,
     origin: &SegmentOrigin,
@@ -146,8 +134,8 @@ where
     let delivered = send(&segment.room, SEGMENT_EVENT_TYPE, segment.payload);
     let elapsed_ms = started.elapsed().as_millis();
     if delivered {
-        // Débit et ACK en métadonnées : longueur transcrite, durée audio,
-        // latence d'envoi. Jamais le texte.
+        // Rate and ACK as metadata: transcribed length, audio duration, sending
+        // latency. Never the text.
         log::info!(
             "[Sion][transcribe] segment publié : {} caractères, audio {} ms, envoi {} ms",
             segment.text_chars,
@@ -170,10 +158,10 @@ where
     })
 }
 
-/// Requête d'envoi d'une fin de session : salon capturé, type Matrix et
-/// payload v1 construits ensemble. `None` si la session n'est plus exactement
-/// celle adoptée pour ce salon (perdue, terminée, remplacée) : un clic sur un
-/// id périmé n'envoie rien.
+/// Request that sends the end of a session: captured room, Matrix type and v1
+/// payload built together. `None` when the session is no longer exactly the one
+/// adopted for this room (lost, finished, replaced): a click on a stale id
+/// sends nothing.
 pub fn end_session_request(
     room: &str,
     current_room: Option<&str>,
@@ -195,23 +183,25 @@ pub fn end_session_request(
     ))
 }
 
-/// Segments lus mais pas encore publiés. Bien au-delà d'une réunion lente :
-/// seul un serveur injoignable pendant des heures l'atteint.
+/// Segments read but not published yet. Far beyond a slow meeting: only a
+/// server unreachable for hours reaches it.
 const PUBLISH_QUEUE: usize = 1024;
-/// Tentatives d'envoi d'un même segment. Un envoi expiré a pu arriver : le
-/// doublon éventuel a le même expéditeur, `t0` et texte, et la vue l'écarte.
+/// Attempts to send the same segment. An expired sending may have arrived: the
+/// possible duplicate has the same sender, `t0` and text, and the view leaves
+/// it out.
 const PUBLISH_ATTEMPTS: u32 = 3;
 
-/// Lecteur de sortie du moteur natif : consomme les lignes du moteur qui vient
-/// d'être démarré et livre chaque segment au transport fourni, au même point
-/// que `core.envoyer_evenement` en production. Le récepteur doit provenir du
-/// moteur **déjà installé** (`start_native_with_output`), jamais d'un
-/// abonnement pris avant un redémarrage.
+/// Output reader of the native engine: consumes the lines of the engine that
+/// has just started and hands each segment to the given transport, at the same
+/// point as `core.envoyer_evenement` in production. The receiver must come from
+/// the engine **already installed** (`start_native_with_output`), never from a
+/// subscription taken before a restart.
 ///
-/// Deux étages : ce fil vide le moteur sans jamais attendre Matrix, un second
-/// publie dans l'ordre. Le moteur retire définitivement un abonné dont le
-/// canal (32 lignes) est plein ; un lecteur bloqué sur des envois lents était
-/// donc débranché en pleine réunion et plus rien n'était publié.
+/// Two stages: this thread empties the engine without ever waiting for Matrix,
+/// a second one publishes in order. The engine removes for good a subscriber
+/// whose channel (32 lines) is full: a reader blocked on slow sendings would be
+/// unplugged in the middle of a meeting and nothing would be published any
+/// more.
 pub(crate) fn spawn_reader(
     receiver: std::sync::mpsc::Receiver<String>,
     origin: SegmentOrigin,
@@ -240,9 +230,10 @@ pub(crate) fn spawn_reader(
                         lines += 1;
                         let value = serde_json::from_str::<Value>(&line).unwrap_or_default();
                         match value["type"].as_str() {
-                            // Porte fermée tant que le service n'a pas revalidé
-                            // l'état : un segment lu avant n'est jamais publié.
-                            // Le publieur revérifie la porte au moment d'envoyer.
+                            // Gate closed until the service has validated the
+                            // state again: a segment read before is never
+                            // published. The publisher checks the gate again when
+                            // it sends.
                             Some("segment") if publish_allowed.load(Ordering::Acquire) => {
                                 if let Err(std::sync::mpsc::TrySendError::Full(_)) =
                                     queue.try_send(line)
@@ -253,17 +244,17 @@ pub(crate) fn spawn_reader(
                                 }
                             }
                             Some("ready") => { let _ = events.send_blocking(Event::Notice(t("gpui.ui.the_transcription_model_is_ready").into())); }
-                            Some("error") => { let _ = events.send_blocking(Event::Failed { id: None, message: value["message"].as_str().unwrap_or("Erreur du moteur de transcription").into() }); }
+                            Some("error") => { let _ = events.send_blocking(Event::Failed { id: None, message: value["message"].as_str().unwrap_or(t("gpui.errors.transcriptionEngine")).into() }); }
                             _ => {}
                         }
                     }
                     Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
                     Err(_) => {
-                        // Le moteur a détruit son diffuseur. Pendant un arrêt
-                        // normal `stopped` est déjà vrai ; sinon la session
-                        // vit encore et le flux s'est fermé tout seul — la
-                        // panne de démarrage que ce lecteur doit rendre
-                        // visible, en métadonnées seulement (aucun texte).
+                        // The engine destroyed its broadcaster. During a normal
+                        // stop `stopped` is already true; otherwise the session
+                        // still lives and the stream closed by itself, a
+                        // startup failure that this reader must make visible,
+                        // as metadata only (no text).
                         if !stopped.load(Ordering::Acquire) {
                             log::warn!(
                                 "[Sion][transcribe] flux du moteur fermé alors que la session vit ({} ligne(s), {} ms)",
@@ -275,15 +266,15 @@ pub(crate) fn spawn_reader(
                     }
                 }
             }
-            // Fermer la file laisse le publieur finir ce qui est déjà lu
-            // (sauf arrêt réel, qu'il voit lui-même).
+            // Closing the queue lets the publisher finish what was already read
+            // (except for a real stop, which it sees by itself).
             drop(queue);
             let _ = publisher.join();
         })
 }
 
-/// Second étage : publie les segments lus, dans l'ordre, en réessayant un
-/// envoi refusé ou expiré au lieu de perdre la phrase.
+/// Second stage: publishes the segments read, in order, trying a refused or
+/// expired sending again instead of losing the sentence.
 fn spawn_publisher(
     pending: std::sync::mpsc::Receiver<String>,
     origin: SegmentOrigin,
@@ -302,7 +293,7 @@ fn spawn_publisher(
                     Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
                 };
                 for attempt in 1..=PUBLISH_ATTEMPTS {
-                    // `stopped` ne ferme la publication qu'à l'arrêt réel.
+                    // `stopped` only closes the publication at the real stop.
                     let Some(delivery) = deliver_segment(
                         &line,
                         &origin,
@@ -318,12 +309,12 @@ fn spawn_publisher(
                     if attempt == PUBLISH_ATTEMPTS {
                         let _ = events.send_blocking(Event::Failed {
                             id: None,
-                            message: "Publication de la transcription impossible ou trop lente"
+                            message: t("gpui.errors.transcriptionNotSent")
                                 .into(),
                         });
                         break;
                     }
-                    // 1 s puis 2 s, interrompus par l'arrêt.
+                    // 1 s then 2 s, interrupted by the stop.
                     let until = std::time::Instant::now() + Duration::from_secs(1 << (attempt - 1));
                     while std::time::Instant::now() < until && !stopped.load(Ordering::Acquire) {
                         std::thread::sleep(Duration::from_millis(50));
@@ -351,10 +342,7 @@ impl Session {
             "session de transcription sans identifiant"
         );
         let vad = directory.join("models/silero-vad-v6.2-F32.gguf");
-        // Le récepteur sort du même appel que le démarrage : le moteur a déjà
-        // arrêté le précédent et vidé ses anciens diffuseurs, donc le lecteur
-        // n'est plus déconnecté par `OUTPUT.senders.clear()`.
-        let (_port, receiver) = tokio::task::spawn_blocking(move || {
+        let receiver = tokio::task::spawn_blocking(move || {
             if !vad.is_file() {
                 crate::config::private_write(
                     &vad,
@@ -362,9 +350,9 @@ impl Session {
                 )
                 .map_err(|error| error.to_string())?;
             }
-            // Capture fermée : `refresh_capture_gate` puis la revalidation du
-            // service ouvrent le micro et la publication.
-            sion_asr::start_native_with_output(model, language, Some(vad))
+            // Closed capture: `refresh_capture_gate` then the validation by the
+            // service open the microphone and the publication.
+            sion_asr::start(model, language, Some(vad))
         })
         .await?
         .map_err(anyhow::Error::msg)?;
@@ -413,16 +401,17 @@ impl Session {
         })
     }
 
-    /// Ouvre la publication après revalidation complète côté service vocal.
-    /// Séparé de `start` : le moteur peut charger plusieurs secondes et le
-    /// salon, la génération, la session ou le mute ont pu changer entre-temps.
+    /// Opens the publication after a complete validation by the voice service.
+    /// Separate from `start`: the engine may take several seconds to load and
+    /// the room, the generation, the session or the mute may have changed in
+    /// the meantime.
     pub fn allow_publication(&self) {
         self.publish_allowed.store(true, Ordering::Release);
     }
 
-    /// Ferme la publication sans arrêter le lecteur : utilisé dès qu'un lien
-    /// v2 remplace le legacy, pour qu'aucun segment ne parte plus dans le
-    /// salon vocal pendant la bascule.
+    /// Closes the publication without stopping the reader: used as soon as a v2
+    /// link replaces the legacy one, so that no segment goes to the voice room
+    /// any more during the switch.
     pub fn suspend_publication(&self) {
         self.publish_allowed.store(false, Ordering::Release);
     }
@@ -437,23 +426,20 @@ impl Session {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Participation locale : cycle de vie de session et décision du moteur.
+// --- Local participation: life cycle of a session and decision of the engine
+// ---
 //
-// Ces règles sont pures (aucun audio, aucun réseau) pour être testables avec
-// des événements synthétiques. Elles reprennent le contrat de Tauri
-// (`src/services/transcriptionService.ts`) et la reconstruction d'historique
-// de `ui/transcripts.rs` : le `start` le plus ancien gagne, l'id le plus petit
-// départage, un id terminé ne ressuscite jamais, et un `start` de plus de
-// 12 h appartient à l'historique.
-// ---------------------------------------------------------------------------
+// These rules are pure (no audio, no network) so that they can be tested with
+// synthetic events. They follow the same contract as the history rebuilt by
+// `ui/transcripts.rs`: the oldest `start` wins, the smallest id decides between
+// equals, a finished id never comes back, and a `start` older than 12 h belongs
+// to the history.
 
-/// Même fenêtre que `SESSION_FRESHNESS_MS` (Tauri) et `FRESHNESS_MS`
-/// (`ui/transcripts.rs`) : au-delà, un `start` ne devient pas la session
-/// courante.
+/// Same window as `FRESHNESS_MS` (`ui/transcripts.rs`): beyond it, a `start`
+/// does not become the current session.
 pub const SESSION_FRESHNESS_MS: i64 = 12 * 3600 * 1000;
 
-/// Session `com.sion.transcript.session` adoptée pour le salon vocal courant.
+/// `com.sion.transcript.session` session adopted for the current voice room.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LiveSession {
     pub id: String,
@@ -466,7 +452,7 @@ pub enum SessionAction {
     End,
 }
 
-/// Événement de session déjà validé (action, id non vide, horodatage).
+/// Session event already validated (action, non-empty id, timestamp).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SessionEvent {
     pub action: SessionAction,
@@ -476,17 +462,17 @@ pub struct SessionEvent {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SessionChange {
-    /// Doublon, start périmé, ou fin d'une autre session : rien à faire.
+    /// Duplicate, stale start, or end of another session: nothing to do.
     Ignored,
-    /// `current` est devenue cette session : le moteur peut démarrer.
+    /// `current` became this session: the engine can start.
     Started,
-    /// `current` vient de se terminer : le moteur doit s'arrêter.
+    /// `current` has just ended: the engine must stop.
     Ended,
 }
 
-/// Sessions vues dans LE salon vocal courant. `ended` conserve les ids
-/// terminés pour qu'un `start` rejoué (écho Matrix, reconnexion, historique)
-/// ne ressuscite jamais une session close. Vidé au changement de salon.
+/// Sessions seen in THE current voice room. `ended` keeps the finished ids so
+/// that a replayed `start` (Matrix echo, reconnection, history) never brings a
+/// closed session back. Emptied when the room changes.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Sessions {
     current: Option<LiveSession>,
@@ -502,8 +488,8 @@ impl Sessions {
         self.current.as_ref().map(|session| session.id.clone())
     }
 
-    /// Changement de salon ou fin d'appel : aucune session ni id terminé ne
-    /// doit survivre à la session vocale.
+    /// Change of room or end of the call: no session nor finished id may
+    /// outlive the voice session.
     pub fn clear(&mut self) {
         self.current = None;
         self.ended.clear();
@@ -520,8 +506,8 @@ impl Sessions {
     }
 
     fn adopt_start(&mut self, id: &str, ts: i64, now: i64) -> SessionChange {
-        // Un start périmé nourrit l'historique mais ne rejoint rien ; un id
-        // déjà terminé ne revient pas (même règle que `rebuild`).
+        // A stale start feeds the history but joins nothing; an id already
+        // finished does not come back (same rule as `rebuild`).
         if now.saturating_sub(ts) > SESSION_FRESHNESS_MS || self.ended.contains(id) {
             return SessionChange::Ignored;
         }
@@ -529,8 +515,8 @@ impl Sessions {
             if current.id == id {
                 return SessionChange::Ignored;
             }
-            // Course entre deux propositions : la plus ancienne gagne, puis
-            // le plus petit uuid, quel que soit l'ordre d'arrivée.
+            // Race between two proposals: the oldest wins, then the smallest
+            // uuid, whatever the order of arrival.
             if ts > current.start || (ts == current.start && id > current.id.as_str()) {
                 return SessionChange::Ignored;
             }
@@ -553,12 +539,12 @@ impl Sessions {
     }
 }
 
-/// Vrai si NOTRE moteur doit tourner. Une session v2 n'autorise l'ASR
-/// qu'une fois un salon de session lié (`session_room` non vide) : sans lui,
-/// un segment partirait avant même que le salon existe (plan 4.1.7). Le
-/// legacy v1 reste accepté dans le salon vocal quand aucun lien v2 n'existe.
-/// Sans session, un pair armé ne démarre rien : `should_propose` publie une
-/// proposition et le moteur attend l'écho Matrix durable du `start`.
+/// True when the LOCAL engine must run. A v2 session only allows the ASR once a
+/// session room is linked (non-empty `session_room`): without it, a segment
+/// would leave before the room even exists. The v1 legacy is still accepted in
+/// the voice room when no v2 link exists. Without a session, an armed peer
+/// starts nothing: `should_propose` publishes a proposal and the engine waits
+/// for the durable Matrix echo of the `start`.
 pub fn engine_should_run(
     armed: bool,
     linked_session_room: Option<&str>,
@@ -567,11 +553,11 @@ pub fn engine_should_run(
     armed && (linked_session_room.is_some_and(|room| !room.trim().is_empty()) || legacy.is_some())
 }
 
-/// Vrai si nous devons publier une proposition de `start` : armés, aucune
-/// session active (v2 liée ou legacy adoptée), au moins un pair armé, aucune
-/// proposition déjà en vol, et aucun `start` de pair encore actif. Ce dernier
-/// point évite deux propositions concurrentes : on attend son `link`, puis
-/// la demande de join (point 2) suffit à participer.
+/// True when a `start` proposal must be published: armed, no active session
+/// (linked v2 or adopted legacy), at least one armed peer, no proposal already
+/// in flight, and no `start` of a peer still active. This last point avoids two
+/// concurrent proposals: its `link` is awaited, then the join request is enough
+/// to take part.
 pub fn should_propose(
     armed: bool,
     session: Option<&LiveSession>,
@@ -588,11 +574,11 @@ pub fn should_propose(
         && !foreign_start
 }
 
-/// Revalidation finale après le chargement du modèle : le moteur n'est
-/// installé que si le consentement, le salon, la génération et l'identifiant
-/// de session attendus sont encore ceux du démarrage. Un `start` concurrent
-/// est déjà sérialisé par le verrou de `update_transcription` ; cette garde
-/// couvre les changements survenus pendant un chargement long.
+/// Final check after the model was loaded: the engine is only installed when
+/// the expected consent, room, generation and session identifier are still
+/// those of the start. A concurrent `start` is already serialised by the lock
+/// of `update_transcription`; this guard covers the changes that happen during
+/// a long loading.
 pub fn start_is_current(
     armed: bool,
     expected_room: &str,
@@ -608,8 +594,7 @@ pub fn start_is_current(
         && expected_generation == current_generation
 }
 
-/// Action d'un marqueur vocal v2 (`com.sion.transcript.session.v2`).
-#[allow(dead_code)] // Contrat du lot 0, consommé par l'élection au lot 1.
+/// Action of a v2 voice marker (`com.sion.transcript.session.v2`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum V2Action {
     Start,
@@ -617,9 +602,8 @@ pub enum V2Action {
     End,
 }
 
-/// Marqueur v2 validé. `start` n'a ni salon ni parent ; `link` exige les deux ;
-/// `end` porte au moins son salon.
-#[allow(dead_code)] // Contrat du lot 0, consommé par l'élection au lot 1.
+/// Validated v2 marker. `start` has neither a room nor a parent; `link`
+/// requires both; `end` carries at least its room.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct V2Marker {
     pub action: V2Action,
@@ -630,8 +614,7 @@ pub struct V2Marker {
     pub reason: Option<String>,
 }
 
-/// Demande de join d'un retardataire (`com.sion.transcript.request`).
-#[allow(dead_code)] // Contrat du lot 0, consommé au lot 2.
+/// Join request of a latecomer (`com.sion.transcript.request`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct JoinRequest {
     pub id: String,
@@ -639,7 +622,6 @@ pub struct JoinRequest {
     pub ts: i64,
 }
 
-#[allow(dead_code)] // Contrat du lot 0, consommé par les parseurs ci-dessous.
 fn champ_texte(contenu: &Value, cle: &str) -> Option<String> {
     contenu
         .get(cle)
@@ -649,10 +631,9 @@ fn champ_texte(contenu: &Value, cle: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// Parse strict d'un marqueur v2 : `v == 1`, action connue, identifiant non
-/// vide, et `link` avec salon **et** parent. Tout le reste est ignoré — un
-/// ancien client ne doit jamais prendre ce type pour une session v1.
-#[allow(dead_code)] // Contrat du lot 0, consommé par l'élection au lot 1.
+/// Strict parsing of a v2 marker: `v == 1`, known action, non-empty identifier,
+/// and `link` with a room **and** a parent. Everything else is ignored: an old
+/// client must never take this type for a v1 session.
 pub fn parse_v2_marker(event: &EvenementSion) -> Option<V2Marker> {
     if event.type_ != V2_MARKER_EVENT_TYPE {
         return None;
@@ -686,9 +667,8 @@ pub fn parse_v2_marker(event: &EvenementSion) -> Option<V2Marker> {
     })
 }
 
-/// Parse strict d'une demande de join : `action == "join"`, `v == 1`, id et
-/// salon non vides.
-#[allow(dead_code)] // Contrat du lot 0, consommé au lot 2.
+/// Strict parsing of a join request: `action == "join"`, `v == 1`, non-empty id
+/// and room.
 pub fn parse_join_request(event: &EvenementSion) -> Option<JoinRequest> {
     if event.type_ != JOIN_REQUEST_EVENT_TYPE {
         return None;
@@ -710,34 +690,34 @@ pub fn parse_join_request(event: &EvenementSion) -> Option<JoinRequest> {
     })
 }
 
-/// Ordre serveur d'un marqueur : `(origin_server_ts, event_id)`. Il départage
-/// l'élection, jamais le `ts` client (plan 4.1.3).
+/// Server order of a marker: `(origin_server_ts, event_id)`. It decides the
+/// election, never the client `ts`.
 pub type MarkerOrder = (i64, String);
 
-// ── Lot 2 : demande de join, consentement, auto-acceptation ────────────────
+// --- Join request, consent, automatic acceptance ---
 
-/// Durée de vie d'un consentement local (plan 3.4, critère 0).
+/// Lifetime of a local consent.
 pub const CONSENT_TTL_MS: i64 = 10 * 60 * 1000;
-/// Réémissions de `com.sion.transcript.request` : 5 s, 15 s, 45 s (plan 4.3).
+/// `com.sion.transcript.request` sent again after 5 s, 15 s, 45 s.
 pub const JOIN_REQUEST_BACKOFF_MS: [i64; 3] = [5_000, 15_000, 45_000];
-/// Fenêtre pendant laquelle une demande de l'historique reste traitable.
+/// Window during which a request of the history can still be handled.
 pub const JOIN_REQUEST_FRESHNESS_MS: i64 = 10 * 60 * 1000;
 
-/// Payload de `com.sion.transcript.request` (plan 3.3.4) : aucun texte.
+/// Payload of `com.sion.transcript.request`: no text.
 pub fn join_request_payload(session: &str, room: &str, ts: i64) -> Value {
     json!({ "action": "join", "id": session, "room": room, "ts": ts, "v": 1 })
 }
 
-/// Délai avant la réémission `attempt` (0 = 5 s), `None` quand la demande
-/// cesse d'être réémise et attend un clic « Redemander ».
+/// Delay before the sending `attempt` (0 = 5 s), `None` when the request is no
+/// longer sent again and waits for an "Ask again" click.
 pub fn join_request_delay_ms(attempt: usize) -> Option<i64> {
     JOIN_REQUEST_BACKOFF_MS.get(attempt).copied()
 }
 
-/// Barème de réémission épuisé sans invitation : plus aucun membre dans le
-/// salon de session, donc personne pour inviter ni transcrire. Le lien v2
-/// est mort et doit être terminé (`stale`) plutôt que de faire boucler
-/// « Redemander » sur un salon vide.
+/// All the sendings were used without an invitation: no member left in the
+/// session room, so nobody to invite or transcribe. The v2 link is dead and
+/// must be ended (`stale`) rather than having "Ask again" loop on an empty
+/// room.
 pub fn dead_transcript_link(
     waiting: bool,
     still_linked: bool,
@@ -747,7 +727,7 @@ pub fn dead_transcript_link(
     waiting && still_linked && !session_room_member && other_members == 0
 }
 
-/// Consentement local émis par le clic « Rejoindre » (plan 3.4, critère 0).
+/// Local consent given by the "Join" click.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PendingConsent {
@@ -776,7 +756,7 @@ impl PendingConsent {
     }
 }
 
-/// Consentements en attente, au plus un par couple `(session, room)`.
+/// Waiting consents, at most one per `(session, room)` pair.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PendingConsents {
     entries: Vec<PendingConsent>,
@@ -800,8 +780,8 @@ impl PendingConsents {
             .retain(|entry| !(entry.session == session && entry.session_room == room));
     }
 
-    /// Oublie tous les consentements d'une session, quel que soit le salon :
-    /// une fin de session v2 ne doit laisser aucun accord derrière elle.
+    /// Forgets all the consents of a session, whatever the room: the end of a
+    /// v2 session must leave no agreement behind.
     pub fn forget_session(&mut self, session: &str) {
         self.entries.retain(|entry| entry.session != session);
     }
@@ -820,13 +800,13 @@ impl PendingConsents {
         self.entries.len()
     }
 
-    /// Vue lecture seule, pour la persistance JSON du profil.
+    /// Read-only view, to persist it as JSON in the profile.
     pub fn entries(&self) -> &[PendingConsent] {
         &self.entries
     }
 }
 
-/// Faits d'une invitation, lus dans l'état dépouillé avant tout `join`.
+/// Facts of an invitation, read in the stripped state before any `join`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct InviteFacts<'a> {
     pub room_type: Option<&'a str>,
@@ -834,14 +814,14 @@ pub struct InviteFacts<'a> {
     pub custom_parent: Option<&'a str>,
     pub custom_session: Option<&'a str>,
     pub encryption: Option<&'a str>,
-    /// `None` = `m.room.join_rules` absent de l'état d'invitation.
+    /// `None` = `m.room.join_rules` missing from the invitation state.
     pub join_rule: Option<&'a str>,
     pub inviter: Option<&'a str>,
     pub inviter_joined_voice: bool,
     pub inviter_in_call: bool,
 }
 
-/// État local nécessaire à la règle 3.4.
+/// Local state needed by the acceptance rule.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LocalInviteState<'a> {
     pub now: i64,
@@ -851,7 +831,7 @@ pub struct LocalInviteState<'a> {
     pub consent: Option<&'a PendingConsent>,
 }
 
-/// Motif de refus pré-join, journalisé et jamais montré (plan 3.4.9).
+/// Reason of a refusal before joining, logged and never shown.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AutoAcceptRefusal {
     NoConsent,
@@ -891,13 +871,13 @@ impl AutoAcceptRefusal {
 pub enum AutoAcceptDecision {
     Accept,
     Decline(AutoAcceptRefusal),
-    /// État local encore incomplet (pas dans l'appel, lien pas encore vu) :
-    /// l'invitation reste en attente et sera réévaluée.
+    /// Local state still incomplete (not in the call, link not seen yet): the
+    /// invitation stays pending and will be evaluated again.
     Wait,
 }
 
-/// Règle 3.4, pure : critères 0 à 5. `Wait` seulement quand l'état vocal
-/// manque ; un fait d'invitation invalide est toujours un refus.
+/// Pure acceptance rule, criteria 0 to 5. `Wait` only when the voice state is
+/// missing; an invalid fact of the invitation is always a refusal.
 pub fn auto_accept_decision(
     facts: &InviteFacts<'_>,
     local: &LocalInviteState<'_>,
@@ -905,26 +885,26 @@ pub fn auto_accept_decision(
     let Some(voice_room) = local.voice_room.filter(|room| !room.trim().is_empty()) else {
         return AutoAcceptDecision::Wait;
     };
-    // 3 (fin) : une session déjà terminée ne se rejoint jamais, même si la
-    // fin a déjà retiré le lien.
+    // 3 (end): a session already finished is never joined, even when the end
+    // has already removed the link.
     if local.session_ended {
         return AutoAcceptDecision::Decline(AutoAcceptRefusal::SessionEnded);
     }
     let Some(link) = local.linked_session else {
         return AutoAcceptDecision::Wait;
     };
-    // 0. Consentement local pour CE couple (session, room), non expiré.
+    // 0. Local consent for THIS (session, room) pair, not expired.
     let Some(consent) = local.consent else {
         return AutoAcceptDecision::Decline(AutoAcceptRefusal::NoConsent);
     };
     if !consent.valid(local.now) {
         return AutoAcceptDecision::Decline(AutoAcceptRefusal::ConsentExpired);
     }
-    // 1-2. Type de création.
+    // 1-2. Creation type.
     if facts.room_type != Some(TRANSCRIPT_ROOM_TYPE) {
         return AutoAcceptDecision::Decline(AutoAcceptRefusal::WrongType);
     }
-    // 3. Clé non standard de `m.room.create`.
+    // 3. Non-standard key of `m.room.create`.
     if facts.custom_v != Some(1) {
         return AutoAcceptDecision::Decline(AutoAcceptRefusal::WrongCustomVersion);
     }
@@ -941,11 +921,11 @@ pub fn auto_accept_decision(
     if facts.encryption != Some("m.megolm.v1.aes-sha2") {
         return AutoAcceptDecision::Decline(AutoAcceptRefusal::MissingEncryption);
     }
-    // 4b. `join_rules` présent doit valoir `invite`.
+    // 4b. `join_rules`, when present, must be `invite`.
     if facts.join_rule.is_some_and(|rule| rule != "invite") {
         return AutoAcceptDecision::Decline(AutoAcceptRefusal::JoinRulesNotInvite);
     }
-    // 5. Invitant membre du vocal et présent dans l'appel.
+    // 5. Inviter member of the voice room and in the call.
     if facts.inviter.filter(|id| !id.trim().is_empty()).is_none() {
         return AutoAcceptDecision::Decline(AutoAcceptRefusal::MissingInviter);
     }
@@ -958,7 +938,7 @@ pub fn auto_accept_decision(
     AutoAcceptDecision::Accept
 }
 
-/// Motif de sortie après `join` (plan 3.4.7-8).
+/// Reason to leave after the `join`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PostJoinRefusal {
     WrongParent,
@@ -997,7 +977,7 @@ pub enum PostJoinDecision {
     LeaveAndForget(PostJoinRefusal),
 }
 
-/// Vérifications post-join, pures. Tout champ inconnu est un échec.
+/// Pure checks after joining. Any unknown field is a failure.
 pub fn post_join_decision(facts: &PostJoinFacts<'_>) -> PostJoinDecision {
     if facts.parent != Some(facts.expected_parent) {
         return PostJoinDecision::LeaveAndForget(PostJoinRefusal::WrongParent);
@@ -1017,9 +997,8 @@ pub fn post_join_decision(facts: &PostJoinFacts<'_>) -> PostJoinDecision {
     PostJoinDecision::Keep
 }
 
-/// Réponse à une demande de join (plan 4.2.3) : le demandeur doit être un
-/// participant courant, pas déjà membre, et une seule invitation par
-/// `(session, user)`.
+/// Answer to a join request: the requester must be a current participant, not a
+/// member already, and there is a single invitation per `(session, user)`.
 pub fn should_invite_requester(
     same_voice_room: bool,
     link_matches: bool,
@@ -1036,15 +1015,15 @@ pub fn should_invite_requester(
         && !already_attempted
 }
 
-/// Idempotence des invitations émises par CE client, par `(session, user)`.
+/// Idempotence of the invitations sent by THIS client, per `(session, user)`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ResponderBook {
     attempted: HashSet<(String, String)>,
 }
 
 impl ResponderBook {
-    /// Réserve la tentative ; `false` si elle a déjà eu lieu (écho, historique
-    /// rejoué, deux demandes rapprochées).
+    /// Reserves the attempt; `false` when it already happened (echo, replayed
+    /// history, two close requests).
     pub fn begin(&mut self, session: &str, user: &str) -> bool {
         self.attempted.insert((session.to_owned(), user.to_owned()))
     }
@@ -1058,16 +1037,16 @@ impl ResponderBook {
         self.attempted.retain(|(known, _)| known != session);
     }
 
-    /// Libère une tentative dont l'invitation a échoué (erreur transitoire) :
-    /// une demande réémise pourra être retentée.
+    /// Releases an attempt whose invitation failed (transient error): a request
+    /// sent again can be tried again.
     pub fn forget(&mut self, session: &str, user: &str) {
         self.attempted
             .remove(&(session.to_owned(), user.to_owned()));
     }
 }
 
-/// Session v2 liée : le `link` est autoritaire. `parent` est le salon vocal
-/// d'origine, `room` le salon de session où partent les segments.
+/// Linked v2 session: the `link` decides. `parent` is the original voice room,
+/// `room` the session room where the segments go.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LinkedSession {
     pub id: String,
@@ -1076,23 +1055,23 @@ pub struct LinkedSession {
     pub order: MarkerOrder,
 }
 
-/// Raison d'un `end` v2 publié pour un lien retrouvé dans l'historique ou
-/// resté sans aucun membre : ce n'est pas une fin d'appel, c'est un résidu.
+/// Reason of a v2 `end` published for a link found in the history or left
+/// without any member: it is not the end of a call, it is a leftover.
 pub const V2_END_REASON_STALE: &str = "stale";
 
-/// Sort d'un `link` v2 connu seulement par l'historique au moment d'armer.
+/// What becomes of a v2 `link` only known from the history when arming.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RecoveredLink {
     /// Session encore vivante : l'adopter.
     Adopt,
-    /// Session d'un appel terminé : publier `end` (`stale`) et l'oublier.
+    /// Session of a finished call: publish `end` (`stale`) and forget it.
     EndStale,
 }
 
-/// Un `link` présent dans l'historique n'est repris que s'il est vivant :
-/// vu en direct pendant l'appel, assez récent et encore couvert par un pair
-/// armé. Sinon tout le monde a quitté l'appel sans terminer la session et
-/// republier dedans créerait une transcription dans le salon de la veille.
+/// A `link` found in the history is only resumed when it is alive: seen live
+/// during the call, recent enough and still covered by an armed peer. Otherwise
+/// everyone left the call without ending the session, and publishing in it
+/// again would create a transcription in the room of the day before.
 pub fn recovered_link_decision(
     link_ts: i64,
     now: i64,
@@ -1114,37 +1093,37 @@ pub fn recovered_link_decision(
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum V2Change {
-    /// Doublon, start périmé/terminé, ou second `link` non autoritaire.
+    /// Duplicate, stale/finished start, or second `link` that does not decide.
     Ignored,
-    /// Nouveau candidat de démarrage enregistré.
+    /// New starting candidate recorded.
     Start,
-    /// Ce `link` devient la session courante (premier par ordre serveur).
+    /// This `link` becomes the current session (first one in the server order).
     Linked,
-    /// Fin de la session liée : le moteur doit s'arrêter.
+    /// End of the linked session: the engine must stop.
     Ended,
 }
 
-/// Décision d'élection pour NOTRE proposition de `start`.
+/// Election decision for the LOCAL `start` proposal.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ElectionDecision {
-    /// Nous sommes le plus ancien `start` actif : créer le salon et publier
-    /// le `link`.
+    /// The local `start` is the oldest active one: create the room and publish
+    /// the `link`.
     Create,
-    /// Un autre `start` est plus ancien : attendre son `link`.
+    /// Another `start` is older: wait for its `link`.
     Wait,
-    /// Un `link` existe déjà et ne porte pas notre id : publier `end`
-    /// (`superseded`) et ne rien créer.
+    /// A `link` already exists with another id: publish `end` (`superseded`)
+    /// and create nothing.
     Superseded,
 }
 
-/// Fraîcheur d'un `start` : au-delà, il est tenu pour un résidu (crash, jour
-/// précédent) et ne doit plus bloquer une nouvelle proposition.
+/// Freshness of a `start`: beyond it, it is held for a leftover (crash,
+/// previous day) and must no longer block a new proposal.
 pub const V2_START_FRESHNESS_MS: i64 = 120_000;
 
-/// Marqueurs v2 vus dans LE salon vocal courant. Pur et sans horloge : les
-/// tests injectent les ordres serveur. `starts` garde le plus ancien ordre
-/// par id (vidé dès qu'un `link` tranche), `ends` empêche toute résurrection,
-/// `link` autoritaire tranche.
+/// v2 markers seen in THE current voice room. Pure and without a clock: the
+/// tests inject the server orders. `starts` keeps the oldest order per id
+/// (emptied as soon as a `link` decides), `ends` prevents any return, the
+/// authoritative `link` decides.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct V2Sessions {
     starts: BTreeMap<String, MarkerOrder>,
@@ -1156,18 +1135,18 @@ pub struct V2Sessions {
     links: BTreeMap<String, LinkedSession>,
 }
 
-/// Ordre posé localement avant l'écho serveur (`~id` pour un start,
-/// `$local-link-id` pour un link). Il vient de l'horloge du PC, pas de
-/// `origin_server_ts` : le comparer aux ordres serveur des pairs laisserait
-/// une horloge en retard gagner l'élection chez nous seulement.
+/// Order set locally before the server echo (`~id` for a start,
+/// `$local-link-id` for a link). It comes from the clock of the computer, not
+/// from `origin_server_ts`: comparing it with the server orders of the peers
+/// would let a late clock win the election on this computer only.
 fn provisional(order: &MarkerOrder) -> bool {
     order.1.starts_with('~') || order.1.starts_with("$local-")
 }
 
-/// Ordre retenu pour un même id : le plus ancien, sauf qu'un ordre serveur
-/// remplace toujours l'ordre local provisoire (même s'il est plus récent).
-/// Entre ids différents, l'ordre provisoire sert d'intérim ; son écho corrige
-/// la décision puisque les liens concurrents restent connus.
+/// Order kept for a same id: the oldest one, except that a server order always
+/// replaces the provisional local order (even when it is more recent). Between
+/// different ids, the provisional order serves in the meantime; its echo
+/// corrects the decision since the concurrent links stay known.
 fn replaces(next: &MarkerOrder, current: &MarkerOrder) -> bool {
     match (provisional(current), provisional(next)) {
         (true, false) => true,
@@ -1181,7 +1160,7 @@ impl V2Sessions {
         self.link.as_ref()
     }
 
-    /// Un `end` a-t-il déjà clos cet id ? (critère « session non terminée »).
+    /// Has an `end` already closed this id? ("session not finished" criterion).
     pub fn is_ended(&self, id: &str) -> bool {
         self.ends.contains(id)
     }
@@ -1193,9 +1172,9 @@ impl V2Sessions {
         self.links.clear();
     }
 
-    /// Absorbe un marqueur déjà validé, avec son ordre serveur. Un `link`
-    /// arrivé après un `end` du même id est ignoré, comme un `start` après
-    /// son `end`.
+    /// Absorbs a marker already validated, with its server order. A `link` that
+    /// arrives after an `end` of the same id is ignored, like a `start` after
+    /// its `end`.
     pub fn absorb(&mut self, marker: &V2Marker, order: MarkerOrder) -> V2Change {
         if marker.id.trim().is_empty() {
             return V2Change::Ignored;
@@ -1211,13 +1190,13 @@ impl V2Sessions {
                             entry.insert(order);
                             return V2Change::Start;
                         }
-                        return V2Change::Ignored;
+                        V2Change::Ignored
                     }
                     std::collections::btree_map::Entry::Vacant(entry) => {
                         entry.insert(order);
-                        return V2Change::Start;
+                        V2Change::Start
                     }
-                };
+                }
             }
             V2Action::Link => {
                 let (Some(room), Some(parent)) = (marker.room.as_ref(), marker.parent.as_ref())
@@ -1240,8 +1219,8 @@ impl V2Sessions {
                         self.links.insert(marker.id.clone(), candidate);
                     }
                 }
-                // Premier `link` par (origin_server_ts, event_id) : un lien
-                // plus ancien, même arrivé plus tard, reste autoritaire.
+                // First `link` by (origin_server_ts, event_id): an older link
+                // decides, even when it arrives later.
                 let best = self
                     .links
                     .values()
@@ -1256,11 +1235,10 @@ impl V2Sessions {
                 if !switched {
                     return V2Change::Ignored;
                 }
-                // Un lien tranche l'élection : les starts en attente ne
-                // servent plus (un start absorbé après un link est déjà
-                // `Ignored`). Sans cela, le start d'un perdant qui n'a jamais
-                // publié son `end` bloquerait tout redémarrage après la
-                // session, chez tous les pairs.
+                // A link decides the election: the waiting starts are no longer
+                // useful (a start absorbed after a link is already `Ignored`).
+                // Otherwise the start of a loser that never published its `end`
+                // would block any restart after the session, for all the peers.
                 self.starts.clear();
                 V2Change::Linked
             }
@@ -1269,8 +1247,8 @@ impl V2Sessions {
                 self.starts.remove(&marker.id);
                 self.links.remove(&marker.id);
                 if self.link.as_ref().is_some_and(|link| link.id == marker.id) {
-                    // Les liens perdants restants sont abandonnés par leurs
-                    // créateurs : aucun ne devient la session après la fin.
+                    // The remaining losing links are abandoned by their
+                    // creators: none becomes the session after the end.
                     self.link = None;
                     self.links.clear();
                     V2Change::Ended
@@ -1281,7 +1259,7 @@ impl V2Sessions {
         }
     }
 
-    /// `start` actif le plus ancien au sens `(origin_server_ts, event_id)`.
+    /// Oldest active `start` by `(origin_server_ts, event_id)`.
     pub fn oldest_start(&self) -> Option<(&str, &MarkerOrder)> {
         self.starts
             .iter()
@@ -1295,26 +1273,26 @@ impl V2Sessions {
         self.oldest_start().is_some_and(|(oldest, _)| oldest == id)
     }
 
-    /// Un `start` actif d'un autre id que le nôtre existe-t-il ? `local_id`
-    /// vaut `None` avant toute création : tout start vu est alors un pair.
+    /// Is there an active `start` with another id than the local one?
+    /// `local_id` is `None` before any creation: any start seen is then a peer.
     pub fn has_foreign_start(&self, local_id: Option<&str>) -> bool {
         self.starts
             .keys()
             .any(|id| Some(id.as_str()) != local_id)
     }
 
-    /// Oublie les starts plus vieux que `V2_START_FRESHNESS_MS` : un start
-    /// jamais terminé (crash, session d'un jour précédent) ne doit ni bloquer
-    /// une proposition ni fausser l'élection. À appeler avant toute décision.
+    /// Forgets the starts older than `V2_START_FRESHNESS_MS`: a start that was
+    /// never ended (crash, session of a previous day) must neither block a
+    /// proposal nor distort the election. To call before any decision.
     pub fn prune_stale_starts(&mut self, now: i64) {
         let cutoff = now.saturating_sub(V2_START_FRESHNESS_MS);
         self.starts.retain(|_, order| order.0 >= cutoff);
     }
 }
 
-/// Décision après la fenêtre d'élection. `link` autoritaire d'abord, puis le
-/// plus ancien `start`; un start d'un id non lié est ignoré dès qu'un lien
-/// existe (plan 4.1.6).
+/// Decision after the election window. The authoritative `link` first, then the
+/// oldest `start`; a start whose id is not linked is ignored as soon as a link
+/// exists.
 pub fn election_decision(v2: &V2Sessions, local_id: &str) -> ElectionDecision {
     if let Some(link) = v2.link() {
         return if link.id == local_id {
@@ -1330,13 +1308,13 @@ pub fn election_decision(v2: &V2Sessions, local_id: &str) -> ElectionDecision {
     }
 }
 
-/// Un `start` v1 (ancien client) n'est adopté que tant qu'aucune session v2
-/// n'est liée : sinon le moteur basculerait dans le salon vocal (plan 4.8.4).
+/// A v1 `start` (old client) is only adopted as long as no v2 session is
+/// linked: otherwise the engine would switch to the voice room.
 pub fn legacy_session_allowed(v2: &V2Sessions) -> bool {
     v2.link().is_none()
 }
 
-/// Payload v2 `start` (plan 3.3.1) : aucun salon, aucun texte.
+/// v2 `start` payload: no room, no text.
 pub fn v2_start_payload(id: &str, ts: i64) -> Value {
     json!({ "action": "start", "id": id, "ts": ts, "v": 1 })
 }
@@ -1346,7 +1324,7 @@ pub fn v2_link_payload(id: &str, room: &str, parent: &str, ts: i64) -> Value {
     json!({ "action": "link", "id": id, "room": room, "parent": parent, "ts": ts, "v": 1 })
 }
 
-/// Payload v2 `end` (plan 3.3.3) ; `room` absent pour un id jamais lié.
+/// v2 `end` payload; `room` missing for an id that was never linked.
 pub fn v2_end_payload(id: &str, room: Option<&str>, reason: &str, ts: i64) -> Value {
     let mut payload = json!({ "action": "end", "id": id, "reason": reason, "ts": ts, "v": 1 });
     if let Some(room) = room {
@@ -1355,10 +1333,10 @@ pub fn v2_end_payload(id: &str, room: Option<&str>, reason: &str, ts: i64) -> Va
     payload
 }
 
-/// Traduction d'un marqueur v2 en événement v1 pour le cache d'affichage du
-/// salon vocal : le `link` devient le `start` que la bannière « X transcrit
-/// cet appel » sait déjà lire, le `end` sa fin. Aucun moteur ne consomme cet
-/// événement : c'est une projection d'interface, pas une session publiée.
+/// Translates a v2 marker into a v1 event for the display cache of the voice
+/// room: the `link` becomes the `start` that the "X is transcribing this call"
+/// banner can already read, the `end` its end. No engine consumes this event:
+/// it is a projection for the interface, not a published session.
 pub fn marker_as_session_event(event: &EvenementSion) -> Option<EvenementSion> {
     let marker = parse_v2_marker(event)?;
     let action = match marker.action {
@@ -1380,11 +1358,11 @@ pub fn marker_as_session_event(event: &EvenementSion) -> Option<EvenementSion> {
     })
 }
 
-/// Fin v2 : un `end` dans le salon vocal et, seulement si nous sommes membres
-/// du salon de session, un `end` v1 dans ce salon (plan 4.6 / 3.3.8). Le
-/// marqueur vocal est autoritaire ; sans adhésion, écrire dans le salon de
-/// session échouerait (« salon inconnu ») et l'échec ne doit pas bloquer la
-/// fin locale. `None` si la session n'est plus celle liée.
+/// v2 end: an `end` in the voice room and, only when the user is a member of
+/// the session room, a v1 `end` in that room. The voice marker decides; without
+/// a membership, writing in the session room would fail ("unknown room") and
+/// the failure must not block the local end. `None` when the session is no
+/// longer the linked one.
 pub fn end_v2_requests(
     voice_room: &str,
     current_voice_room: Option<&str>,
@@ -1412,10 +1390,10 @@ pub fn end_v2_requests(
     Some(requetes)
 }
 
-/// Faut-il abandonner le salon de session que NOTRE proposition a créé ?
-/// Seul un salon jamais adopté comme lien et non terminé est un perdant
-/// (`end superseded` puis sortie). Un salon qui a été autoritaire, ou déjà
-/// terminé, porte l'historique : on ne le quitte jamais tout seul.
+/// Should the session room created by the LOCAL proposal be abandoned? Only a
+/// room never adopted as a link and not finished is a loser (`end superseded`
+/// then leave). A room that was the link, or is already finished, carries the
+/// history: it is never left by itself.
 pub fn should_abandon_created(
     created_id: &str,
     winning_id: &str,
@@ -1425,17 +1403,17 @@ pub fn should_abandon_created(
     created_id != winning_id && !ended && !was_linked
 }
 
-/// Une fin de session v2 doit-elle encore publier un désarmement ? Faux une
-/// fois l'état retombé : un écho Matrix tardif après une fin locale ne
-/// rejoue rien (idempotence).
+/// Must the end of a v2 session still publish a disarming? False once the state
+/// has fallen back: a late Matrix echo after a local end replays nothing
+/// (idempotence).
 pub fn end_requires_disarm(armed: bool, waiting: bool, retry: bool) -> bool {
     armed || waiting || retry
 }
 
-/// « Retirer ma participation » qui laisse le salon de session sans aucun
-/// autre membre joint : quitter sans publier `end` laisserait un lien v2
-/// actif dans le vocal, avec personne pour inviter ni transcrire. La session
-/// doit être terminée avant le leave quand elle est encore le lien courant.
+/// "Withdraw my participation" that leaves the session room without any other
+/// joined member: leaving without publishing `end` would leave an active v2
+/// link in the voice room, with nobody to invite or transcribe. The session
+/// must be ended before leaving when it is still the current link.
 pub fn last_member_should_end_session(
     linked_id: Option<&str>,
     linked_room: Option<&str>,
@@ -1471,15 +1449,15 @@ mod delivery_tests {
         }
     }
 
-    /// Ligne exacte émise par `crates/sion-asr/src/lib.rs` (worker ASR).
+    /// Exact line emitted by `crates/sion-asr/src/lib.rs` (ASR worker).
     fn segment_line() -> String {
         r#"{"type":"segment","text":"Bonjour tout le monde","t0":1000,"t1":2500}"#.to_owned()
     }
 
     #[test]
     fn un_segment_vivant_est_livre_avec_le_payload_v1() {
-        // Le cas rapporté : la porte est ouverte et la session vit. Un arrêt
-        // qui n'a pas eu lieu (`stopped = false`) ne doit rien rejeter.
+        // The gate is open and the session lives. A stop that did not happen
+        // (`stopped = false`) must reject nothing.
         let segment = outgoing_segment(&segment_line(), &origin(), true, false)
             .expect("un segment vivant doit être publié");
         assert_eq!(segment.room, SESSION_ROOM);
@@ -1558,7 +1536,7 @@ mod delivery_tests {
                 "ligne acceptée à tort : {line}"
             );
         }
-        // Identifiant de session absent : jamais de publication anonyme.
+        // Missing session identifier: never an anonymous publication.
         for session in ["", "   "] {
             let origin = SegmentOrigin {
                 voice_room: ROOM.into(),
@@ -1567,8 +1545,8 @@ mod delivery_tests {
             };
             assert!(outgoing_segment(&segment_line(), &origin, true, false).is_none());
         }
-        // Salon de session absent : même refus. Le salon vocal seul ne suffit
-        // jamais (destination = session_room uniquement).
+        // Missing session room: same refusal. The voice room alone is never
+        // enough (destination = session_room only).
         for room in [String::new(), "   ".into()] {
             let origin = SegmentOrigin {
                 voice_room: ROOM.into(),
@@ -1609,21 +1587,21 @@ mod delivery_tests {
             json!({ "action": "end", "id": SESSION, "ts": 5_000, "v": 1 })
         );
 
-        // Id périmé : la session courante porte un autre id.
+        // Stale id: the current session carries another id.
         let other = LiveSession {
             id: "session-b".into(),
             start: 2_000,
         };
         assert!(end_session_request(ROOM, Some(ROOM), SESSION, Some(&other), 5_000).is_none());
-        // Session terminée ou perdue : plus de session courante.
+        // Finished or lost session: no current session any more.
         assert!(end_session_request(ROOM, Some(ROOM), SESSION, None, 5_000).is_none());
-        // Mauvais salon ou vocal quitté.
+        // Wrong room or voice room left.
         assert!(
             end_session_request(ROOM, Some("!autre:sion.test"), SESSION, Some(&live), 5_000)
                 .is_none()
         );
         assert!(end_session_request(ROOM, None, SESSION, Some(&live), 5_000).is_none());
-        // Identifiant ou salon vide.
+        // Empty identifier or room.
         assert!(end_session_request(ROOM, Some(ROOM), "  ", Some(&live), 5_000).is_none());
         assert!(end_session_request("", Some(""), SESSION, Some(&live), 5_000).is_none());
     }
@@ -1659,26 +1637,26 @@ mod participation_tests {
         let room = "!session:sion.test";
         assert!(engine_should_run(true, Some(room), None));
         assert!(engine_should_run(true, None, Some(&session)));
-        // Sans consentement local, même une session active ne lance rien.
+        // Without a local consent, even an active session starts nothing.
         assert!(!engine_should_run(false, Some(room), Some(&session)));
-        // Un start v2 seul, sans lien, n'autorise jamais le moteur.
+        // A v2 start alone, without a link, never allows the engine.
         assert!(!engine_should_run(true, None, None));
         assert!(!engine_should_run(true, Some("   "), None));
     }
 
     #[test]
     fn sans_session_un_pair_arme_propose_mais_ne_demarre_pas() {
-        // Le moteur n'a aucune session à transcrire : il ne tourne pas.
+        // The engine has no session to transcribe: it does not run.
         assert!(!engine_should_run(true, None, None));
-        // En revanche, le pair armé justifie une proposition unique.
+        // On the other hand, the armed peer justifies a single proposal.
         assert!(should_propose(true, None, false, 1, false, false));
         assert!(!should_propose(true, None, false, 0, false, false));
         assert!(!should_propose(true, None, false, 1, true, false));
         assert!(!should_propose(false, None, false, 1, false, false));
         assert!(!should_propose(true, Some(&live("aaa", NOW)), false, 1, false, false));
-        // Une session v2 liée coupe toute nouvelle proposition.
+        // A linked v2 session prevents any new proposal.
         assert!(!should_propose(true, None, true, 1, false, false));
-        // Un start de pair déjà actif : on attend son lien, pas de doublon.
+        // A start of a peer is already active: wait for its link, no duplicate.
         assert!(!should_propose(true, None, false, 1, false, true));
     }
 
@@ -1689,13 +1667,13 @@ mod participation_tests {
             sessions.absorb(&event(SessionAction::Start, "bbb", NOW - 1_000), NOW),
             SessionChange::Started
         );
-        // Plus récent : ignoré.
+        // More recent: ignored.
         assert_eq!(
             sessions.absorb(&event(SessionAction::Start, "zzz", NOW - 500), NOW),
             SessionChange::Ignored
         );
         assert_eq!(sessions.current_id().as_deref(), Some("bbb"));
-        // Plus ancien : remplace.
+        // Older: replaces.
         assert_eq!(
             sessions.absorb(&event(SessionAction::Start, "aaa", NOW - 5_000), NOW),
             SessionChange::Started
@@ -1712,7 +1690,7 @@ mod participation_tests {
             SessionChange::Started
         );
         assert_eq!(tie.current_id().as_deref(), Some("aaa"));
-        // Le même start, rejoué, ne change rien.
+        // The same start, replayed, changes nothing.
         assert_eq!(
             tie.absorb(&event(SessionAction::Start, "aaa", NOW - 1_000), NOW),
             SessionChange::Ignored
@@ -1731,8 +1709,8 @@ mod participation_tests {
         );
         assert!(sessions.current().is_none());
 
-        // Borne inclusive : exactement 12 h est encore frais (Tauri compare
-        // avec `>`), une milliseconde de plus ne l'est plus.
+        // Inclusive bound: exactly 12 h is still fresh, one more millisecond no
+        // longer is.
         let mut boundary = Sessions::default();
         assert_eq!(
             boundary.absorb(
@@ -1751,7 +1729,7 @@ mod participation_tests {
             SessionChange::Ended
         );
         assert!(sessions.current().is_none());
-        // Écho tardif ou historique : jamais de résurrection.
+        // Late echo or history: never comes back.
         assert_eq!(
             sessions.absorb(&event(SessionAction::Start, "aaa", NOW - 1_000), NOW),
             SessionChange::Ignored
@@ -1778,7 +1756,7 @@ mod participation_tests {
         sessions.absorb(&event(SessionAction::Start, "bbb", NOW - 400), NOW);
         sessions.clear();
         assert!(sessions.current().is_none());
-        // Après clear, un start frais est de nouveau adoptable.
+        // After clear, a fresh start can be adopted again.
         assert_eq!(
             sessions.absorb(&event(SessionAction::Start, "aaa", NOW - 1_000), NOW),
             SessionChange::Started
@@ -1787,7 +1765,7 @@ mod participation_tests {
 
     #[test]
     fn un_demarrage_devenu_perime_est_abandonne_avant_installation() {
-        // Toutes les conditions du démarrage sont encore vraies.
+        // All the conditions of the start still hold.
         assert!(start_is_current(
             true,
             "!vocal:sion.test",
@@ -1797,7 +1775,7 @@ mod participation_tests {
             7,
             7
         ));
-        // Désarmement pendant le chargement du modèle.
+        // Disarmed while the model was loading.
         assert!(!start_is_current(
             false,
             "!vocal:sion.test",
@@ -1807,7 +1785,7 @@ mod participation_tests {
             7,
             7
         ));
-        // Changement de salon.
+        // Change of room.
         assert!(!start_is_current(
             true,
             "!vocal:sion.test",
@@ -1817,7 +1795,7 @@ mod participation_tests {
             7,
             7
         ));
-        // Session terminée ou remplacée.
+        // Session finished or replaced.
         assert!(!start_is_current(
             true,
             "!vocal:sion.test",
@@ -1836,7 +1814,7 @@ mod participation_tests {
             7,
             7
         ));
-        // Nouvelle génération (départ, reconnexion, changement de compte).
+        // New generation (departure, reconnection, change of account).
         assert!(!start_is_current(
             true,
             "!vocal:sion.test",
@@ -1890,10 +1868,10 @@ mod election_tests {
         (ts, event_id.into())
     }
 
-    /// Horloge du PC en retard : notre start local (`~a`, 900) précède le
-    /// start serveur d'un pair (1000) alors que le serveur a reçu le nôtre
-    /// après (1100). L'écho doit remplacer l'ordre local, sinon nous créons
-    /// pendant que le pair crée aussi.
+    /// Late clock of the computer: the local start (`~a`, 900) comes before the
+    /// server start of a peer (1000), whereas the server received the local one
+    /// after (1100). The echo must replace the local order, otherwise both
+    /// sides create a room.
     #[test]
     fn l_echo_serveur_remplace_l_ordre_local_d_un_start() {
         let mut v2 = V2Sessions::default();
@@ -1905,10 +1883,10 @@ mod election_tests {
         assert_eq!(election_decision(&v2, "b"), ElectionDecision::Create);
     }
 
-    /// Deux salons créés : notre lien local (horloge en retard) masquait le
-    /// lien du pair arrivé avant notre écho. L'écho serveur doit faire
-    /// basculer vers le lien le plus ancien côté serveur, comme chez le pair,
-    /// sinon chacun publie ses segments dans un salon différent.
+    /// Two rooms created: the local link (late clock) hid the link of the peer
+    /// that arrived before the local echo. The server echo must switch to the
+    /// oldest link on the server side, as for the peer, otherwise each one
+    /// publishes its segments in a different room.
     #[test]
     fn deux_liens_concurrents_convergent_sur_l_ordre_serveur() {
         let other = "!autre:sion.test";
@@ -1920,14 +1898,15 @@ mod election_tests {
         let linked = v2.link().unwrap();
         assert_eq!((linked.id.as_str(), linked.room.as_str()), ("b", other));
 
-        // Notre lien était vraiment le premier : l'écho le confirme sans bascule.
+        // The local link really was the first: the echo confirms it without a
+        // switch.
         let mut v2 = V2Sessions::default();
         v2.absorb(&link("a"), order(950, "$local-link-a"));
         v2.absorb(&foreign, order(1000, "$lb"));
         assert_eq!(v2.absorb(&link("a"), order(990, "$la")), V2Change::Ignored);
         assert_eq!(v2.link().map(|link| link.id.as_str()), Some("a"));
 
-        // La fin du lien autoritaire ne promeut pas un perdant.
+        // The end of the authoritative link does not promote a loser.
         assert_eq!(v2.absorb(&end("a"), order(2000, "$ea")), V2Change::Ended);
         assert!(v2.link().is_none());
         assert_eq!(v2.absorb(&link("c"), order(3000, "$lc")), V2Change::Linked);
@@ -1936,15 +1915,15 @@ mod election_tests {
     #[test]
     fn deux_starts_concurrents_le_plus_ancien_gagne_et_le_perdant_ne_cree_pas() {
         let mut v2 = V2Sessions::default();
-        // `ancien` arrive après dans le désordre : l'ordre serveur tranche.
+        // `ancien` arrives later, out of order: the server order decides.
         assert_eq!(v2.absorb(&start("recent"), order(200, "$b")), V2Change::Start);
         assert_eq!(v2.absorb(&start("ancien"), order(100, "$a")), V2Change::Start);
         assert_eq!(v2.oldest_start().map(|(id, _)| id), Some("ancien"));
         assert_eq!(election_decision(&v2, "ancien"), ElectionDecision::Create);
         assert_eq!(election_decision(&v2, "recent"), ElectionDecision::Wait);
 
-        // Le gagnant publie son lien : le perdant ne crée pas, il termine son
-        // propre id en `superseded`.
+        // The winner publishes its link: the loser creates nothing, it ends its
+        // own id as `superseded`.
         assert_eq!(v2.absorb(&link("ancien"), order(300, "$c")), V2Change::Linked);
         assert_eq!(election_decision(&v2, "recent"), ElectionDecision::Superseded);
         assert_eq!(
@@ -1959,14 +1938,16 @@ mod election_tests {
         let mut v2 = V2Sessions::default();
         v2.absorb(&start("non-lie"), order(100, "$a"));
         assert_eq!(election_decision(&v2, "non-lie"), ElectionDecision::Create);
-        // Le premier link, même d'un id sans start vu, devient la session.
+        // The first link, even with an id whose start was not seen, becomes the
+        // session.
         assert_eq!(v2.absorb(&link("lie"), order(500, "$b")), V2Change::Linked);
         assert_eq!(v2.link().map(|link| link.id.as_str()), Some("lie"));
         assert_eq!(election_decision(&v2, "non-lie"), ElectionDecision::Superseded);
-        // Un start d'id non lié est ignoré dès qu'un link existe.
+        // A start with an id that is not linked is ignored as soon as a link
+        // exists.
         assert_eq!(v2.absorb(&start("tardif"), order(600, "$c")), V2Change::Ignored);
         assert!(!v2.is_oldest("tardif"));
-        // Un second link arrivé plus tard ne remplace pas le premier.
+        // A second link that arrives later does not replace the first one.
         let mut autre = link("autre");
         autre.room = Some("!autre-session:sion.test".into());
         assert_eq!(v2.absorb(&autre, order(700, "$d")), V2Change::Ignored);
@@ -1977,7 +1958,7 @@ mod election_tests {
     fn le_moteur_ne_demarre_qu_apres_le_lien() {
         let mut v2 = V2Sessions::default();
         v2.absorb(&start("s1"), order(100, "$a"));
-        // Un start v2 seul ne suffit pas : aucune destination de segment.
+        // A v2 start alone is not enough: no destination for the segments.
         assert!(!engine_should_run(true, v2.link().map(|link| link.room.as_str()), None));
         v2.absorb(&link("s1"), order(200, "$b"));
         assert!(engine_should_run(true, v2.link().map(|link| link.room.as_str()), None));
@@ -1991,7 +1972,7 @@ mod election_tests {
         assert_eq!(v2.absorb(&end("s1"), order(200, "$b")), V2Change::Ended);
         assert!(v2.link().is_none());
         assert!(!engine_should_run(true, v2.link().map(|link| link.room.as_str()), None));
-        // Ni résurrection par start, ni lien tardif.
+        // Neither a return through a start, nor a late link.
         assert_eq!(v2.absorb(&start("s1"), order(300, "$c")), V2Change::Ignored);
         assert_eq!(v2.absorb(&link("s1"), order(400, "$d")), V2Change::Ignored);
     }
@@ -2063,13 +2044,13 @@ mod election_tests {
             requetes[1].2,
             json!({ "action": "end", "id": "s1", "ts": 5_000, "v": 1 })
         );
-        // Pas membre du salon de session : seul le marqueur vocal part.
+        // Not a member of the session room: only the voice marker leaves.
         let sans_adhesion = end_v2_requests(VOICE, Some(VOICE), "s1", Some(&link), false, 5_000)
             .expect("fin envoyable sans adhésion");
         assert_eq!(sans_adhesion.len(), 1);
         assert_eq!(sans_adhesion[0].0, VOICE);
         assert_eq!(sans_adhesion[0].1, "com.sion.transcript.session.v2");
-        // Mauvaise session, mauvais vocal ou lien absent : rien n'est envoyé.
+        // Wrong session, wrong voice room or missing link: nothing is sent.
         assert!(end_v2_requests(VOICE, Some(VOICE), "autre", Some(&link), true, 1).is_none());
         assert!(end_v2_requests(VOICE, Some("!autre:hs"), "s1", Some(&link), true, 1).is_none());
         assert!(end_v2_requests(VOICE, Some(VOICE), "s1", None, true, 1).is_none());
@@ -2078,24 +2059,25 @@ mod election_tests {
     #[test]
     fn un_salon_de_session_deja_utilise_nest_jamais_abandonne() {
         use super::should_abandon_created;
-        // Perdant jamais lié : abandon légitime.
+        // Loser never linked: legitimate abandonment.
         assert!(should_abandon_created("perdant", "gagnant", false, false));
-        // Notre salon a déjà été le lien autoritaire : historique, on garde.
+        // The local room has already been the authoritative link: history, keep
+        // it.
         assert!(!should_abandon_created("lie", "plus-ancien", false, true));
-        // Session terminée : plus rien à abandonner.
+        // Finished session: nothing left to abandon.
         assert!(!should_abandon_created("finie", "autre", true, false));
-        // Le lien gagnant est le nôtre : rien à faire.
+        // The winning link is the local one: nothing to do.
         assert!(!should_abandon_created("nous", "nous", false, false));
     }
 
     #[test]
     fn la_fin_desarme_une_seule_fois() {
         use super::end_requires_disarm;
-        // Armé ou en attente : la fin doit publier le désarmement.
+        // Armed or waiting: the end must publish the disarming.
         assert!(end_requires_disarm(true, false, false));
         assert!(end_requires_disarm(false, true, false));
         assert!(end_requires_disarm(false, false, true));
-        // État déjà retombé (écho tardif) : rien à rejouer.
+        // State already fallen back (late echo): nothing to replay.
         assert!(!end_requires_disarm(false, false, false));
     }
 
@@ -2107,7 +2089,7 @@ mod election_tests {
         assert!(v2.has_foreign_start(None));
         assert!(v2.has_foreign_start(Some("nous")));
         assert!(!v2.has_foreign_start(Some("pair")));
-        // Une fois le pair terminé, plus aucun start actif.
+        // Once the peer has ended, no active start is left.
         v2.absorb(&end("pair"), order(200, "$b"));
         assert!(!v2.has_foreign_start(None));
     }
@@ -2118,15 +2100,15 @@ mod election_tests {
         v2.absorb(&start("a"), order(100, "$a"));
         v2.absorb(&start("b"), order(200, "$b"));
         assert!(v2.has_foreign_start(Some("b")));
-        // `a` gagne et publie son lien : le start du perdant `b` (jamais
-        // terminé) ne doit pas rester et bloquer le prochain démarrage.
+        // `a` wins and publishes its link: the start of the loser `b` (never
+        // ended) must not stay and block the next start.
         assert_eq!(v2.absorb(&link("a"), order(300, "$c")), V2Change::Linked);
         assert_eq!(v2.oldest_start(), None);
         assert!(!v2.has_foreign_start(Some("b")));
-        // Fin de la session : plus rien ne bloque une nouvelle proposition.
+        // End of the session: nothing blocks a new proposal any more.
         assert_eq!(v2.absorb(&end("a"), order(400, "$d")), V2Change::Ended);
         assert!(!v2.has_foreign_start(None));
-        // Le perdant peut redémarrer (son start n'a jamais été terminé).
+        // The loser can start again (its start was never ended).
         assert_eq!(v2.absorb(&start("b"), order(500, "$e")), V2Change::Start);
         assert_eq!(election_decision(&v2, "b"), ElectionDecision::Create);
     }
@@ -2135,7 +2117,7 @@ mod election_tests {
     fn un_start_perime_ne_bloque_ni_la_proposition_ni_l_election() {
         let now = 1_000_000;
         let mut v2 = V2Sessions::default();
-        // Résidu de crash d'il y a 3 min : plus « actif ».
+        // Leftover of a crash 3 min ago: no longer "active".
         v2.absorb(&start("vieux"), order(now - 180_000, "$a"));
         v2.absorb(&start("nous"), order(now - 1_000, "$b"));
         v2.prune_stale_starts(now);
@@ -2175,7 +2157,7 @@ mod election_tests {
         assert_eq!(start.content["com.sion.transcript.room"], SESSION_ROOM);
         let end = super::marker_as_session_event(&event("end")).expect("projection fin");
         assert_eq!(end.content["action"], "end");
-        // Un start v2 seul n'affiche rien : le lien reste autoritaire.
+        // A v2 start alone shows nothing: the link decides.
         assert!(super::marker_as_session_event(&event("start")).is_none());
     }
 
@@ -2197,24 +2179,23 @@ mod election_tests {
     #[test]
     fn un_lien_d_historique_n_est_repris_que_s_il_est_vivant() {
         let now = 1_800_000_000_000;
-        // Un pair encore armé couvre la session : on la rejoint.
+        // A peer still armed covers the session: join it.
         assert_eq!(
             recovered_link_decision(now - 60_000, now, true, false),
             RecoveredLink::Adopt
         );
-        // Plus personne d'armé : la session a survécu à la fin de l'appel.
+        // Nobody armed any more: the session outlived the end of the call.
         assert_eq!(
             recovered_link_decision(now - 60_000, now, false, false),
             RecoveredLink::EndStale
         );
-        // La fenêtre de l'UI (12 h) vaut aussi pour le moteur, même avec un
-        // pair armé : c'est un résidu de la veille.
+        // The window of the UI (12 h) also holds for the engine, even with an
+        // armed peer: it is a leftover of the day before.
         assert_eq!(
             recovered_link_decision(now - SESSION_FRESHNESS_MS - 1, now, true, false),
             RecoveredLink::EndStale
         );
-        // Vu en direct pendant l'appel : jamais un résidu, quelle que soit
-        // son ancienneté.
+        // Seen live during the call: never a leftover, however old it is.
         assert_eq!(
             recovered_link_decision(now - SESSION_FRESHNESS_MS - 1, now, false, true),
             RecoveredLink::Adopt
@@ -2223,20 +2204,21 @@ mod election_tests {
 
     #[test]
     fn un_lien_sans_aucun_membre_apres_le_bareme_est_mort() {
-        // Barème épuisé, lien toujours courant, aucun membre : mort.
+        // All sendings used, link still current, no member: dead.
         assert!(dead_transcript_link(true, true, false, 0));
-        // Nous sommes membre : la session vit, ce n'est pas un résidu.
+        // The user is a member: the session lives, it is not a leftover.
         assert!(!dead_transcript_link(true, true, true, 0));
-        // Un autre membre joint peut encore inviter.
+        // Another joined member can still invite.
         assert!(!dead_transcript_link(true, true, false, 1));
-        // Plus en attente ou lien remplacé : rien à terminer.
+        // No longer waiting or link replaced: nothing to end.
         assert!(!dead_transcript_link(false, true, false, 0));
         assert!(!dead_transcript_link(true, false, false, 0));
     }
 
     #[test]
     fn retirer_ma_participation_termine_le_lien_si_je_suis_le_dernier() {
-        // Dernier membre joint de la session encore liée au vocal : end.
+        // Last joined member of the session still linked to the voice room:
+        // end.
         assert!(last_member_should_end_session(
             Some("s1"),
             Some(SESSION_ROOM),
@@ -2244,7 +2226,7 @@ mod election_tests {
             SESSION_ROOM,
             0
         ));
-        // Un autre membre reste : on ne termine pas sa session.
+        // Another member stays: their session is not ended.
         assert!(!last_member_should_end_session(
             Some("s1"),
             Some(SESSION_ROOM),
@@ -2252,7 +2234,7 @@ mod election_tests {
             SESSION_ROOM,
             2
         ));
-        // La session n'est plus le lien courant : rien à publier.
+        // The session is no longer the current link: nothing to publish.
         assert!(!last_member_should_end_session(
             Some("autre"),
             Some(SESSION_ROOM),
@@ -2298,9 +2280,9 @@ mod publish_tests {
         }
     }
 
-    /// Le moteur diffuse comme `broadcast_json` : canal de 32 lignes et
-    /// abonné retiré dès qu'un envoi trouve le canal plein. Un Matrix lent ne
-    /// doit plus faire décrocher le lecteur ni perdre de segment.
+    /// The engine broadcasts like `broadcast_json`: channel of 32 lines and
+    /// subscriber removed as soon as a sending finds the channel full. A slow
+    /// Matrix must neither unplug the reader nor lose a segment.
     #[test]
     fn a_slow_transport_never_gets_the_reader_evicted() {
         let (engine, receiver) = std::sync::mpsc::sync_channel::<String>(32);
@@ -2347,7 +2329,7 @@ mod publish_tests {
             events,
             Arc::new(AtomicBool::new(true)),
             stopped.clone(),
-            // Refus transitoire : le deuxième envoi passe.
+            // Transient refusal: the second sending goes through.
             Box::new(move |_, _, _| counter.fetch_add(1, Ordering::AcqRel) >= 1),
         )
         .unwrap();
@@ -2398,66 +2380,13 @@ mod engine_route_tests {
     use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
 
-    /// Ancien ordre de production : abonnement pris **avant** le démarrage.
-    /// Le start vide `OUTPUT.senders`, le récepteur est déconnecté. La route
-    /// directe, elle, rend un récepteur qui survit au redémarrage et reçoit
-    /// le statut du moteur installé.
-    #[test]
-    fn direct_route_keeps_its_reader_across_a_restart() {
-        // Modèle existant mais invalide : le worker échoue vite et diffuse un
-        // statut `error`, sans charger un vrai GGUF.
-        let bad = std::env::temp_dir().join(format!(
-            "sion-gpui-asr-invalid-{}.gguf",
-            std::process::id()
-        ));
-        std::fs::write(&bad, b"not a gguf").unwrap();
-        let model = bad.to_string_lossy().into_owned();
-
-        sion_asr::shutdown();
-
-        // Rouge : l'abonnement d'avant démarrage est détruit par le stop.
-        let old = sion_asr::subscribe_output();
-        let port = sion_asr::start_engine(model.clone(), "fr".into()).expect("démarrage accepté");
-        assert_ne!(port, 0);
-        assert!(matches!(
-            old.try_recv(),
-            Err(std::sync::mpsc::TryRecvError::Disconnected)
-        ));
-
-        // Vert : la route directe de `Session::start` rend le récepteur du
-        // moteur déjà installé.
-        let (port, first) =
-            sion_asr::start_native_with_output(model.clone(), "fr".into(), None)
-                .expect("démarrage direct");
-        assert_ne!(port, 0);
-        let status = first
-            .recv_timeout(Duration::from_secs(20))
-            .expect("statut du moteur");
-        assert!(status.contains("\"error\""), "statut inattendu: {status}");
-
-        // Deux démarrages : le premier récepteur est déconnecté, le second
-        // reçoit bien le statut du moteur qui vient d'être installé.
-        let (_, second) =
-            sion_asr::start_native_with_output(model, "fr".into(), None).expect("second démarrage");
-        assert!(matches!(
-            first.try_recv(),
-            Err(std::sync::mpsc::TryRecvError::Disconnected)
-        ));
-        let status = second
-            .recv_timeout(Duration::from_secs(20))
-            .expect("statut du second moteur");
-        assert!(status.contains("\"error\""), "statut inattendu: {status}");
-
-        sion_asr::shutdown();
-        let _ = std::fs::remove_file(bad);
-    }
-
-    /// E2E réel : `SION_TEST_ASR_MODEL` = GGUF installé, `SION_TEST_ASR_PCM` =
-    /// f32le mono 48 kHz. Le test passe par la route directe utilisée par
-    /// `Session::start` (tap natif → Silero → Parakeet), puis par le lecteur
-    /// partagé avec un transport factice au point `core.envoyer_evenement`.
-    /// Ignoré par défaut : modèle lourd, audio synthétique fourni par le
-    /// lanceur (`espeak-ng` + rééchantillonnage stdlib).
+    /// Real end to end: `SION_TEST_ASR_MODEL` = installed GGUF,
+    /// `SION_TEST_ASR_PCM` = mono 48 kHz f32le. The test goes through the
+    /// direct route used by `Session::start` (native tap → Silero → Parakeet),
+    /// then through the shared reader with a fake transport at the
+    /// `core.envoyer_evenement` point. Ignored by default: heavy model,
+    /// synthetic audio provided by the launcher (`espeak-ng` + stdlib
+    /// resampling).
     #[test]
     #[ignore = "nécessite SION_TEST_ASR_MODEL et SION_TEST_ASR_PCM"]
     fn real_tap_and_parakeet_reach_the_fake_transport_through_the_reader() {
@@ -2474,9 +2403,7 @@ mod engine_route_tests {
         assert!(vad.is_file(), "VAD introuvable: {}", vad.display());
 
         sion_asr::shutdown();
-        let (_port, receiver) =
-            sion_asr::start_native_with_output(model, "fr".into(), Some(vad))
-                .expect("démarrage direct");
+        let receiver = sion_asr::start(model, "fr".into(), Some(vad)).expect("démarrage direct");
 
         let stopped = Arc::new(AtomicBool::new(false));
         let publish = Arc::new(AtomicBool::new(false));
@@ -2495,17 +2422,16 @@ mod engine_route_tests {
             stopped.clone(),
             Box::new(move |room, event_type, payload| {
                 capture
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
+                    .lock_or_recover()
                     .push((event_type, room.to_owned(), payload));
                 true
             }),
         )
         .expect("lecteur");
 
-        // Le démarrage direct a laissé la capture fermée : on rejoue la
-        // revalidation (salon/session déjà figés ici) puis on ouvre la porte
-        // de publication, exactement comme `voice.rs`.
+        // The direct start left the capture closed: replay the validation
+        // (room/session already fixed here) then open the publication gate,
+        // exactly like `voice.rs`.
         sion_asr::note_native_mic_enabled(true);
         publish.store(true, Ordering::Release);
 
@@ -2514,10 +2440,11 @@ mod engine_route_tests {
                 let scaled: Vec<f32> = frame.iter().map(|s| s * 32768.0).collect();
                 sion_native_audio::transcription_tap::forward(&scaled);
             }
-            // Cadence réelle : le tap a un canal borné de 64 trames.
+            // Real pace: the tap has a channel limited to 64 frames.
             std::thread::sleep(Duration::from_millis(10));
         }
-        // Fin d'élocution : ferme le segment en cours (hangover simulé).
+        // End of the utterance: closes the current segment (simulated
+        // hangover).
         sion_asr::note_native_mic_enabled(false);
 
         let deadline = Instant::now() + Duration::from_secs(120);
@@ -2546,7 +2473,7 @@ mod engine_route_tests {
     }
 }
 
-/// Contrat du lot 0 : constantes et parseurs purs des marqueurs v2.
+/// Constants and pure parsers of the v2 markers.
 #[cfg(test)]
 mod contract_tests {
     use super::{
@@ -2608,15 +2535,15 @@ mod contract_tests {
     #[test]
     fn un_marqueur_v2_invalide_est_ignore() {
         let invalides = [
-            // Version absente ou différente.
+            // Missing or different version.
             json!({"action": "start", "id": "s1", "ts": 1}),
             json!({"action": "start", "id": "s1", "ts": 1, "v": 2}),
-            // Action inconnue ou absente.
+            // Unknown or missing action.
             json!({"action": "pause", "id": "s1", "ts": 1, "v": 1}),
             json!({"id": "s1", "ts": 1, "v": 1}),
             // Identifiant vide.
             json!({"action": "start", "id": "  ", "ts": 1, "v": 1}),
-            // `link` sans salon, sans parent, ou les deux.
+            // `link` without a room, without a parent, or both.
             json!({"action": "link", "id": "s1", "parent": "!vocal:hs", "ts": 1, "v": 1}),
             json!({"action": "link", "id": "s1", "room": "!session:hs", "ts": 1, "v": 1}),
             json!({"action": "link", "id": "s1", "ts": 1, "v": 1}),
@@ -2627,7 +2554,7 @@ mod contract_tests {
                 "payload accepté à tort : {contenu}"
             );
         }
-        // Le type v1 ne devient jamais un marqueur v2.
+        // The v1 type never becomes a v2 marker.
         assert!(
             parse_v2_marker(&event(
                 super::SESSION_EVENT_TYPE,
@@ -2729,7 +2656,7 @@ mod lot2_tests {
             auto_accept_decision(&facts(SESSION, VOICE), &local(Some(&pending), Some(&linked))),
             AutoAcceptDecision::Accept
         );
-        // `join_rules` absent de l'état dépouillé reste acceptable.
+        // `join_rules` missing from the stripped state is still acceptable.
         let mut sans_regle = facts(SESSION, VOICE);
         sans_regle.join_rule = None;
         assert_eq!(
@@ -2762,7 +2689,7 @@ mod lot2_tests {
             auto_accept_decision(&facts(SESSION, VOICE), &terminee),
             AutoAcceptDecision::Decline(AutoAcceptRefusal::SessionEnded)
         );
-        // La fin a déjà retiré le lien : le refus reste le même.
+        // The end has already removed the link: the refusal stays the same.
         let mut terminee_sans_lien = local(Some(&pending), None);
         terminee_sans_lien.session_ended = true;
         assert_eq!(
@@ -2798,14 +2725,14 @@ mod lot2_tests {
             auto_accept_decision(&facts(SESSION, VOICE), &local(Some(&expire), Some(&linked))),
             AutoAcceptDecision::Decline(AutoAcceptRefusal::ConsentExpired)
         );
-        // Un consentement pour un autre salon de session ne couvre rien.
+        // A consent for another session room covers nothing.
         let autre = PendingConsent::new(SESSION, "!autre:sion.test", VOICE, NOW);
         assert_eq!(
             auto_accept_decision(&facts(SESSION, VOICE), &local(Some(&autre), Some(&linked))),
             AutoAcceptDecision::Decline(AutoAcceptRefusal::WrongSession)
         );
-        // Sans état vocal ou sans lien, on attend : l'invitation reste
-        // réévaluable à l'entrée en appel.
+        // Without a voice state or a link, wait: the invitation can be
+        // evaluated again when entering the call.
         let sans_voix = LocalInviteState {
             voice_room: None,
             ..local(None, None)
@@ -2875,7 +2802,7 @@ mod lot2_tests {
         assert!(!should_invite_requester(true, true, false, true, Some("join"), false));
         assert!(!should_invite_requester(true, true, false, true, Some("invite"), false));
         assert!(!should_invite_requester(true, true, false, true, None, true));
-        // Un « leave » n'empêche pas l'invitation.
+        // A "leave" does not prevent the invitation.
         assert!(should_invite_requester(true, true, false, true, Some("leave"), false));
 
         let mut book = ResponderBook::default();
@@ -2901,8 +2828,8 @@ mod lot2_tests {
 
     #[test]
     fn un_consentement_persiste_survit_a_un_redemarrage() {
-        // Le fichier du profil est relu tel quel : une invitation arrivée
-        // après le redémarrage est encore couverte (plan 3.4, critère 0).
+        // The file of the profile is read as it is: an invitation that arrives
+        // after the restart is still covered.
         let pending = consent(NOW);
         let texte = serde_json::to_string(&pending).expect("consentement sérialisé");
         let relu: PendingConsent = serde_json::from_str(&texte).expect("consentement relu");

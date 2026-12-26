@@ -1,4 +1,4 @@
-//! Surface GDI BGRA commune aux overlays des curseurs et des mèmes.
+//! BGRA GDI surface shared by the cursor and meme overlays.
 use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS,
     DeleteDC, DeleteObject, GetDC, HBITMAP, HDC, HGDIOBJ, ReleaseDC, SelectObject,

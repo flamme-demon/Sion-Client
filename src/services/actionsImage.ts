@@ -1,11 +1,11 @@
 /**
- * « Copier l'image » et « Enregistrer l'image » pour les images du fil (menu
- * du clic droit, visionneuse).
+ * "Copy the picture" and "Save the picture" for the pictures of the thread
+ * (menu, viewer).
  */
 import { useAppStore } from "../stores/useAppStore";
 import { downloadFileToDownloads } from "../utils/openExternal";
 
-/** Enregistre l'image dans Téléchargements, comme le bouton des fichiers. */
+/** Saves the picture in Downloads, like the button of the files. */
 export async function enregistrerImage(url: string, nom: string): Promise<void> {
   const chemin = await downloadFileToDownloads(url, nom);
   if (chemin) {

@@ -13,7 +13,7 @@ use std::{
 };
 use tokio::io::AsyncReadExt;
 
-/// Plus grand côté de la miniature jointe à une vidéo envoyée.
+/// Largest side of the thumbnail attached to a sent video.
 const POSTER_SIDE: u32 = 960;
 
 pub struct PreparedFile {
@@ -29,7 +29,7 @@ pub struct DraftBatch {
     pub files: Vec<DraftFile>,
     pub text: String,
     pub reply: Option<String>,
-    /// Fil ouvert à l'envoi : fichiers et texte y partent.
+    /// Thread open at the time of sending: files and text go there.
     pub thread: Option<String>,
     pub caption: bool,
     pub text_transaction: String,
@@ -120,10 +120,10 @@ impl Backend {
                     file.height = (info.height > 0).then_some(info.height);
                     file.duration_ms = (info.duration_ms > 0).then_some(info.duration_ms);
                     if decoder.is_some() && file.mime.starts_with("video/") {
-                        // Miniature jointe au message : l'aperçu du fil fait
-                        // jusqu'à 480×340, net aussi sur un écran 2x. L'image
-                        // de survol (224×126) donnait 71×126 pour une vidéo
-                        // verticale, floue une fois agrandie chez les autres.
+                        // Thumbnail attached to the message: the preview of the
+                        // chat goes up to 480×340, sharp on a 2x screen too.
+                        // The hover picture (224×126) would give 71×126 for a
+                        // vertical video, blurred once enlarged for the others.
                         let poster = crate::media::video_frame(
                             &file.path,
                             0,
@@ -210,10 +210,9 @@ impl Backend {
                 .thumbnail
                 .as_ref()
                 .filter(|p| managed(&self.directory, p, &file.id))
-            {
-                if let Ok(bytes) = tokio::fs::read(path).await {
-                    if bytes.len() <= 1024 * 1024 {
-                        if let Ok((w, h)) = image::ImageReader::new(std::io::Cursor::new(&bytes))
+                && let Ok(bytes) = tokio::fs::read(path).await
+                    && bytes.len() <= 1024 * 1024
+                        && let Ok((w, h)) = image::ImageReader::new(std::io::Cursor::new(&bytes))
                             .with_guessed_format()
                             .and_then(|r| r.into_dimensions().map_err(std::io::Error::other))
                         {
@@ -223,9 +222,6 @@ impl Backend {
                                 hauteur: h,
                             });
                         }
-                    }
-                }
-            }
             anyhow::ensure!(
                 matches!(self.core.etat_actuel(),sion_matrix::EtatConnexion::Connecte{utilisateur,..} if utilisateur == batch.owner),
                 "{}",
@@ -318,8 +314,8 @@ impl Backend {
     }
 }
 
-/// Refus typé d'une pièce jointe trop lourde : l'interface y lit la taille
-/// et la limite pour proposer une compression.
+/// Typed refusal of an attachment that is too large: the interface reads the
+/// size and the limit there to offer a compression.
 #[derive(Debug)]
 pub(crate) struct TooLarge {
     pub size: u64,
@@ -334,8 +330,8 @@ impl std::fmt::Display for TooLarge {
 
 impl std::error::Error for TooLarge {}
 
-/// Taille et compression possible d'une pièce jointe refusée car trop
-/// lourde. La vidéo n'est proposée que si le module vidéo natif est là.
+/// Size and possible compression of an attachment refused because it is too
+/// large. Video is only offered when the native video module is there.
 pub(crate) fn oversize(error: &anyhow::Error, file: &DraftFile) -> Option<composer::Oversize> {
     let refused = error.downcast_ref::<TooLarge>()?;
     let compression = composer::compression_for(&file.name, &file.mime).filter(|kind| {
@@ -349,9 +345,10 @@ pub(crate) fn oversize(error: &anyhow::Error, file: &DraftFile) -> Option<compos
 }
 
 impl Backend {
-    /// Compresse une pièce jointe trop lourde sous la limite du serveur, sans
-    /// toucher à l'original : la copie, sous le même identifiant, remplace la
-    /// pièce jointe du brouillon puis repasse par la préparation habituelle.
+    /// Compresses an attachment that is too large under the limit of the
+    /// server, without touching the original: the copy, under the same
+    /// identifier, replaces the attachment of the draft then goes through the
+    /// usual preparation.
     pub(crate) async fn compress_draft_file(
         &self,
         file: DraftFile,
@@ -366,8 +363,8 @@ impl Backend {
         })
         .await??;
         let prepared = self.prepare_draft_file(compressed, None).await?;
-        // Seule une copie déjà propre au brouillon (image collée) est
-        // supprimée ; un fichier de l'utilisateur n'est jamais touché.
+        // Only a copy that already belongs to the draft (pasted picture) is
+        // deleted; a file of the user is never touched.
         if file.owned
             && file.path != prepared.file.path
             && managed(&self.directory, &file.path, &file.id)
@@ -378,7 +375,7 @@ impl Backend {
     }
 }
 
-/// Nom de la tâche média d'une compression, pour pouvoir l'annuler.
+/// Name of the media job of a compression, to be able to cancel it.
 pub(crate) fn compression_job(id: &str) -> String {
     format!("gpui-attachment-{id}")
 }
@@ -462,9 +459,9 @@ fn compress_file(
     })
 }
 
-/// Image réduite puis encodée en JPEG jusqu'à tenir sous la limite (2 % de
-/// marge). La transparence est posée sur du blanc, le JPEG n'en ayant pas.
-/// `None` si même la plus petite version dépasse.
+/// Picture reduced then encoded as JPEG until it fits under the limit (2 %
+/// margin). The transparency is laid on white, since JPEG has none. `None` when
+/// even the smallest version is too large.
 fn shrink_image(path: &Path, limit: u64, progress: &impl Fn(u8)) -> Result<Option<Vec<u8>>> {
     let decoded = image::ImageReader::open(path)?
         .with_guessed_format()?
@@ -513,7 +510,7 @@ fn shrink_image(path: &Path, limit: u64, progress: &impl Fn(u8)) -> Result<Optio
     Ok(None)
 }
 
-/// Archive `.zip` (deflate) contenant le seul fichier, sous son nom.
+/// `.zip` archive (deflate) that contains the single file, under its name.
 fn zip_file(source: &Path, name: &str, target: &Path, progress: &impl Fn(u8)) -> Result<()> {
     let total = std::fs::metadata(source)?.len().max(1);
     let mut input = std::fs::File::open(source)?;
@@ -548,8 +545,8 @@ fn zip_file(source: &Path, name: &str, target: &Path, progress: &impl Fn(u8)) ->
     Ok(())
 }
 
-/// Refus d'une pièce jointe trop lourde : sa taille et la limite, en Mio
-/// entiers (la taille arrondie au-dessus, pour ne jamais sembler tenir).
+/// Refusal of an attachment that is too large: its size and the limit, in whole
+/// MiB (the size rounded up, so that it never seems to fit).
 fn too_large(size: u64, limit: u64) -> String {
     args(
         "gpui.attachmentLimit",
@@ -607,22 +604,12 @@ mod tests {
     use super::*;
     #[test]
     fn une_video_part_avec_une_miniature_entiere_et_non_celle_du_survol() {
-        use crate::config::Preferences;
         if crate::video_loader::available().is_none() {
             return;
         }
         let directory = tempfile::tempdir().unwrap();
         let source = tempfile::tempdir().unwrap();
-        let preferences = Preferences {
-            global_shortcuts: false,
-            ..Default::default()
-        };
-        let (backend, _) = Backend::with_vault(
-            directory.path().into(),
-            &preferences,
-            Arc::new(sion_matrix::CoffreMemoire::refusant()),
-        )
-        .unwrap();
+        let (backend, _) = crate::test_support::backend(directory.path());
         let path = source.path().join("balade.mkv");
         std::fs::copy(
             Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -643,7 +630,7 @@ mod tests {
                 .unwrap()
                 .into_dimensions()
                 .unwrap();
-            // Toute l'image, pas les 224×126 de l'aperçu au survol.
+            // The whole picture, not the 224×126 of the hover preview.
             assert_eq!(size, (320, 180));
             let small = prepared.thumbnail.expect("vignette du compositeur");
             assert_eq!(
@@ -656,19 +643,9 @@ mod tests {
     #[test]
     fn preparation_is_read_only_for_originals_stages_clipboard_and_rejects_changed_or_oversized_files()
      {
-        use crate::config::Preferences;
         let directory = tempfile::tempdir().unwrap();
         let source = tempfile::tempdir().unwrap();
-        let preferences = Preferences {
-            global_shortcuts: false,
-            ..Default::default()
-        };
-        let (backend, _) = Backend::with_vault(
-            directory.path().into(),
-            &preferences,
-            Arc::new(sion_matrix::CoffreMemoire::refusant()),
-        )
-        .unwrap();
+        let (backend, _) = crate::test_support::backend(directory.path());
         let path = source.path().join("été.png");
         image::RgbaImage::from_pixel(120, 60, image::Rgba([80, 90, 100, 255]))
             .save(&path)
@@ -729,9 +706,9 @@ mod tests {
                 .unwrap()
                 .set_len(composer::MEMORY_LIMIT + 1)
                 .unwrap();
-            // Trop lourd : le refus est typé et propose la compression
-            // adaptée ; la copie compressée garde l'identifiant, l'original
-            // n'est pas touché.
+            // Too large: the refusal is typed and offers the right compression;
+            // the compressed copy keeps the identifier, the original is not
+            // touched.
             let placeholder = DraftFile::placeholder("@one:test".into(), large.clone());
             let error = backend
                 .prepare_draft_file(placeholder.clone(), None)
@@ -784,8 +761,8 @@ mod tests {
     fn an_image_shrinks_under_the_limit_with_its_transparency_on_white() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("capture.png");
-        // Du bruit, pour qu'une capture PNG dépasse vraiment la limite ;
-        // le coin haut gauche est transparent.
+        // Noise, so that a PNG capture really exceeds the limit; the top left
+        // corner is transparent.
         let mut picture = image::RgbaImage::new(1200, 900);
         let mut seed = 7u32;
         for (x, y, pixel) in picture.enumerate_pixels_mut() {
@@ -804,7 +781,7 @@ mod tests {
             .to_rgb8();
         let corner = decoded.get_pixel(4, 4);
         assert!(corner.0.iter().all(|channel| *channel > 220), "{corner:?}");
-        // Limite impossible : refus clair plutôt qu'une image illisible.
+        // Impossible limit: a clear refusal rather than an unreadable picture.
         assert!(shrink_image(&path, 100, &|_| {}).unwrap().is_none());
     }
     #[test]

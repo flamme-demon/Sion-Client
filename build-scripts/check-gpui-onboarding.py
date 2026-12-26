@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
-"""Vérifie l'assistant d'accueil (après inscription) du client GPUI.
+"""Checks the welcome assistant (after a sign-up) of the GPUI client.
 
-Scénario `parity-onboarding` : l'assistant s'ouvre comme après une
-inscription, avec le mot de passe en mémoire. Aucun serveur : la clé, le QR
-du téléphone, le nom, l'annuaire et les demandes d'accès passent par les
-hooks d'aperçu (`preview-onboarding-actions.jsonl`,
-`preview-directory-actions.jsonl`). Le fichier de clé est écrit à l'endroit
-imposé par `SION_GPUI_TEST_EXPORT_PATH`.
+Scenario `parity-onboarding`: the assistant opens as after a sign-up, with the
+password in memory. No server: the key, the phone QR code, the name, the
+directory and the requests to join go through the preview hooks
+(`preview-onboarding-actions.jsonl`, `preview-directory-actions.jsonl`). The key
+file is written where `SION_GPUI_TEST_EXPORT_PATH` says.
 """
 import importlib.util
 import json
@@ -53,7 +52,7 @@ def outils(window, process, log, destination, suffixe):
     vues = {}
 
     def attendre(nom, action, message):
-        """Attend une NOUVELLE ligne `action` dans le journal `nom`."""
+        """Waits for a NEW `action` line in the log `nom`."""
         deja = vues.get(nom, 0)
 
         def arrivee():
@@ -86,14 +85,14 @@ def francais(window, process, log, destination):
     )
     ONB, DIR = "preview-onboarding-actions.jsonl", "preview-directory-actions.jsonl"
 
-    # 1. Sécurité : la clé est créée d'office avec le mot de passe gardé.
+    # 1. Security: the key is created by default with the password kept.
     f.wait(lambda: etat().get("step") == "security" and etat().get("key"), "clé de récupération absente")
     assert etat()["password_held"] is True, etat()
     attendre(ONB, "create-key", "création de la clé non demandée")
     f.wait(lambda: has("onboarding-key") and has("onboarding-card"), "clé non affichée")
     capture("01-security")
-    # Une seule carte pour la clé (deux lignes et ses deux gestes), la case
-    # dessous, puis le téléphone en une ligne avec son lien à droite.
+    # A single card for the key (two lines and its two buttons), the checkbox
+    # below, then the phone on one line with its link on the right.
     boites = f.load("preview-layout.json")
     cle, case, ligne, lien, carte = (
         boites[n]
@@ -103,19 +102,19 @@ def francais(window, process, log, destination):
     assert cle[1] + cle[3] <= case[1] < ligne[1], (cle, case, ligne)
     assert lien[0] > ligne[0] + ligne[2] / 2 and lien[0] + lien[2] <= ligne[0] + ligne[2] + 1, (ligne, lien)
     assert carte[3] <= 560, f"étape Sécurité trop haute : {carte}"
-    # Continuer est verrouillé tant que la clé n'est pas mise de côté.
+    # Continue is locked until the key has been put aside.
     f.click("onboarding-next")
     time.sleep(0.3)
     assert etat()["step"] == "security", "l'assistant avance sans clé mise de côté"
 
-    # Échec puis nouvel essai.
+    # Failure, then a new attempt.
     commande("onboarding-key-fail")
     f.wait(lambda: etat().get("key_error") and has("onboarding-key-retry"), "échec de clé non affiché")
     capture("02-key-failed")
     f.click("onboarding-key-retry", parent="onboarding-scroll")
     f.wait(lambda: etat().get("key") and not etat().get("key_error"), "nouvel essai sans clé")
 
-    # Copier, enregistrer dans un fichier.
+    # Copy, save to a file.
     f.click("onboarding-key-copy", parent="onboarding-scroll")
     attendre(ONB, "copy-key", "copie de la clé non enregistrée")
     f.wait(lambda: etat().get("key_copied") is True, "copie de la clé non retenue")
@@ -124,8 +123,8 @@ def francais(window, process, log, destination):
     contenu = KEY_FILE.read_text()
     assert "EsTc 6Lyj Vz5G w4dM" in contenu and "@apercu:sion.test" in contenu, contenu
 
-    # Téléphone : le QR s'ouvre sans redemander le mot de passe, l'assistant
-    # se cache pendant ce temps puis revient.
+    # Phone: the QR code opens without asking for the password again, the
+    # assistant hides in the meantime then comes back.
     f.click("onboarding-phone", parent="onboarding-scroll")
     attendre(ONB, "phone", "connexion du téléphone non demandée")
     f.wait(lambda: etat().get("hidden") is True and not has("onboarding-card"), "assistant visible sous le QR")
@@ -145,26 +144,25 @@ def francais(window, process, log, destination):
     f.wait(lambda: etat().get("step") == "profile", "étape Profil absente")
     assert etat()["password_held"] is False, "mot de passe gardé après la sécurité"
 
-    # 2. Profil : nom proposé depuis l'identifiant, photo, bannière,
-    # enregistrement.
+    # 2. Profile: name suggested from the identifier, photo, banner, saving.
     assert etat()["name"] == "apercu", etat()
     f.wait(lambda: has("onboarding-name") and has("onboarding-avatar"), "profil incomplet")
     capture("05-profile")
-    # Réglages à gauche, aperçu à droite ; l'emplacement de bannière vide est
-    # en 3:1 exact, comme le bandeau de la carte membre.
+    # Settings on the left, preview on the right; the empty banner place is
+    # exactly 3:1, like the strip of the member card.
     boites = f.load("preview-layout.json")
     nom, apercu, vide, carte = (
         boites[n] for n in ("onboarding-name", "onboarding-preview", "onboarding-banner-slot", "onboarding-card")
     )
     assert nom[0] + nom[2] < apercu[0], (nom, apercu)
     assert apercu[0] <= vide[0] and vide[0] + vide[2] <= apercu[0] + apercu[2] + 1, (apercu, vide)
-    # La sonde est sous la bordure pointillée (1 px de chaque côté).
+    # The probe is inside the dashed border (1 px on each side).
     assert abs((vide[2] + 2) / (vide[3] + 2) - 3) < 0.05, f"emplacement de bannière non 3:1 : {vide}"
     assert carte[3] <= 560, f"étape Profil trop haute : {carte}"
     assert etat()["banner"] is None, etat()
 
-    # L'emplacement vide ouvre l'éditeur 3:1 ; la bannière validée remplace
-    # l'emplacement dans l'aperçu et le bouton propose de la retirer.
+    # The empty place opens the 3:1 editor; the confirmed banner replaces the
+    # place in the preview and the button offers to remove it.
     f.click("onboarding-banner-slot", parent="onboarding-scroll")
     f.wait(lambda: has("image-cropper-frame") and has("crop-confirm"), "la bannière n'ouvre pas l'éditeur")
     capture("05-banner-editor")
@@ -205,13 +203,13 @@ def francais(window, process, log, destination):
     assert not has("directory-address") and not has("directory-entry-0"), "annuaire affiché avant tout choix"
     capture("06-join")
 
-    # J'ai reçu une invitation : le seul champ d'adresse.
+    # I received an invitation: only the address field.
     f.click("onboarding-choice-invite", parent="onboarding-scroll")
     f.wait(lambda: etat().get("join_view") == "invite" and has("directory-address"), "chemin invitation absent")
     assert not has("directory-entry-0") and not has("directory-search"), "annuaire visible dans le chemin invitation"
     capture("06-invite")
 
-    # Champ unique : un alias qui répond par une demande d'accès.
+    # Single field: an alias that answers with a request to join.
     saisir("directory-address", "#demande-jeux:sion.test", parent="onboarding-scroll")
     f.click("directory-address-join", parent="onboarding-scroll")
     action = attendre(DIR, "address", "adresse non envoyée")
@@ -219,15 +217,15 @@ def francais(window, process, log, destination):
     f.wait(lambda: (annuaire().get("address_result") or {}).get("knocked") is True, "demande par adresse absente")
     f.wait(lambda: has("directory-address-result"), "retour de l'adresse non affiché")
     assert "!demande-jeux:sion.test" in f.status()["knocked"], f.status()["knocked"]
-    # Une adresse mal formée est refusée sur place.
+    # A malformed address is refused on the spot.
     saisir("directory-address", "pas une adresse", parent="onboarding-scroll")
     f.click("directory-address-join", parent="onboarding-scroll")
     f.wait(lambda: has("directory-address-error"), "adresse invalide acceptée")
-    # « Toutes les options » ramène aux trois choix.
+    # "All the options" returns to the three choices.
     f.click("onboarding-join-menu", parent="onboarding-scroll")
     f.wait(lambda: etat().get("join_view") == "menu" and has("onboarding-choice-discover"), "retour aux choix absent")
 
-    # Explorer : annuaire du serveur, Espaces d'abord, sans champ d'adresse.
+    # Explore: directory of the server, spaces first, without an address field.
     f.click("onboarding-choice-discover", parent="onboarding-scroll")
     f.wait(lambda: etat().get("join_view") == "discover" and has("directory-entry-0"), "chemin annuaire absent")
     f.wait(lambda: annuaire().get("entries") == 5, "annuaire du serveur absent")
@@ -236,7 +234,7 @@ def francais(window, process, log, destination):
     capture("06-discover")
     entrees = {i: f.bounds(f"directory-entry-{i}")[1] for i in range(5)}
     assert entrees[1] < entrees[0] and entrees[2] < entrees[0], ("Espaces pas en tête", entrees)
-    # Recherche en direct : la liste se relance après la frappe, sans bouton.
+    # Live search: the list starts again after typing, without a button.
     saisir("directory-search", "noob", parent="onboarding-scroll")
     f.wait(lambda: annuaire().get("entries") == 1, "recherche en direct sans effet")
     action = attendre(DIR, "browse", "recherche non relancée")
@@ -244,7 +242,7 @@ def francais(window, process, log, destination):
     saisir("directory-search", "", parent="onboarding-scroll")
     f.wait(lambda: annuaire().get("entries") == 5, "liste complète non revenue")
 
-    # Espace sur demande : message facultatif, puis « Demande envoyée ».
+    # Space on request: optional message, then "Request sent".
     f.click("directory-action-2", parent="onboarding-scroll")
     f.wait(lambda: annuaire().get("knocking") == "!espace-demande:sion.test", "message de demande absent")
     saisir("directory-reason", "Salut, Lea de Discord", parent="onboarding-scroll")
@@ -258,8 +256,8 @@ def francais(window, process, log, destination):
     )
     assert "!espace-demande:sion.test" in f.status()["knocked"]
 
-    # Salon public : rejoint. Salon réservé aux membres : refus expliqué.
-    # Salon mixte : la demande prend le relais.
+    # Public room: joined. Room reserved to members: refusal explained. Mixed
+    # room: the request takes over.
     f.click("directory-action-0", parent="onboarding-scroll")
     action = attendre(DIR, "join", "adhésion non envoyée")
     assert action["room"] == "!salon-public:sion.test", action
@@ -275,7 +273,8 @@ def francais(window, process, log, destination):
     assert etats["!salon-reserve:sion.test"] == "failed", etats
     capture("08-join-states")
 
-    # Autre serveur Matrix (déplié depuis le bout du champ), puis inconnu.
+    # Another Matrix server (unfolded from the end of the field), then an
+    # unknown one.
     f.click("directory-server-toggle", parent="onboarding-scroll")
     f.wait(lambda: has("directory-server") and annuaire().get("server_open") is True, "saisie du serveur non dépliée")
     saisir("directory-server", "matrix.org", parent="onboarding-scroll")
@@ -292,8 +291,8 @@ def francais(window, process, log, destination):
     f.wait(lambda: annuaire().get("entries") == 5 and annuaire().get("browsed") == "", "retour à son serveur absent")
     f.wait(lambda: annuaire().get("server_open") is False and not has("directory-server"), "saisie du serveur restée dépliée")
 
-    # Retour : d'abord aux trois choix, puis au profil ; et retour à
-    # Rejoindre (nom inchangé : rien à envoyer).
+    # Back: first to the three choices, then to the profile; and back to Join
+    # (name unchanged: nothing to send).
     noms = sum(1 for l in json_lines(f.profile / ONB) if l["action"] == "name")
     f.click("onboarding-back")
     f.wait(lambda: etat().get("step") == "join" and etat().get("join_view") == "menu", "Retour ne ramène pas aux choix")
@@ -303,7 +302,7 @@ def francais(window, process, log, destination):
     f.wait(lambda: etat().get("step") == "join" and etat().get("join_view") == "menu", "retour à Rejoindre absent")
     assert sum(1 for l in json_lines(f.profile / ONB) if l["action"] == "name") == noms, "nom renvoyé sans changement"
 
-    # Créer mon espace : la fenêtre d'ajout s'ouvre au-dessus, onglet Créer.
+    # Create my space: the add window opens above, on the Create tab.
     f.click("onboarding-choice-create", parent="onboarding-scroll")
     attendre(ONB, "create-space", "création d'espace non demandée")
     f.wait(lambda: (f.status().get("add_space") or {}).get("tab") == "create", "fenêtre de création absente")
@@ -318,7 +317,7 @@ def francais(window, process, log, destination):
     f.wait(lambda: f.status().get("onboarding") is None and not has("onboarding-card"), "assistant toujours ouvert")
     capture("11-done")
 
-    # Découvrir reprend le même annuaire.
+    # Discover uses the same directory.
     commande("open-discover")
     f.wait(
         lambda: has("directory-address") and has("directory-search") and has("directory-entry-0"),

@@ -6,7 +6,6 @@ import { useAdminStore } from "../../stores/useAdminStore";
 import { useAppStore, type UserContextMenuState } from "../../stores/useAppStore";
 import { checkUserSuspended, suspendUser } from "../../services/adminService";
 import * as matrixService from "../../services/matrixService";
-import { moteurRust } from "../../services/moteur";
 import { useAuthStore } from "../../stores/useAuthStore";
 import { useMatrixStore } from "../../stores/useMatrixStore";
 import { useEntreMembresStore, rafraichirIgnores } from "../../stores/useEntreMembresStore";
@@ -21,7 +20,7 @@ import "./UserContextMenu.css";
 
 type Confirmation = "vocal" | "expulser" | "bannir" | "suspendre";
 
-/** Titre, phrase et bouton de chaque action à confirmer. */
+/** Title, sentence and button of each action to confirm. */
 const CONFIRMATIONS: Record<Confirmation, { titre: string; texte: string; bouton: string }> = {
   vocal: { titre: "contextMenu.kickTitle", texte: "contextMenu.kickConfirm", bouton: "contextMenu.kickVoice" },
   expulser: { titre: "contextMenu.kickRoom", texte: "contextMenu.kickRoomConfirm", bouton: "contextMenu.kickRoomShort" },
@@ -30,46 +29,47 @@ const CONFIRMATIONS: Record<Confirmation, { titre: string; texte: string; bouton
 };
 
 /**
- * Carte de profil d'un membre, en feuille qui monte du bas : bannière, photo,
- * nom et identifiant, boutons rapides, volume, salons en commun, puis la
- * modération. Mêmes informations et mêmes droits que sur l'ordinateur
+ * Profile card of a member, as a sheet that comes up from the bottom: banner,
+ * photo, name and identifier, quick buttons, volume, common rooms, then
+ * moderation. Same information and same rights as on the computer
  * (`sion-gpui/src/ui/member_menu.rs`).
  */
 export function UserContextMenu({ userId: identite, userName, avatarUrl, salon, onClose }: UserContextMenuState & { onClose: () => void }) {
   const { t } = useTranslation();
-  // Identité LiveKit (@user:server:deviceId) → compte Matrix (@user:server).
+  // LiveKit identity (@user:server:deviceId) → Matrix account (@user:server).
   const personne = identite.match(/^(@[^:]+:[^:]+)/)?.[1] || identite;
   const salonActif = useAppStore((s) => s.activeChannel);
   const salonConnecte = useAppStore((s) => s.connectedVoiceChannel);
   const cible = salon || salonActif;
   const channels = useMatrixStore((s) => s.channels);
   const versionCache = useMatrixStore((s) => s.pinnedVersion);
-  const moi = useAuthStore((s) => s.credentials?.userId) ?? matrixService.getMatrixClient()?.getUserId();
+  const moi = useAuthStore((s) => s.credentials?.userId);
   const estMoi = personne === moi;
 
-  // ── Vocal : pair de notre session, sinon déclaré dans le salon visé.
+  // --- Voice: a peer of this session, otherwise declared in the target room
+  // ---
   const pair = useLiveKitStore((s) => s.participants.find((p) => p.identity === personne || p.identity.startsWith(personne + ":")));
   const salonVocal = pair && salonConnecte
     ? salonConnecte
     : channels.find((c) => c.id === cible && c.hasVoice && c.voiceUsers.some((u) => u.id === personne))?.id;
 
-  // ── Droits, dans le salon où l'action s'applique.
+  // --- Rights, in the room where the action applies ---
   const niveaux = (id: string | undefined) => id
     ? [matrixService.getUserPowerLevel(id), matrixService.getMemberPowerLevel(id, personne)]
     : [0, 0];
   const [monNiveau, sonNiveau] = niveaux(cible);
   const role = sonNiveau >= 100 ? "admin" : sonNiveau >= 50 ? "moderator" : "user";
-  // Expulsion et bannissement Matrix : niveau strictement supérieur.
+  // Matrix kick and ban: strictly higher level.
   const peutModerer = !estMoi && monNiveau >= 50 && monNiveau > sonNiveau;
   const peutChangerRole = !estMoi && monNiveau >= 100 && monNiveau > sonNiveau;
-  // Sortir du vocal n'est qu'un signal Sion (com.sion.voice_kick) : un admin
-  // peut en sortir un autre, et le niveau infini d'un créateur de salon
-  // (v12) compte pour 100.
+  // Leaving someone out of a voice room is only a Sion signal
+  // (com.sion.voice_kick): an admin can remove another one, and the infinite
+  // level of a room creator (v12) counts as 100.
   const [monNiveauVocal, sonNiveauVocal] = niveaux(salonVocal);
   const peutSortir = !estMoi && !!salonVocal && monNiveauVocal >= 50 && monNiveauVocal >= Math.min(sonNiveauVocal, 100);
   const adminServeur = useAdminStore((s) => s.isAdmin) && !estMoi;
 
-  // Même visibilité que dans la liste des membres : administrateurs du salon.
+  // Same visibility as in the list of the members: administrators of the room.
   const version = useMemo(() => {
     void versionCache;
     if (!cible || monNiveau < 100) return undefined;
@@ -85,7 +85,6 @@ export function UserContextMenu({ userId: identite, userName, avatarUrl, salon, 
   const [enCommun, setEnCommun] = useState<string[]>([]);
   const ignore = useEntreMembresStore((s) => s.ignores.includes(personne));
   useEffect(() => {
-    if (!moteurRust()) return;
     let actif = true;
     void import("../../services/matrixCore").then((core) => {
       void core.banniere(personne).then((b) => { if (actif) setBanniere(b); }).catch(() => {});
@@ -93,7 +92,8 @@ export function UserContextMenu({ userId: identite, userName, avatarUrl, salon, 
     });
     return () => { actif = false; };
   }, [personne, estMoi]);
-  // Salons partagés, hors MP et soundboard, dans l'ordre de la barre latérale.
+  // Shared rooms, except direct messages and soundboards, in the order of the
+  // sidebar.
   const salonsEnCommun = channels.filter((c) => enCommun.includes(c.id) && !c.isDM && !c.isSoundboard);
 
   const [suspendu, setSuspendu] = useState<boolean | null>(null);
@@ -104,7 +104,7 @@ export function UserContextMenu({ userId: identite, userName, avatarUrl, salon, 
     return () => { actif = false; };
   }, [adminServeur, personne]);
 
-  // Écoute de cette personne, réglée pour soi (tous ses appareils).
+  // Listening to this person, set for the user only (all their devices).
   const reglage = useSettingsStore((s) => s.volumesParticipants[personne]);
   const reglerVolume = useSettingsStore((s) => s.setVolumeParticipant);
   const volume = reglage?.volume ?? 1;
@@ -117,11 +117,12 @@ export function UserContextMenu({ userId: identite, userName, avatarUrl, salon, 
   const [erreur, setErreur] = useState("");
   const feuille = useRef<HTMLElement>(null);
 
-  // La personne a quitté le vocal entre-temps : plus rien à confirmer.
+  // The person left the voice room in the meantime: nothing to confirm any
+  // more.
   const demande = confirmation === "vocal" && !salonVocal ? null : confirmation;
 
   useEffect(() => { feuille.current?.focus({ preventScroll: true }); }, []);
-  // Échap ferme ; le Retour du téléphone revient d'abord à la carte.
+  // Escape closes; the Back of the phone first returns to the card.
   useEffect(() => {
     const touche = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
     const retour = (e: Event) => {
@@ -137,7 +138,7 @@ export function UserContextMenu({ userId: identite, userName, avatarUrl, salon, 
     };
   }, [onClose, confirmation]);
 
-  /** Une action à la fois ; la carte se ferme quand elle a réussi. */
+  /** One action at a time; the card closes when it has succeeded. */
   const agir = async (action: () => Promise<unknown>) => {
     if (occupe) return;
     setOccupe(true);
@@ -157,7 +158,7 @@ export function UserContextMenu({ userId: identite, userName, avatarUrl, salon, 
     useAppStore.getState().setActiveChannel(id, vocal);
   };
   const ecrire = () => agir(async () => ouvrirSalon(await matrixService.createOrGetDMRoom(personne), false));
-  // Le poke part toujours dans le message privé, jamais dans le salon affiché.
+  // The poke always goes to the direct message, never to the displayed room.
   const poke = () => agir(async () => matrixService.sendPoke(await matrixService.createOrGetDMRoom(personne)));
   const basculerIgnore = () => agir(async () => {
     const core = await import("../../services/matrixCore");
@@ -172,13 +173,8 @@ export function UserContextMenu({ userId: identite, userName, avatarUrl, salon, 
       kicked_by_name: compte?.displayName || moi || "",
       reason: raison.trim(),
     };
-    if (moteurRust()) {
-      const core = await import("../../services/matrixCore");
-      await core.envoyerEvenement(salonVocal!, "com.sion.voice_kick", contenu);
-    } else {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      await matrixService.getMatrixClient()?.sendEvent(salonVocal!, "com.sion.voice_kick" as any, contenu);
-    }
+    const core = await import("../../services/matrixCore");
+    await core.envoyerEvenement(salonVocal!, "com.sion.voice_kick", contenu);
   };
   const confirmer = () => agir(async () => {
     const motif = raison.trim() || undefined;
@@ -204,7 +200,7 @@ export function UserContextMenu({ userId: identite, userName, avatarUrl, salon, 
   );
   const deplier = (section: "salons" | "moderation") => () => setOuvert((o) => (o === section ? null : section));
 
-  const nomRole = { admin: t("contextMenu.roleAdmin"), moderator: t("contextMenu.roleModerator"), user: t("contextMenu.roleUser") };
+  const nomRole = { admin: t("contextMenu.roleAdmin"), moderator: t("contextMenu.roleModerator"), user: t("channels.alreadyMember") };
   const moderation = peutModerer || peutChangerRole || (adminServeur && suspendu !== null);
 
   const carte = (
@@ -243,22 +239,23 @@ export function UserContextMenu({ userId: identite, userName, avatarUrl, salon, 
 
       {!estMoi && (
         <div className="sion-membre-rapides">
-          {rapide("message", t("contextMenu.message"), () => void ecrire())}
+          {rapide("message", t("chat.previewTitle"), () => void ecrire())}
           {rapide("eclair", "Poke", () => void poke())}
           {rapide(coupe ? "muet" : "son", t(coupe ? "contextMenu.unmute" : "contextMenu.mute"),
             () => reglerVolume(personne, { volume, coupe: !coupe }),
             { actif: coupe, titre: t(coupe ? "contextMenu.unmuteForMe" : "contextMenu.muteForMe") })}
-          {moteurRust() && rapide("oeilBarre", t(ignore ? "contextMenu.ignored" : "contextMenu.ignore"), () => void basculerIgnore(),
+          {rapide("oeilBarre", t(ignore ? "contextMenu.ignored" : "contextMenu.ignore"), () => void basculerIgnore(),
             { actif: ignore, titre: t(ignore ? "contextMenu.unignore" : "contextMenu.ignore") })}
           {peutSortir && rapide("sortie", t("contextMenu.kickVoice"), () => demander("vocal"), { titre: t("contextMenu.kickTitle"), sortie: true })}
         </div>
       )}
 
-      {/* Volume pour soi : en vocal, ou quand un réglage existe déjà. */}
+      {/* Volume for the user only: in a voice room, or when a setting already
+          exists. */}
       {!estMoi && (salonVocal || reglage) && (
         <div className="sion-membre-volume">
           <Icone nom="son" taille={18} />
-          <input type="range" min={0} max={200} step={5} value={Math.round(volume * 100)} disabled={coupe} aria-label={t("contextMenu.volume")}
+          <input type="range" min={0} max={200} step={5} value={Math.round(volume * 100)} disabled={coupe} aria-label={t("common.volume")}
             onChange={(e) => reglerVolume(personne, { volume: Number(e.target.value) / 100, coupe: false })}
             onDoubleClick={() => reglerVolume(personne, { volume: 1, coupe: false })} />
           <span>{coupe ? t("contextMenu.mutedForMe") : `${Math.round(volume * 100)} %`}</span>
@@ -304,7 +301,7 @@ export function UserContextMenu({ userId: identite, userName, avatarUrl, salon, 
   );
 
   return createPortal(
-    // Ouverte par un appui long : le doigt relevé ne doit pas la refermer.
+    // Opened by a long press: lifting the finger must not close it.
     <div className="sion-membre-voile" data-overlay onClick={(e) => { if (e.target === e.currentTarget && !ouvertALInstant()) onClose(); }}>
       <section ref={feuille} tabIndex={-1} className="sion-membre-feuille" role="dialog" aria-modal="true" aria-label={userName} style={{ outline: "none" }}>
         {demande ? (
@@ -316,7 +313,7 @@ export function UserContextMenu({ userId: identite, userName, avatarUrl, salon, 
                 aria-label={t("contextMenu.reason")} placeholder={t("contextMenu.reason")} />
             )}
             <div>
-              <button type="button" onClick={() => setConfirmation(null)}>{t("auth.cancel")}</button>
+              <button type="button" onClick={() => setConfirmation(null)}>{t("common.cancel")}</button>
               <button type="button" data-danger disabled={occupe} onClick={() => void confirmer()}>{t(CONFIRMATIONS[demande].bouton)}</button>
             </div>
           </div>

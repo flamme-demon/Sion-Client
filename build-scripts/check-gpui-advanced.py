@@ -34,8 +34,9 @@ def exercise(window, process, log, destination):
         raise AssertionError(f"Contrôle inaccessible : {name}")
 
     def go(section):
-        """Ouvre une rubrique de la fenêtre Paramètres par sa navigation (que
-        la molette fait défiler dans une petite fenêtre)."""
+        """Opens a section of the Settings window through its navigation (which the
+        wheel scrolls in a small window).
+        """
         name = "settings-nav-"+section
         for _ in range(40):
             b, area = f.bounds(name), f.bounds("settings-nav-area")
@@ -58,9 +59,9 @@ def exercise(window, process, log, destination):
     def click(name):
         response = f.profile/"preview-advanced-action.json"
         if name in {"advanced-diagnostic-mode", "advanced-diagnostic", "settings-apply-yt-dlp", "advanced-ytdlp-versions", "advanced-ytdlp-install", "advanced-llama-versions"}:
-            # Un clic peut tomber pendant une trame de redessin (Lavapipe) :
-            # on le rejoue tant que la réponse n'est pas publiée. L'assertion
-            # reste la même, seul le clic est réessayé.
+            # A click may fall during a redraw (Lavapipe): repeated until the
+            # answer is published. The assertion stays the same, only the click
+            # is tried again.
             for attempt in range(3):
                 before = response.stat().st_mtime_ns if response.exists() else 0
                 show(name)
@@ -80,11 +81,12 @@ def exercise(window, process, log, destination):
         f.wait(lambda: not advanced()["busy"], "Opération restée occupée")
 
     def type_field(name, text):
-        # xdotool type perd parfois une touche sous Lavapipe : on recommence la
-        # saisie (jamais l'assertion) jusqu'à ce que le champ publié corresponde.
+        # xdotool type sometimes loses a key under Lavapipe: the typing is
+        # repeated (never the assertion) until the published field matches.
         for attempt in range(4):
-            # `import -window` (captures) peut retirer le focus X : sans lui,
-            # le clic active la fenêtre mais le champ ne reçoit pas la frappe.
+            # `import -window` (captures) can remove the X focus: without it,
+            # the click activates the window but the field does not receive the
+            # keys.
             f.xdo("windowfocus", window)
             show(name)
             f.click(name)
@@ -105,9 +107,9 @@ def exercise(window, process, log, destination):
                 time.sleep(.15)
         raise AssertionError("Saisie yt-dlp impossible après quatre essais")
 
-    # La page Avancé de Tauri est découpée en quatre rubriques. Le module vidéo
-    # n'a de carte qu'en panne, la reprise 2.0 que si un profil 2.0 reste à
-    # reprendre, et les comptes-rendus vivent sur la page Modèles.
+    # The advanced settings are split into four sections. The video module only
+    # has a card when it is out of order, the 2.0 import only when a 2.0 profile
+    # remains, and the summaries live on the Models page.
     content = None
     for section, cards in (("updates", ["update"]), ("tools", ["tts", "yt-dlp", "models"]),
                            ("diagnostic", ["diagnostic"]), ("storage", ["purge"])):
@@ -140,7 +142,7 @@ def exercise(window, process, log, destination):
     click("advanced-diagnostic-mode")
     completed()
     assert not advanced()["data"]["diagnostic"]["actif"], "Diagnostic non désactivé"
-    # Module vidéo en état de marche : aucune carte, ni champ ffmpeg.
+    # Video module in working order: no card, no ffmpeg field.
     go("tools")
     layout = f.load("preview-layout.json")
     assert "advanced-video-module-card" not in layout, "Carte du module vidéo affichée alors qu’il fonctionne"
@@ -150,15 +152,15 @@ def exercise(window, process, log, destination):
     assert "settings-pick-ffmpeg" not in layout, "Bouton Parcourir ffmpeg encore tracé"
     assert "ffmpeg" not in f.status()["fields"], "Champ ffmpeg encore exposé"
 
-    # yt-dlp lisible d'un coup d'œil : un état, l'origine, une seule action.
-    # Le chemin personnalisé est replié tant qu'il est vide.
+    # yt-dlp readable at a glance: a state, the origin, a single action. The
+    # custom path is folded while empty.
     assert advanced()["ytdlp_state"] == "installed", advanced()["data"]["tools"]
     assert "advanced-path-yt-dlp" not in layout, "Chemin personnalisé déplié par défaut"
     assert "advanced-ytdlp-install" not in layout, "Installer proposé sans savoir s’il manque une mise à jour"
     show("advanced-ytdlp-state")
     f.capture("advanced-ytdlp-installed")
-    # Connexion aux sites : profil neuf, aucun profil retenu, donc ni
-    # interrupteur ni « Oublier », juste la ligne vide.
+    # Sign-in to sites: new profile, no profile kept, hence neither a switch nor
+    # "Forget", only the empty line.
     show("settings-video-sites")
     layout = f.load("preview-layout.json")
     assert not [k for k in layout if k.startswith("settings-video-site-")], "Site retenu dans un profil neuf"
@@ -188,9 +190,9 @@ def exercise(window, process, log, destination):
     f.capture("advanced-installed")
 
     def apply_ytdlp():
-        # Saisie + bouton forment une seule action observable : sous Lavapipe,
-        # un redessin peut réinitialiser le champ entre les deux clics. On
-        # rejoue la paire, jamais l'assertion de persistance.
+        # Typing + button form a single observable action: under Lavapipe a
+        # redraw may reset the field between the two clicks. The pair is
+        # repeated, never the persistence assertion.
         for attempt in range(3):
             type_field("advanced-path-yt-dlp", "/fixture/yt-dlp")
             click("settings-apply-yt-dlp")
@@ -203,8 +205,7 @@ def exercise(window, process, log, destination):
                     raise
                 time.sleep(.2)
 
-    # Chemin personnalisé : se déplie à la demande et reste ouvert tant qu'il
-    # est réglé.
+    # Custom path: unfolds on demand and stays open while it is set.
     click("advanced-ytdlp-custom")
     f.wait(lambda: advanced()["flags"].get("ytdlp-custom") is True, "Chemin personnalisé non déplié")
     apply_ytdlp()
@@ -224,9 +225,9 @@ def exercise(window, process, log, destination):
     go("storage")
 
     def open_purge():
-        # `preview-layout.json` conserve les clés des contrôles déjà rendus :
-        # sa seule présence ne prouve pas que la confirmation est ouverte. On
-        # lit l'état réel (`flags["purge-confirm"]`) avant de cliquer.
+        # `preview-layout.json` keeps the keys of the controls already rendered:
+        # its presence alone does not prove that the confirmation is open. The
+        # real state (`flags["purge-confirm"]`) is read before clicking.
         for _ in range(3):
             if advanced()["flags"].get("purge-confirm") is not True:
                 click("advanced-purge")
@@ -239,9 +240,9 @@ def exercise(window, process, log, destination):
         raise AssertionError("Confirmation de purge inaccessible")
 
     def confirm_purge():
-        # La purge est asynchrone : le clic peut être perdu, et l'état « busy »
-        # peut retomber avant la fin de la suppression. On réessaie le clic
-        # tant que rien n'a bougé, puis on attend la disparition réelle.
+        # The purge is asynchronous: the click may be lost, and the busy state
+        # may end before the deletion does. The click is repeated while nothing
+        # moved, then the real disappearance is awaited.
         target = f.profile/"cache/media/remove"
         for _ in range(3):
             click("advanced-purge-confirm")
@@ -273,12 +274,12 @@ def exercise(window, process, log, destination):
     assert not advanced()["flags"]["purge-confirm"], "Confirmation restée ouverte"
     show("advanced-feedback-purge")
     f.capture("advanced-purged")
-    # Fenêtre étroite : chaque contrôle reste dans la colonne de contenu.
+    # Narrow window: each control stays in the content column.
     f.xdo("windowsize", window, 950, 650)
     f.wait(lambda: f.bounds("settings-panel")[3] < 650, "La fenêtre étroite n’a pas été rendue")
-    # La navigation doit avoir repris sa place dans la fenêtre redimensionnée
-    # avant de viser une rubrique : un clic sur l'ancienne position tomberait
-    # sur le fond et fermerait la fenêtre.
+    # The navigation must have settled in the resized window before targeting a
+    # section: a click at the old position would fall on the background and
+    # close the window.
     def settled():
         layout = f.load("preview-layout.json")
         panel, nav = layout["settings-panel"], layout["settings-nav-area"]

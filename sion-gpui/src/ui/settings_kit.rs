@@ -1,15 +1,13 @@
-//! Briques de la fenêtre Paramètres, d'après la maquette C : une section
-//! porte une légende en capitales et un ou plusieurs groupes ; un groupe
-//! empile des lignes « icône · libellé et indication · contrôle », séparées
-//! par un filet qui commence après l'icône.
+//! Bricks of the Settings window: a section carries a caption in capitals and
+//! one or several groups; a group stacks "icon · label and hint · control"
+//! lines, separated by a thin rule that starts after the icon.
 //!
-//! Les couleurs suivent la palette : fond de fenêtre `card`, groupe `high`,
-//! filet et survol `highest`, contours `outline_variant`, indications
-//! `outline`.
+//! The colours follow the palette: window background `card`, group `high`, rule
+//! and hover `highest`, outlines `outline_variant`, hints `outline`.
 use super::*;
-use gpui_component::menu::{DropdownMenu, PopupMenuItem};
+use gpui_component::menu::DropdownMenu;
 
-/// Style d'un bouton de ligne.
+/// Style of a line button.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum KitButton {
     /// Contour fin, fond transparent.
@@ -20,7 +18,7 @@ pub(super) enum KitButton {
     Danger,
 }
 
-/// Une option d'un contrôle segmenté : clé relevée, libellé, action, état.
+/// An option of a segmented control: recorded key, label, action, state.
 pub(super) struct Segment {
     pub id: String,
     pub label: String,
@@ -45,7 +43,7 @@ impl Segment {
 }
 
 impl SionApp {
-    /// Une section : légende facultative en capitales, puis ses blocs.
+    /// A section: optional caption in capitals, then its blocks.
     pub(super) fn kit_section(&self, caption: Option<&str>) -> Div {
         let mut section = div()
             .flex()
@@ -67,7 +65,7 @@ impl SionApp {
         section
     }
 
-    /// Groupe arrondi de lignes. `key` (non vide) relève son rectangle.
+    /// Rounded group of lines. `key` (non-empty) records its rectangle.
     pub(super) fn kit_group(&self, key: &str, rows: Vec<AnyElement>) -> Div {
         let p = self.palette;
         let mut group = div()
@@ -98,7 +96,7 @@ impl SionApp {
         group
     }
 
-    /// Bloc libre sur le fond d'un groupe (seuil du micro, mise à jour).
+    /// Free block on the background of a group (microphone threshold, update).
     pub(super) fn kit_panel(&self, key: &str) -> Div {
         let mut panel = div()
             .relative()
@@ -136,7 +134,7 @@ impl SionApp {
             .child(Icon::new(icon).size(px(16.)).text_color(color))
     }
 
-    /// Libellé d'une ligne et son indication.
+    /// Label of a line and its hint.
     pub(super) fn kit_label(
         &self,
         label: impl Into<SharedString>,
@@ -156,7 +154,7 @@ impl SionApp {
             })
     }
 
-    /// Ligne : icône, libellé (et indication), contrôle à droite.
+    /// Line: icon, label (and hint), control on the right.
     pub(super) fn kit_row(
         &self,
         icon: IconName,
@@ -182,19 +180,15 @@ impl SionApp {
             .when_some(right, |d, right| d.child(right))
     }
 
-    /// Ligne cliquable entière (importer un thème, choisir un modèle).
-    pub(super) fn kit_action_row(
+    /// Frame of a row that reacts as a whole.
+    pub(super) fn kit_clickable(
         &self,
-        id: impl Into<SharedString>,
-        icon: IconName,
-        label: impl Into<SharedString>,
-        hint: Option<SharedString>,
+        id: impl Into<ElementId>,
         action: UiAction,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let id = id.into();
         let p = self.palette;
-        self.bare_control(id.clone(), action, cx)
+        self.bare_control(id, action, cx)
             .relative()
             .w_full()
             .min_w_0()
@@ -207,6 +201,21 @@ impl SionApp {
             .text_size(px(13.))
             .text_color(p.text)
             .hover(move |style| style.bg(p.highest))
+    }
+
+    /// Entirely clickable line (import a theme, choose a model).
+    pub(super) fn kit_action_row(
+        &self,
+        id: impl Into<SharedString>,
+        icon: IconName,
+        label: impl Into<SharedString>,
+        hint: Option<SharedString>,
+        action: UiAction,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let id = id.into();
+        let p = self.palette;
+        self.kit_clickable(id.clone(), action, cx)
             .child(self.kit_icon(icon, p.muted))
             .child(
                 self.kit_label(label, hint)
@@ -216,7 +225,7 @@ impl SionApp {
             .child(self.record_bounds(&id))
     }
 
-    /// Interrupteur seul (dessin) : 36 × 20, pastille de 14 px.
+    /// Switch alone (drawing): 36 × 20, 14 px knob.
     pub(super) fn kit_switch(&self, on: bool) -> Div {
         let p = self.palette;
         div()
@@ -237,8 +246,8 @@ impl SionApp {
             )
     }
 
-    /// Ligne à interrupteur : toute la ligne bascule. `id` relève
-    /// l'interrupteur (le harnais clique dessus).
+    /// Line with a switch: the whole line toggles. `id` records the switch (the
+    /// harness clicks on it).
     #[allow(clippy::too_many_arguments)]
     pub(super) fn kit_switch_row(
         &self,
@@ -253,30 +262,18 @@ impl SionApp {
     ) -> Stateful<Div> {
         let id = id.into();
         let p = self.palette;
-        self.bare_control(
+        self.kit_clickable(
             SharedString::from(format!("{id}-row")),
             if enabled { action } else { UiAction::Noop },
             cx,
         )
-        .relative()
-        .w_full()
-        .min_w_0()
-        .min_h(px(42.))
-        .px(px(12.))
-        .py(px(7.))
-        .gap(px(12.))
-        .justify_start()
-        .rounded(px(0.))
-        .text_size(px(13.))
-        .text_color(p.text)
-        .hover(move |style| style.bg(p.highest))
         .when(!enabled, |d| d.opacity(0.5).cursor(CursorStyle::Arrow))
         .child(self.kit_icon(icon, p.muted))
         .child(self.kit_label(label, hint))
         .child(self.kit_switch(on).child(self.record_bounds(&id)))
     }
 
-    /// Ligne à interrupteur d'une préférence (`UiAction::ToggleSetting`).
+    /// Line with a switch for a preference (`UiAction::ToggleSetting`).
     pub(super) fn kit_setting_row(
         &self,
         key: &'static str,
@@ -298,7 +295,7 @@ impl SionApp {
         )
     }
 
-    /// Bouton de ligne : 30 px, coins de 9 px, libellé de 12 px.
+    /// Line button: 30 px, 9 px corners, 12 px label.
     pub(super) fn kit_button(
         &self,
         id: impl Into<SharedString>,
@@ -345,7 +342,7 @@ impl SionApp {
             .child(self.record_bounds(&id))
     }
 
-    /// Bouton carré à icône, contour fin (écouter, changer, monter…).
+    /// Square icon button, thin outline (listen, change, move up…).
     pub(super) fn kit_icon_button(
         &self,
         id: impl Into<SharedString>,
@@ -372,8 +369,9 @@ impl SionApp {
             .child(self.record_bounds(&id))
     }
 
-    /// Contrôle segmenté. Dans une ligne, fond `card` et segments de 26 px ;
-    /// seul (`wide`), il prend la largeur, fond `high` et segments de 30 px.
+    /// Segmented control. In a line, `card` background and 26 px segments;
+    /// alone (`wide`), it takes the width, `high` background and 30 px
+    /// segments.
     pub(super) fn kit_segmented(
         &self,
         key: &str,
@@ -424,8 +422,115 @@ impl SionApp {
         row
     }
 
-    /// Liste déroulante compacte, à droite d'une ligne. Relève
-    /// `settings-{id}` et `settings-{id}-label`.
+    /// Search field of a window. `id` is where the checks click.
+    pub(super) fn kit_search(&self, input: &Entity<InputState>, id: &str, disabled: bool) -> Div {
+        let p = self.palette;
+        div()
+            .relative()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .h(px(34.))
+            .px(px(10.))
+            .flex_shrink_0()
+            .rounded(px(10.))
+            .bg(p.high)
+            .child(Icon::new(IconName::Search).size(px(14.)).text_color(p.outline))
+            .child(
+                div().flex_1().min_w_0().child(
+                    Input::new(input)
+                        .appearance(false)
+                        .bordered(false)
+                        .text_size(px(13.))
+                        .disabled(disabled),
+                ),
+            )
+            .child(self.record_bounds(id))
+    }
+
+    /// Entry of the side list of a window; the caller adds its label.
+    pub(super) fn kit_nav_item(
+        &self,
+        id: &str,
+        icon: IconName,
+        action: UiAction,
+        selected: bool,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let p = self.palette;
+        self.control(SharedString::from(id.to_owned()), action, cx)
+            .relative()
+            .w_full()
+            .h(px(30.))
+            .flex_shrink_0()
+            .justify_start()
+            .gap(px(10.))
+            .px(px(8.))
+            .rounded(px(9.))
+            .text_size(px(13.))
+            .text_color(if selected { p.text } else { p.muted })
+            .when(selected, |d| d.bg(p.highest))
+            .child(
+                Icon::new(icon)
+                    .size(px(15.))
+                    .text_color(if selected { p.accent } else { p.outline }),
+            )
+    }
+
+    /// Title of a group in the side list of a window.
+    pub(super) fn kit_nav_caption(&self, key: &str) -> Div {
+        div()
+            .px(px(8.))
+            .py(px(4.))
+            .text_size(px(11.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(self.palette.outline)
+            .child(t(key).to_uppercase())
+    }
+
+    /// Large window with a side list, over the rest of the application
+    /// (settings, administration). `name` prefixes the measured surfaces.
+    pub(super) fn kit_window(
+        &self,
+        name: &str,
+        size: (Pixels, Pixels),
+        nav: impl IntoElement,
+        pane: impl IntoElement,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let p = self.palette;
+        let card = div()
+            .id(SharedString::from(format!("{name}-window")))
+            .relative()
+            .w(size.0)
+            .h(size.1)
+            .flex()
+            .rounded(px(16.))
+            .overflow_hidden()
+            .bg(p.card)
+            .border_1()
+            .border_color(p.outline_variant)
+            .shadow_lg()
+            .text_color(p.text)
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(nav)
+            .child(pane)
+            .child(self.record_bounds(&format!("{name}-panel")));
+        self.modal_backdrop(
+            SharedString::from(format!("{name}-backdrop")),
+            rgba(0x00000066),
+            Some(|this, window, cx| this.act(UiAction::Close, window, cx)),
+            cx,
+        )
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(card)
+        .into_any_element()
+    }
+
+    /// Compact drop-down list, on the right of a line. Records `settings-{id}`
+    /// and `settings-{id}-label`.
     pub(super) fn kit_select(
         &self,
         id: &str,
@@ -458,19 +563,7 @@ impl SionApp {
                     .child(self.record_bounds(&format!("{key}-label"))),
             )
             .dropdown_caret(true)
-            .dropdown_menu(move |mut menu, _, _| {
-                for (label, action) in &choices {
-                    let view = view.clone();
-                    let action = action.clone();
-                    menu = menu.item(PopupMenuItem::new(label.clone()).on_click(
-                        move |_, window, cx| {
-                            let _ =
-                                view.update(cx, |this, cx| this.act(action.clone(), window, cx));
-                        },
-                    ));
-                }
-                menu
-            });
+            .dropdown_menu(actions_menu(choices, view));
         div()
             .relative()
             .flex_shrink_0()
@@ -480,7 +573,7 @@ impl SionApp {
             .into_any_element()
     }
 
-    /// Petit bouton carré de pas (− / +).
+    /// Small square step button (− / +).
     pub(super) fn kit_mini(
         &self,
         id: impl Into<SharedString>,
@@ -502,7 +595,7 @@ impl SionApp {
             .child(self.record_bounds(&id))
     }
 
-    /// − valeur + : la valeur garde une largeur fixe.
+    /// − value +: the value keeps a fixed width.
     pub(super) fn kit_stepper(
         &self,
         minus: (&str, UiAction),
@@ -527,7 +620,7 @@ impl SionApp {
             .child(self.kit_mini(SharedString::from(plus.0.to_owned()), "+", plus.1, cx))
     }
 
-    /// Curseur de 120 px et sa valeur, à droite d'une ligne.
+    /// 120 px slider and its value, on the right of a line.
     pub(super) fn kit_slider(
         &self,
         key: &str,
@@ -556,7 +649,7 @@ impl SionApp {
             )
     }
 
-    /// Touche d'un raccourci, cliquable pour l'enregistrer.
+    /// Key of a shortcut, clickable to record it.
     pub(super) fn kit_key(
         &self,
         id: &str,

@@ -1,8 +1,9 @@
+import i18n from "../i18n";
+import { formatBytes } from "../utils/formatBytes";
 import { create } from "zustand";
 import * as voiceNativeService from "../services/voiceNativeService";
 import * as matrixService from "../services/matrixService";
 import { useEspacesStore } from "./useEspacesStore";
-import { resolveShareVideoCodec } from "./useMediaCapsStore";
 import { playMuteCue, playUnmuteCue, playDeafenCue, playUndeafenCue } from "../services/voiceChannelSounds";
 
 // Timestamp at which the app session started. Used as a cutoff for unread
@@ -11,10 +12,12 @@ import { playMuteCue, playUnmuteCue, playDeafenCue, playUndeafenCue } from "../s
 // otherwise channels display "99+" as soon as the client connects.
 export const APP_SESSION_START_TS = Date.now();
 
-/** Sérialise les bascules moteur mute/deafen : un enchaînement rapide F8/F9
- *  ne doit pas lancer des commandes concurrentes (le deafen sort le moteur de
- *  son holder, un mute simultané le croit absent — bug F9 — et le
- *  stop/start playout s'entrelace mal). Les appels s'exécutent dans l'ordre. */
+/**
+ * Serialises the mute/deafen toggles of the engine: a quick succession must not
+ * start competing commands (deafening takes the engine out of its holder, a
+ * simultaneous mute believes it missing, and the stop/start of the playout
+ * interleaves badly). The calls run in order.
+ */
 let engineToggleChain: Promise<unknown> = Promise.resolve();
 function chainEngineToggle(op: () => Promise<unknown>): Promise<unknown> {
   engineToggleChain = engineToggleChain.catch(() => {}).then(op);
@@ -35,9 +38,9 @@ export type MobileView = "sidebar" | "channels" | "chat";
 export interface UserContextMenuState {
   userId: string;
   userName: string;
-  /** Photo connue de l'appelant, si le salon ne la donne pas. */
+  /** Photo known to the caller, when the room does not give it. */
   avatarUrl?: string;
-  /** Salon où s'appliquent les droits ; à défaut, le salon affiché. */
+  /** Room where the rights apply; otherwise, the displayed room. */
   salon?: string;
 }
 
@@ -46,39 +49,39 @@ interface AppState {
   connectedVoiceChannel: string | null;
   isMuted: boolean;
   isDeafened: boolean;
-  isScreenSharing: boolean;
-  /** Set to true when the user requested "Share audio" but the native OS
-   *  picker didn't attach an audio track (they unchecked the box, or the
-   *  platform can't capture system audio for that source — macOS whole-screen,
-   *  Firefox, etc.). Rendered as an inline banner next to the Stop button. */
-  screenShareAudioWarning: boolean;
   showAdmin: boolean;
   showSettings: boolean;
   showAccountPanel: boolean;
   pendingFiles: PendingFile[];
-  /** Texte partagé par une autre application, à mettre dans la saisie. */
+  /** Text shared by another application, to put in the text field. */
   texteRecu: string | null;
   setTexteRecu: (texte: string | null) => void;
   isDraggingOver: boolean;
   editingMessage: { eventId: string; text: string } | null;
   replyingTo: { eventId: string; senderId: string; user: string; text: string } | null;
   mobileView: MobileView;
-  isSpeaking: boolean;
   pendingAutoJoinVoice: string | null;
   connectingVoiceChannel: string | null;
-  /** Session vocale perdue (serveur redémarré, réseau) : Sion rejoint le
-   *  salon de lui-même (`reconnexionVocale.ts`). */
+  /**
+   * Voice session lost (restarted server, network): Sion joins the room again
+   * by itself (`reconnexionVocale.ts`).
+   */
   reconnexionVocale: { salon: string; essai: number } | null;
   setReconnexionVocale: (r: { salon: string; essai: number } | null) => void;
   /** True while voice E2EE is struggling locally (recent MissingKey errors —
    *  i.e. we can't decrypt a peer). Best available proxy for "voice E2EE is
    *  unhealthy right now"; surfaces the manual republish-presence recovery. */
   e2eeUnhealthy: boolean;
-  /** Écart estimé entre l'horloge locale et le serveur, en minutes. 0 = aligné.
-   *  Au-delà de la tolérance, l'utilisateur disparaît des salons vocaux des
-   *  autres et n'y voit plus personne — sans le moindre indice. */
+  /**
+   * Estimated difference between the local clock and the server, in minutes. 0
+   * = aligned. Beyond the tolerance, the user disappears from the voice rooms
+   * of the others and sees nobody there, without the slightest hint.
+   */
   clockSkewMin: number;
-  /** Carte de profil d'un membre, ouverte du fil, des membres, d'une mention ou du vocal. */
+  /**
+   * Profile card of a member, opened from the thread, the members, a mention or the voice
+   * room.
+   */
   userContextMenu: UserContextMenuState | null;
   /** Download completion toast */
   downloadNotification: { filename: string; path: string } | null;
@@ -91,13 +94,12 @@ interface AppState {
   disconnectVoice: () => void;
   toggleMute: (silent?: boolean) => void;
   toggleDeafen: () => void | Promise<void>;
-  toggleScreenShare: () => void;
   toggleAdmin: () => void;
   toggleSettings: () => void;
   toggleAccountPanel: () => void;
   addPendingFile: (file: File) => Promise<void> | void;
   fileError: string | null;
-  /** Affiche un message d'erreur transitoire au-dessus de la zone de saisie. */
+  /** Shows a passing error message above the text field. */
   setFileError: (message: string) => void;
   kickMessage: string | null;
   kickedFromRoom: string | null;
@@ -105,7 +107,6 @@ interface AppState {
   lastReadMessageId: Record<string, string>;
   setLastReadMessageId: (roomId: string, messageId: string) => void;
   removePendingFile: (id: string) => void;
-  clearPendingFiles: () => void;
   setDraggingOver: (v: boolean) => void;
   setEditingMessage: (msg: { eventId: string; text: string }) => void;
   clearEditingMessage: () => void;
@@ -113,12 +114,13 @@ interface AppState {
   clearReplyingTo: () => void;
   scrollToMessageId: string | null;
   setScrollToMessageId: (id: string | null) => void;
-  /** Message affiché en entier dans une fenêtre (épinglé ou réponse hors du
-   *  fil chargé, voir `allerAuMessage`). */
+  /**
+   * Message shown in full in a window (pinned message or reply outside the
+   * loaded thread, see `allerAuMessage`).
+   */
   apercuMessage: string | null;
   setApercuMessage: (id: string | null) => void;
   setMobileView: (view: MobileView) => void;
-  setIsSpeaking: (v: boolean) => void;
   setPendingAutoJoinVoice: (roomId: string | null) => void;
   setE2EEUnhealthy: (v: boolean) => void;
   setClockSkewMin: (v: number) => void;
@@ -134,8 +136,6 @@ export const useAppStore = create<AppState>((set, get) => ({
   connectedVoiceChannel: null,
   isMuted: false,
   isDeafened: false,
-  isScreenSharing: false,
-  screenShareAudioWarning: false,
   showAdmin: false,
   showSettings: false,
   showAccountPanel: false,
@@ -146,7 +146,6 @@ export const useAppStore = create<AppState>((set, get) => ({
   editingMessage: null,
   replyingTo: null,
   mobileView: "sidebar" as MobileView,
-  isSpeaking: false,
   pendingAutoJoinVoice: null,
   connectingVoiceChannel: null,
   e2eeUnhealthy: false,
@@ -165,15 +164,9 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (conserve && conserve.vocal !== id) useEspacesStore.setState({ espaceVocalConserve: null });
     set({ connectedVoiceChannel: id });
   },
-  // `isScreenSharing` doit retomber ici aussi. Une coupure réseau est réparée
-  // par LiveKit, qui republie les pistes : le partage reprend et l'indicateur
-  // reste juste. Un kick est au contraire une déconnexion définitive suivie
-  // d'une nouvelle session, où rien n'est republié — l'indicateur restait alors
-  // allumé, le bouton passait pour actif, et le premier clic au retour tentait
-  // d'ARRÊTER un partage inexistant au lieu d'en démarrer un.
   disconnectVoice: () => {
     if (useEspacesStore.getState().espaceVocalConserve) useEspacesStore.setState({ espaceVocalConserve: null });
-    set({ connectedVoiceChannel: null, isMuted: false, isDeafened: false, e2eeUnhealthy: false, isScreenSharing: false });
+    set({ connectedVoiceChannel: null, isMuted: false, isDeafened: false, e2eeUnhealthy: false });
   },
   setE2EEUnhealthy: (v: boolean) => set({ e2eeUnhealthy: v }),
   setClockSkewMin: (v: number) => set({ clockSkewMin: v }),
@@ -196,8 +189,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     // truthiness: this is also wired straight to button `onClick` handlers,
     // which inject the click event as the first arg — a truthy object that
     // would otherwise swallow the cue on every manual mute/unmute.
-    // Le cue est joué APRÈS l'action moteur : le stop/start de capture peut
-    // suspendre le sink audio partagé et couper un son démarré juste avant.
+    // The cue plays AFTER the engine action: stopping/starting the capture may
+    // suspend the shared audio sink and cut a sound started right before.
     if (silent !== true) {
       if (newMuted) playMuteCue();
       else playUnmuteCue();
@@ -207,11 +200,11 @@ export const useAppStore = create<AppState>((set, get) => ({
     const newDeafened = !get().isDeafened;
     console.log(`[Sion][deafen] toggleDeafen() store: ${get().isDeafened} → ${newDeafened}`);
     set({ isDeafened: newDeafened });
-    // ORDRE IMPOSÉ (bug F9 du 08/09) : le deafen Rust SORT le moteur de
-    // son holder pendant l'opération — un mute tiré en même temps le
-    // croit absent et abandonne en silence (micro live + sourdine).
-    // On attend donc la fin du deafen avant de couper le micro
-    // (le Rust attend aussi, cf. `wait_for_engine` : double sécurité).
+    // ORDER REQUIRED: the Rust deafen TAKES the engine out of its holder during
+    // the operation. A mute sent at the same time would believe it missing and
+    // give up silently (live microphone while deafened). So wait for the end of
+    // the deafen before muting the microphone (Rust waits too, see
+    // `wait_for_engine`: double safety).
     try {
       await chainEngineToggle(() => voiceNativeService.setVoiceNativeDeafened(newDeafened));
     } catch (err) {
@@ -222,60 +215,19 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (newDeafened && !get().isMuted) {
       get().toggleMute(true);
     } else if (newDeafened) {
-      // Garde-fou : le store peut croire le micro déjà coupé alors que le
-      // moteur publie encore (désync historique : "muté" affiché + micro
-      // live — les pairs entendent tout). La coupure moteur est idempotente
-      // ("micro déjà coupé" si vraiment coupé), donc on force sans risque.
+      // Safeguard: the store may believe the microphone already off while the
+      // engine still publishes ("muted" displayed + live microphone: the peers
+      // hear everything). Muting the engine is idempotent, so it is forced
+      // without risk.
       console.log("[Sion][deafen] micro déjà marqué muté — coupure moteur forcée (idempotente)");
       chainEngineToggle(() => voiceNativeService.setVoiceNativeMuted(true)).catch((err) => {
         console.error("[Sion] Failed to force native mute on deafen:", err);
       });
     }
-    // Cue APRÈS le stop/start du playout : sinon le sink partagé peut
-    // suspendre et avaler le son (sourdine/unsourdine intermittente).
+    // Cue AFTER the stop/start of the playout: otherwise the shared sink may
+    // suspend and swallow the sound.
     if (newDeafened) playDeafenCue();
     else playUndeafenCue();
-  },
-  toggleScreenShare: async () => {
-    const newSharing = !get().isScreenSharing;
-    // Capture + publication Rust avec les réglages du menu. État posé après
-    // succès moteur, jamais de partage fantôme affiché. `screenShareAudioWarning`
-    // ("Sans son") reflète l'absence de piste audio publiée.
-    const { useSettingsStore } = await import("./useSettingsStore");
-    const settings = useSettingsStore.getState();
-    const wantAudio = settings.screenShareAudio;
-    // L'identifiant `screen:N:0` est un index de moniteur historique qui ne
-    // correspond pas forcément au DesktopCapturer natif. Sur Wayland, laisser
-    // le portail KDE fournir sa propre source ; réutiliser ce nombre peut
-    // sélectionner un flux périmé et produire une piste noire.
-    const isWindows = typeof navigator !== "undefined" && /Windows/i.test(navigator.userAgent);
-    const sourceMatch = isWindows
-      ? settings.screenShareSourceId?.match(/^screen:(\d+):/)
-      : null;
-    const sourceId = sourceMatch ? Number(sourceMatch[1]) : undefined;
-    let audioPublished: boolean;
-    try {
-      const autoQuality = settings.screenShareQualityMode === "auto";
-        const result = await voiceNativeService.setVoiceNativeScreensharing(newSharing, {
-          sourceId,
-          withAudio: wantAudio,
-          // Automatique = dimensions de la source conservées dans un plafond
-          // 1440p/30 ; congestion WebRTC et simulcast adaptent ensuite le débit.
-          resolution: autoQuality ? "1440p" : settings.screenShareResolution,
-          framerate: autoQuality ? 30 : settings.screenShareFramerate,
-          videoCodec: resolveShareVideoCodec(settings.screenShareCodec),
-        });
-      audioPublished = result.audioPublished;
-    } catch (err) {
-      console.warn("[Sion][voix-native] partage d'écran natif impossible:", err);
-      set({ fileError: `Partage d'écran impossible : ${String(err)}` });
-      setTimeout(() => set({ fileError: null }), 5000);
-      return;
-    }
-    set({
-      isScreenSharing: newSharing,
-      screenShareAudioWarning: newSharing && wantAudio && !audioPublished,
-    });
   },
   toggleAdmin: () => set((s) => ({ showAdmin: !s.showAdmin, showSettings: s.showAdmin ? s.showSettings : false })),
   toggleSettings: () => set((s) => ({ showSettings: !s.showSettings, showAdmin: s.showSettings ? s.showAdmin : false })),
@@ -299,10 +251,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     } catch { /* use default */ }
 
     if (file.size > maxSize) {
-      const maxMB = Math.round(maxSize / 1024 / 1024);
-      const fileMB = Math.round(file.size / 1024 / 1024);
-      const msg = `Fichier trop volumineux (${fileMB} MB). La limite du serveur est de ${maxMB} MB.`;
-      set({ fileError: msg });
+      set({ fileError: i18n.t("chat.fileTooLarge", { size: formatBytes(file.size), max: formatBytes(maxSize) }) });
       setTimeout(() => set({ fileError: null }), 5000);
       return;
     }
@@ -319,10 +268,6 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (pf?.previewUrl) URL.revokeObjectURL(pf.previewUrl);
     set((s) => ({ pendingFiles: s.pendingFiles.filter((f) => f.id !== id) }));
   },
-  clearPendingFiles: () => {
-    get().pendingFiles.forEach((f) => { if (f.previewUrl) URL.revokeObjectURL(f.previewUrl); });
-    set({ pendingFiles: [] });
-  },
   setDraggingOver: (v) => set({ isDraggingOver: v }),
   setEditingMessage: (msg) => set({ editingMessage: msg }),
   clearEditingMessage: () => set({ editingMessage: null }),
@@ -333,7 +278,6 @@ export const useAppStore = create<AppState>((set, get) => ({
   apercuMessage: null,
   setApercuMessage: (id) => set({ apercuMessage: id }),
   setMobileView: (view) => set({ mobileView: view }),
-  setIsSpeaking: (v) => set({ isSpeaking: v }),
   setPendingAutoJoinVoice: (roomId) => set({ pendingAutoJoinVoice: roomId }),
   reconnexionVocale: null,
   setReconnexionVocale: (r) => set({ reconnexionVocale: r }),

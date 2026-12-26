@@ -1,4 +1,4 @@
-/** Pièces des écrans de connexion, d'inscription et d'attente. */
+/** Parts of the sign-in, sign-up and waiting screens. */
 import { useId, type InputHTMLAttributes, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { reglesMotDePasse, type PolitiqueMotDePasse } from "../../services/entree";
@@ -41,7 +41,7 @@ export function Icone({ nom, taille = 22, epaisseur = 2 }: { nom: NomIcone; tail
   );
 }
 
-/** Colonne commune : langue toujours accessible, mascotte sur grand écran. */
+/** Common column: language always reachable, mascot on a large screen. */
 export function CadreEntree({ logo = false, children }: { logo?: boolean; children: ReactNode }) {
   const { t } = useTranslation();
   const langue = useSettingsStore((s) => s.language);
@@ -54,7 +54,7 @@ export function CadreEntree({ logo = false, children }: { logo?: boolean; childr
             {logo && <img src="/branding/logo-texte.webp" alt="Sion" />}
             <label className="sion-entree-langue">
               <Icone nom="globe" taille={14} />
-              <select aria-label={t("entry.language")} value={langue} onChange={(e) => useSettingsStore.getState().setLanguage(e.target.value)}>
+              <select aria-label={t("settings.language")} value={langue} onChange={(e) => useSettingsStore.getState().setLanguage(e.target.value)}>
                 <option value="fr">FR</option>
                 <option value="en">EN</option>
                 <option value="">{t("entry.languageAuto")}</option>
@@ -90,7 +90,7 @@ export function Etapes({ noms, courante }: { noms: string[]; courante: number })
 
 export type Aide = { texte: string; ton?: "erreur" | "bon" };
 
-/** Champ nommé, avec ce qui l'entoure et sa ligne d'aide. */
+/** Named field, with what surrounds it and its help line. */
 export function Champ({ nom, avant, apres, aide, refuse = false, children, ...champ }: {
   nom: string;
   avant?: ReactNode;
@@ -122,7 +122,7 @@ export function Champ({ nom, avant, apres, aide, refuse = false, children, ...ch
   );
 }
 
-/** Règles d'un nouveau mot de passe, cochées au fil de la frappe. */
+/** Rules of a new password, ticked as it is typed. */
 export function ReglesMotDePasse({ politique, motDePasse }: { politique: PolitiqueMotDePasse; motDePasse: string }) {
   const { t } = useTranslation();
   return (
@@ -134,7 +134,7 @@ export function ReglesMotDePasse({ politique, motDePasse }: { politique: Politiq
   );
 }
 
-/** Icône, titre et texte ; sur fond plein quand c'est un message. */
+/** Icon, title and text; on a filled background when it is a message. */
 export function Message({ icone, titre, texte, ton }: { icone: NomIcone; titre: string; texte: string; ton?: "neutre" | "erreur" }) {
   return (
     <div className="sion-entree-message" data-ton={ton} role={ton === "erreur" ? "alert" : undefined}>
@@ -144,7 +144,7 @@ export function Message({ icone, titre, texte, ton }: { icone: NomIcone; titre: 
   );
 }
 
-/** Refus du serveur, au-dessus du bouton qui l'a provoqué. */
+/** Refusal of the server, above the button that caused it. */
 export function Refus({ texte }: { texte: string | null }) {
   if (!texte) return null;
   return (
@@ -155,7 +155,7 @@ export function Refus({ texte }: { texte: string | null }) {
   );
 }
 
-/** Écran d'attente : ce que la personne doit faire ailleurs. */
+/** Waiting screen: what the person must do elsewhere. */
 export function Attente({ icone, titre, texte, note, action, autre }: {
   icone: NomIcone;
   titre: string;

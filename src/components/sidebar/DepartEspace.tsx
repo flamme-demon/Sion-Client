@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useMatrixStore } from "../../stores/useMatrixStore";
 import { useAppStore } from "../../stores/useAppStore";
@@ -13,16 +13,13 @@ export function DepartEspace({ espaceId, action, onAnnuler }: {
   action: (travail: () => Promise<void>) => Promise<void>;
   onAnnuler: () => void;
 }) {
-  const { t, i18n } = useTranslation(undefined, { bindI18n: "languageChanged loaded" });
+  const { t } = useTranslation();
   const channels = useMatrixStore((s) => s.channels);
   const hierarchies = useEspacesStore((s) => s.hierarchies);
   const vocal = useAppStore((s) => s.connectedVoiceChannel);
   const { leaveVoiceChannel } = useVoiceChannel();
   const [complet, setComplet] = useState(true);
   const [choix, setChoix] = useState<Record<string, boolean>>({});
-  useEffect(() => {
-    if (import.meta.env.DEV && i18n && !i18n.exists("spaces.leaveWithRooms")) void i18n.reloadResources().catch(() => {});
-  }, [i18n]);
   const plan = planDepartEspace(channels, espaceId, hierarchies);
   const selection = complet ? plan.filter((p) => choix[p.salon.id] ?? !p.partageAvec.length) : [];
   const confirmer = () => action(async () => {
@@ -62,7 +59,7 @@ export function DepartEspace({ espaceId, action, onAnnuler }: {
     {vocal && selection.some((p) => p.salon.id === vocal) && <p>{t("spaces.leaveVoice")}</p>}
     <p>{t("spaces.leaveKeepDMs")}</p>
     <div className="sion-espaces-actions">
-      <button type="button" className="sion-espaces-annuler" data-annuler-depart-espace onClick={onAnnuler}>{t("auth.cancel")}</button>
+      <button type="button" className="sion-espaces-annuler" data-annuler-depart-espace onClick={onAnnuler}>{t("common.cancel")}</button>
       <button type="button" className="sion-espaces-danger" data-confirmer-depart-espace onClick={() => void confirmer()}>{t("spaces.leave")}</button>
     </div>
   </div>;

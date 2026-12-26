@@ -40,7 +40,7 @@ def helpers(f, window):
         time.sleep(.25)
 
     def press(name, predicate, message):
-        """Clic synthétique avec reprise : un clic peut se perdre en frame."""
+        """Synthetic click with a retry: a click can be lost during a frame."""
         for _ in range(3):
             f.click(name)
             try:
@@ -84,7 +84,7 @@ def signin(window, process, log, destination):
     assert abs(aside[2] - 420.) <= 1 and aside[0] <= 1, aside
     assert form[0] >= aside[0] + aside[2] and form[2] <= 417., (form, aside)
 
-    # Mot de passe : le bouton attend l'identifiant et le mot de passe.
+    # Password: the button waits for the identifier and the password.
     choose_server(f, state, layout, type_into, "sion.test", ["invitation"])
     assert state()["software"] == "Continuwuity 26.9.0", state()
     f.wait(lambda: "login-username" in layout() and "login-password" in layout(), "Password fields missing")
@@ -99,7 +99,7 @@ def signin(window, process, log, destination):
     time.sleep(.3)
     f.capture("refused")
 
-    # Fournisseurs à côté du mot de passe, puis page du serveur seule.
+    # Providers next to the password, then the page of the server alone.
     choose_server(f, state, layout, type_into, "ecole.test", ["fournisseur"])
     f.wait(lambda: all(k in layout() for k in ("login-password", "login-provider-0", "login-provider-1")), "Providers missing")
     first, second = f.bounds("login-provider-0"), f.bounds("login-provider-1")
@@ -114,14 +114,14 @@ def signin(window, process, log, destination):
     press("login-cancel", lambda: state()["step"] == "server", "Cancel did not bring the form back")
     assert state()["error"] is None, state()
 
-    # Injoignable : pas de champ inutile, « Réessayer ».
+    # Unreachable: no useless field, "Try again".
     choose_server(f, state, layout, type_into, "inconnu.test", "unreachable")
     f.wait(lambda: "login-unreachable" in layout() and "login-username" not in layout(), "Unreachable server not explained")
     f.capture("unreachable")
-    # Serveur local : l'adresse demandée garde son http://.
+    # Local server: the requested address keeps its http://.
     choose_server(f, state, layout, type_into, "http://inconnu.test:8448", "unreachable")
 
-    # Fenêtre étroite : la mascotte s'efface, rien ne déborde.
+    # Narrow window: the mascot goes away, nothing overflows.
     choose_server(f, state, layout, type_into, "sion.test", ["invitation"])
     f.xdo("windowsize", "--sync", window, 720, 760)
     f.wait(lambda: "login-aside" not in layout(), "Narrow sign-in keeps the mascot")
@@ -177,7 +177,8 @@ def doors(window, process, log, destination):
     f.capture("browser-waiting")
     press("login-cancel", lambda: state()["step"] == "server", "Cancel did not bring the server step back")
 
-    # Un lien collé remplit le serveur et ouvre le compte ; périmé, il le dit.
+    # A pasted link fills in the server and opens the account; expired, it says
+    # so.
     choose_server(f, state, layout, type_into, "ferme.test", "closed")
     type_into("register-token", "sion:inscription?serveur=sion.test&jeton=previewInvite44")
     f.wait(lambda: fields()["server"] == "sion.test" and state()["step"] == "account", "A pasted link did not open the account step")
@@ -198,7 +199,7 @@ def account(window, process, log, destination):
     sign_up_to_step_two(f, state, layout, type_into, press)
     f.capture("empty")
 
-    # Identifiant : caractères refusés, pris, puis libre.
+    # Identifier: refused characters, taken, then free.
     type_into("register-username", "hugo bernard")
     f.wait(lambda: not fields()["ready"], "A space was accepted")
     f.capture("name-forbidden")
@@ -219,12 +220,12 @@ def account(window, process, log, destination):
         assert inside(f.bounds(key), form), (key, f.bounds(key), form)
     f.capture("ready")
 
-    # Retour au serveur : rien n'est perdu.
+    # Back to the server: nothing is lost.
     press("register-back", lambda: state()["step"] == "server", "Change did not return to the server")
     press("register-next", lambda: state()["step"] == "account", "Continue did not return to the account")
     assert fields()["localpart"] == "hugo" and fields()["ready"], fields()
 
-    # Création : le compte attend la validation.
+    # Creation: the account waits for approval.
     press("register-create", lambda: state()["pending"], "The new account did not reach approval")
     f.wait(lambda: all(k in layout() for k in ("login-waiting", "pending-check", "pending-logout")), "Approval screen missing")
     assert fields()["user"] == "@hugo:sion.test" and state()["pending_fresh"], (fields(), state())
@@ -235,7 +236,7 @@ def account(window, process, log, destination):
     press("pending-logout", lambda: not state()["pending"] and not status()["register"], "Sign-out did not leave the approval screen")
     assert fields()["user"] is None, fields()
 
-    # Seconde inscription, validée : l'espace s'ouvre.
+    # Second sign-up, approved: the space opens.
     open_sign_up(status, press)
     sign_up_to_step_two(f, state, layout, type_into, press)
     press("register-create", lambda: state()["pending"], "Second sign-up did not reach approval")
@@ -252,7 +253,7 @@ def waiting(window, process, log, destination):
     f.wait(lambda: "login-form" in layout(), "Sign-in screen missing")
     open_sign_up(status, press)
 
-    # E-mail, conditions et règles du serveur (12 caractères, un chiffre).
+    # E-mail, terms and rules of the server (12 characters, one digit).
     choose_server(f, state, layout, type_into, "courriel.test", ["courriel"])
     f.capture("mail-door")
     press("register-next", lambda: state()["step"] == "account", "The mail door did not open the account step")
@@ -281,7 +282,7 @@ def waiting(window, process, log, destination):
     press("login-cancel", lambda: state()["step"] == "account", "Change address did not return to the form")
     assert fields()["email"] == "hugo+sion@exemple.org" and state()["error"] is None, (fields(), state())
 
-    # Captcha : rempli dans Sion, passé dans le navigateur.
+    # Captcha: filled in Sion, passed in the browser.
     press("register-back", lambda: state()["step"] == "server", "Change did not return to the server")
     choose_server(f, state, layout, type_into, "captcha.test", ["captcha"])
     press("register-next", lambda: state()["step"] == "account", "The captcha door did not open the account step")
@@ -309,7 +310,7 @@ def english(window, process, log, destination):
     type_into("login-password", "motdepasse-1")
     f.wait(lambda: fields()["ready"], "A valid form stays blocked (EN)")
     f.capture("en-account")
-    # La langue change sans rien effacer.
+    # The language changes without erasing anything.
     f.click("login-language")
     time.sleep(.4)
     f.capture("en-language-menu")
@@ -322,7 +323,7 @@ def english(window, process, log, destination):
 
 
 def qr(window, process, log, destination):
-    """Ordinateur connecté en scannant son QR code avec un téléphone."""
+    """Computer signed in by scanning its QR code with a phone."""
     f = feedback.Fixture(window, process, log, destination)
     status, state, fields, layout, type_into, press, inside = helpers(f, window)
     choose_server(f, state, layout, type_into, "ecole.test", ["fournisseur"])
@@ -330,7 +331,7 @@ def qr(window, process, log, destination):
     assert f.bounds("login-qr")[1] < f.bounds("login-server")[1] < f.bounds("login")[1], "The QR button must come first"
     f.capture("qr-sign-in")
 
-    # QR affiché, puis abandon : le formulaire revient tel quel.
+    # QR code displayed, then given up: the form comes back as it was.
     press("login-qr", lambda: state()["step"] == "qr", "The QR code did not show")
     f.wait(lambda: "login-qr-image" in layout() and "login-qr-steps" in layout(), "QR code or steps missing")
     size = f.bounds("login-qr-image")
@@ -342,7 +343,7 @@ def qr(window, process, log, destination):
     time.sleep(2.6)
     assert state()["step"] == "server", "A cancelled QR code came back"
 
-    # Code faux : refusé sous le bouton, et on peut recommencer.
+    # Wrong code: refused under the button, and one can start again.
     def scanned():
         press("login-qr", lambda: state()["step"] in ("qr", "qr-code"), "The QR code did not show again")
         f.wait(lambda: state()["step"] == "qr-code" and "login-qr-code" in layout(), "The code is not asked")
@@ -361,7 +362,7 @@ def qr(window, process, log, destination):
     time.sleep(.3)
     f.capture("qr-refused")
 
-    # Bon code, autorisation, clés, arrivée ; l'espace attend un clic.
+    # Right code, authorisation, keys, arrival; the workspace waits for a click.
     scanned()
     f.key("4")
     f.key("7")

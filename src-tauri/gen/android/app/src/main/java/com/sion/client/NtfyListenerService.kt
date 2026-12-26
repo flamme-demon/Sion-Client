@@ -16,8 +16,8 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 /**
- * Écoute continue du sujet ntfy de l'appareil (SSE) : chaque avis de message
- * passe à `PushRecus`, qui notifie si l'interface n'est pas là.
+ * Continuous listening to the ntfy topic of the device (SSE): each message
+ * notice goes to `PushRecus`, which notifies when the interface is not there.
  */
 class NtfyListenerService : Service() {
 
@@ -27,25 +27,30 @@ class NtfyListenerService : Service() {
         const val EXTRA_TOPIC_URL = "topic_url"
         private const val ATTENTE_MIN = 5_000L
         private const val ATTENTE_MAX = 120_000L
-        /** Verrou de réveil pendant une reconnexion : les attentes et délais
-         *  de connexion ne s'écoulent pas quand le téléphone dort. Renouvelé
-         *  à chaque essai, il ne survit pas à une reconnexion bloquée. */
+        /**
+         * Wake lock during a reconnection: waits and connection timeouts do not
+         * run while the phone sleeps. Renewed at each attempt, it does not
+         * outlive a stuck reconnection.
+         */
         private const val VERROU_RECONNEXION_MS = 3 * 60_000L
-        /** Le temps de traiter un avis reçu (notification comprise). */
+        /** Time to handle a received notice (notification included). */
         private const val VERROU_AVIS_MS = 10_000L
 
         var isRunning = false
             private set
 
-        /** Dernier signe de vie de la connexion (avis ou keepalive, toutes
-         *  les 45 s), heure murale. */
+        /**
+         * Last sign of life of the connection (notice or keepalive, every 45
+         * s), wall clock.
+         */
         @Volatile var dernierSignal = 0L
             private set
         @Volatile private var actif: NtfyListenerService? = null
 
-        /** Relève périodique : une connexion qui ne dit plus rien depuis
-         *  `silenceMax` est morte sans le savoir (téléphone endormi, son délai
-         *  de lecture ne s'écoule pas) : remplacée. */
+        /**
+         * Periodic check: a connection silent for `silenceMax` is dead without
+         * knowing it (phone asleep, its read timeout does not run): replaced.
+         */
         fun relancerSiMuette(silenceMax: Long) {
             val service = actif ?: return
             if (dernierSignal != 0L && System.currentTimeMillis() - dernierSignal > silenceMax) {
@@ -61,11 +66,7 @@ class NtfyListenerService : Service() {
             val intent = Intent(context, NtfyListenerService::class.java).apply {
                 putExtra(EXTRA_TOPIC_URL, topicUrl)
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
-            }
+            context.startForegroundService(intent)
         }
 
         fun stop(context: Context) {
@@ -77,15 +78,19 @@ class NtfyListenerService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     @Volatile private var listenerThread: Thread? = null
     @Volatile private var shouldRun = true
-    /** Sujet de l'écoute en cours. */
+    /** Topic of the current listening. */
     private var sujetEcoute: String? = null
-    /** Une écoute par génération : remplacée (nouveau sujet), l'ancienne
-     *  s'arrête d'elle-même au lieu de lire en parallèle. */
+    /**
+     * One listening per generation: once replaced (new topic), the old one
+     * stops by itself instead of reading in parallel.
+     */
     @Volatile private var generation = 0
     @Volatile private var connexion: HttpURLConnection? = null
-    /** Réveil de l'attente entre deux connexions (réseau revenu, arrêt).
-     *  Pas `Thread.interrupt()` : la pile HTTP d'Android consomme
-     *  l'interruption, et l'attente durait quand même. */
+    /**
+     * Wakes the wait between two connections (network back, stop). Not
+     * `Thread.interrupt()`: the HTTP stack of Android swallows the
+     * interruption, and the wait went on.
+     */
     private val reveil = Object()
     private var reveille = false
 
@@ -94,11 +99,9 @@ class NtfyListenerService : Service() {
         createNotificationChannels()
         isRunning = true
 
-        // Pas de verrou de réveil permanent : tenu du démarrage à l'arrêt du
-        // service (des jours), il empêchait le téléphone de dormir — 1 h 45
-        // d'affilée et 6 min de CPU en 2 h, appli fermée (05/10). Connecté,
-        // chaque paquet entrant réveille le téléphone ; le verrou n'est pris
-        // que le temps d'une reconnexion ou d'un avis.
+        // No permanent wake lock: held for days, it kept the phone from
+        // sleeping. When connected, each incoming packet wakes the phone; the
+        // lock is only taken during a reconnection or a notice.
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "sion:pushlistener").apply {
             setReferenceCounted(false)
@@ -112,7 +115,7 @@ class NtfyListenerService : Service() {
         createNotificationChannels()
         val fgNotification = NotificationCompat.Builder(this, FOREGROUND_CHANNEL_ID)
             .setContentTitle("Sion")
-            .setContentText("Connecté — en attente de messages")
+            .setContentText(getString(R.string.ecoute_etat))
             .setSmallIcon(R.drawable.ic_voice_notification)
             .setOngoing(true)
             .setSilent(true)
@@ -135,9 +138,8 @@ class NtfyListenerService : Service() {
         getSharedPreferences("sion_push", Context.MODE_PRIVATE)
             .edit().putString("topic_url", topicUrl).apply()
 
-        // L'interface redemande l'écoute à chaque lancement : même sujet,
-        // la connexion en cours reste (avant : une seconde connexion
-        // s'ouvrait, et l'ancienne lisait toujours).
+        // The interface asks for the listening at each launch: with the same
+        // topic, the current connection stays.
         if (topicUrl == sujetEcoute && listenerThread?.isAlive == true) {
             android.util.Log.i("SionPush", "SSE : déjà à l'écoute de ${PushRecus.masque(topicUrl)}")
             return START_STICKY
@@ -163,11 +165,7 @@ class NtfyListenerService : Service() {
             val restartIntent = Intent(this, NtfyListenerService::class.java).apply {
                 putExtra(EXTRA_TOPIC_URL, topicUrl)
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                startForegroundService(restartIntent)
-            } else {
-                startService(restartIntent)
-            }
+            startForegroundService(restartIntent)
         }
         super.onTaskRemoved(rootIntent)
     }
@@ -191,9 +189,11 @@ class NtfyListenerService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
-    /** Réseau par défaut changé (Wi-Fi ↔ 4G, retour du réseau) : l'ancienne
-     *  connexion est morte sans le savoir, on la remplace tout de suite au
-     *  lieu d'attendre le délai de lecture ou la fin de l'attente. */
+    /**
+     * Default network changed (Wi-Fi ↔ 4G, network back): the old connection is
+     * dead without knowing it, replaced at once instead of waiting for the read
+     * timeout.
+     */
     private val surveillanceReseau = object : ConnectivityManager.NetworkCallback() {
         private var reseau: Network? = null
         private var premier = true
@@ -221,8 +221,8 @@ class NtfyListenerService : Service() {
         try {
             ecouterSansFin(topicUrl, gen)
         } finally {
-            // Remplacée par une nouvelle écoute (nouveau sujet) : le verrou
-            // est désormais le sien. À l'arrêt, `onDestroy` le relâche.
+            // Replaced by a new listening (new topic): the lock is now its own.
+            // When stopping, `onDestroy` releases it.
             if (gen == generation) lacherReveil()
         }
     }
@@ -239,8 +239,8 @@ class NtfyListenerService : Service() {
         var attente = ATTENTE_MIN
         while (shouldRun && gen == generation) {
             tenirReveil(VERROU_RECONNEXION_MS)
-            // Reprise après une coupure : ntfy renvoie d'abord ce qui est
-            // arrivé depuis le dernier avis traité.
+            // Resuming after a cut: ntfy first sends what arrived since the
+            // last handled notice.
             val depuis = PushRecus.dernier(this)
             val adresse = if (depuis != null) "$topicUrl/sse?since=$depuis" else "$topicUrl/sse"
             android.util.Log.i("SionPush", "SSE : connexion à ${PushRecus.masque(topicUrl)}")
@@ -249,12 +249,11 @@ class NtfyListenerService : Service() {
                 conn = URL(adresse).openConnection() as HttpURLConnection
                 conn.setRequestProperty("Accept", "text/event-stream")
                 conn.connectTimeout = 30_000
-                // ntfy envoie un « keepalive » toutes les 45 s : rien pendant
-                // 100 s, la connexion est morte (réseau changé, NAT oublié).
-                // Sans délai (0), l'écoute pouvait rester bloquée sur une
-                // connexion morte, sans plus jamais rien recevoir. Téléphone
-                // endormi, ce délai ne s'écoule pas : la relève périodique
-                // (`relancerSiMuette`) prend le relais.
+                // ntfy sends a keepalive every 45 s: nothing for 100 s means a
+                // dead connection (network changed, NAT forgotten). Without a
+                // timeout, the listening could stay stuck on it for ever. While
+                // the phone sleeps this timeout does not run: the periodic
+                // check (`relancerSiMuette`) takes over.
                 conn.readTimeout = 100_000
                 connexion = conn
                 val code = conn.responseCode
@@ -287,17 +286,16 @@ class NtfyListenerService : Service() {
             if (!shouldRun || gen != generation) return
             tenirReveil(VERROU_RECONNEXION_MS)
             if (getSystemService(ConnectivityManager::class.java).activeNetwork == null) {
-                // Aucun réseau : inutile de garder le téléphone éveillé pour
-                // réessayer en boucle. Son retour réveille l'écoute
-                // (`surveillanceReseau`).
+                // No network: no need to keep the phone awake to retry in a
+                // loop. Its return wakes the listening (`surveillanceReseau`).
                 android.util.Log.i("SionPush", "SSE : pas de réseau, en attente de son retour")
                 lacherReveil()
                 attendre(30 * 60_000L)
                 attente = ATTENTE_MIN
                 continue
             }
-            // Réseau revenu pendant la connexion ou l'attente : on retente
-            // tout de suite, et sans délai accumulé.
+            // Network back during the connection or the wait: retry at once,
+            // without the accumulated delay.
             attente = if (attendre(attente)) ATTENTE_MIN else minOf(attente * 2, ATTENTE_MAX)
         }
     }
@@ -309,7 +307,7 @@ class NtfyListenerService : Service() {
         }
     }
 
-    /** Attend `ms` au plus ; vrai si réveillé avant. */
+    /** Waits `ms` at most; true when woken earlier. */
     private fun attendre(ms: Long): Boolean {
         synchronized(reveil) {
             if (!reveille) {
@@ -322,21 +320,19 @@ class NtfyListenerService : Service() {
     }
 
     private fun createNotificationChannels() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val manager = getSystemService(NotificationManager::class.java)
-            PushRecus.creerCanal(this)
+        val manager = getSystemService(NotificationManager::class.java)
+        PushRecus.creerCanal(this)
 
-            // Channel for the listener foreground notification (silent)
-            manager.createNotificationChannel(
-                NotificationChannel(
-                    FOREGROUND_CHANNEL_ID,
-                    "Service d'écoute",
-                    NotificationManager.IMPORTANCE_MIN
-                ).apply {
-                    description = "Maintient la connexion pour recevoir les messages"
-                    setShowBadge(false)
-                }
-            )
-        }
+        // Channel for the listener foreground notification (silent)
+        manager.createNotificationChannel(
+            NotificationChannel(
+                FOREGROUND_CHANNEL_ID,
+                getString(R.string.ecoute_canal),
+                NotificationManager.IMPORTANCE_MIN
+            ).apply {
+                description = getString(R.string.ecoute_canal_aide)
+                setShowBadge(false)
+            }
+        )
     }
 }

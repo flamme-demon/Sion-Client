@@ -1,11 +1,10 @@
-//! Témoin de départ d'un appel (`com.sion.call.left`) et cache local de
-//! secours : un participant coupé par LiveKit laisse sa déclaration
-//! `call.member` valable jusqu'à son expiration (~1 h). Quand l'événement
-//! témoin n'a pas pu être publié (droits, réseau), l'affichage garde la même
-//! règle localement jusqu'à la prochaine connexion LiveKit ou la disparition
-//! de la déclaration.
+//! Departure witness of a call (`com.sion.call.left`) and local fallback cache:
+//! a participant cut by LiveKit leaves their `call.member` declaration valid
+//! until it expires (~1 h). When the witness event could not be published
+//! (rights, network), the display keeps the same rule locally until the next
+//! LiveKit connection or the disappearance of the declaration.
 //!
-//! Module pur : aucun accès GPUI, réseau ni horloge propre.
+//! Pure module: no GPUI access, network or clock of its own.
 use std::collections::BTreeSet;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -15,54 +14,53 @@ use serde_json::Value;
 
 use sion_matrix::{DeclarationAppel, EtatSalon, Salon};
 
-/// Au-delà, les témoins les plus anciens sont oubliés : le cache ne doit pas
-/// grandir avec les années d'utilisation.
+/// Beyond this, the oldest witnesses are forgotten: the cache must not grow
+/// over the years of use.
 pub(crate) const MAX_TEMOINS: usize = 200;
 
-/// Délai de grâce avant TOUTE publication de témoin. Un client coupé
-/// brièvement (réseau, veille) doit pouvoir revenir dans LiveKit sans laisser
-/// un témoin qui le masquerait — les clients sans auto-réparation (Tauri
-/// installé) ignorent le témoin et ne réécrivent pas leur déclaration avant
-/// leur prochain renouvellement périodique (~50 min).
+/// Grace delay before ANY witness is published. A client cut briefly (network,
+/// sleep) must be able to come back to LiveKit without leaving a witness that
+/// would hide it: the clients that do not repair themselves ignore the witness
+/// and only rewrite their declaration at their next periodic renewal (~50 min).
 pub(crate) const GRACE_TEMOIN: std::time::Duration = std::time::Duration::from_secs(45);
 
-/// Attente supplémentaire des publieurs non élus : le temps que l'élu publie,
-/// avant de relire l'état.
+/// Extra wait of the publishers that were not elected: the time for the elected
+/// one to publish, before reading the state again.
 pub(crate) const ATTENTE_AUTRE_PUBLIEUR: std::time::Duration = std::time::Duration::from_secs(10);
 
-/// Fenêtre de signature d'une coupure locale : deux pairs distincts qui
-/// « partent » à moins de 3 s d'intervalle ne sont pas deux départs réels,
-/// c'est notre propre lien au SFU qui vient de tomber.
+/// Signature window of a local cut: two distinct peers who "leave" less than 3
+/// s apart are not two real departures, it is the user's own link to the SFU
+/// that has just dropped.
 pub(crate) const FENETRE_COUPURE_LOCALE: Duration = Duration::from_secs(3);
 
-/// Marge avant la coupure : un événement de connexion de NOTRE session
-/// LiveKit survenu jusqu'à 10 s avant elle explique la disparition des pairs.
+/// Margin before the cut: a connection event of the user's OWN LiveKit session
+/// up to 10 s before it explains why the peers disappeared.
 pub(crate) const MARGE_AVANT_COUPURE: Duration = Duration::from_secs(10);
 
-/// Issue de l'attente de grâce avant publication d'un témoin.
+/// Outcome of the grace delay before a witness is published.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SuiteTemoin {
-    /// Rien n'est revenu : publier `com.sion.call.left`.
+    /// Nothing came back: publish `com.sion.call.left`.
     Publier,
-    /// La même identité (utilisateur + appareil) est réapparue dans LiveKit :
-    /// sa déclaration est valide, ne pas la masquer.
+    /// The same identity (user + device) reappeared in LiveKit: its declaration
+    /// is valid, do not hide it.
     AnnulerReconnexion,
-    /// La session vocale locale a été quittée ou remplacée : plus rien à
-    /// observer, ne pas publier.
+    /// The local voice session was left or replaced: nothing to observe any
+    /// more, do not publish.
     AnnulerSession,
-    /// NOTRE session a connu une coupure (Reconnecting, Reconnected, reprise,
-    /// état de connexion, qualité perdue) ou plusieurs pairs ont disparu
-    /// ensemble : les « départs » observés sont ceux de notre lien, aucun
-    /// témoin ne doit être publié.
+    /// The user's OWN session had a cut (Reconnecting, Reconnected, resumption,
+    /// connection state, lost quality) or several peers disappeared together:
+    /// the observed "departures" are those of its own link, no witness may be
+    /// published.
     AnnulerCoupureLocale,
 }
 
-/// Décide, à l'issue du délai de grâce, s'il faut publier le témoin ou
-/// l'annuler. `reconnecte` : la même identité (utilisateur + appareil) a été
-/// revue dans LiveKit pendant la grâce. `session_active` : la génération de la
-/// session vocale locale n'a pas changé depuis la coupure. `coupure_locale` :
-/// notre session a connu un événement de connexion dans la fenêtre, ou
-/// plusieurs pairs sont partis ensemble.
+/// Decides, at the end of the grace delay, whether to publish the witness or
+/// cancel it. `reconnecte`: the same identity (user + device) was seen again in
+/// LiveKit during the grace. `session_active`: the generation of the local
+/// voice session has not changed since the cut. `coupure_locale`: the local
+/// session had a connection event in the window, or several peers left
+/// together.
 pub(crate) fn suite_apres_grace(
     reconnecte: bool,
     session_active: bool,
@@ -79,23 +77,22 @@ pub(crate) fn suite_apres_grace(
     }
 }
 
-/// Vrai si un événement de connexion de NOTRE session LiveKit est tombé dans
-/// la fenêtre `[début de coupure - 10 s, maintenant]`. `dernier` : instant du
-/// dernier événement local (Reconnecting, Reconnected, changement d'état,
-/// qualité perdue), horloge monotone.
+/// True when a connection event of the user's OWN LiveKit session fell in the
+/// window `[start of the cut - 10 s, now]`. `dernier`: time of the last local
+/// event (Reconnecting, Reconnected, change of state, lost quality), monotonic
+/// clock.
 pub(crate) fn evenement_local_dans_fenetre(dernier: Option<Instant>, debut_coupure: Instant) -> bool {
     dernier.is_some_and(|instant| instant + MARGE_AVANT_COUPURE >= debut_coupure)
 }
 
-/// Vrai si au moins deux pairs DISTINCTS ont « disparu » à moins de 3 s
-/// d'intervalle : signature d'une coupure locale, pas de deux départs réels.
-/// `deconnexions` : identité LiveKit et instant local de chaque
-/// `ParticipantDisconnected` récent.
+/// True when at least two DISTINCT peers "disappeared" less than 3 s apart:
+/// signature of a local cut, not of two real departures. `deconnexions`:
+/// LiveKit identity and local time of each recent `ParticipantDisconnected`.
 pub(crate) fn coupure_locale_signature(deconnexions: &[(String, Instant)]) -> bool {
     for (index, (identite, instant)) in deconnexions.iter().enumerate() {
         for (autre, autre_instant) in &deconnexions[index + 1..] {
             if identite == autre {
-                // Le même pair qui retombe n'est pas une coupure locale.
+                // The same peer dropping again is not a local cut.
                 continue;
             }
             let ecart = if instant >= autre_instant {
@@ -111,12 +108,12 @@ pub(crate) fn coupure_locale_signature(deconnexions: &[(String, Instant)]) -> bo
     false
 }
 
-/// Coupures en attente du délai de grâce : identité LiveKit -> jeton.
+/// Cuts waiting for the grace delay: LiveKit identity -> token.
 ///
-/// La clé est l'identité LiveKit COMPLÈTE (`@utilisateur:serveur:APPAREIL`) :
-/// un autre appareil du même utilisateur ne touche pas l'attente. Une nouvelle
-/// coupure de la même identité remplace le jeton, ce qui annule la publication
-/// de la précédente.
+/// The key is the COMPLETE LiveKit identity (`@user:server:DEVICE`): another
+/// device of the same user does not touch the wait. A new cut of the same
+/// identity replaces the token, which cancels the publication of the previous
+/// one.
 #[derive(Debug, Default)]
 pub(crate) struct AttentesTemoin {
     jetons: std::collections::HashMap<String, u64>,
@@ -124,7 +121,7 @@ pub(crate) struct AttentesTemoin {
 }
 
 impl AttentesTemoin {
-    /// Enregistre une coupure et rend le jeton de cette attente.
+    /// Records a cut and returns the token of this wait.
     pub(crate) fn ouvrir(&mut self, identite: &str) -> u64 {
         self.prochain += 1;
         let jeton = self.prochain;
@@ -132,26 +129,27 @@ impl AttentesTemoin {
         jeton
     }
 
-    /// Annule l'attente de cette identité EXACTE (même utilisateur ET même
-    /// appareil). Rend `true` si une attente a bien été annulée.
+    /// Cancels the wait of this EXACT identity (same user AND same device).
+    /// Returns `true` when a wait was cancelled.
     pub(crate) fn annuler(&mut self, identite: &str) -> bool {
         self.jetons.remove(identite).is_some()
     }
 
-    /// Vrai si cette coupure attend encore (jeton ni annulé ni remplacé).
+    /// True when this cut is still waiting (token neither cancelled nor
+    /// replaced).
     pub(crate) fn en_attente(&self, identite: &str, jeton: u64) -> bool {
         self.jetons.get(identite) == Some(&jeton)
     }
 
-    /// Retire l'attente si c'est encore celle de ce jeton.
+    /// Removes the wait when it is still that of this token.
     pub(crate) fn clore(&mut self, identite: &str, jeton: u64) {
         if self.en_attente(identite, jeton) {
             self.jetons.remove(identite);
         }
     }
 
-    /// Efface toutes les attentes (coupure locale probable : les « départs »
-    /// observés ne sont pas réels) et rend le nombre annulé.
+    /// Clears all the waits (probable local cut: the observed "departures" are
+    /// not real) and returns how many were cancelled.
     pub(crate) fn vider(&mut self) -> usize {
         let n = self.jetons.len();
         self.jetons.clear();
@@ -159,37 +157,38 @@ impl AttentesTemoin {
     }
 }
 
-/// Un témoin local, persisté dans les préférences.
+/// A local witness, kept in the preferences.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TemoinLocal {
     pub salon: String,
-    /// Clé d'état EXACTE de la déclaration visée.
+    /// EXACT state key of the target declaration.
     pub state_key: String,
     pub user_id: String,
     pub device_id: String,
-    /// Jonction de la déclaration visée (`created_ts` ou date de l'événement) :
-    /// INFORMATION seule depuis la correction du 14/11 — la décision se fait
-    /// sur `left_ts` face à l'`origin_server_ts` de la dernière écriture.
+    /// Joining time of the target declaration (`created_ts` or date of the
+    /// event): for INFORMATION only, the decision compares `left_ts` with the
+    /// `origin_server_ts` of the last write.
     pub membership_ts: i64,
-    /// Heure serveur estimée de la coupure : le témoin ne vaut que tant que
-    /// la déclaration n'a pas été réécrite après cette date.
+    /// Estimated server time of the cut: the witness only holds as long as the
+    /// declaration was not rewritten after this date.
     pub left_ts: i64,
 }
 
-/// Inverse de l'identité LiveKit `@utilisateur:serveur:APPAREIL`, une seule
-/// implémentation avec le cœur (`sion_matrix::identite_decomposee`) : le
-/// témoin de départ et la lecture des participants doivent découper pareil.
+/// Reverse of the LiveKit identity `@user:server:DEVICE`, a single
+/// implementation shared with the core (`sion_matrix::identite_decomposee`):
+/// the departure witness and the reading of the participants must split it the
+/// same way.
 pub(crate) use sion_matrix::identite_decomposee;
 
-/// Utilisateur Matrix d'une identité LiveKit, avec repli sur l'identité brute.
+/// Matrix user of a LiveKit identity, falling back to the raw identity.
 pub(crate) fn utilisateur_de_identite(identite: &str) -> String {
     identite_decomposee(identite)
         .map(|(utilisateur, _)| utilisateur)
         .unwrap_or_else(|| identite.to_owned())
 }
 
-/// Ajoute (ou rafraîchit) un témoin, puis borne la taille du cache.
+/// Adds (or refreshes) a witness, then limits the size of the cache.
 pub(crate) fn ajouter(entrees: &mut Vec<TemoinLocal>, temoin: TemoinLocal) {
     match entrees
         .iter()
@@ -197,7 +196,7 @@ pub(crate) fn ajouter(entrees: &mut Vec<TemoinLocal>, temoin: TemoinLocal) {
     {
         Some(i) => {
             if temoin.left_ts < entrees[i].left_ts {
-                return; // un témoin plus ancien n'écrase pas un plus récent
+                return; // an older witness does not overwrite a more recent one
             }
             entrees[i] = temoin;
         }
@@ -207,8 +206,9 @@ pub(crate) fn ajouter(entrees: &mut Vec<TemoinLocal>, temoin: TemoinLocal) {
     entrees.truncate(MAX_TEMOINS);
 }
 
-/// Efface les témoins d'un utilisateur (tous ses appareils si `appareil` est
-/// vide), par exemple quand LiveKit le revoit. Rend `true` si le cache a changé.
+/// Erases the witnesses of a user (all their devices when `appareil` is empty),
+/// for instance when LiveKit sees them again. Returns `true` when the cache has
+/// changed.
 pub(crate) fn oublier(entrees: &mut Vec<TemoinLocal>, salon: &str, user_id: &str, appareil: &str) -> bool {
     let avant = entrees.len();
     entrees.retain(|e| {
@@ -219,7 +219,7 @@ pub(crate) fn oublier(entrees: &mut Vec<TemoinLocal>, salon: &str, user_id: &str
     entrees.len() != avant
 }
 
-/// Témoins qui concernent ce salon, pour l'utilisateur local excepté.
+/// Witnesses that concern this room, except for the local user.
 pub(crate) fn pour_salon<'a>(entrees: &'a [TemoinLocal], salon: &str, moi: &str) -> Vec<&'a TemoinLocal> {
     entrees
         .iter()
@@ -227,11 +227,11 @@ pub(crate) fn pour_salon<'a>(entrees: &'a [TemoinLocal], salon: &str, moi: &str)
         .collect()
 }
 
-/// Un utilisateur ne disparaît que si TOUS ses appareils présents dans la
-/// déclaration sont couverts par un témoin encore applicable (`left_ts` au
-/// moins aussi récent que l'`origin_server_ts` de leur dernière écriture). Un
-/// autre appareil actif, ou une déclaration réécrite après le témoin, le garde
-/// affiché. `appareils` : (device_id, origin_server_ts).
+/// A user only disappears when ALL their devices in the declaration are covered
+/// by a witness that still applies (`left_ts` at least as recent as the
+/// `origin_server_ts` of their last write). Another active device, or a
+/// declaration rewritten after the witness, keeps them displayed. `appareils`:
+/// (device_id, origin_server_ts).
 pub(crate) fn est_fantome(
     user_id: &str,
     appareils: &[(String, i64)],
@@ -251,9 +251,9 @@ pub(crate) fn est_fantome(
     })
 }
 
-/// Purge les témoins dont le salon a disparu, dont l'appareil n'est plus
-/// déclaré, ou dont la déclaration a été RÉÉCRITE après le témoin. Rend
-/// `true` si le cache a changé.
+/// Purges the witnesses whose room disappeared, whose device is no longer
+/// declared, or whose declaration was REWRITTEN after the witness. Returns
+/// `true` when the cache has changed.
 pub(crate) fn purger_disparus(entrees: &mut Vec<TemoinLocal>, salons: &[Salon], moi: &str) -> bool {
     let avant = entrees.len();
     entrees.retain(|e| {
@@ -273,12 +273,11 @@ pub(crate) fn purger_disparus(entrees: &mut Vec<TemoinLocal>, salons: &[Salon], 
     entrees.len() != avant
 }
 
-/// Décide s'il faut réécrire notre propre déclaration : un témoin porte
-/// EXACTEMENT notre clé d'état et son `left_ts` est au moins aussi récent que
-/// l'`origin_server_ts` de notre dernière écriture. Rend ce `left_ts` à
-/// réparer, ou `None`. `deja` : dernier témoin déjà traité — une seule
-/// réécriture par témoin, même si l'état relu n'a pas encore rattrapé la
-/// réécriture.
+/// Decides whether the user's own declaration must be rewritten: a witness
+/// carries EXACTLY its state key and its `left_ts` is at least as recent as the
+/// `origin_server_ts` of the last write. Returns this `left_ts` to repair, or
+/// `None`. `deja`: last witness already handled, so that there is a single
+/// rewrite per witness even when the state read has not caught up yet.
 pub(crate) fn reparation_necessaire(
     ma_cle: &str,
     mon_origin_server_ts: i64,
@@ -294,27 +293,27 @@ pub(crate) fn reparation_necessaire(
     (deja != Some(left_ts)).then_some(left_ts)
 }
 
-/// Rétractation d'un témoin : l'état à réécrire pour rendre une déclaration
-/// visible alors que son porteur est bien dans LiveKit.
+/// Retraction of a witness: the state to rewrite to make a declaration visible
+/// when its owner really is in LiveKit.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Retractation {
-    /// Clé d'état EXACTE visée par le témoin.
+    /// EXACT state key targeted by the witness.
     pub state_key: String,
     pub user_id: String,
     pub device_id: String,
-    /// `left_ts` du témoin rétracté : sert de version (une seule écriture par
-    /// témoin, une nouvelle valeur redéclenche).
+    /// `left_ts` of the retracted witness: serves as a version (a single write
+    /// per witness, a new value triggers again).
     pub left_ts: i64,
 }
 
-/// Témoins à rétracter : une déclaration NON périmée dont le porteur est
-/// présent dans LiveKit, mais qu'un `com.sion.call.left` encore actif
-/// (`left_ts` >= `origin_server_ts`) masque. N'importe quel client GPUI
-/// connecté peut le faire ; la décision est pure et l'élection est celle de
-/// la publication (`elu`). L'utilisateur local est exclu : sa déclaration est
-/// réparée par `reparation_necessaire`, pas rétractée.
+/// Witnesses to retract: a declaration that has NOT expired, whose owner is in
+/// LiveKit, but that a still active `com.sion.call.left` (`left_ts` >=
+/// `origin_server_ts`) hides. Any connected GPUI client can do it; the decision
+/// is pure and the election is that of the publication (`elu`). The local user
+/// is left out: their declaration is repaired by `reparation_necessaire`, not
+/// retracted.
 ///
-/// `presentes` : identités LiveKit complètes (`@utilisateur:serveur:APPAREIL`).
+/// `presentes`: complete LiveKit identities (`@user:server:DEVICE`).
 pub(crate) fn retractations_necessaires(
     declarations: &[DeclarationAppel],
     temoins: &[EtatSalon],
@@ -326,7 +325,7 @@ pub(crate) fn retractations_necessaires(
         if declaration.user_id == moi {
             continue;
         }
-        // Un autre appareil du même utilisateur ne rend pas visible celui-ci.
+        // Another device of the same user does not make this one visible.
         let identite = format!("{}:{}", declaration.user_id, declaration.device_id);
         if !presentes.iter().any(|presente| presente == &identite) {
             continue;
@@ -351,8 +350,8 @@ pub(crate) fn retractations_necessaires(
     liste
 }
 
-/// `left_ts` d'un témoin — `None` pour un contenu vide ou déjà rétracté :
-/// c'est ce qui rend la rétractation inoffensive pour le moteur.
+/// `left_ts` of a witness, `None` for an empty or already retracted content:
+/// this is what makes the retraction harmless for the engine.
 fn left_ts(temoin: &EtatSalon) -> Option<i64> {
     temoin
         .content
@@ -361,9 +360,9 @@ fn left_ts(temoin: &EtatSalon) -> Option<i64> {
         .filter(|ts| *ts > 0)
 }
 
-/// Vrai si l'état relu porte encore EXACTEMENT le témoin qu'on s'apprêtait à
-/// rétracter (même clé, même `left_ts`). Un autre client a pu le rétracter
-/// entre-temps : dans ce cas il n'y a plus rien à écrire.
+/// True when the state read still carries EXACTLY the witness about to be
+/// retracted (same key, same `left_ts`). Another client may have retracted it
+/// in the meantime: there is then nothing left to write.
 pub(crate) fn temoin_encore_actif(temoin: &EtatSalon, state_key: &str, left_ts: i64) -> bool {
     temoin.state_key == state_key
         && temoin
@@ -374,10 +373,10 @@ pub(crate) fn temoin_encore_actif(temoin: &EtatSalon, state_key: &str, left_ts: 
 }
 
 
-/// Identité qui publie immédiatement : le plus petit user id Matrix parmi les
-/// identités encore connectées et soi-même, puis le plus petit appareil pour
-/// départager deux appareils d'un même utilisateur. Rend `None` seulement si
-/// la liste et `moi` sont vides.
+/// Identity that publishes at once: the smallest Matrix user id among the
+/// identities still connected and oneself, then the smallest device to decide
+/// between two devices of the same user. Returns `None` only when the list and
+/// `moi` are empty.
 pub(crate) fn elu(identites: &[String], moi: &str) -> Option<String> {
     let mut cles: Vec<((String, String), &str)> = identites
         .iter()
@@ -394,8 +393,8 @@ pub(crate) fn elu(identites: &[String], moi: &str) -> Option<String> {
     cles.first().map(|(_, identite)| (*identite).to_owned())
 }
 
-/// Après les 10 s d'attente : publier si aucun témoin n'existe pour cette clé,
-/// ou si celui qui existe est plus ancien que le nôtre.
+/// After the 10 s wait: publish when no witness exists for this key, or when
+/// the existing one is older.
 pub(crate) fn doit_publier(existant: Option<&Value>, left_ts: i64) -> bool {
     match existant
         .and_then(|contenu| contenu.get("left_ts"))
@@ -406,20 +405,21 @@ pub(crate) fn doit_publier(existant: Option<&Value>, left_ts: i64) -> bool {
     }
 }
 
-/// Faut-il publier un témoin (`com.sion.call.left`) contre cette déclaration ?
+/// Should a witness (`com.sion.call.left`) be published against this
+/// declaration?
 ///
-/// Non quand elle porte `com.sion.delayed_leave` : son client a déposé un
-/// départ différé MSC4140, le serveur écrira `{}` lui-même — avec un délai de
-/// 30 s, mais sans qu'aucun autre participant ait à masquer la déclaration
-/// (et sans qu'un client malveillant puisse le faire au nom du serveur). Le
-/// cache local, lui, garde son effet immédiat pour l'affichage.
+/// Not when it carries `com.sion.delayed_leave`: its client left an MSC4140
+/// delayed departure, the server will write `{}` itself, 30 s later but without
+/// any other participant having to hide the declaration (and without a
+/// malicious client being able to do it in the name of the server). The local
+/// cache keeps its immediate effect on the display.
 pub(crate) fn doit_temoigner(depart_differe: bool) -> bool {
     !depart_differe
 }
 
-/// Ligne unique de journal des écarts entre la liste Matrix et LiveKit :
-/// `fantomes` = déclarés sans pair, `hors_matrix` = pairs sans déclaration.
-/// `None` quand les deux listes concordent (hors utilisateur local).
+/// Single log line of the differences between the Matrix list and LiveKit:
+/// `fantomes` = declared without a peer, `hors_matrix` = peers without a
+/// declaration. `None` when both lists agree (local user aside).
 pub(crate) fn ligne_ecart(salon: &str, matrix: &[String], livekit: &[String], moi: &str) -> Option<String> {
     let matrix: BTreeSet<&str> = matrix.iter().map(String::as_str).filter(|u| *u != moi).collect();
     let livekit: BTreeSet<String> = livekit
@@ -447,7 +447,7 @@ pub(crate) fn ligne_ecart(salon: &str, matrix: &[String], livekit: &[String], mo
     ))
 }
 
-/// Journalise l'écart sans réécrire la même ligne à chaque rendu.
+/// Logs the difference without writing the same line at each render.
 pub(crate) fn journaliser_ecart(salon: &str, matrix: &[String], livekit: &[String], moi: &str) {
     static DERNIERE: OnceLock<Mutex<Option<String>>> = OnceLock::new();
     let ligne = ligne_ecart(salon, matrix, livekit, moi);
@@ -491,8 +491,6 @@ mod tests {
         Salon {
             id: id.into(),
             name: id.into(),
-            topic: None,
-            icon: None,
             has_voice: true,
             voice_users: personnes
                 .iter()
@@ -515,21 +513,8 @@ mod tests {
                     mobile_only: false,
                 })
                 .collect(),
-            created_at: 0,
-            last_activity: 0,
-            is_dm: false,
-            dm_user_id: None,
-            dm_avatar_url: None,
-            is_soundboard: false,
-            is_space: false,
-            space_children: vec![],
-            common_room_ids: vec![],
             membership: "join".into(),
-            board_room_id: None,
-            is_transcript: false,
-            transcript_parent: None,
-            knock_requests: 0,
-            invited_by: None,
+            ..Salon::default()
         }
     }
 
@@ -572,11 +557,12 @@ mod tests {
 
     #[test]
     fn temoin_seulement_pour_une_declaration_sans_depart_differe() {
-        // Sans marqueur : témoin publié, comme avant.
+        // Without a marker: witness published.
         assert!(doit_temoigner(false));
-        // `com.sion.delayed_leave: true` : le serveur écrira le départ.
+        // `com.sion.delayed_leave: true`: the server will write the departure.
         assert!(!doit_temoigner(true));
-        // Et la relecture qui évite d'écraser un témoin plus récent reste.
+        // And the second reading that avoids overwriting a more recent witness
+        // stays.
         assert!(!doit_publier(Some(&json!({ "left_ts": 500 })), 500));
     }
 
@@ -604,8 +590,8 @@ mod tests {
         let mut attentes = AttentesTemoin::default();
         let jeton = attentes.ouvrir("@b:hs:PC");
         assert!(attentes.en_attente("@b:hs:PC", jeton), "aucune reconnexion");
-        // La génération vocale a changé : la session qui a observé la coupure
-        // est finie, plus rien à publier.
+        // The voice generation has changed: the session that observed the cut
+        // is over, nothing left to publish.
         assert_eq!(suite_apres_grace(false, false, false), SuiteTemoin::AnnulerSession);
     }
 
@@ -694,7 +680,7 @@ mod tests {
         assert!(purger_disparus(&mut restant, &salons, "@moi"));
         assert_eq!(restant.len(), 1, "le salon absent et l'utilisateur parti sont purgés");
         assert_eq!(restant[0].salon, "!s");
-        // Une déclaration réécrite après le témoin lève l'éviction.
+        // A declaration rewritten after the witness lifts the eviction.
         let mut remplace = vec![temoin("!s", "_@a_DEV_m.call", "@a", "DEV", 100)];
         assert!(purger_disparus(
             &mut remplace,
@@ -706,9 +692,9 @@ mod tests {
 
     #[test]
     fn cache_purge_sur_reecriture_a_jonction_inchangee() {
-        // Reconnexion de B dans le même processus : `created_ts` (membership)
-        // inchangé, mais l'`origin_server_ts` de la déclaration est postérieur
-        // au témoin. La décision ne doit plus regarder la jonction.
+        // B reconnects in the same process: `created_ts` (membership)
+        // unchanged, but the `origin_server_ts` of the declaration is later
+        // than the witness. The decision must not look at the joining time.
         let mut apres = salon("!s", &[("@a", 100)]);
         apres.voice_users[0].devices[0].origin_server_ts = 250;
         let mut cache = vec![temoin("!s", "_@a_DEV_m.call", "@a", "DEV", 100)];
@@ -734,12 +720,12 @@ mod tests {
             None,
             "une seule réécriture par témoin"
         );
-        // Témoin antérieur à notre dernière écriture : notre déclaration a
-        // déjà repris le dessus.
+        // Witness older than the last write: the declaration has already taken
+        // over.
         assert_eq!(reparation_necessaire(mienne, 200, &temoins, None), None);
-        // Témoin sans `left_ts` : ignoré.
+        // Witness without a `left_ts`: ignored.
         assert_eq!(reparation_necessaire(mienne, 100, &[etat(mienne, None)], None), None);
-        // Un nouveau témoin, plus récent, redéclenche une fois.
+        // A new, more recent witness triggers once again.
         assert_eq!(
             reparation_necessaire(mienne, 100, &[etat(mienne, Some(160))], Some(150)),
             Some(160)
@@ -754,14 +740,14 @@ mod tests {
         assert!(ligne.contains("fantomes=[@a:hs]"), "{ligne}");
         assert!(ligne.contains("hors_matrix=[@c:hs]"), "{ligne}");
         assert!(ligne_ecart("!s", &matrix[1..], &livekit[..1], "@moi:hs").is_none());
-        // Soi-même n'est jamais un écart.
+        // Oneself is never a difference.
         assert!(ligne_ecart("!s", &["@moi:hs".into()], &[], "@moi:hs").is_none());
     }
 
     #[test]
     fn deux_pairs_partis_ensemble_signent_une_coupure_locale() {
         let debut = Instant::now();
-        // Les deux pairs « tombent » à 60 ms d'intervalle : notre lien au SFU.
+        // Both peers "drop" 60 ms apart: the local link to the SFU.
         assert!(coupure_locale_signature(&[
             ("@narkow:sionchat.fr:oWMq6gu0cm".into(), debut),
             (
@@ -769,17 +755,18 @@ mod tests {
                 debut + Duration::from_millis(60)
             ),
         ]));
-        // Un seul pair : départ réel possible, le témoin reste permis.
+        // A single peer: a real departure is possible, the witness stays
+        // allowed.
         assert!(!coupure_locale_signature(&[(
             "@picsou:sionchat.fr:1imSpFDuBW".into(),
             debut
         )]));
-        // Deux pairs mais à 4 s d'intervalle : départs indépendants.
+        // Two peers but 4 s apart: independent departures.
         assert!(!coupure_locale_signature(&[
             ("@a:hs:PC".into(), debut),
             ("@b:hs:PC".into(), debut + Duration::from_secs(4)),
         ]));
-        // Le même pair qui retombe deux fois n'est pas deux pairs.
+        // The same peer dropping twice is not two peers.
         assert!(!coupure_locale_signature(&[
             ("@a:hs:PC".into(), debut),
             ("@a:hs:PC".into(), debut + Duration::from_secs(1)),
@@ -789,25 +776,25 @@ mod tests {
     #[test]
     fn un_evenement_de_connexion_local_bloque_le_temoin() {
         let debut = Instant::now();
-        // Reconnecting/Reconnected pendant la grâce : jamais de témoin.
+        // Reconnecting/Reconnected during the grace: never a witness.
         assert!(evenement_local_dans_fenetre(
             Some(debut + Duration::from_secs(20)),
             debut
         ));
-        // Jusqu'à 10 s AVANT la coupure : c'est encore notre reconnexion qui
-        // explique la disparition des pairs.
+        // Up to 10 s BEFORE the cut: the local reconnection still explains why
+        // the peers disappeared.
         assert!(evenement_local_dans_fenetre(
             Some(debut - Duration::from_secs(5)),
             debut
         ));
-        // Plus ancien : un vrai départ peut être témoigné.
+        // Older: a real departure can be witnessed.
         assert!(!evenement_local_dans_fenetre(
             Some(debut - Duration::from_secs(11)),
             debut
         ));
         assert!(!evenement_local_dans_fenetre(None, debut));
-        // La décision pure préfère la reconnexion, puis la coupure locale,
-        // puis la fin de session.
+        // The pure decision prefers the reconnection, then the local cut, then
+        // the end of the session.
         assert_eq!(
             suite_apres_grace(false, true, true),
             SuiteTemoin::AnnulerCoupureLocale
@@ -824,11 +811,11 @@ mod tests {
 
     #[test]
     fn scenario_du_15_novembre_ne_publie_aucun_temoin() {
-        // Reproduit la séquence du journal (15/11 00:04–00:05) avec les
-        // horodatages réels : coupure locale, pairs « partis » ensemble,
-        // reprise sans `ParticipantConnected`, puis témoin faux à rétracter.
+        // Reproduces a sequence taken from a real log, with its timestamps:
+        // local cut, peers "gone" together, resumption without
+        // `ParticipantConnected`, then a false witness to retract.
         let t0 = Instant::now();
-        // 00:04:15.692 narkow, 00:04:15.751 picsou : 60 ms d'écart.
+        // Two peers gone 60 ms apart.
         assert!(
             coupure_locale_signature(&[
                 ("@narkow:sionchat.fr:oWMq6gu0cm".into(), t0),
@@ -839,8 +826,8 @@ mod tests {
             ]),
             "la première vague est notre coupure locale"
         );
-        // 00:04:46 picsou « repart » seul, mais notre reconnexion est tombée
-        // à 00:04:40 : la fenêtre [coupure - 10 s, fin de grâce] la couvre.
+        // One of them "leaves" again alone, but the local reconnection happened
+        // 6 s earlier: the window [cut - 10 s, end of the grace] covers it.
         let coupure = t0 + Duration::from_secs(31);
         let reconnexion = t0 + Duration::from_secs(25);
         assert!(evenement_local_dans_fenetre(Some(reconnexion), coupure));
@@ -848,9 +835,8 @@ mod tests {
             suite_apres_grace(false, true, true),
             SuiteTemoin::AnnulerCoupureLocale
         );
-        // 00:05:31 le témoin publié (left_ts 1794697486164) vise la déclaration
-        // courante de picsou (origin_ts 1794695696673) alors qu'il est dans
-        // LiveKit : rétractation, pas un second témoin.
+        // The published witness targets the current declaration of a peer who
+        // is in LiveKit: retraction, not a second witness.
         let picsou = declaration("@picsou:sionchat.fr", "1imSpFDuBW", 1794695696673);
         let faux = etat_temoin(
             &picsou.state_key,
@@ -908,7 +894,7 @@ mod tests {
         );
         let present = vec!["@picsou:sionchat.fr:1imSpFDuBW".to_owned()];
 
-        // Présent dans LiveKit et témoin actif : rétracter.
+        // In LiveKit and active witness: retract.
         assert_eq!(
             retractations_necessaires(
                 std::slice::from_ref(&picsou),
@@ -923,7 +909,7 @@ mod tests {
                 left_ts: 1500,
             }]
         );
-        // Absent de LiveKit : rien à faire (il est peut-être vraiment parti).
+        // Missing from LiveKit: nothing to do (they may really be gone).
         assert!(retractations_necessaires(
             std::slice::from_ref(&picsou),
             std::slice::from_ref(&temoin_actif),
@@ -931,7 +917,7 @@ mod tests {
             "@flamme:sionchat.fr",
         )
         .is_empty());
-        // Autre appareil présent : ne rend pas visible celui qui est visé.
+        // Another device present: does not make the target one visible.
         assert!(retractations_necessaires(
             std::slice::from_ref(&picsou),
             std::slice::from_ref(&temoin_actif),
@@ -939,7 +925,7 @@ mod tests {
             "@flamme:sionchat.fr",
         )
         .is_empty());
-        // Témoin plus ancien que la déclaration : elle a déjà repris le dessus.
+        // Witness older than the declaration: it has already taken over.
         let ancien = etat_temoin(
             &cle,
             "@flamme:sionchat.fr",
@@ -952,7 +938,8 @@ mod tests {
             "@flamme:sionchat.fr",
         )
         .is_empty());
-        // Déjà rétracté (contenu vide ou marqueur, sans left_ts) : rien.
+        // Already retracted (empty content or marker, without left_ts):
+        // nothing.
         for contenu in [json!({}), json!({ "retracted": true })] {
             assert!(retractations_necessaires(
                 std::slice::from_ref(&picsou),
@@ -962,7 +949,7 @@ mod tests {
             )
             .is_empty());
         }
-        // Ma propre déclaration est réparée, jamais rétractée.
+        // The user's own declaration is repaired, never retracted.
         assert!(retractations_necessaires(
             &[declaration("@flamme:sionchat.fr", "PC", 1000)],
             &[etat_temoin(
@@ -974,7 +961,8 @@ mod tests {
             "@flamme:sionchat.fr",
         )
         .is_empty());
-        // Et la relecture qui évite d'écraser une rétractation déjà faite.
+        // And the second reading that avoids overwriting a retraction already
+        // done.
         assert!(temoin_encore_actif(&temoin_actif, &cle, 1500));
         assert!(!temoin_encore_actif(&etat_temoin(&cle, "@flamme:sionchat.fr", json!({ "retracted": true })), &cle, 1500));
     }

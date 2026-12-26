@@ -120,7 +120,6 @@ impl SionApp {
         }
         self.showcase_sounds(english, &asset);
 
-        #[cfg(feature = "native-voice")]
         {
             let user = |id: &str, muted: bool, mobile_only: bool| sion_matrix::UtilisateurVocal {
                 id: id.into(),

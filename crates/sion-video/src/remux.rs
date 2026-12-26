@@ -16,6 +16,7 @@
 //! requested. MP4 is therefore the container for caller-visible exact ranges;
 //! Matroska stays the default for full-length imports (no cut).
 use crate::abi::*;
+use crate::shared::*;
 use anyhow::{Context, Result};
 use ffmpeg_next as ffmpeg;
 use ffmpeg_next::{Rational, Rescale};
@@ -23,8 +24,7 @@ use std::{
     collections::VecDeque,
     ffi::c_void,
     fs,
-    path::{Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
+    path::Path,
 };
 
 const MP4_AUDIO_KBPS: u32 = 96;
@@ -37,35 +37,6 @@ unsafe extern "C" {
         codec_id: ffmpeg::ffi::AVCodecID,
         std_compliance: std::ffi::c_int,
     ) -> std::ffi::c_int;
-}
-
-unsafe extern "C" fn never_cancel(_: *mut c_void) -> i32 {
-    0
-}
-
-unsafe extern "C" fn never_progress(_: *mut c_void, _: u64, _: u64) {}
-
-fn input_start(input: &ffmpeg::format::context::Input) -> i64 {
-    // SAFETY: the input context is open for this synchronous call.
-    let value = unsafe { (*input.as_ptr()).start_time };
-    if value == ffmpeg::ffi::AV_NOPTS_VALUE {
-        0
-    } else {
-        value
-    }
-}
-
-fn sibling_temporary(output: &Path) -> PathBuf {
-    static COUNTER: AtomicU64 = AtomicU64::new(0);
-    let name = output
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or("remux");
-    output.with_file_name(format!(
-        ".{name}.{}.{}.part",
-        std::process::id(),
-        COUNTER.fetch_add(1, Ordering::Relaxed)
-    ))
 }
 
 /// One packet pulled from a demuxer, its timestamp already rebased to the
@@ -164,7 +135,7 @@ impl CopyReader {
         // A stream copy never encodes: it must not require an encoder for the
         // source codec. `avformat_new_stream(ctx, NULL)` + `codecpar` is the
         // FFmpeg mapping of `-c copy`; asking `avcodec_find_encoder` made VP9
-        // (and HEVC in the lite build) fail with "codec unavailable" even
+        // (and HEVC in the shipped build) fail with "codec unavailable" even
         // though the muxer only has to store the packets.
         let output_index = {
             let mut output_stream = output.add_stream(None::<ffmpeg::Codec>)?;
@@ -205,18 +176,13 @@ impl CopyReader {
             return Ok(None);
         }
         loop {
-            if unsafe { cancel(user) } != 0 {
+            if stopped(cancel, user) {
                 return Ok(None);
             }
-            let mut packet = ffmpeg::Packet::empty();
-            match packet.read(&mut self.input) {
-                Err(ffmpeg::Error::Eof) => {
-                    self.done = true;
-                    return Ok(None);
-                }
-                Err(error) => return Err(anyhow::Error::from(error).context("Read packet")),
-                Ok(()) => {}
-            }
+            let Some(mut packet) = read_packet(&mut self.input)? else {
+                self.done = true;
+                return Ok(None);
+            };
             if packet.stream() != self.input_index {
                 continue;
             }
@@ -477,12 +443,11 @@ impl AacEncoder {
             return Ok(());
         }
         let mut skip = 0usize;
-        if let Some(time_us) = time_us {
-            if time_us < self.target_us {
+        if let Some(time_us) = time_us
+            && time_us < self.target_us {
                 skip = (((self.target_us - time_us) as f64 * f64::from(self.rate)) / 1_000_000.)
                     .round() as usize;
             }
-        }
         if self.resampler.is_none() {
             anyhow::ensure!(
                 frame.format() != ffmpeg::format::Sample::None,
@@ -507,6 +472,15 @@ impl AacEncoder {
         self.emit(&output, skip)
     }
 
+    /// Hands over every frame the decoder has ready.
+    fn decoded(&mut self) -> Result<()> {
+        let mut frame = ffmpeg::frame::Audio::empty();
+        while !self.finished && receive(&mut self.decoder, &mut frame)? {
+            self.frame(&mut frame)?;
+        }
+        Ok(())
+    }
+
     fn fill(&mut self, until_us: i64) -> Result<()> {
         while !self.finished
             && !self.eof
@@ -515,42 +489,17 @@ impl AacEncoder {
                 .back()
                 .is_none_or(|packet| packet.stamp_us < until_us)
         {
-            let mut packet = ffmpeg::Packet::empty();
-            match packet.read(&mut self.input) {
-                Err(ffmpeg::Error::Eof) => {
-                    self.eof = true;
-                    break;
-                }
-                Err(error) => return Err(anyhow::Error::from(error).context("Read packet")),
-                Ok(()) => {}
-            }
+            let Some(packet) = read_packet(&mut self.input)? else {
+                self.eof = true;
+                break;
+            };
             if packet.stream() != self.input_index {
                 continue;
             }
             self.decoder
                 .send_packet(&packet)
                 .context("Send decoder packet")?;
-            let mut frame = ffmpeg::frame::Audio::empty();
-            loop {
-                match self.decoder.receive_frame(&mut frame) {
-                    Ok(()) => self.frame(&mut frame)?,
-                    Err(ffmpeg::Error::Eof) => {
-                        self.eof = true;
-                        break;
-                    }
-                    Err(ffmpeg::Error::Other { errno })
-                        if errno == ffmpeg::error::EAGAIN =>
-                    {
-                        break
-                    }
-                    Err(error) => {
-                        return Err(anyhow::Error::from(error).context("Receive decoded frame"))
-                    }
-                }
-                if self.finished {
-                    break;
-                }
-            }
+            self.decoded()?;
         }
         Ok(())
     }
@@ -580,24 +529,7 @@ impl AacEncoder {
         }
         if !self.eof {
             self.decoder.send_eof().context("Finish decoder")?;
-            let mut frame = ffmpeg::frame::Audio::empty();
-            loop {
-                match self.decoder.receive_frame(&mut frame) {
-                    Ok(()) => self.frame(&mut frame)?,
-                    Err(ffmpeg::Error::Eof) => break,
-                    Err(ffmpeg::Error::Other { errno })
-                        if errno == ffmpeg::error::EAGAIN =>
-                    {
-                        break
-                    }
-                    Err(error) => {
-                        return Err(anyhow::Error::from(error).context("Receive decoded frame"))
-                    }
-                }
-                if self.finished {
-                    break;
-                }
-            }
+            self.decoded()?;
         }
         if !self.finished {
             let mut resampler = self.resampler.take();
@@ -650,15 +582,12 @@ fn keyframe_start_us(
     let seek_abs = base_us.saturating_add(start_us);
     let _ = input.seek(seek_abs, ..seek_abs);
     loop {
-        if unsafe { cancel(user) } != 0 {
+        if stopped(cancel, user) {
             return Ok(start_us);
         }
-        let mut packet = ffmpeg::Packet::empty();
-        match packet.read(&mut input) {
-            Err(ffmpeg::Error::Eof) => return Ok(start_us),
-            Err(error) => return Err(anyhow::Error::from(error).context("Read packet")),
-            Ok(()) => {}
-        }
+        let Some(packet) = read_packet(&mut input)? else {
+            return Ok(start_us);
+        };
         if packet.stream() != index {
             continue;
         }
@@ -837,7 +766,7 @@ fn remux_into(
             .transpose()?
             .flatten();
         loop {
-            if unsafe { cancel(cancel_user) } != 0 {
+            if stopped(cancel, cancel_user) {
                 return Ok(());
             }
             let take_video = match (&next_video, &next_audio) {
@@ -882,14 +811,14 @@ fn remux_into(
     })();
     match result {
         Ok(()) => {
-            if unsafe { cancel(cancel_user) } != 0 {
-                let _ = fs::remove_file(&temporary);
+            if stopped(cancel, cancel_user) {
+                let _ = fs::remove_file(temporary);
                 return Ok(false);
             }
             Ok(true)
         }
         Err(error) => {
-            let _ = fs::remove_file(&temporary);
+            let _ = fs::remove_file(temporary);
             Err(error)
         }
     }
@@ -929,100 +858,30 @@ pub fn remux(
         start_ms <= 24 * 60 * 60 * 1000 && end_ms <= 24 * 60 * 60 * 1000,
         "Invalid excerpt range"
     );
-    if let (Ok(source), Ok(target)) = (fs::canonicalize(video), fs::canonicalize(output)) {
-        anyhow::ensure!(source != target, "Input and output must differ");
-    }
-    let cancel = if (cancel as usize) == 0 {
-        never_cancel
-    } else {
-        cancel
-    };
-    let progress = if (progress as usize) == 0 {
-        never_progress
-    } else {
-        progress
-    };
-    let temporary = sibling_temporary(output);
-    let completed = remux_into(
-        video,
-        audio,
-        start_ms,
-        end_ms,
-        container,
-        &temporary,
-        progress,
-        progress_user,
-        cancel,
-        cancel_user,
-    );
-    let completed = match completed {
-        Ok(value) => value,
-        Err(_) if unsafe { cancel(cancel_user) } != 0 => {
-            // Opening or reading a local input also polls the cancel callback;
-            // an interrupt error is a clean cancellation, not a user failure.
-            let _ = fs::remove_file(&temporary);
-            return Ok(());
-        }
-        Err(error) => {
-            let _ = fs::remove_file(&temporary);
-            return Err(error);
-        }
-    };
-    if !completed {
-        let _ = fs::remove_file(&temporary);
-        return Ok(());
-    }
-    fs::rename(&temporary, output).with_context(|| {
-        format!(
-            "Publish remuxed media {} -> {}",
-            temporary.display(),
-            output.display()
+    distinct(video, output)?;
+    let cancel = cancel_or_never(cancel);
+    let progress = progress_or_silent(progress);
+    publish(output, cancel, cancel_user, |temporary| {
+        remux_into(
+            video,
+            audio,
+            start_ms,
+            end_ms,
+            container,
+            temporary,
+            progress,
+            progress_user,
+            cancel,
+            cancel_user,
         )
-    })?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(output, fs::Permissions::from_mode(0o600))
-            .context("Restrict remuxed media permissions")?;
-    }
-    Ok(())
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::shared::testing::{Scratch, fixture};
     use std::sync::Mutex;
-
-    struct Scratch(PathBuf);
-
-    impl Scratch {
-        fn new() -> Self {
-            static COUNTER: AtomicU64 = AtomicU64::new(0);
-            let path = std::env::temp_dir().join(format!(
-                "sion-remux-test-{}-{}",
-                std::process::id(),
-                COUNTER.fetch_add(1, Ordering::Relaxed)
-            ));
-            fs::create_dir_all(&path).unwrap();
-            Self(path)
-        }
-
-        fn path(&self) -> &Path {
-            &self.0
-        }
-    }
-
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
-
-    fn fixture(name: &str) -> PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures")
-            .join(name)
-    }
 
     fn run(
         video: &Path,

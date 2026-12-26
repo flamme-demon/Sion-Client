@@ -48,9 +48,9 @@ describe("réhydratation de la disposition", () => {
       panelBackgrounds: { chat: { path: "/fond.webp", opacity: 0.4 } },
       shareDock: "floating", shareViewMaxVh: 35,
     }, 5);
-    expect(s).toMatchObject({ panneau: "members", largeurPanneau: 420, sidebarWidth: 320, sidebarMode: "rail", sidebarSide: "right", shareDock: "floating", shareViewMaxVh: 35 });
+    expect(s).toMatchObject({ panneau: "members", largeurPanneau: 420, sidebarWidth: 320, sidebarMode: "rail", shareViewMaxVh: 35 });
     expect(s.panneaux).toEqual(["soundboard", "members"]);
-    for (const champ of ["dockZones", "floatingPanels", "voiceInMenu", "layoutEditing", "draggingPanel", "panelBackgrounds"]) expect(s).not.toHaveProperty(champ);
+    for (const champ of ["dockZones", "floatingPanels", "voiceInMenu", "layoutEditing", "draggingPanel", "panelBackgrounds", "shareDock"]) expect(s).not.toHaveProperty(champ);
   });
   it("tolère une ancienne zone manquante et choisit le premier panneau valide", async () => {
     const s = await rehydrater({ dockZones: { right: { panels: ["voice", "pinned"], size: 200 } } }, 4);

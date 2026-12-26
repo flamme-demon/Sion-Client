@@ -1,7 +1,7 @@
 /**
- * Demandes d'invitation (sion-matrix › demandes) : un membre demande un lien
- * aux admins du serveur depuis la fenêtre d'un espace ; un admin crée le lien
- * (ou refuse) depuis Administration. Même fonctionnement que l'ordinateur
+ * Invitation requests (sion-matrix › demandes): a member asks the admins of the
+ * server for a link from the window of a space; an admin creates the link (or
+ * refuses) from Administration. Same behaviour as on the computer
  * (sion-gpui/src/ui/admin_menu/asks.rs).
  */
 import { create } from "zustand";
@@ -12,7 +12,7 @@ interface EtatDemandes {
   contacts: string[];
   chargement: boolean;
   erreur: string | null;
-  /** Réponses déjà vues que « Nouvelle demande » a écartées (session). */
+  /** Answers already seen that "New request" dismissed (session). */
   ecartees: string[];
   charger: () => Promise<void>;
   ecarter: (ids: string[]) => void;
@@ -37,12 +37,12 @@ export const useDemandesStore = create<EtatDemandes>((set, get) => ({
   ecarter: (ids) => set((etat) => ({ ecartees: [...new Set([...etat.ecartees, ...ids])] })),
 }));
 
-/** Ma dernière demande pour cet espace (les plus récentes d'abord). */
+/** The user's last request for this space (newest first). */
 export function maDemande(demandes: DemandeInvitation[], moi: string, espace: string): DemandeInvitation | undefined {
   return demandes.find((d) => d.auteur === moi && d.espace === espace);
 }
 
-/** Lien encore valable d'une demande traitée. */
+/** Still valid link of a handled request. */
 export function lienPret(demande: DemandeInvitation, maintenant: number): { lien: string; expire?: number } | null {
   const lien = demande.reponse?.lien;
   if (!lien) return null;
@@ -51,7 +51,7 @@ export function lienPret(demande: DemandeInvitation, maintenant: number): { lien
   return { lien, expire };
 }
 
-/** Partie locale d'un identifiant (`@paul:serveur` → `paul`). */
+/** Local part of an identifier (`@paul:server` → `paul`). */
 export function nomLocal(id: string): string {
   return id.replace(/^@/, "").split(":")[0] || id;
 }

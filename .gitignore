@@ -5,7 +5,7 @@ node_modules
 dist/
 dist-appimage/
 build-apps/
-# Cache partagé utilisé aussi par les worktrees (peut être un lien symbolique).
+# Shared cache also used by the worktrees (may be a symbolic link).
 /src-tauri/target
 /sion-gpui/target/
 *.apk
@@ -34,16 +34,16 @@ sion-release.keystore
 keystore.properties
 package-for-windows.sh
 
-# Local experiment/patch notes (not shipped). Racine seulement : les crates
-# vendorisés (webrtc-sys/libwebrtc/patches) gardent leurs correctifs.
+# Local experiment/patch notes (not shipped). Root only: the vendored crates
+# (webrtc-sys/libwebrtc/patches) keep their fixes.
 /patches/
 
 # Claude Code workspace (project-local skills, settings, etc.)
 .claude/
 
-# Anciens téléchargements du client Tauri bureau (archivé en décembre 2026) :
-# modèles DeepFilterNet, ONNX Runtime et ffmpeg embarqué. Gardés ignorés pour
-# les copies de travail qui les ont encore.
+# Old downloads of the Tauri desktop client (archived in December 2026):
+# DeepFilterNet models, ONNX Runtime and embedded ffmpeg. Kept ignored for the
+# working copies that still have them.
 src-tauri/resources/denoise/
 src-tauri/android/libonnxruntime/
 src-tauri/lib/
@@ -53,16 +53,16 @@ src-tauri/resources/ffmpeg.exe
 # Python build-script caches
 __pycache__/
 
-# Dossiers de build hors dépôt (cross Windows GPUI, cibles statiques, crate vidéo)
+# Build folders outside the repository (Windows GPUI cross build, static targets, video crate)
 /target-*/
 /crates/sion-video/target/
 
-# Sources de portage de vendor-patches.py (update) et sorties cargo à la racine.
+# Porting sources of vendor-patches.py (update) and cargo outputs at the root.
 /target/
 
-# Dépendances corrigées : générées depuis crates.io + vendor-patches/ par
-# build-scripts/vendor-patches.py (`ensure`, appelé par les scripts de build).
+# Patched dependencies: generated from crates.io + vendor-patches/ by
+# build-scripts/vendor-patches.py (`ensure`, called by the build scripts).
 /sion-gpui/vendor/
-# Anciens patchs du client Tauri bureau (wry, softbuffer…), archivé.
+# Old patches of the Tauri desktop client (wry, softbuffer…), archived.
 /src-tauri/vendor/
 /src-tauri/vendor-softbuffer/

@@ -1,14 +1,14 @@
-//! Demandes d'invitation (voir `sion_matrix` › `demandes`).
+//! Invitation requests (see `sion_matrix` › `demandes`).
 //!
-//! - **Membre** : dans la fenêtre « Inviter » d'un espace, « Pas encore de
-//!   compte ? » envoie une demande aux contacts admin que publie le serveur.
-//!   Le lien revient dans la même fenêtre, avec QR code, copie et mail.
-//! - **Admin du serveur** : la même fenêtre crée le lien directement ; les
-//!   demandes des membres s'affichent dans Administration › Inscriptions,
-//!   où « Créer le lien » répond en un clic (ou « Refuser », avec un mot).
+//! - **Member**: in the "Invite" window of a space, "No account yet?" sends a
+//!   request to the admin contacts that the server publishes. The link comes
+//!   back in the same window, with a QR code, a copy and a mail.
+//! - **Admin of the server**: the same window creates the link directly; the
+//!   requests of the members show in Administration › Registrations, where
+//!   "Create the link" answers in one click (or "Refuse", with a word).
 //!
-//! Le lien porte l'espace : la validation du compte propose cet espace, et
-//! le Sion de la personne invitée le rejoint une fois son compte validé.
+//! The link carries the space: the approval of the account offers this space,
+//! and the Sion of the invited person joins it once their account is approved.
 use super::invite::{open_invite_mail, own_server, InviteState, InviteTarget};
 use super::*;
 use crate::ui::settings_kit::KitButton;
@@ -16,44 +16,44 @@ use std::sync::Arc;
 
 #[derive(Default)]
 pub(in crate::ui) struct AskState {
-    /// Dernière lecture : `{ requests, contacts }`.
+    /// Last reading: `{ requests, contacts }`.
     data: Option<Value>,
     loading: bool,
     error: Option<String>,
-    /// Demande en cours de traitement (token, puis réponse).
+    /// Request being handled (token, then answer).
     busy: Option<String>,
-    /// Dernier échec de traitement : demande et message.
+    /// Last handling failure: request and message.
     failed: Option<(String, String)>,
-    /// Demande dont le refus attend confirmation, et le mot facultatif.
+    /// Request whose refusal waits for a confirmation, and the optional word.
     refusing: Option<String>,
     refuse_note: Option<Entity<InputState>>,
-    /// Fenêtre d'un espace, côté admin : lien créé pour cet espace.
+    /// Window of a space, admin side: link created for this space.
     pub(super) space: InviteState,
     space_for: String,
-    /// Fenêtre d'un espace, côté membre : mot joint à la demande.
+    /// Window of a space, member side: word attached to the request.
     note: Option<Entity<InputState>>,
     sending: bool,
     send_error: Option<String>,
-    /// Lien revenu pour l'espace affiché, et son QR code.
+    /// Link returned for the displayed space, and its QR code.
     ready: Option<(String, Option<Arc<gpui::RenderImage>>)>,
     ready_copied: bool,
-    /// Images à rendre à la fenêtre au prochain passage qui la tient.
+    /// Pictures to give back to the window at the next pass that holds it.
     stale: Vec<Arc<gpui::RenderImage>>,
-    /// Réponses déjà vues que « Nouvelle demande » a écartées.
+    /// Answers already seen that "New request" dismissed.
     dismissed: std::collections::BTreeSet<String>,
 }
 
-/// Demandes d'une lecture, de la plus récente à la plus ancienne.
+/// Requests of a reading, from the most recent to the oldest.
 fn requests(data: Option<&Value>) -> Vec<Value> {
     data.and_then(|data| data["requests"].as_array()).cloned().unwrap_or_default()
 }
 
-/// Ma dernière demande pour cet espace.
+/// The user's last request for this space.
 fn my_request(data: Option<&Value>, me: &str, space: &str) -> Option<Value> {
     requests(data).into_iter().find(|request| request["auteur"] == me && request["espace"] == space)
 }
 
-/// Lien encore valable d'une demande traitée.
+/// Still valid link of a handled request.
 fn ready_link(request: &Value, now: i64) -> Option<(String, Option<i64>)> {
     let reponse = &request["reponse"];
     let link = reponse["lien"].as_str()?;
@@ -69,7 +69,7 @@ fn ms_date(ms: i64) -> String {
 }
 
 impl SionApp {
-    /// Relit les demandes (et les contacts admin du serveur).
+    /// Reads the requests (and the admin contacts of the server) again.
     pub(in crate::ui) fn asks_read(&mut self) {
         if self.admin.asks.loading {
             return;
@@ -103,8 +103,8 @@ impl SionApp {
         }
     }
 
-    /// Fenêtre d'un espace ouverte sur ses membres : champ de la note prêt,
-    /// lien d'un autre espace oublié, demandes relues.
+    /// Window of a space open on its members: note field ready, link of another
+    /// space forgotten, requests read again.
     pub(in crate::ui) fn asks_open_space(&mut self, space: &str, window: &mut Window, cx: &mut Context<Self>) {
         if self.admin.asks.space_for != space {
             if let Some(image) = self.admin.asks.space.created.take().and_then(|created| created.qr) {
@@ -124,8 +124,8 @@ impl SionApp {
         self.asks_sync_ready(window);
     }
 
-    /// QR code du lien revenu pour l'espace affiché, recalculé quand le lien
-    /// change ; l'ancien est rendu à la fenêtre.
+    /// QR code of the link returned for the displayed space, computed again
+    /// when the link changes; the old one is given back to the window.
     pub(in crate::ui) fn asks_sync_ready(&mut self, window: &mut Window) {
         for image in std::mem::take(&mut self.admin.asks.stale) {
             let _ = window.drop_image(image);
@@ -149,8 +149,8 @@ impl SionApp {
         });
     }
 
-    /// Fenêtre d'espace refermée : ses images seront rendues à la fenêtre
-    /// au prochain passage qui la tient.
+    /// Space window closed: its pictures will be given back to the window at
+    /// the next pass that holds it.
     pub(in crate::ui) fn asks_release(&mut self) {
         if let Some(image) = self.admin.asks.ready.take().and_then(|(_, qr)| qr) {
             self.admin.asks.stale.push(image);
@@ -162,9 +162,9 @@ impl SionApp {
         self.admin.asks.space_for.clear();
     }
 
-    // ── Côté admin ───────────────────────────────────────────────────────────
+    // --- Admin side ---
 
-    /// Lien pour l'espace affiché, créé par un admin du serveur.
+    /// Link for the displayed space, created by an admin of the server.
     pub(in crate::ui) fn space_invite_create(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(space) = self.space_dialog.as_ref().map(|dialog| dialog.space.clone()) else {
             return;
@@ -190,7 +190,7 @@ impl SionApp {
         cx.notify();
     }
 
-    /// « Créer le lien » sur une demande : token, puis réponse dans le salon.
+    /// "Create the link" on a request: token, then answer in the room.
     pub(in crate::ui) fn ask_link(&mut self, request: String, cx: &mut Context<Self>) {
         if self.admin.token_busy || self.admin.asks.busy.is_some() {
             return;
@@ -244,7 +244,7 @@ impl SionApp {
         cx.notify();
     }
 
-    /// Réponse dans le salon de demandes : le lien créé (et son échéance).
+    /// Answer in the request room: the created link (and its expiry).
     pub(super) fn send_ask_reply(&mut self, room: String, request: String, link: Option<(String, i64)>) {
         self.send_ask_reply_with(room, request, link, String::new());
     }
@@ -252,11 +252,11 @@ impl SionApp {
     fn send_ask_reply_with(&mut self, room: String, request: String, link: Option<(String, i64)>, note: String) {
         let body = match &link {
             Some((link, expire)) => t_args(
-                "gpui.asks.replyBody",
+                "admin.asks.replyBody",
                 &[("link", link.clone()), ("date", crate::ui::login::invitation_date(*expire).unwrap_or_default())],
             ),
-            None if note.is_empty() => t("gpui.asks.refusedBody").to_owned(),
-            None => t_args("gpui.asks.refusedBodyNote", &[("note", note.clone())]),
+            None if note.is_empty() => t("admin.asks.refusedBody").to_owned(),
+            None => t_args("admin.asks.refusedBodyNote", &[("note", note.clone())]),
         };
         let mut fields = json!({ "body": body, "note": note });
         if let Some((link, expire)) = &link {
@@ -267,7 +267,8 @@ impl SionApp {
         self.admin.requests.insert(id, AdminRequest::AskReply(request.clone()));
         #[cfg(debug_assertions)]
         if self.preview_mode {
-            // Aperçu : la réponse est consignée et la demande marquée traitée.
+            // Preview: the answer is recorded and the request marked as
+            // handled.
             let _ = crate::config::private_write(
                 &self.backend.directory.join("preview-invite-reply.json"),
                 &serde_json::to_vec(&json!({ "room": room, "request": request, "fields": fields })).unwrap_or_default(),
@@ -324,9 +325,9 @@ impl SionApp {
         self.admin.asks.failed = Some((request.to_owned(), error));
     }
 
-    // ── Côté membre ──────────────────────────────────────────────────────────
+    // --- Member side ---
 
-    /// Envoie la demande pour l'espace affiché.
+    /// Sends the request for the displayed space.
     pub(in crate::ui) fn ask_send(&mut self, cx: &mut Context<Self>) {
         let Some(space) = self.space_dialog.as_ref().map(|dialog| dialog.space.clone()) else {
             return;
@@ -345,11 +346,11 @@ impl SionApp {
         let body = if space_name.is_empty() {
             t_args("gpui.asks.bodyNoSpace", &[("name", name.clone()), ("server", own_server(&me).unwrap_or_default())])
         } else {
-            t_args("gpui.asks.body", &[("name", name.clone()), ("space", space_name.clone())])
+            t_args("spaces.newcomer.body", &[("name", name.clone()), ("space", space_name.clone())])
         };
         let fields = json!({
             "body": body,
-            "room_name": t_args("gpui.asks.roomName", &[("name", name)]),
+            "room_name": t_args("spaces.newcomer.roomName", &[("name", name)]),
             "space": space,
             "space_name": space_name,
             "note": note,
@@ -414,7 +415,7 @@ impl SionApp {
         }
     }
 
-    /// Effacer la demande affichée pour en refaire une (refus, lien échu).
+    /// Erase the displayed request to make a new one (refusal, expired link).
     pub(in crate::ui) fn ask_again(&mut self, cx: &mut Context<Self>) {
         let Some(space) = self.space_dialog.as_ref().map(|dialog| dialog.space.clone()) else {
             return;
@@ -450,18 +451,17 @@ impl SionApp {
 
     // ── Rendu ────────────────────────────────────────────────────────────────
 
-    /// Administration › Inscriptions : demandes des membres.
+    /// Administration › Registrations: requests of the members.
     pub(super) fn admin_asks_section(&mut self, cx: &mut Context<Self>) -> Div {
         let p = self.palette;
         let me = self.user_id().to_owned();
-        let all: Vec<Value> = requests(self.admin.asks.data.as_ref())
+        let (open, done): (Vec<Value>, Vec<Value>) = requests(self.admin.asks.data.as_ref())
             .into_iter()
             .filter(|request| request["auteur"] != me.as_str())
-            .collect();
-        let (open, done): (Vec<Value>, Vec<Value>) = all.into_iter().partition(|request| request["reponse"].is_null());
+            .partition(|request| request["reponse"].is_null());
         let shown: Vec<Value> = open.iter().cloned().chain(done.into_iter().take(5)).collect();
         let mut section = div().flex().flex_col().gap(px(6.)).child(self.admin_caption_row(
-            format!("{} · {}", t("gpui.asks.title"), open.len()),
+            format!("{} · {}", t("admin.asks.title"), open.len()),
             vec![self
                 .kit_icon_button("admin-asks-refresh", IconName::RefreshCw, UiAction::AdminAsksRefresh, Some("gpui.asks.refresh"), cx)
                 .into_any_element()],
@@ -487,7 +487,7 @@ impl SionApp {
                     .line_height(relative(1.4))
                     .text_color(p.outline)
                     .child(if self.admin.asks.loading && self.admin.asks.data.is_none() {
-                        t("gpui.ui.loading")
+                        t("common.loading")
                     } else {
                         t("gpui.asks.none")
                     }),
@@ -512,8 +512,8 @@ impl SionApp {
         let author = request["auteur"].as_str().unwrap_or_default().to_owned();
         let space = request["espace_nom"]
             .as_str()
-            .map(|name| t_args("gpui.asks.forSpace", &[("space", name.to_owned())]))
-            .unwrap_or_else(|| t("gpui.asks.noSpace").to_owned());
+            .map(|name| t_args("admin.asks.forSpace", &[("space", name.to_owned())]))
+            .unwrap_or_else(|| t("admin.asks.noSpace").to_owned());
         let mut details = div()
             .flex_1()
             .min_w_0()
@@ -543,20 +543,19 @@ impl SionApp {
         if !reponse.is_null() {
             let by = local_name(reponse["par"].as_str().unwrap_or_default()).to_owned();
             let (key, color) = if reponse["lien"].is_string() {
-                ("gpui.asks.linkSentBy", p.green)
+                ("admin.asks.linkSentBy", p.green)
             } else {
-                ("gpui.asks.refusedBy", p.outline)
+                ("admin.asks.refusedBy", p.outline)
             };
             details = details.child(div().text_size(px(11.)).text_color(color).child(t_args(key, &[("name", by)])));
         }
-        if let Some((failed, error)) = &self.admin.asks.failed {
-            if *failed == id {
+        if let Some((failed, error)) = &self.admin.asks.failed
+            && *failed == id {
                 details = details.child(div().text_size(px(11.)).text_color(p.error).child(error.clone()));
             }
-        }
         let refusing = self.admin.asks.refusing.as_deref() == Some(id.as_str());
-        if refusing {
-            if let Some(note) = &self.admin.asks.refuse_note {
+        if refusing
+            && let Some(note) = &self.admin.asks.refuse_note {
                 details = details.child(
                     div()
                         .relative()
@@ -565,7 +564,7 @@ impl SionApp {
                         .flex_col()
                         .gap(px(6.))
                         .child(div().text_size(px(11.)).text_color(p.muted).child(t_args(
-                            "gpui.asks.refuseNote",
+                            "admin.asks.refuseNote",
                             &[("name", local_name(&author).to_owned())],
                         )))
                         .child(
@@ -576,7 +575,6 @@ impl SionApp {
                         ),
                 );
             }
-        }
         let busy = self.admin.asks.busy.as_deref() == Some(id.as_str());
         let free = self.admin.asks.busy.is_none() && !self.admin.token_busy;
         let mut row = div()
@@ -598,7 +596,7 @@ impl SionApp {
                     .gap(px(8.))
                     .child(self.kit_button(
                         format!("admin-ask-refuse-cancel-{index}"),
-                        t("auth.cancel"),
+                        t("common.cancel"),
                         UiAction::AdminAskRefuseCancel,
                         KitButton::Ghost,
                         !busy,
@@ -606,7 +604,7 @@ impl SionApp {
                     ))
                     .child(self.kit_button(
                         format!("admin-ask-refuse-confirm-{index}"),
-                        t("gpui.asks.refuseConfirm"),
+                        t("admin.asks.refuseConfirm"),
                         UiAction::AdminAskRefuseConfirm,
                         KitButton::Danger,
                         free,
@@ -618,7 +616,7 @@ impl SionApp {
                     .gap(px(8.))
                     .child(self.kit_button(
                         format!("admin-ask-refuse-{index}"),
-                        t("gpui.asks.refuse"),
+                        t("common.decline"),
                         UiAction::AdminAskRefuse(id.clone()),
                         KitButton::Danger,
                         free,
@@ -626,8 +624,8 @@ impl SionApp {
                     ))
                     .child(self.kit_button(
                         format!("admin-ask-link-{index}"),
-                        if busy { t("gpui.asks.creating") } else { t("gpui.asks.createLink") },
-                        UiAction::AdminAskLink(id.clone()),
+                        if busy { t("admin.invite.creating") } else { t("admin.asks.createLink") },
+                        UiAction::AdminAskLink(id),
                         KitButton::Accent,
                         free,
                         cx,
@@ -638,7 +636,7 @@ impl SionApp {
         row.into_any_element()
     }
 
-    /// Fenêtre d'un espace › Membres : « Pas encore de compte ? ».
+    /// Window of a space › Members: "No account yet?".
     pub(in crate::ui) fn space_newcomer_section(&mut self, space: &str, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
         let me = self.user_id().to_owned();
@@ -657,7 +655,7 @@ impl SionApp {
                     .text_size(px(12.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(p.text)
-                    .child(t_args("gpui.asks.newcomerTitle", &[("server", server.clone())])),
+                    .child(t_args("spaces.newcomer.title", &[("server", server)])),
             );
         let hint = |text: SharedString| {
             div().text_size(px(11.)).line_height(relative(1.4)).text_color(p.muted).child(text)
@@ -666,7 +664,7 @@ impl SionApp {
             if let Some(created) = &self.admin.asks.space.created {
                 block = block.child(self.invite_card(
                     "space-invite-link",
-                    t("gpui.asks.spaceReady"),
+                    t("spaces.newcomer.spaceReady"),
                     &created.link,
                     created.qr.as_ref(),
                     created.invitation.expire,
@@ -687,7 +685,7 @@ impl SionApp {
                 }
                 block = block.child(div().flex().child(self.kit_button(
                     "space-invite-create",
-                    if self.admin.token_busy { t("gpui.asks.creating") } else { t("gpui.asks.adminCreate") },
+                    if self.admin.token_busy { t("admin.invite.creating") } else { t("spaces.newcomer.adminCreate") },
                     UiAction::SpaceInviteCreate,
                     KitButton::Accent,
                     !self.admin.token_busy,
@@ -711,7 +709,7 @@ impl SionApp {
                         .text_size(px(12.))
                         .text_color(p.text)
                         .child(Icon::new(IconName::Hourglass).size(px(14.)))
-                        .child(t_args("gpui.asks.pending", &[("date", ms_date(request["ts"].as_i64().unwrap_or_default()))]))
+                        .child(t_args("spaces.newcomer.pending", &[("date", ms_date(request["ts"].as_i64().unwrap_or_default()))]))
                         .child(self.record_bounds("space-ask-pending")),
                 );
                 return block.into_any_element();
@@ -736,9 +734,9 @@ impl SionApp {
                 }
             } else {
                 let text = match reponse["note"].as_str() {
-                    _ if reponse["lien"].is_string() => t("gpui.asks.expired").to_owned(),
-                    Some(note) => t_args("gpui.asks.refusedNote", &[("name", by), ("note", note.to_owned())]),
-                    None => t_args("gpui.asks.refused", &[("name", by)]),
+                    _ if reponse["lien"].is_string() => t("spaces.newcomer.expired").to_owned(),
+                    Some(note) => t_args("spaces.newcomer.refusedNote", &[("name", by), ("note", note.to_owned())]),
+                    None => t_args("spaces.newcomer.refused", &[("name", by)]),
                 };
                 block = block
                     .child(
@@ -751,7 +749,7 @@ impl SionApp {
                     )
                     .child(div().flex().child(self.kit_button(
                         "space-ask-again",
-                        t("gpui.asks.again"),
+                        t("spaces.newcomer.again"),
                         UiAction::SpaceAskAgain,
                         KitButton::Ghost,
                         true,
@@ -779,7 +777,7 @@ impl SionApp {
                     .flex()
                     .flex_col()
                     .gap(px(4.))
-                    .child(div().text_size(px(11.)).text_color(p.muted).child(t("gpui.asks.note")))
+                    .child(div().text_size(px(11.)).text_color(p.muted).child(t("spaces.newcomer.note")))
                     .child(
                         div()
                             .relative()
@@ -793,7 +791,7 @@ impl SionApp {
         }
         block = block.child(div().flex().child(self.kit_button(
             "space-ask-send",
-            if self.admin.asks.sending { t("gpui.asks.sending") } else { t("gpui.asks.send") },
+            if self.admin.asks.sending { t("common.sending") } else { t("spaces.newcomer.send") },
             UiAction::SpaceAskSend,
             KitButton::Accent,
             !self.admin.asks.sending && self.admin.asks.data.is_some(),

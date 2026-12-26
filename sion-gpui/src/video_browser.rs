@@ -1,22 +1,22 @@
-//! Politique pure de la relance « navigateur » de l'import vidéo.
+//! Pure policy of the "browser" retry of the video import.
 //!
-//! Aucun accès disque, réseau ou trousseau ici : ce module valide les choix
-//! explicites de l'utilisateur (site, navigateur, profil), construit les
-//! arguments `yt-dlp` correspondants et reconnaît les erreurs connues. La
-//! découverte des profils vit dans `browser_profiles.rs` : elle ne fait que
-//! proposer des dossiers, que ce module revalide avant tout envoi.
+//! No access to the disk, the network or the keyring here: this module
+//! validates the explicit choices of the user (site, browser, profile), builds
+//! the matching `yt-dlp` arguments and recognises the known errors. The
+//! discovery of the profiles lives in `browser_profiles.rs`: it only suggests
+//! folders, which this module validates again before any use.
 //!
-//! Seuls quatre sites ouvrent la relance : Instagram, TikTok, Facebook et X.
-//! Un lien n'y part avec des cookies qu'une fois reconstruit sous sa forme
-//! canonique (hôte exact, chemin validé, aucun paramètre ni fragment, sauf
-//! l'identifiant d'une vidéo Facebook `watch`). Les redirections internes
-//! décidées par ces services ne sont ni suivies ni garanties par Sion.
+//! Only four sites open the retry: Instagram, TikTok, Facebook and X. A link
+//! only goes there with cookies once rebuilt in its canonical form (exact host,
+//! validated path, neither a parameter nor a fragment, except the identifier of
+//! a Facebook `watch` video). The internal redirects decided by these services
+//! are neither followed nor guaranteed by Sion.
 use reqwest::Url;
 use std::path::{Component, Path};
 
-/// Identifiants `--cookies-from-browser` acceptés. `brave`, `chrome`,
-/// `chromium`, `edge` et `vivaldi` partagent le moteur Chromium mais gardent
-/// des identifiants et des profils distincts : on ne les fusionne jamais.
+/// Accepted `--cookies-from-browser` identifiers. `brave`, `chrome`,
+/// `chromium`, `edge` and `vivaldi` share the Chromium engine but keep distinct
+/// identifiers and profiles: they are never merged.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Browser {
     Firefox,
@@ -52,7 +52,7 @@ impl Browser {
         Browser::ALL.into_iter().find(|browser| browser.id() == id)
     }
 
-    /// Nom affiché, identique dans les deux langues.
+    /// Displayed name, identical in both languages.
     pub(crate) fn label(self) -> &'static str {
         match self {
             Browser::Firefox => "Firefox",
@@ -64,15 +64,15 @@ impl Browser {
         }
     }
 
-    /// Moteur Chromium : sous Windows, ses cookies récents sont chiffrés
-    /// d'une façon que yt-dlp ne sait pas lire (chiffrement lié à l'appli).
+    /// Chromium engine: on Windows, its recent cookies are encrypted in a way
+    /// that yt-dlp cannot read (app-bound encryption).
     pub(crate) fn chromium(self) -> bool {
         self != Browser::Firefox
     }
 }
 
-/// Sites dont un refus de connexion ouvre le choix du navigateur. Chacun a
-/// sa propre mémoire du profil utilisé (`Preferences::video_sites`).
+/// Sites whose refused access opens the choice of the browser. Each one has its
+/// own memory of the profile used (`Preferences::video_sites`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) enum Site {
     Instagram,
@@ -98,7 +98,7 @@ impl Site {
         Site::ALL.into_iter().find(|site| site.id() == id)
     }
 
-    /// Nom affiché, identique dans les deux langues.
+    /// Displayed name, identical in both languages.
     pub(crate) fn label(self) -> &'static str {
         match self {
             Site::Instagram => "Instagram",
@@ -108,8 +108,8 @@ impl Site {
         }
     }
 
-    /// Extracteurs yt-dlp du site, tels qu'ils préfixent une erreur
-    /// (`ERROR: [TikTok] …`), en minuscules.
+    /// yt-dlp extractors of the site, as they prefix an error (`ERROR: [TikTok]
+    /// …`), in lower case.
     fn extractors(self) -> &'static [&'static str] {
         match self {
             Site::Instagram => &["instagram"],
@@ -125,16 +125,16 @@ pub(crate) struct ProfileError;
 
 #[derive(Clone, PartialEq, Eq)]
 enum Profile {
-    /// Nom simple, résolu par yt-dlp dans le dossier du navigateur.
+    /// Simple name, resolved by yt-dlp in the folder of the browser.
     Name(String),
-    /// Dossier absolu du profil : découvert par Sion ou collé par
-    /// l'utilisateur. yt-dlp le lit tel quel.
+    /// Absolute folder of the profile: discovered by Sion or pasted by the
+    /// user. yt-dlp reads it as it is.
     Dir(String),
 }
 
-/// Source de cookies explicitement choisie, pour un site. Le profil reste
-/// privé : son `Debug` ne contient jamais son nom ni son dossier, et il n'est
-/// ni journalisé ni affiché dans un message d'erreur.
+/// Explicitly chosen source of cookies, for a site. The profile stays private:
+/// its `Debug` never contains its name nor its folder, and it is neither logged
+/// nor shown in an error message.
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct BrowserAccess {
     site: Site,
@@ -154,12 +154,12 @@ impl std::fmt::Debug for BrowserAccess {
 }
 
 impl BrowserAccess {
-    /// `None` (ou une chaîne vide) signifie « profil par défaut de yt-dlp » :
-    /// yt-dlp prend alors la base de cookies la plus récente du navigateur,
-    /// sans garantie que ce soit celle de la fenêtre ouverte. Une saisie avec
-    /// `/` ou `\` est un dossier, qui doit être absolu ; sinon c'est un simple
-    /// nom portable : ni `:`, ni `+`, ni composant de traversée, ni caractère
-    /// de contrôle.
+    /// `None` (or an empty string) means "default profile of yt-dlp": yt-dlp
+    /// then takes the most recent cookie database of the browser, without a
+    /// guarantee that it is that of the open window. A typed text with `/` or
+    /// `\` is a folder, which must be absolute; otherwise it is a simple
+    /// portable name: neither `:`, nor `+`, nor a traversal component, nor a
+    /// control character.
     pub(crate) fn new(
         site: Site,
         browser: Browser,
@@ -184,7 +184,7 @@ impl BrowserAccess {
         })
     }
 
-    /// Dossier d'un profil découvert (`browser_profiles`).
+    /// Folder of a discovered profile (`browser_profiles`).
     pub(crate) fn with_dir(site: Site, browser: Browser, dir: &Path) -> Result<Self, ProfileError> {
         let dir = dir.to_str().ok_or(ProfileError)?;
         Ok(Self {
@@ -202,7 +202,7 @@ impl BrowserAccess {
         self.browser
     }
 
-    /// Nom ou dossier validé, tel qu'il est retenu pour ce site.
+    /// Validated name or folder, as it is remembered for this site.
     pub(crate) fn profile(&self) -> Option<&str> {
         self.profile.as_ref().map(|profile| match profile {
             Profile::Name(name) => name.as_str(),
@@ -210,7 +210,7 @@ impl BrowserAccess {
         })
     }
 
-    /// Dossier absolu du profil, s'il a été désigné par son dossier.
+    /// Absolute folder of the profile, when it was designated by its folder.
     pub(crate) fn dir(&self) -> Option<&Path> {
         match &self.profile {
             Some(Profile::Dir(dir)) => Some(Path::new(dir)),
@@ -218,8 +218,8 @@ impl BrowserAccess {
         }
     }
 
-    /// Valeur exacte passée à `--cookies-from-browser`, sans syntaxe de
-    /// trousseau (`+KEYRING`) ni conteneur (`::CONTAINER`).
+    /// Exact value given to `--cookies-from-browser`, without a keyring
+    /// (`+KEYRING`) nor a container (`::CONTAINER`) syntax.
     pub(crate) fn source(&self) -> String {
         match self.profile() {
             Some(profile) => format!("{}:{profile}", self.browser.id()),
@@ -227,8 +227,8 @@ impl BrowserAccess {
         }
     }
 
-    /// Options ajoutées uniquement pour une relance explicitement consentie.
-    /// Le cache yt-dlp est désactivé pour cet essai.
+    /// Options only added for an explicitly accepted retry. The yt-dlp cache is
+    /// disabled for this attempt.
     pub(crate) fn arguments(&self) -> Vec<String> {
         vec![
             "--no-cache-dir".to_owned(),
@@ -254,9 +254,9 @@ fn valid_name(profile: &str) -> Result<String, ProfileError> {
     Ok(profile.to_owned())
 }
 
-/// Dossier absolu, sans `..`, sans `::` (séparateur de conteneur pour
-/// yt-dlp), sans `$` ni `%` (yt-dlp développerait des variables) et sans
-/// caractère de contrôle.
+/// Absolute folder, without `..`, without `::` (container separator for
+/// yt-dlp), without `$` nor `%` (yt-dlp would expand variables) and without a
+/// control character.
 fn valid_dir(dir: &str) -> Result<String, ProfileError> {
     let path = Path::new(dir);
     if !path.is_absolute()
@@ -266,7 +266,7 @@ fn valid_dir(dir: &str) -> Result<String, ProfileError> {
         || dir
             .chars()
             .any(|character| character.is_control() || matches!(character, '$' | '%'))
-        // `components` efface les `.` intérieurs : les segments bruts comptent.
+        // `components` erases the inner `.`: the raw segments count.
         || dir.split(['/', '\\']).any(|segment| segment == "." || segment == "..")
         || path
             .components()
@@ -287,7 +287,7 @@ pub(crate) enum UrlRejection {
     Path,
 }
 
-/// HTTPS sur le port 443, sans identifiants ni blanc ni caractère de contrôle.
+/// HTTPS on port 443, without credentials, blanks nor control characters.
 fn https_url(value: &str) -> Result<Url, UrlRejection> {
     let value = value.trim();
     if value.is_empty()
@@ -302,8 +302,8 @@ fn https_url(value: &str) -> Result<Url, UrlRejection> {
     if url.scheme() != "https" {
         return Err(UrlRejection::Insecure);
     }
-    // Refuse aussi un userinfo vide (`https://@hôte/...`) : `Url` ne permet
-    // pas de distinguer ce cas de l'absence d'identifiants.
+    // Also refuses an empty userinfo (`https://@host/...`): `Url` cannot tell
+    // this case from the absence of credentials.
     let authority = value
         .split_once("://")
         .map(|(_, rest)| rest.split(['/', '?', '#']).next().unwrap_or(rest))
@@ -317,10 +317,9 @@ fn https_url(value: &str) -> Result<Url, UrlRejection> {
     Ok(url)
 }
 
-/// Segments du chemin, relus sans normaliser les segments vides : `/reel//x/`
-/// ou `//reel/x/` ne deviennent pas une publication valide par effet de
-/// bord. Une seule barre finale est admise, puis tous les segments doivent
-/// être non vides.
+/// Segments of the path, read without normalising the empty ones: `/reel//x/`
+/// or `//reel/x/` do not become a valid post by accident. A single final slash
+/// is accepted, then all the segments must be non-empty.
 fn segments(url: &Url) -> Result<Vec<&str>, UrlRejection> {
     let path = url.path();
     let path = path.strip_suffix('/').unwrap_or(path);
@@ -344,12 +343,11 @@ fn digits(value: &str) -> bool {
     !value.is_empty() && value.len() <= 25 && value.chars().all(|c| c.is_ascii_digit())
 }
 
-/// Accepte uniquement une vidéo d'un des quatre sites, en HTTPS, sur un hôte
-/// exact et avec un chemin reconnu. Aucune redirection, aucun sous-domaine
-/// arbitraire, aucun identifiant dans l'URL et aucun port non standard. La
-/// valeur rendue est l'URL canonique reconstruite depuis l'hôte et le chemin
-/// validés : un paramètre de partage ou une URL injectée ne peut donc pas
-/// accompagner la source de cookies.
+/// Only accepts a video of one of the four sites, over HTTPS, on an exact host
+/// and with a known path. No redirect, no arbitrary subdomain, no credentials
+/// in the URL and no non-standard port. The returned value is the canonical URL
+/// rebuilt from the validated host and path: a sharing parameter or an injected
+/// URL can therefore not go along with the source of cookies.
 pub(crate) fn site_video_url(value: &str) -> Result<(Site, String), UrlRejection> {
     let url = https_url(value)?;
     let host = url.host_str().ok_or(UrlRejection::Host)?;
@@ -357,8 +355,7 @@ pub(crate) fn site_video_url(value: &str) -> Result<(Site, String), UrlRejection
     let path = |ok: bool, canonical: String| if ok { Ok(canonical) } else { Err(UrlRejection::Path) };
     match host {
         "instagram.com" | "www.instagram.com" | "m.instagram.com" => {
-            // `reels` reste `reels` pour conserver la forme acceptée par
-            // l'extracteur.
+            // `reels` stays `reels` to keep the form accepted by the extractor.
             let ok = parts.len() == 2 && matches!(parts[0], "p" | "reel" | "reels") && token(parts[1], 64);
             path(ok, format!("https://www.instagram.com/{}/{}/", parts[0], parts.get(1).unwrap_or(&"")))
                 .map(|url| (Site::Instagram, url))
@@ -417,7 +414,7 @@ pub(crate) fn site_video_url(value: &str) -> Result<(Site, String), UrlRejection
     }
 }
 
-/// `@nom` TikTok : lettres, chiffres, `_` et `.` (ni `.` seul ni `..`).
+/// TikTok `@name`: letters, digits, `_` and `.` (neither `.` alone nor `..`).
 fn tiktok_user(value: &str) -> bool {
     value.strip_prefix('@').is_some_and(|name| {
         !name.is_empty()
@@ -440,7 +437,8 @@ fn facebook_page(value: &str) -> bool {
         && !matches!(value, "watch" | "reel" | "share" | "login" | "groups")
 }
 
-/// Compte X (`i` pour les liens sans compte) : 1 à 15 lettres, chiffres, `_`.
+/// X account (`i` for the links without an account): 1 to 15 letters, digits,
+/// `_`.
 fn x_user(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 15
@@ -449,7 +447,7 @@ fn x_user(value: &str) -> bool {
             .all(|character| character.is_ascii_alphanumeric() || character == '_')
 }
 
-/// Instagram seul, pour les essais historiques de ce module.
+/// Instagram alone, for the older tests of this module.
 #[cfg(test)]
 pub(crate) fn instagram_video_url(value: &str) -> Result<String, UrlRejection> {
     match site_video_url(value)? {
@@ -458,8 +456,8 @@ pub(crate) fn instagram_video_url(value: &str) -> Result<String, UrlRejection> {
     }
 }
 
-/// URL canonique pour une source de cookies déjà consentie : le lien doit
-/// être du même site que celui pour lequel le navigateur a été choisi.
+/// Canonical URL for a source of cookies already accepted: the link must be
+/// from the same site as the one for which the browser was chosen.
 pub(crate) fn authorized_url(value: &str, access: &BrowserAccess) -> Result<String, UrlRejection> {
     match site_video_url(value)? {
         (site, url) if site == access.site => Ok(url),
@@ -467,8 +465,8 @@ pub(crate) fn authorized_url(value: &str, access: &BrowserAccess) -> Result<Stri
     }
 }
 
-/// Normalise les apostrophes typographiques que les messages d'extracteur
-/// peuvent employer, puis compare en minuscules ASCII.
+/// Normalises the typographic apostrophes that the messages of the extractors
+/// may use, then compares in lower-case ASCII.
 fn normalized_error(stderr: &str) -> String {
     stderr
         .to_ascii_lowercase()
@@ -477,13 +475,13 @@ fn normalized_error(stderr: &str) -> String {
         .replace('\u{02bc}', "'")
 }
 
-/// Chaînes stables des extracteurs Instagram de yt-dlp qui signalent un accès
-/// refusé ou une connexion nécessaire. Comparaison insensible à la casse.
+/// Stable strings of the Instagram extractors of yt-dlp that report a refused
+/// access or a required sign-in. Case-insensitive comparison.
 ///
-/// Le refus d'audience « This content isn't available to everyone: It can't be
-/// seen by certain audiences. » n'est reconnu que sur une ligne d'extracteur
-/// `[Instagram]`, afin qu'une page d'un autre domaine ou un 403 générique ne
-/// soit jamais classé comme un besoin de connexion.
+/// The audience refusal "This content isn't available to everyone: It can't be
+/// seen by certain audiences." is only recognised on an `[Instagram]` extractor
+/// line, so that a page of another domain or a generic 403 is never classified
+/// as a need to sign in.
 fn instagram_login_required(stderr: &str) -> bool {
     let message = normalized_error(stderr);
     let instagram = message.contains("[instagram]");
@@ -505,10 +503,10 @@ fn instagram_login_required(stderr: &str) -> bool {
                 || message.contains("it can't be seen by certain audiences")))
 }
 
-/// Marqueurs d'une connexion requise sur une ligne d'extracteur TikTok,
-/// Facebook ou X. `raise_login_required` de yt-dlp ajoute toujours le
-/// conseil `--cookies-from-browser` ; les autres couvrent les messages
-/// propres à chaque extracteur.
+/// Markers of a required sign-in on a line of a TikTok, Facebook or X
+/// extractor. `raise_login_required` of yt-dlp always adds the
+/// `--cookies-from-browser` advice; the others cover the messages specific to
+/// each extractor.
 const LOGIN_MARKERS: [&str; 8] = [
     "--cookies-from-browser",
     "login",
@@ -520,11 +518,11 @@ const LOGIN_MARKERS: [&str; 8] = [
     "sign in",
 ];
 
-/// X répond aux visiteurs sans compte par une « pierre tombale » muette pour
-/// un tweet sensible, protégé ou à visibilité limitée ; yt-dlp (2026.12
-/// compris) la traduit en « No video could be found in this tweet », comme
-/// pour un tweet qui n'a vraiment pas de vidéo. Les deux cas sont
-/// indiscernables sans compte : Sion propose la connexion en le disant.
+/// X answers the visitors without an account with a silent "tombstone" for a
+/// sensitive, protected or limited post; yt-dlp (2026.12 included) turns it
+/// into "No video could be found in this tweet", as for a post that really has
+/// no video. The two cases cannot be told apart without an account: Sion offers
+/// the sign-in and says so.
 pub(crate) fn maybe_hidden(site: Site, stderr: &str) -> bool {
     site == Site::X
         && normalized_error(stderr).lines().any(|line| {
@@ -532,9 +530,9 @@ pub(crate) fn maybe_hidden(site: Site, stderr: &str) -> bool {
         })
 }
 
-/// Le site a refusé faute de connexion. Hors Instagram, seule une ligne
-/// d'erreur de son propre extracteur compte : une page d'un autre domaine ou
-/// un 403 générique n'ouvre jamais le choix du navigateur.
+/// The site refused for lack of a sign-in. Except for Instagram, only an error
+/// line of its own extractor counts: a page of another domain or a generic 403
+/// never opens the choice of the browser.
 pub(crate) fn login_required(site: Site, stderr: &str) -> bool {
     if site == Site::Instagram {
         return instagram_login_required(stderr);
@@ -550,7 +548,8 @@ pub(crate) fn login_required(site: Site, stderr: &str) -> bool {
     })
 }
 
-/// Le lien est d'un des quatre sites et l'erreur dit qu'il faut s'y connecter.
+/// The link is from one of the four sites and the error says that a sign-in is
+/// required.
 pub(crate) fn site_login_required(url: &str, stderr: &str) -> Option<Site> {
     site_video_url(url)
         .ok()
@@ -560,21 +559,21 @@ pub(crate) fn site_login_required(url: &str, stderr: &str) -> Option<Site> {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FailureKind {
-    /// Base de cookies verrouillée par le navigateur ouvert (Windows).
+    /// Cookie database locked by the open browser (Windows).
     Locked,
-    /// Trousseau du système fermé ou cookies indéchiffrables.
+    /// System keyring closed or cookies that cannot be decrypted.
     Keyring,
-    /// Profil ou base de cookies introuvable ou illisible.
+    /// Profile or cookie database not found or unreadable.
     Profile,
-    /// Le site refuse encore : ce profil n'y est pas connecté.
+    /// The site still refuses: this profile is not signed in there.
     Access,
-    /// Toujours pas de vidéo dans ce tweet : profil non connecté à X, ou
-    /// tweet sans vidéo.
+    /// Still no video in this post: profile not signed in to X, or post without
+    /// a video.
     Hidden,
     Other,
 }
 
-/// Classe une sortie d'erreur authentifiée sans jamais la retourner.
+/// Classifies an authenticated error output without ever returning it.
 pub(crate) fn failure_kind(site: Site, stderr: &str) -> FailureKind {
     let message = normalized_error(stderr);
     let any = |markers: &[&str]| markers.iter().any(|marker| message.contains(marker));
@@ -604,8 +603,8 @@ pub(crate) fn failure_kind(site: Site, stderr: &str) -> FailureKind {
     }
 }
 
-/// Message localisé et fixe d'un échec authentifié : il ne cite que le site et
-/// le navigateur, jamais le profil, un chemin ni le stderr de yt-dlp.
+/// Localised and fixed message of an authenticated failure: it only names the
+/// site and the browser, never the profile, a path nor the stderr of yt-dlp.
 pub(crate) fn failure_message(stderr: &str, access: &BrowserAccess) -> String {
     let values = [
         ("browser", access.browser.label().to_owned()),
@@ -666,7 +665,7 @@ mod tests {
             ]
         );
 
-        // Espaces de bord retirés, casse et espaces internes conservés.
+        // Spaces at the ends removed, inner case and spaces kept.
         let trimmed = BrowserAccess::new(Site::Instagram, Browser::Brave, Some("  Jean-Luc  ")).unwrap();
         assert_eq!(trimmed.source(), "brave:Jean-Luc");
         let vivaldi = BrowserAccess::new(Site::TikTok, Browser::Vivaldi, Some("Profil 2")).unwrap();
@@ -955,7 +954,7 @@ mod tests {
     #[test]
     fn known_instagram_login_errors_are_recognised() {
         for stderr in [
-            // Capture exacte du refus d'audience (identifiant synthétique).
+            // Exact capture of the audience refusal (synthetic identifier).
             "ERROR: [Instagram] SyntheticReel1: This content isn't available to everyone: It can't be seen by certain audiences.",
             // Variante d'apostrophe typographique raisonnable.
             "ERROR: [Instagram] SyntheticReel1: This content isn\u{2019}t available to everyone: It can\u{2019}t be seen by certain audiences.",
@@ -989,7 +988,7 @@ mod tests {
             (Site::Facebook, "ERROR: [facebook:reel] 1: You must log in to continue"),
             (Site::X, "ERROR: [twitter] 1790000000000000000: NSFW tweet requires authentication. Use --cookies-from-browser or --cookies for the authentication."),
             (Site::X, "ERROR: [twitter] 1: You are not authorized to view this protected tweet"),
-            // Pierre tombale muette de X pour un visiteur sans compte.
+            // Silent tombstone of X for a visitor without an account.
             (Site::X, "ERROR: [twitter] 2134728555065991668: No video could be found in this tweet"),
         ] {
             assert!(login_required(site, stderr), "{stderr:?}");

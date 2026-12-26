@@ -94,8 +94,8 @@ def exercise(window, process, log, destination):
     menu = json.loads((profile / "preview-message-menu.json").read_text())
     assert menu["event"] == f"$compact-{number}" and menu["image"] == f"compact-image-{number}", menu
     assert "Répondre" in menu["labels"] and "Réagir" in menu["labels"]
-    # Ordre Tauri des trois actions média (`Message.tsx`), visibles dans la
-    # trace : Ouvrir, Copier l'image, Enregistrer l'image.
+    # Order of the three media actions, visible in the trace: Open, Copy the
+    # picture, Save the picture.
     labels = menu["labels"]
     for label in ("Ouvrir", "Copier l'image", "Enregistrer l'image"):
         assert label in labels, (f"Entrée média absente : {label}", labels)

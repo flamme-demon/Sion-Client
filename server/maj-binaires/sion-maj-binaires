@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# sion-maj-binaires : met à jour les binaires installés depuis GitHub
-# (LiveKit, lk-jwt-service…), décrits dans /etc/sion-maj-binaires.conf.
+# sion-maj-binaires: updates the binaries installed from GitHub (LiveKit,
+# lk-jwt-service…), described in /etc/sion-maj-binaires.conf.
 #
-# Pour chaque outil : dernière version stable de la série autorisée,
-# empreinte SHA-256 publiée par GitHub vérifiée, sauvegarde de l'ancien
-# binaire, redémarrage du service, contrôle de santé, et retour
-# automatique à l'ancien binaire si le service ne répond plus.
+# For each tool: latest stable version of the allowed series, check of the
+# SHA-256 digest published by GitHub, backup of the old binary, restart of the
+# service, health check, and automatic return to the old binary when the
+# service no longer answers.
 #
-# Journal : journalctl -t sion-maj-binaires
+# Log: journalctl -t sion-maj-binaires
 
 set -u -o pipefail
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
@@ -17,9 +17,9 @@ CONF=${SION_MAJ_CONF:-/etc/sion-maj-binaires.conf}
 ETAT=${SION_MAJ_ETAT:-/var/lib/sion-maj-binaires}
 API=${SION_MAJ_API:-https://api.github.com}
 SYSTEMCTL=${SION_MAJ_SYSTEMCTL:-systemctl}
-ATTENTE=${SION_MAJ_ATTENTE:-30} # secondes laissées au service pour répondre
-STABLE=${SION_MAJ_STABLE:-5}    # puis il doit encore répondre après ce délai
-GARDER=3                        # sauvegardes conservées par outil
+ATTENTE=${SION_MAJ_ATTENTE:-30} # seconds given to the service to answer
+STABLE=${SION_MAJ_STABLE:-5}    # then it must still answer after this delay
+GARDER=3                        # backups kept per tool
 
 essai=0
 seul=""
@@ -43,8 +43,8 @@ journal() {
 
 plus_recente() { printf '%s\n' "$@" | sort -V | tail -n1; }
 
-# Remplacement atomique : le binaire en cours d'exécution reste valable
-# jusqu'au redémarrage, et un échec de copie ne touche pas l'original.
+# Atomic replacement: the running binary stays valid until the restart, and a
+# failed copy does not touch the original.
 remplacer() { install -m 755 -- "$1" "$2.nouveau" && mv -f -- "$2.nouveau" "$2"; }
 
 repond() {
@@ -58,8 +58,8 @@ redemarrer() {
     for ((i = 0; i < ATTENTE; i++)); do
         sleep 1
         repond "$service" "$sante" || continue
-        # Un binaire qui plante serait relancé en boucle par systemd
-        # (Restart=always) : il doit encore répondre un peu plus tard.
+        # systemd would restart a crashing binary in a loop (Restart=always):
+        # it must still answer a little later.
         sleep "$STABLE"
         repond "$service" "$sante" && return 0
     done
@@ -90,7 +90,7 @@ installer() {
     [ "$(head -c4 -- "$nouveau" | od -An -tx1 | tr -d ' \n')" = 7f454c46 ] \
         || { journal "$nom : le fichier téléchargé n'est pas un exécutable Linux"; return 1; }
 
-    # Déjà installé à la main : on note la version, sans redémarrer.
+    # Already installed by hand: record the version, without a restart.
     if [ -f "$binaire" ] && cmp -s -- "$nouveau" "$binaire"; then
         printf '%s\n' "$version" >"$ETAT/$nom.version"
         journal "$nom : $version déjà installée, version enregistrée"

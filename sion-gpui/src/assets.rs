@@ -155,9 +155,8 @@ impl AssetSource for Assets {
             }
             "sion/chevron-left.svg" => "<polyline points='15 18 9 12 15 6'/>",
             "sion/chevron-right.svg" => "<polyline points='9 18 15 12 9 6'/>",
-            // Chevron de la flèche « aller tout en bas » : même trait épais que
-            // le SVG de `MessageList.tsx` (strokeWidth 3), qui écrase le 2 par
-            // défaut hérité du gabarit.
+            // Chevron of the "go to the bottom" arrow: thick stroke (3), which
+            // overrides the default 2 of the template.
             "sion/chevron-down.svg" => {
                 "<polyline points='6 9 12 15 18 9' stroke-width='3'/>"
             },

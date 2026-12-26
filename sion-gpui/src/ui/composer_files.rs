@@ -12,7 +12,7 @@ pub(super) struct ComposerFiles {
     pub batches: HashMap<String, DraftBatch>,
     pickers: HashMap<u64, (String, String)>,
     errors: HashMap<String, String>,
-    /// Pièces jointes refusées pour leur taille, avec la compression possible.
+    /// Attachments refused for their size, with the possible compression.
     oversize: HashMap<String, Oversize>,
 }
 
@@ -238,12 +238,11 @@ impl SionApp {
                 .dispatch(Action::CancelAttachmentCompression(id.to_owned()));
         }
         self.files.oversize.remove(id);
-        if let Some(files) = self.preferences.draft_files.get_mut(room) {
-            if let Some(index) = files.iter().position(|f| f.id == id) {
+        if let Some(files) = self.preferences.draft_files.get_mut(room)
+            && let Some(index) = files.iter().position(|f| f.id == id) {
                 let file = files.remove(index);
                 self.backend.dispatch(Action::DiscardAttachment(file));
             }
-        }
         if let Some(old) = self.files.previews.remove(id) {
             let _ = window.drop_image(old);
         }
@@ -251,15 +250,15 @@ impl SionApp {
         self.files.errors.remove(room);
         self.persist();
     }
-    /// Avancement d'une compression : ignoré si elle a été annulée.
+    /// Progress of a compression: ignored when it was cancelled.
     pub(super) fn attachment_progress(&mut self, id: String, percent: u8) {
         if let Some(stage @ FileStage::Compressing(_)) = self.files.stages.get_mut(&id) {
             *stage = FileStage::Compressing(percent.min(100));
         }
     }
 
-    /// Compresse sur cet appareil une pièce jointe refusée pour sa taille ;
-    /// la copie compressée la remplace, l'original n'est pas modifié.
+    /// Compresses on this device an attachment refused for its size; the
+    /// compressed copy replaces it, the original is not changed.
     pub(super) fn compress_attachment(&mut self, id: &str) {
         if !matches!(self.files.stages.get(id), Some(FileStage::Error(_))) {
             return;
@@ -318,7 +317,7 @@ impl SionApp {
             return true;
         }
         let text = self.composer.read(cx).value().to_string();
-        // Fil ouvert : fichiers et texte partent dans le fil.
+        // Open thread: files and text leave in the thread.
         let thread = self.open_thread_root().map(str::to_owned);
         let batch = DraftBatch {
             owner: self.user_id().into(),
@@ -469,7 +468,7 @@ impl SionApp {
             self.add_attachment_paths(room, paths);
             return true;
         }
-        // Windows : gpui fournit directement les chemins de CF_HDROP.
+        // Windows: gpui directly gives the paths of CF_HDROP.
         if let Some(paths) = item
             .entries()
             .iter()
@@ -482,7 +481,8 @@ impl SionApp {
             self.add_attachment_paths(room, paths);
             return true;
         }
-        // Linux : liste `file://` lue avant l'image ou le texte (patch gpui-pre-linux).
+        // Linux: `file://` list read before the picture or the text (gpui-pre-linux
+        // patch).
         if let Some(paths) = item.text().as_deref().and_then(crate::composer::file_uris) {
             self.add_attachment_paths(room, paths);
             return true;
@@ -570,11 +570,11 @@ impl SionApp {
             }
             let failed = matches!(stage, FileStage::Error(_));
             let status = match stage {
-                FileStage::Preparing => t("gpui.attachmentPreparing").into(),
+                FileStage::Preparing => t("common.preparing").into(),
                 FileStage::Compressing(percent) => {
-                    t_args("gpui.attachmentCompressing", &[("percent", percent.to_string())]).into()
+                    t_args("gpui.attachmentCompressing", &[("percent", percent.to_string())])
                 }
-                FileStage::Sending => t("gpui.attachmentSending").into(),
+                FileStage::Sending => t("common.sending").into(),
                 FileStage::Error(error) => error.clone(),
                 FileStage::Ready => super::chat::format_bytes(file.size),
             };
@@ -599,15 +599,15 @@ impl SionApp {
                         } else {
                             self.palette.outline
                         })
-                        // Une erreur se lit en entier : elle passe à la ligne
-                        // (trois au plus) au lieu d'être coupée.
+                        // An error must be read whole: it wraps (three lines at
+                        // most) instead of being cut.
                         .when(failed, |d| d.line_clamp(3))
                         .when(!failed, |d| d.truncate())
                         .child(status),
                 );
             if matches!(stage, FileStage::Error(_)) {
-                // Trop lourd mais compressible : l'action principale est de
-                // compresser ; ce qu'on y perd est dit sous le bouton.
+                // Too large but compressible: the main action is to compress;
+                // what is lost is told under the button.
                 let compression = self.files.oversize.get(&file.id).and_then(|o| o.compression);
                 if let Some(compression) = compression {
                     meta = meta

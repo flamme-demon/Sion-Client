@@ -1,56 +1,56 @@
-//! Raccourcis des sons et des mèmes, et touches qui coupent les boards.
+//! Shortcuts of the sounds and memes, and keys that mute the boards.
 //!
-//! Clic droit sur une carte → « Attribuer un raccourci… » : une fenêtre capte
-//! la combinaison et la vérifie aussitôt. Touche simple, raccourci de
-//! l'application, touche de la voix ou d'une bascule : refusée. Déjà prise
-//! par un autre son ou mème : « Remplacer » la lui retire. Les raccourcis
-//! suivent Muet et Sourdine : globaux quand le système les accepte
-//! (`shortcuts.rs`), sinon captés par la fenêtre.
+//! Right click on a card → "Assign a shortcut…": a window captures the
+//! combination and checks it at once. Plain key, shortcut of the application,
+//! key of the voice or of a toggle: refused. Already taken by another sound or
+//! meme: "Replace" takes it away. The shortcuts follow Mute and Deafen: global
+//! when the system accepts them (`shortcuts.rs`), otherwise captured by the
+//! window.
 //!
-//! Couper une board d'une touche coupe l'envoi et la réception, comme son
-//! interrupteur ; le son de Muet ou de Rétablir le confirme, car Sion peut
-//! être en arrière-plan.
+//! Muting a board with a key cuts the sending and the receiving, like its
+//! switch; the sound of Mute or Restore confirms it, since Sion may be in the
+//! background.
 
 use super::*;
 use super::settings_kit::KitButton;
 use crate::config::BoardShortcut;
 
-/// Raccourcis de la fenêtre (`ctrl-q` quitter, `ctrl-b` colonne, `ctrl-k`
-/// recherche, `ctrl-,` paramètres) : jamais donnés à un son.
+/// Shortcuts of the window (`ctrl-q` quit, `ctrl-b` column, `ctrl-k` search,
+/// `ctrl-,` settings): never given to a sound.
 pub(super) const RESERVED: [&str; 4] = ["ctrl-q", "ctrl-b", "ctrl-k", "ctrl-,"];
 
-/// Pourquoi une combinaison captée ne peut pas être enregistrée telle quelle.
+/// Why a captured combination cannot be saved as it is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Issue {
-    /// Touche simple : bloquerait la saisie de texte partout.
+    /// Plain key: would block typing everywhere.
     Bare,
-    /// Raccourci de l'application.
+    /// Shortcut of the application.
     Reserved,
-    /// Touche de la voix ou d'une bascule de board (nom affiché).
+    /// Key of the voice or of a board toggle (displayed name).
     Fixed(String),
-    /// Déjà prise par un autre son ou mème (son nom) : remplaçable.
+    /// Already taken by another sound or meme (its name): can be replaced.
     Taken(String),
 }
 
-/// Fenêtre de capture ouverte pour un son ou un mème.
+/// Capture window open for a sound or a meme.
 #[derive(Clone, Debug)]
 pub(super) struct Capture {
     pub meme: bool,
     pub id: String,
     pub label: String,
-    /// Combinaison captée, format `gpui::Keystroke`.
+    /// Captured combination, `gpui::Keystroke` format.
     pub key: Option<String>,
     pub issue: Option<Issue>,
 }
 
 impl Capture {
-    /// « Enregistrer » ou « Remplacer » possible.
+    /// "Save" or "Replace" is possible.
     pub(super) fn savable(&self) -> bool {
         self.key.is_some() && matches!(self.issue, None | Some(Issue::Taken(_)))
     }
 }
 
-/// Nom d'une entrée, ou « Son » / « Mème » sans nom connu.
+/// Name of an entry, or "Sound" / "Meme" without a known name.
 pub(super) fn entry_name(entry: &BoardShortcut) -> String {
     if entry.label.trim().is_empty() {
         t(if entry.meme {
@@ -64,7 +64,7 @@ pub(super) fn entry_name(entry: &BoardShortcut) -> String {
     }
 }
 
-/// Touches fixes (voix et bascules), avec leur nom, pour les conflits.
+/// Fixed keys (voice and toggles), with their name, for the conflicts.
 fn fixed(preferences: &Preferences) -> [(&'static str, &str, &'static str); 5] {
     [
         ("mute", preferences.mute_shortcut.as_str(), "settings.muteShortcut"),
@@ -78,12 +78,12 @@ fn fixed(preferences: &Preferences) -> [(&'static str, &str, &'static str); 5] {
         (
             "toggle-meme",
             preferences.memeboard_shortcut.as_str(),
-            "gpui.boardShortcuts.toggleMemeboard",
+            "memeboard.disable",
         ),
     ]
 }
 
-/// Vérifie la combinaison captée pour le son ou le mème `(meme, id)`.
+/// Checks the captured combination for the sound or meme `(meme, id)`.
 pub(super) fn check(
     preferences: &Preferences,
     key: &gpui::Keystroke,
@@ -112,8 +112,8 @@ pub(super) fn check(
         .map(|entry| Issue::Taken(entry_name(entry)))
 }
 
-/// Une touche fixe (`kind` : voix ou bascule) entrerait en conflit avec une
-/// autre touche fixe ou avec un son ou un mème.
+/// A fixed key (`kind`: voice or toggle) would conflict with another fixed key
+/// or with a sound or a meme.
 pub(super) fn fixed_conflict(preferences: &Preferences, key: &gpui::Keystroke, kind: &str) -> bool {
     fixed(preferences)
         .into_iter()
@@ -124,8 +124,8 @@ pub(super) fn fixed_conflict(preferences: &Preferences, key: &gpui::Keystroke, k
             .any(|entry| crate::shortcuts::matches(key, &entry.key))
 }
 
-/// Ajoute ou remplace le raccourci de `(meme, id)` ; la même combinaison est
-/// retirée à tout autre son ou mème.
+/// Adds or replaces the shortcut of `(meme, id)`; the same combination is taken
+/// away from any other sound or meme.
 pub(super) fn assign(list: &mut Vec<BoardShortcut>, meme: bool, id: &str, label: &str, key: &str) {
     let parsed = crate::shortcuts::parse(key);
     list.retain(|entry| {
@@ -143,7 +143,7 @@ pub(super) fn assign(list: &mut Vec<BoardShortcut>, meme: bool, id: &str, label:
 }
 
 impl SionApp {
-    /// Raccourci du son ou du mème, s'il en a un.
+    /// Shortcut of the sound or meme, if it has one.
     pub(super) fn board_shortcut(&self, meme: bool, id: &str) -> Option<&BoardShortcut> {
         self.preferences
             .board_shortcuts
@@ -151,12 +151,12 @@ impl SionApp {
             .find(|entry| entry.meme == meme && entry.id == id)
     }
 
-    /// Enregistre les préférences et réinstalle les raccourcis globaux.
+    /// Saves the preferences and installs the global shortcuts again.
     pub(super) fn apply_shortcuts(&mut self) {
         self.persist();
         if !self.preview_mode {
             self.backend
-                .dispatch(Action::Shortcuts(self.preferences.clone()));
+                .dispatch(Action::Shortcuts(Box::new(self.preferences.clone())));
         }
     }
 
@@ -188,7 +188,7 @@ impl SionApp {
             key: None,
             issue: None,
         });
-        // La capture passe par `capture_key_down` de la racine.
+        // The capture goes through `capture_key_down` of the root.
         self.focus.focus(window, cx);
     }
 
@@ -221,9 +221,9 @@ impl SionApp {
         self.apply_shortcuts();
     }
 
-    /// Échap pendant une capture (son, mème, voix ou bascule) : la liaison
-    /// `CloseOverlay` passe avant `capture_key_down`, elle annule donc la
-    /// capture ici au lieu de fermer la fenêtre en dessous.
+    /// Escape during a capture (sound, meme, voice or toggle): the
+    /// `CloseOverlay` binding comes before `capture_key_down`, so it cancels
+    /// the capture here instead of closing the window below.
     pub(super) fn cancel_key_capture(&mut self) -> bool {
         if self.board_shortcut_capture.take().is_some() {
             return true;
@@ -231,9 +231,9 @@ impl SionApp {
         self.recording_shortcut.take().is_some()
     }
 
-    /// Ctrl+B, Ctrl+, ou Ctrl+K pendant une capture : ces liaisons passent
-    /// avant `capture_key_down` ; la capture les refuse au lieu d'ouvrir la
-    /// colonne, les paramètres ou la recherche. Rend `true` si consommé.
+    /// Ctrl+B, Ctrl+, or Ctrl+K during a capture: these bindings come before
+    /// `capture_key_down`; the capture refuses them instead of opening the
+    /// column, the settings or the search. Returns `true` when consumed.
     pub(super) fn capture_reserved(&mut self, value: &str, cx: &mut Context<Self>) -> bool {
         if let Some(capture) = self.board_shortcut_capture.as_mut() {
             capture.key = Some(value.to_owned());
@@ -249,7 +249,7 @@ impl SionApp {
         false
     }
 
-    /// Touche reçue pendant la capture. Rend `true` quand elle est consommée.
+    /// Key received during the capture. Returns `true` when it is consumed.
     pub(super) fn capture_board_key(&mut self, key: &gpui::Keystroke, os: gpui::OperatingSystem) -> bool {
         let Some(capture) = self.board_shortcut_capture.as_mut() else {
             return false;
@@ -270,8 +270,8 @@ impl SionApp {
         true
     }
 
-    /// Action d'un son, d'un mème ou d'une bascule pour cette touche, quand
-    /// la fenêtre capte elle-même les raccourcis.
+    /// Action of a sound, a meme or a toggle for this key, when the window
+    /// captures the shortcuts itself.
     pub(super) fn window_board_shortcut(&self, key: &gpui::Keystroke) -> Option<String> {
         if crate::shortcuts::matches(key, &self.preferences.soundboard_shortcut) {
             return Some(crate::shortcuts::TOGGLE_SOUNDBOARD.into());
@@ -286,8 +286,7 @@ impl SionApp {
             .map(|entry| crate::shortcuts::board_action(entry.meme, &entry.id))
     }
 
-    /// Exécute l'action d'un raccourci de board. Rend `false` si ce n'en est
-    /// pas une.
+    /// Runs the action of a board shortcut. Returns `false` when it is not one.
     pub(super) fn run_board_shortcut(
         &mut self,
         action: &str,
@@ -315,19 +314,16 @@ impl SionApp {
             } else {
                 crate::cues::Cue::Mute
             };
-            // L'aperçu (harnais sous Xvfb) joue sur la vraie sortie audio de
-            // la session : le signal y est seulement consigné.
+            // The preview (harness under Xvfb) plays on the real audio output
+            // of the session: the cue is only recorded there.
             #[cfg(debug_assertions)]
             if self.preview_mode {
                 self.preview_board_shortcut_log
                     .push(format!("cue:{}", if enabled { "unmute" } else { "mute" }));
             }
-            #[cfg(feature = "native-voice")]
             if !self.preview_mode {
                 self.backend.voice.play_cue(cue);
             }
-            #[cfg(not(feature = "native-voice"))]
-            let _ = cue;
             let key = match (meme, enabled) {
                 (false, true) => "gpui.boardShortcuts.soundboardOn",
                 (false, false) => "gpui.boardShortcuts.soundboardOff",
@@ -341,8 +337,8 @@ impl SionApp {
         let Some((meme, id)) = crate::shortcuts::board_target(action) else {
             return false;
         };
-        // Aperçu : l'action est consignée plus haut, aucun son n'est lancé
-        // (le harnais tourne sur la sortie audio de la session).
+        // Preview: the action is recorded above, no sound is started (the
+        // harness runs on the audio output of the session).
         if self.preview_mode {
             cx.notify();
             return true;
@@ -360,12 +356,12 @@ impl SionApp {
         true
     }
 
-    /// Noms à jour pour les raccourcis (portail, Paramètres) quand une board
-    /// est relue ; retire celui d'une entrée qu'on vient de supprimer.
+    /// Up-to-date names for the shortcuts (portal, Settings) when a board is
+    /// read again; removes that of an entry that has just been deleted.
     pub(super) fn refresh_board_shortcuts(&mut self) {
         let mut changed = false;
-        // Seulement la board où la suppression a été demandée : ailleurs,
-        // l'absence de l'entrée ne dit rien.
+        // Only the board where the deletion was requested: elsewhere, the
+        // absence of the entry says nothing.
         if let Some((_, deleted)) = self
             .board_delete_pending
             .clone()
@@ -402,14 +398,14 @@ impl SionApp {
                 changed = true;
             }
         }
-        // Les noms servent au prochain enregistrement auprès du système : pas
-        // de réinstallation (le bureau pourrait redemander sa confirmation).
+        // The names serve at the next registration with the system: no new
+        // installation (the desktop could ask for its confirmation again).
         if changed {
             self.persist();
         }
     }
 
-    /// Petite touche affichée sur une carte ou dans une liste.
+    /// Small key shown on a card or in a list.
     pub(super) fn keycap(&self, key: &str, small: bool) -> Div {
         let p = self.palette;
         div()
@@ -550,7 +546,7 @@ impl SionApp {
         }
         buttons = buttons.child(div().flex_1()).child(self.kit_button(
             "board-shortcut-cancel",
-            t("gpui.boardShortcuts.cancel"),
+            t("common.cancel"),
             UiAction::BoardShortcutCancel,
             KitButton::Ghost,
             true,
@@ -562,7 +558,7 @@ impl SionApp {
                 t(if matches!(capture.issue, Some(Issue::Taken(_))) {
                     "gpui.boardShortcuts.replace"
                 } else {
-                    "gpui.boardShortcuts.save"
+                    "common.save"
                 }),
                 UiAction::BoardShortcutSave,
                 KitButton::Accent,
@@ -637,7 +633,7 @@ impl SionApp {
         .into_any_element()
     }
 
-    /// Paramètres → Raccourcis : la liste des sons et des mèmes.
+    /// Settings → Shortcuts: the list of the sounds and memes.
     pub(super) fn render_board_shortcut_list(&self, cx: &mut Context<Self>) -> Div {
         let p = self.palette;
         let mut rows = Vec::new();
@@ -645,9 +641,9 @@ impl SionApp {
             let action = crate::shortcuts::board_action(entry.meme, &entry.id);
             let refused = self.refused_shortcuts.contains(&action);
             let board = t(if entry.meme {
-                "gpui.boardShortcuts.meme"
+                "gpui.boardShortcuts.unnamedMeme"
             } else {
-                "gpui.boardShortcuts.sound"
+                "gpui.boardShortcuts.unnamedSound"
             });
             let hint: SharedString = if refused {
                 t_args("gpui.boardShortcuts.refusedBySystem", &[("board", board.into())]).into()
@@ -692,7 +688,7 @@ impl SionApp {
                 .into_any_element(),
             );
         }
-        // Géométrie d'aperçu : une ligne retirée ne laisse pas ses sondes.
+        // Preview geometry: a removed line does not leave its probes.
         #[cfg(debug_assertions)]
         if self.preview_mode {
             let current: Vec<String> = self
@@ -772,7 +768,7 @@ mod tests {
             check(&preferences, &key("ctrl-1"), "ctrl-1", true, "$m"),
             Some(Issue::Taken("Applaudissements".into()))
         );
-        // Sa propre touche n'est pas un conflit.
+        // Its own key is not a conflict.
         assert_eq!(check(&preferences, &key("ctrl-1"), "ctrl-1", false, "$a"), None);
     }
 

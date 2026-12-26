@@ -3,8 +3,8 @@ use super::*;
 pub(super) struct Gallery {
     pub detached: bool,
     pub room: String,
-    /// Compte qui a ouvert la galerie : une réponse ne doit jamais partir
-    /// d'une image vue sous un autre compte que celui du compositeur.
+    /// Account that opened the gallery: a reply must never leave from a picture
+    /// seen under another account than that of the composer.
     pub account: String,
     pub images: Vec<GalleryImage>,
     pub index: usize,
@@ -54,8 +54,7 @@ fn fit_image(width: f32, height: f32, max_width: f32, max_height: f32) -> (f32, 
     (width * scale, height * scale)
 }
 
-/// Avance d'un cran dans la galerie en bouclant aux deux extrémités, comme
-/// la lightbox Tauri (`(index + offset + count) % count`).
+/// Moves one step in the gallery, looping at both ends.
 fn wrap_index(index: usize, count: usize, direction: i32) -> usize {
     if count == 0 {
         return 0;
@@ -81,8 +80,8 @@ impl SionApp {
         }
     }
 
-    /// Réponse de `Action::CopyImage`. Consommée même pour une requête
-    /// périmée : seule la copie courante peut confirmer son bouton.
+    /// Answer to `Action::CopyImage`. Consumed even for a stale request: only
+    /// the current copy can confirm its button.
     pub(super) fn image_copied_event(&mut self, event: &Event, cx: &mut Context<Self>) -> bool {
         let Event::ImageCopied { request, result } = event else {
             return false;
@@ -100,19 +99,18 @@ impl SionApp {
                 if let Some((_, _, done)) = self.image_copy.as_mut() {
                     *done = true;
                 }
-                // Tauri (`Message.tsx`) relâche « Image copiée ✓ » après
-                // 1500 ms, sans toucher à une copie plus récente.
+                // "Picture copied ✓" is released after 1500 ms, without
+                // touching a more recent copy.
                 cx.spawn(async move |view, cx| {
                     cx.background_executor()
                         .timer(Duration::from_millis(1500))
                         .await;
                     let _ = view.update(cx, |this, cx| {
-                        if let Some((current, _, done)) = this.image_copy.as_mut() {
-                            if *current == request {
+                        if let Some((current, _, done)) = this.image_copy.as_mut()
+                            && *current == request {
                                 *done = false;
                                 cx.notify();
                             }
-                        }
                     });
                 })
                 .detach();
@@ -136,8 +134,8 @@ impl SionApp {
             .active_messages()
             .iter()
             .position(|m| m.event_id == event);
-        // Fil ouvert : ses réponses ne sont pas des lignes du salon (retirées
-        // en « Fils à part », groupées autrement en Conversation).
+        // Open thread: its replies are not lines of the room (removed in
+        // "Separate threads", grouped otherwise in Conversation).
         let in_thread = self.thread_album_of(event);
         let (messages, detached) = if let Some(messages) = in_thread {
             (messages, false)
@@ -189,9 +187,9 @@ impl SionApp {
     }
 
     pub(super) fn navigate_image(&mut self, direction: i32, window: &mut Window, cx: &mut App) {
-        // Vérifier l'origine en lecture seule, puis seulement ensuite prendre
-        // l'emprunt mutable de la galerie (sinon `self.user_id()` et
-        // `self.preferences` entrent en conflit avec `as_mut`).
+        // Check the origin read-only, and only then take the mutable borrow of
+        // the gallery (otherwise `self.user_id()` and `self.preferences`
+        // conflict with `as_mut`).
         let Some(gallery) = self.image_gallery.as_ref() else {
             return;
         };
@@ -200,8 +198,7 @@ impl SionApp {
         {
             return;
         }
-        // Boucle aux extrémités : la lightbox Tauri ne s'arrête ni à la
-        // première ni à la dernière image.
+        // Loops at both ends.
         let index = wrap_index(gallery.index, gallery.images.len(), direction);
         if index == gallery.index {
             return;
@@ -213,14 +210,13 @@ impl SionApp {
         self.show_gallery_image(window, cx);
     }
 
-    /// Répond à l'image affichée. Le bouton n'existe que pour une image
-    /// porteuse d'un événement ; la fermeture passe par le chemin existant
-    /// (`UiAction::Close`) puis la réponse vise l'événement de l'image
-    /// courante. Un changement de compte ou de salon annule le geste.
+    /// Replies to the displayed picture. The button only exists for a picture
+    /// that carries an event; the closing goes through the existing path
+    /// (`UiAction::Close`) then the reply targets the event of the current
+    /// picture. A change of account or room cancels the gesture.
     pub(super) fn reply_from_gallery(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // Pas de réponse tant que le fichier courant n'est pas peint : le
-        // bouton est absent, et un raccourci ne doit pas viser l'image
-        // précédente.
+        // No reply as long as the current file is not painted: the button is
+        // missing, and a shortcut must not target the previous picture.
         if !self
             .overlay
             .as_ref()
@@ -260,8 +256,8 @@ impl SionApp {
 
     pub(super) fn open_image_url(&mut self, url: String, name: String, window: &mut Window, cx: &mut App) {
         self.stop_inline(window);
-        // Un glissement commencé sur l'image précédente ne doit pas survivre
-        // au changement de fichier ni au décodage.
+        // A drag started on the previous picture must survive neither the
+        // change of file nor the decoding.
         self.image_drag = None;
         if let Some(request) = self.opening_media.take() {
             self.backend.dispatch(Action::CancelMedia(request));
@@ -296,12 +292,12 @@ impl SionApp {
         }
     }
 
-    /// Lightbox plein espace de la fenêtre : voile, image centrée sans carte,
-    /// commandes fixes et flèches rondes de 48 px. En mode ajusté l'image
-    /// garde sa taille naturelle mais ne dépasse ni 90 % de la largeur ni la
-    /// hauteur de la fenêtre moins les marges Tauri (144 px, 200 px sous
-    /// 480 px). En zoom elle reprend sa taille réelle dans un viewport
-    /// défilant dédié ; les commandes restent hors de la zone qui défile.
+    /// Full-space lightbox of the window: veil, centred picture without a card,
+    /// fixed controls and round 48 px arrows. In fitted mode the picture keeps
+    /// its natural size but exceeds neither 90 % of the width nor the height of
+    /// the window minus the margins (144 px, 200 px under 480 px). When zoomed,
+    /// it takes its real size back in a dedicated scrolling viewport; the
+    /// controls stay outside the area that scrolls.
     pub(super) fn render_image_lightbox(
         &self,
         window: &Window,
@@ -388,8 +384,8 @@ impl SionApp {
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|this, event: &MouseDownEvent, _, cx| {
-                        // Sans ça, le voile fermerait la visionneuse avant que le
-                        // clic de zoom / le glissement ne soit traité.
+                        // Without this, the veil would close the viewer before
+                        // the zoom click / the drag is handled.
                         cx.stop_propagation();
                         this.image_drag = Some(ImagePanDrag {
                             start_pos: event.position,
@@ -399,9 +395,9 @@ impl SionApp {
                         cx.notify();
                     }),
                 )
-                // Le `mouse_up`/`mouse_move` de la racine n'atteint pas un overlay
-                // peint : sans ces deux écouteurs sur l'image, le clic de zoom ne
-                // bascule rien et le glissement ne déplace pas la vue.
+                // The `mouse_up`/`mouse_move` of the root does not reach a painted
+                // overlay: without these two listeners on the picture, the zoom
+                // click toggles nothing and the drag does not move the view.
                 .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
                     this.image_pan_move(event.position, cx);
                 }))
@@ -427,17 +423,18 @@ impl SionApp {
             div().into_any_element()
         };
 
-        // Zone centrale. En ajusté, l'image est centrée dans toute la
-        // fenêtre ; en zoom, un viewport plus étroit laisse les commandes
-        // fixes accessibles sans qu'elles défilent avec le contenu.
+        // Central area. When fitted, the picture is centred in the whole
+        // window; when zoomed, a narrower viewport leaves the fixed controls
+        // reachable without scrolling with the content.
         let mut area = div().id("image-viewer-area").absolute().inset_0();
         if zoomed {
             let canvas_width = picture_width.max((viewport_width - 32.).max(1.));
             let canvas_height = picture_height.max((viewport_height - 172.).max(1.));
-            // Le viewport laisse 60 px en haut et 112 en bas : centrée dans
-            // lui, l'image remontait de 26 px par rapport à « Ajusté », centré
-            // sur la fenêtre. On vise le centre de la fenêtre, sans sortir du
-            // viewport ; une image plus haute que lui part du haut.
+            // The viewport leaves 60 px at the top and 112 at the bottom:
+            // centred in it, the picture would sit 26 px higher than in
+            // "Fitted", centred on the window. Aim at the centre of the window,
+            // without leaving the viewport; a picture higher than it starts
+            // from the top.
             let top = ((viewport_height - picture_height) / 2. - 60.)
                 .clamp(0., (canvas_height - picture_height).max(0.));
             let canvas = div()
@@ -455,8 +452,8 @@ impl SionApp {
                 .bottom(px(112.))
                 .left(px(16.))
                 .right(px(16.))
-                // Le viewport défile ; la barre est sa sœur, pas son enfant :
-                // une barre ajoutée au contenu rallongeait le défilement.
+                // The viewport scrolls; the bar is its sibling, not its child:
+                // a bar added to the content would lengthen the scroll.
                 .child(
                     div()
                         .id("image-viewer-scroll")
@@ -464,8 +461,9 @@ impl SionApp {
                         .inset_0()
                         .track_scroll(&self.image_viewer_scroll)
                         .overflow_scroll()
-                        // Un clic hors de l'image (le fond du canvas) ferme ;
-                        // l'image stoppe la propagation de son `mouse_down`.
+                        // A click outside the picture (the background of the
+                        // canvas) closes; the picture stops the propagation of
+                        // its `mouse_down`.
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(|this, _, window, cx| {
@@ -494,7 +492,7 @@ impl SionApp {
                         div()
                             .text_size(px(13.))
                             .text_color(rgba(0xffffffb3))
-                            .child(t("gpui.ui.loading")),
+                            .child(t("common.loading")),
                     )
                 })
                 .when(self.preview_mode, |d| {
@@ -502,8 +500,8 @@ impl SionApp {
                 });
         }
 
-        // Ajusté/Zoom n'existe que lorsque l'image courante est peinte :
-        // pendant le décodage, seule la fermeture et les flèches restent.
+        // Fitted/Zoom only exists when the current picture is painted: during
+        // the decoding, only the closing and the arrows remain.
         let top_left = painted.then(|| {
             div()
                 .absolute()
@@ -566,7 +564,7 @@ impl SionApp {
                 .child(
                     self.bare_control(
                         "viewer-save",
-                        UiAction::Save(target.clone(), name.clone()),
+                        UiAction::Save(target, name.clone()),
                         cx,
                     )
                     .h(px(36.))
@@ -598,91 +596,53 @@ impl SionApp {
                         .text_color(rgb(0xffffff)),
                 )
                 .tooltip(|window, cx| {
-                    gpui_component::tooltip::Tooltip::new(t("chat.close")).build(window, cx)
+                    gpui_component::tooltip::Tooltip::new(t("common.close")).build(window, cx)
                 })
                 .when(self.preview_mode, |d| {
                     d.child(self.record_bounds("viewer-close"))
                 }),
         );
 
-        // Les flèches sont des enfants directs du voile : absolues, elles se
-        // positionnent sur la fenêtre, pas sur un conteneur de taille nulle.
-        let mut arrows: Vec<AnyElement> = Vec::new();
-        if count > 1 {
-            arrows.push(
-                self.bare_control("image-previous", UiAction::ImageNavigate(-1), cx)
-                    .absolute()
-                    .left(px(18.))
-                    .top(relative(0.5))
-                    .mt(px(-24.))
-                    .size(px(48.))
-                    .rounded_full()
-                    .bg(rgba(0xffffff2e))
-                    .text_color(rgb(0xffffff))
-                    .hover(|style| style.bg(rgba(0xffffff4d)))
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .child(
-                        div()
-                            .relative()
-                            .size(px(24.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(
-                                Icon::new(IconName::ChevronLeft)
-                                    .size(px(24.))
-                                    .text_color(rgb(0xffffff)),
-                            )
-                            .when(self.preview_mode, |d| {
-                                d.child(self.record_bounds("viewer-previous-glyph"))
-                            }),
-                    )
-                    .tooltip(|window, cx| {
-                        gpui_component::tooltip::Tooltip::new(t("chat.previousImage"))
-                            .build(window, cx)
-                    })
-                    .when(self.preview_mode, |d| {
-                        d.child(self.record_bounds("viewer-previous"))
-                    })
-                    .into_any_element(),
-            );
-            arrows.push(
-                self.bare_control("image-next", UiAction::ImageNavigate(1), cx)
-                    .absolute()
-                    .right(px(18.))
-                    .top(relative(0.5))
-                    .mt(px(-24.))
-                    .size(px(48.))
-                    .rounded_full()
-                    .bg(rgba(0xffffff2e))
-                    .text_color(rgb(0xffffff))
-                    .hover(|style| style.bg(rgba(0xffffff4d)))
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .child(
-                        div()
-                            .relative()
-                            .size(px(24.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(
-                                Icon::new(IconName::ChevronRight)
-                                    .size(px(24.))
-                                    .text_color(rgb(0xffffff)),
-                            )
-                            .when(self.preview_mode, |d| {
-                                d.child(self.record_bounds("viewer-next-glyph"))
-                            }),
-                    )
-                    .tooltip(|window, cx| {
-                        gpui_component::tooltip::Tooltip::new(t("chat.nextImage")).build(window, cx)
-                    })
-                    .when(self.preview_mode, |d| {
-                        d.child(self.record_bounds("viewer-next"))
-                    })
-                    .into_any_element(),
-            );
-        }
+        // Direct children of the veil: absolute, they are placed in the window,
+        // not in a container without a size.
+        let arrow = |step: i32, name: &str, icon: IconName, tip: &'static str, cx: &mut Context<Self>| {
+            let id = format!("viewer-{name}");
+            let glyph = format!("{id}-glyph");
+            self.bare_control(SharedString::from(format!("image-{name}")), UiAction::ImageNavigate(step), cx)
+                .absolute()
+                .map(|d| if step < 0 { d.left(px(18.)) } else { d.right(px(18.)) })
+                .top(relative(0.5))
+                .mt(px(-24.))
+                .size(px(48.))
+                .rounded_full()
+                .bg(rgba(0xffffff2e))
+                .text_color(rgb(0xffffff))
+                .hover(|style| style.bg(rgba(0xffffff4d)))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(
+                    div()
+                        .relative()
+                        .size(px(24.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(Icon::new(icon).size(px(24.)).text_color(rgb(0xffffff)))
+                        .when(self.preview_mode, |d| d.child(self.record_bounds(&glyph))),
+                )
+                .tooltip(move |window, cx| {
+                    gpui_component::tooltip::Tooltip::new(t(tip)).build(window, cx)
+                })
+                .when(self.preview_mode, |d| d.child(self.record_bounds(&id)))
+                .into_any_element()
+        };
+        let arrows = if count > 1 {
+            vec![
+                arrow(-1, "previous", IconName::ChevronLeft, "chat.previousImage", cx),
+                arrow(1, "next", IconName::ChevronRight, "chat.nextImage", cx),
+            ]
+        } else {
+            Vec::new()
+        };
 
         let mut footer = div()
             .id("image-viewer-footer")
@@ -705,7 +665,7 @@ impl SionApp {
                     .overflow_hidden()
                     .text_ellipsis()
                     .text_size(px(13.))
-                    .child(name.clone()),
+                    .child(name),
             );
         if count > 1 {
             footer = footer.child(
@@ -766,7 +726,7 @@ impl SionApp {
         .into_any_element()
     }
 
-    /// Met à jour le décalage de défilement pendant un glissement sur l'image.
+    /// Updates the scroll offset during a drag on the picture.
     pub(super) fn image_pan_move(&mut self, pos: Point<Pixels>, cx: &mut Context<Self>) {
         let Some(drag) = self.image_drag.as_mut() else {
             return;
@@ -788,8 +748,8 @@ impl SionApp {
         }
     }
 
-    /// Libère le glissement. Si la souris n'a pas bougé, interprète l'événement
-    /// comme un clic et bascule le zoom.
+    /// Releases the drag. When the mouse has not moved, treats the event as a
+    /// click and toggles the zoom.
     pub(super) fn image_pan_release(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(drag) = self.image_drag.take() else {
             return;

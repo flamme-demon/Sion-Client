@@ -6,13 +6,10 @@ import { useMatrixStore } from "../../stores/useMatrixStore";
 import * as matrixService from "../../services/matrixService";
 import { CarteMonProfil } from "./CarteMonProfil";
 import { LigneCompte } from "./LigneCompte";
-import { ArrowLeftIcon, PhoneIcon } from "../icons";
+import { ArrowLeftIcon } from "../icons";
 import { useIsMobile } from "../../hooks/useIsMobile";
 import { SIDEBAR_RAIL_WIDTH } from "../../stores/useLayoutStore";
 import { Deconnexion, Ignores, SuppressionCompte } from "./SectionsCompteRust";
-import { moteurRust } from "../../services/moteur";
-import { SUR_ANDROID } from "../../utils/plateforme";
-import { ConnexionTelephoneModal } from "../qr/ConnexionTelephoneModal";
 import { ConnecterOrdinateur } from "../qr/ConnecterOrdinateur";
 import { Icone, ReglesMotDePasse } from "../entree/pieces";
 import { usePageCompte } from "../../hooks/usePageCompte";
@@ -45,7 +42,6 @@ export function AccountPopover({ compact = false }: { compact?: boolean }) {
   const [deletePasswordFor, setDeletePasswordFor] = useState<string | null>(null);
   const [deletePassword, setDeletePassword] = useState("");
   const [sessionMsg, setSessionMsg] = useState<{ type: "success" | "error"; text: string } | null>(null);
-  const [connexionTelephone, setConnexionTelephone] = useState(false);
   const [connexionOrdinateur, setConnexionOrdinateur] = useState(false);
   const [politique, setPolitique] = useState(POLITIQUE_SION);
   const ouvrirPage = usePageCompte();
@@ -69,17 +65,17 @@ export function AccountPopover({ compact = false }: { compact?: boolean }) {
     }
   }, [showAccountPanel, credentials?.displayName]);
 
-  // Moteur Rust : pas de client JS, l'appareil est celui de la session. Sans
-  // cela, l'appareil courant n'était pas reconnu — ni marqué, ni protégé :
-  // on pouvait le supprimer soi-même (2.0 beta 2).
-  const currentDeviceId = credentials?.deviceId || matrixService.getMatrixClient()?.getDeviceId();
+  // The device is that of the session: otherwise the current one would not be
+  // recognised, neither marked nor protected, and one could delete it.
+  const currentDeviceId = credentials?.deviceId;
 
   const loadSessions = async () => {
     setLoadingSessions(true);
     setSessionMsg(null);
     try {
       const result = await matrixService.getDevices();
-      // Cet appareil d'abord ; le tri garde l'ordre du serveur pour les autres.
+      // This device first; the sort keeps the order of the server for the
+      // others.
       setSessions([...(result.devices || [])].sort((a, b) => Number(b.device_id === currentDeviceId) - Number(a.device_id === currentDeviceId)));
     } catch {
       setSessionMsg({ type: "error", text: t("settings.errorDeleteSession") });
@@ -110,11 +106,10 @@ export function AccountPopover({ compact = false }: { compact?: boolean }) {
     if (!showAccountPanel) return;
     function handleClick(e: MouseEvent) {
       const target = e.target as Element | null;
-      // Le recadreur est rendu en `fixed`, à côté du panneau et non dedans :
-      // `contains` le voyait donc comme l'extérieur, et le moindre clic à
-      // l'intérieur — « Utiliser » compris — refermait le panneau. Sur
-      // « Utiliser » le mal était double, la fermeture devançant le rendu
-      // asynchrone du recadrage, qui n'était jamais appliqué.
+      // The cropper is rendered `fixed`, next to the panel and not inside:
+      // `contains` therefore saw it as the outside, and the slightest click in
+      // it, "Use" included, closed the panel. On "Use" the closing also came
+      // before the asynchronous crop, which was then never applied.
       if (target?.closest?.("[data-overlay]")) return;
       if (popoverRef.current && !popoverRef.current.contains(target as Node)) {
         toggleAccountPanel();
@@ -152,7 +147,8 @@ export function AccountPopover({ compact = false }: { compact?: boolean }) {
       setNewPassword("");
       setShowPasswordForm(false);
     } catch (e) {
-      // Règle du serveur en clair ; sinon, c'est le mot de passe actuel.
+      // Rule of the server in plain words; otherwise, it is the current
+      // password.
       const regle = /^M_(PASSWORD_|WEAK_PASSWORD)/.test(codeErreur(e) ?? "") ? phraseErreur(e, "", false) : null;
       setPasswordMsg({ type: "error", text: regle ?? t("settings.errorPassword") });
     } finally {
@@ -169,7 +165,7 @@ export function AccountPopover({ compact = false }: { compact?: boolean }) {
       return;
     }
     setShowPasswordForm(!showPasswordForm);
-    if (!showPasswordForm && moteurRust()) await politiqueMotDePasse().then(setPolitique).catch(() => {});
+    if (!showPasswordForm) await politiqueMotDePasse().then(setPolitique).catch(() => {});
   };
 
   const demanderSuppression = async (deviceId: string) => {
@@ -211,8 +207,8 @@ export function AccountPopover({ compact = false }: { compact?: boolean }) {
         flexDirection: 'column',
         gap: 12,
       } : compact ? {
-        // Rail : le panneau s'ancre juste à droite du rail — calé sur la
-        // largeur du rail il ferait 72px, inutilisable.
+        // Rail: the panel is anchored just to the right of the rail; at the
+        // width of the rail it would be 72 px, unusable.
         position: 'fixed',
         left: SIDEBAR_RAIL_WIDTH + 8,
         bottom: 16,
@@ -263,48 +259,21 @@ export function AccountPopover({ compact = false }: { compact?: boolean }) {
       {/* Content wrapper for mobile padding */}
       <div style={{ padding: isMobile ? '0 16px 16px' : 0, display: 'flex', flexDirection: 'column', gap: 12 }}>
 
-      {moteurRust() && !SUR_ANDROID && (
-        <button
-          type="button"
-          className="sion-account-phone"
-          onClick={() => setConnexionTelephone(true)}
-          aria-label={t("qr.connectPhoneTitle")}
-          aria-describedby="sion-account-phone-hint"
-        >
-          <span className="sion-account-phone-icon" aria-hidden="true"><PhoneIcon size={26} /></span>
-          <span className="sion-account-phone-content">
-            <strong>{t("qr.phoneCardTitle")}</strong>
-            <span id="sion-account-phone-hint" className="sion-account-phone-hint">{t("qr.phoneCardHint")}</span>
-            <span className="sion-account-phone-action">
-              {t("qr.phoneCardAction")}
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
-            </span>
-          </span>
-        </button>
-      )}
-      {moteurRust() && SUR_ANDROID && (
-        <button type="button" className="sion-account-phone" onClick={() => setConnexionOrdinateur(true)}>
-          <span className="sion-account-phone-icon" aria-hidden="true"><Icone nom="qr" taille={26} /></span>
-          <span className="sion-account-phone-content">
-            <strong>{t("connectPc.row")}</strong>
-            <span className="sion-account-phone-hint">{t("connectPc.rowText")}</span>
-          </span>
-        </button>
-      )}
+      <button type="button" className="sion-account-phone" onClick={() => setConnexionOrdinateur(true)}>
+        <span className="sion-account-phone-icon" aria-hidden="true"><Icone nom="qr" taille={26} /></span>
+        <span className="sion-account-phone-content">
+          <strong>{t("connectPc.row")}</strong>
+          <span className="sion-account-phone-hint">{t("connectPc.rowText")}</span>
+        </span>
+      </button>
       {connexionOrdinateur && <ConnecterOrdinateur onFermer={() => setConnexionOrdinateur(false)} />}
-      {connexionTelephone && (
-        <ConnexionTelephoneModal
-          onFermer={() => setConnexionTelephone(false)}
-          onVerification={() => { setConnexionTelephone(false); toggleAccountPanel(); }}
-        />
-      )}
 
       <CarteMonProfil
         nom={displayName}
         onNom={(nom) => { setDisplayName(nom); setProfileMsg(null); }}
         apresNom={nameChanged && (
           <button type="button" className="sion-compte-enregistrer" onClick={handleSaveDisplayName} disabled={savingProfile}>
-            {savingProfile ? t("settings.saving") : t("settings.saveProfile")}
+            {savingProfile ? t("settings.saving") : t("common.save")}
           </button>
         )}
       />
@@ -317,7 +286,7 @@ export function AccountPopover({ compact = false }: { compact?: boolean }) {
       <section className="sion-compte-groupe" aria-label={t("account.securitySection")}>
       <h2>{t("account.securitySection")}</h2>
       <div className="sion-compte-liste">
-      <LigneCompte icone="cadenas" titre={t("account.password")} ouvert={showPasswordForm} onClick={() => void basculerMotDePasse()} />
+      <LigneCompte icone="cadenas" titre={t("common.password")} ouvert={showPasswordForm} onClick={() => void basculerMotDePasse()} />
       {showPasswordForm && (
         <div className="sion-compte-contenu">
           <input
@@ -355,14 +324,14 @@ export function AccountPopover({ compact = false }: { compact?: boolean }) {
           </button>
         </div>
       )}
-      {/* Hors du formulaire, que la réussite referme. */}
+      {/* Outside the form, which a success closes. */}
       {passwordMsg && (
         <div role="status" className="sion-compte-note" style={{ color: passwordMsg.type === "success" ? 'var(--color-green)' : 'var(--color-error)' }}>
           {passwordMsg.text}
         </div>
       )}
 
-      {/* Nouvelle clé : seulement depuis un appareil vérifié. */}
+      {/* New key: only from a verified device. */}
       {!needsVerification && (
         <LigneCompte icone="cle" titre={t("account.recoveryKey")} aide={t("account.recoveryShort")} ouvert={confirmRegenerate}
           onClick={() => { setConfirmRegenerate(!confirmRegenerate); setRegenerateError(null); }} />
@@ -390,7 +359,7 @@ export function AccountPopover({ compact = false }: { compact?: boolean }) {
                 cursor: 'pointer',
               }}
             >
-              {t("auth.cancel")}
+              {t("common.cancel")}
             </button>
             <button
               onClick={async () => {
@@ -444,7 +413,7 @@ export function AccountPopover({ compact = false }: { compact?: boolean }) {
         <div className="sion-compte-contenu">
           {loadingSessions ? (
             <div style={{ fontSize: 12, color: 'var(--color-on-surface-variant)', textAlign: 'center', padding: 8 }}>
-              {t("settings.loadingSessions")}
+              {t("common.loading")}
             </div>
           ) : (
             sessions.map((device) => {
@@ -548,7 +517,7 @@ export function AccountPopover({ compact = false }: { compact?: boolean }) {
                             cursor: 'pointer',
                           }}
                         >
-                          {t("auth.cancel")}
+                          {t("common.cancel")}
                         </button>
                         <button
                           onClick={() => handleDeleteSession(device.device_id)}
@@ -591,11 +560,11 @@ export function AccountPopover({ compact = false }: { compact?: boolean }) {
           )}
         </div>
       )}
-      {moteurRust() && <Ignores />}
+      <Ignores />
       </div>
       </section>
       <div className="sion-compte-liste"><Deconnexion /></div>
-      {moteurRust() && <SuppressionCompte />}
+      <SuppressionCompte />
       </div>{/* end content wrapper */}
     </div>
   );

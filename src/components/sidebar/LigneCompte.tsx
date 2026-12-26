@@ -14,7 +14,7 @@ function Trace({ d, taille }: { d: string; taille: number }) {
   );
 }
 
-/** Une ligne de « Mon compte » : elle déplie son contenu juste dessous. */
+/** A line of "My account": it unfolds its content just below. */
 export function LigneCompte({ icone, titre, aide, valeur, ouvert, onClick }: {
   icone: keyof typeof TRACES;
   titre: string;

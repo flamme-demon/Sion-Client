@@ -3,7 +3,6 @@ import { expect, it, vi } from "vitest";
 
 const invoke = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
-vi.mock("../utils/plateforme", () => ({ SUR_ANDROID: true }));
 
 import { deposer, MORCEAU } from "./depot";
 

@@ -33,13 +33,13 @@ import tarfile
 import tempfile
 
 FFMPEG_PREFIXES = ("libav", "libsw")
-# Bibliotheques de base autorisees dans les NEEDED du module statique.
+# Base libraries allowed in the NEEDED of the static module.
 ALLOWED_SYSTEM = re.compile(
     r"^(lib(m|c|dl|pthread|rt|gcc_s|stdc\+\+|mvec)\.so|ld-linux|linux-vdso)"
 )
-# Symboles exportes autorises par l'ABI versionnee du module.
+# Exported symbols allowed by the versioned ABI of the module.
 EXPORTED_SYMBOL = re.compile(r"^(sion_(video|audio)_.*|rust_eh_personality)$")
-# Fichiers attendus dans sion-gpui-libs (hors DLL ASR).
+# Files expected in sion-gpui-libs (ASR libraries aside).
 FFMPEG_TRACE_FILES = ["FFMPEG-LICENSE.txt", "FFMPEG-STATIC.txt"]
 
 
@@ -114,8 +114,9 @@ def ldd_resolved(binary, environment):
 
 
 def shipped_libraries(libs):
-    """Bibliotheques partagees du dossier (hors module) : doit etre vide,
-    sauf les DLL ASR (transcribe/ggml) qui ne sont pas du FFmpeg."""
+    """Shared libraries of the folder (module aside): must be empty, except the ASR
+    ones (transcribe/ggml), which are not part of FFmpeg.
+    """
     return sorted(
         path
         for path in libs.iterdir()
@@ -124,7 +125,7 @@ def shipped_libraries(libs):
 
 
 def check_static_module(module, libs, environment):
-    """Sept libav* absentes, NEEDED de base, exports sion_* uniquement."""
+    """No libav*, base NEEDED, sion_* exports only."""
     shipped = shipped_libraries(libs)
     ffmpeg_shipped = [path.name for path in shipped if path.name.startswith(FFMPEG_PREFIXES)]
     if ffmpeg_shipped:
@@ -147,7 +148,7 @@ def check_static_module(module, libs, environment):
         )
     if not any(name.startswith("sion_video_check") for name in exports):
         raise RuntimeError("sion_video_check_v1 n'est pas exporte")
-    # Chaque NEEDED se resout sur le systeme, jamais dans le paquet.
+    # Each NEEDED is resolved on the system, never in the package.
     resolved = ldd_resolved(module, environment)
     inside = {
         name: location for name, location in resolved.items()
@@ -189,7 +190,7 @@ def decode_fixture(module, fixture):
                 bytes(picture.data[: min(picture.stride, 64)]),
             )
         )
-        return 0  # arrête la lecture après la première image
+        return 0  # stops the reading after the first frame
 
     play_fn = module.sion_video_play_v1
     play_fn.argtypes = [

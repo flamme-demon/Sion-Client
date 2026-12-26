@@ -9,9 +9,9 @@ impl SionApp {
         if !self.preferences.link_previews {
             return None;
         }
-        // Le salon chiffré se lit dans les détails déjà chargés à l'ouverture
-        // du salon. Tant qu'ils manquent, on ne prévisualise pas : mieux vaut
-        // aucune requête qu'une fuite du lien dans un salon chiffré.
+        // The encrypted room is read from the details already loaded when the
+        // room opens. As long as they are missing, no preview: no request is
+        // better than leaking the link of an encrypted room.
         let room = self.preferences.active_room.clone().unwrap_or_default();
         let encrypted = self
             .details
@@ -23,14 +23,13 @@ impl SionApp {
             return None;
         }
         let url = crate::links::first_url(text)?;
-        // Un aperçu en échec attend son cooldown : sans cette garde, l'absence
-        // d'entrée relancerait une requête à chaque frame.
+        // A failed preview waits for its cooldown: without this guard, the
+        // missing entry would send a request at each frame.
         if !self.link_previews.contains_key(&url) && self.link_preview_failed.ready(&url) {
-            if self.link_previews.len() >= 200 {
-                if let Some(old) = self.link_previews.keys().next().cloned() {
+            if self.link_previews.len() >= 200
+                && let Some(old) = self.link_previews.keys().next().cloned() {
                     self.link_previews.remove(&old);
                 }
-            }
             self.link_previews.insert(url.clone(), None);
             let fixture = std::env::var_os("SION_GPUI_PREVIEW_LINK_FIXTURE").is_some();
             if !self.preview_mode || fixture {
@@ -41,11 +40,9 @@ impl SionApp {
             }
         }
         let preview = self.link_previews.get(&url)?.clone()?;
-        // Même règle que Tauri (`LinkPreview.tsx` : `data.title ||
-        // data.description`) : une page sans OpenGraph exploitable ne peint
-        // aucune carte. Sans ce filtre, le port dessinait une capsule vide
-        // pleine largeur sous le message (une page sans métadonnées renvoie
-        // un aperçu aux champs vides, pas une erreur).
+        // A page without a usable OpenGraph paints no card: a page without
+        // metadata returns a preview with empty fields, not an error, and would
+        // draw an empty capsule under the message.
         if !crate::links::preview_has_card(&preview) {
             return None;
         }

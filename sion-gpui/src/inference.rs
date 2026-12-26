@@ -8,9 +8,9 @@ impl Backend {
     fn inference_context(&self, id: u64) -> sion_inference::Context {
         let events = self.events.clone();
         crate::model_storage::context(self.directory.clone(), move |operation, value| {
-            // Une étape de résumé porte deux nombres : elle voyage dans le nom
-            // de l'opération (`summary-stage:2/4`), que seul le compte-rendu
-            // corrélé à cet id lit.
+            // A summary step carries two numbers: it travels in the name of the
+            // operation (`summary-stage:2/4`), which only the report matched to
+            // this id reads.
             let operation = match (
                 operation,
                 value["stage"].as_u64(),
@@ -105,25 +105,9 @@ impl Backend {
                 .map_err(anyhow::Error::msg)?;
                 json!({ "local_audio": path, "label": text("name"), "model": text("model") })
             }
-            "summary-generate" => {
-                let transcript = text("transcript");
-                anyhow::ensure!(
-                    !transcript.trim().is_empty(),
-                    t("gpui.ui.no_transcript_to_summarize")
-                );
-                let summary = summarize::summarize_transcript(
-                    context,
-                    transcript,
-                    "fr".into(),
-                    Some(request_id),
-                )
-                .await
-                .map_err(anyhow::Error::msg)?;
-                json!({ "summary_text": summary })
-            }
             "transcript-summarize" => {
-                // Le corpus entier part au moteur : une longue réunion est
-                // résumée par parties, plus rien n'est tronqué ici.
+                // The whole corpus goes to the engine: a long meeting is
+                // summarised in parts, nothing is truncated here.
                 let transcript = text("transcript");
                 anyhow::ensure!(
                     !transcript.trim().is_empty(),
@@ -158,7 +142,7 @@ impl Backend {
                     let stopped = std::sync::atomic::AtomicBool::new(false);
                     module
                         .encode_audio(&encode_source, &encode_output, "opus", 64, 0, 20_000, &stopped)
-                        .context("Conversion du son impossible")
+                        .context(t("gpui.errors.soundConversion"))
                 })
                 .await??;
                 let bytes = tokio::fs::read(&output).await?;

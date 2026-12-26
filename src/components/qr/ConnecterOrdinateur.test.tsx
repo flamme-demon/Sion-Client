@@ -29,12 +29,12 @@ import { ConnecterOrdinateur } from "./ConnecterOrdinateur";
 
 const vue = montage();
 const fermer = vi.fn();
-// Début du QR réellement affiché par l'ordinateur, puis des octets illisibles.
+// Start of the QR code really shown by the computer, then unreadable bytes.
 const QR = [...[..."IO_ELEMENT_MSC4388"].map((c) => c.charCodeAt(0)), 3, 0, 255, 254];
 const texte = () => document.querySelector(".sion-ordi")?.textContent ?? "";
 const cliquer = (nom: string) => act(async () => [...document.querySelectorAll<HTMLButtonElement>(".sion-ordi button")].find((b) => b.textContent === nom)!.click());
 const etape = (s: unknown) => act(async () => core.suivre!(s));
-/** Lecture acceptée : comme le vrai scanner, il se ferme ensuite. */
+/** Accepted reading: like the real scanner, it closes afterwards. */
 const scanner = () => act(async () => { if ((await scan.lu!({ texte: "", octets: QR })) === null) scan.fermer!(); });
 
 beforeEach(() => {

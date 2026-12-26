@@ -107,11 +107,11 @@ impl SionApp {
             )
             .into_any_element()
     }
-    /// Le fond animé ne sert qu'à l'œil : il n'est décodé que si la fenêtre
-    /// est présentée et l'écran actif. Présentée : ni réduite, ni sur un
-    /// autre bureau virtuel (`gpui::WindowVisibility`, plus le masquage de
-    /// Windows, voir `screen_state::window_cloaked`). Le focus n'y entre pas :
-    /// une fenêtre visible derrière une autre application s'anime.
+    /// The animated background only serves the eye: it is only decoded when the
+    /// window is presented and the screen active. Presented: neither minimised,
+    /// nor on another virtual desktop (`gpui::WindowVisibility`, plus the
+    /// Windows cloaking, see `screen_state::window_cloaked`). The focus does
+    /// not count: a window visible behind another application is animated.
     pub(super) fn backgrounds_should_play(&self, window: &Window) -> bool {
         Self::window_shown(window) && !self.screen_away
     }
@@ -120,9 +120,9 @@ impl SionApp {
         window.is_visible() && !crate::screen_state::window_cloaked(window)
     }
 
-    /// Met les fonds animés en pause ou les relance d'après
-    /// [`Self::backgrounds_should_play`]. En pause, le fil de décodage dort
-    /// et l'horloge du lecteur s'arrête : la reprise continue où elle était.
+    /// Pauses or resumes the animated backgrounds following
+    /// [`Self::backgrounds_should_play`]. When paused, the decoding thread
+    /// sleeps and the clock of the player stops: it resumes where it was.
     pub(super) fn sync_background_playback(&mut self, window: &Window) {
         let play = self.backgrounds_should_play(window);
         for player in self.background_players.values() {
@@ -139,11 +139,11 @@ impl SionApp {
         }
     }
 
-    /// Nouvelle image d'un fond animé. Ses pixels remplacent ceux de sa
-    /// texture et la scène déjà peinte est présentée telle quelle : l'interface
-    /// n'est ni reconstruite ni remise en page à chaque image. `false`
-    /// quand il faut redessiner : première image, taille changée, ou lecteur
-    /// qui n'est pas un fond.
+    /// New frame of an animated background. Its pixels replace those of its
+    /// texture and the scene already painted is presented as it is: the
+    /// interface is neither rebuilt nor laid out again at each frame. `false`
+    /// when it must be drawn again: first frame, changed size, or player that
+    /// is not a background.
     pub(super) fn background_tick(&mut self, id: u64, window: &mut Window) -> bool {
         let Some((key, player)) = self.background_players.iter().find(|(_, p)| p.id == id) else {
             return false;

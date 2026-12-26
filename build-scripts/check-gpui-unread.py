@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""La pastille d'un ESPACE ne compte que les salons que son rail affiche.
+"""The badge of a SPACE only counts the rooms its rail shows.
 
-Reproduit la capture du 17/11 : un espace dont le Soundboard (`#soundboard:`,
-un `m.space.child` caché du rail) a quatre messages non lus ne doit pas porter
-de pastille, et la pastille d'espace doit valoir la somme des pastilles
-visibles quand un salon du rail en porte. Aucun compte ni serveur réel :
-scénarios `parity-unread-space*` du binaire de développement.
+A space whose Soundboard (`#soundboard:`, an `m.space.child` hidden from the
+rail) has four unread messages must not carry a badge, and the badge of a space
+must equal the sum of the visible ones when a room of the rail carries one. No
+real account or server: `parity-unread-space*` scenarios of the development
+binary.
 """
 import argparse
 import importlib.util
@@ -56,7 +56,7 @@ def soundboard_et_salon_visible(window, process, log, destination):
            "pastille d'espace absente alors qu'un salon visible a deux non-lus")
     _pas_de_soundboard_visible(f)
     badge, tile = f.bounds(BADGE), f.bounds(f"space-{ESPACE}")
-    # La pastille est ancrée au coin haut-droit de la tuile, pas ailleurs.
+    # The badge is anchored to the top right corner of the tile, nowhere else.
     assert tile[0] - 6 <= badge[0] <= tile[0] + tile[2], "pastille hors de la tuile d'espace"
     assert tile[1] - 6 <= badge[1] <= tile[1] + tile[3], "pastille hors de la tuile d'espace"
     f.capture("unread-space-salon-visible")

@@ -10,7 +10,6 @@ const service = vi.hoisted(() => ({
 }));
 const espaces = vi.hoisted(() => ({ creerEspace: vi.fn(async () => "!neuf"), rejoindreEspace: vi.fn(async () => ({ id: "!e" })) }));
 vi.mock("../../i18n", () => import("../../test/traductions"));
-vi.mock("../../services/moteur", () => ({ moteurRust: () => true }));
 vi.mock("../../services/matrixCore", () => core);
 vi.mock("../../services/matrixService", () => service);
 vi.mock("../../services/espacesService", () => espaces);

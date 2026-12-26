@@ -2,11 +2,13 @@ import { useRef, useEffect } from "react";
 
 const CHARS = "アイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワヲン0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 
-/** Vert Matrix — l'esthétique de l'écran d'attente (rain + lueurs) et du
- *  raccordement vocal. Volontairement HORS thème : elle reste verte quelle
- *  que soit la palette, donc marquée `theme-exempt` pour le garde anti-
- *  couleurs-en-dur (`services/themeGuard.test.ts`). */
-export const MATRIX_GREEN = "#0f0"; // theme-exempt — esthétique Matrix
+/**
+ * Matrix green: the look of the waiting screen (rain + glows) and of the voice
+ * connection. Outside the theme on purpose: it stays green whatever the
+ * palette, so it is marked `theme-exempt` for the guard against hard-coded
+ * colours (`services/themeGuard.test.ts`).
+ */
+export const MATRIX_GREEN = "#0f0"; // theme-exempt: Matrix look
 
 interface Column {
   y: number;

@@ -1,18 +1,18 @@
-//! Fenêtre d'un meme sous Wayland : une surface `zwlr_layer_shell_v1`.
+//! Window of a meme on Wayland: a `zwlr_layer_shell_v1` surface.
 //!
-//! La couche `Overlay` est la seule à passer au-dessus d'une fenêtre en plein
-//! écran — un jeu, typiquement. Mêmes briques que l'hôte Wayland de l'overlay
-//! des curseurs, mais une surface à la taille du meme plutôt qu'à celle de
-//! l'écran : il n'y a que ses pixels à envoyer.
+//! The `Overlay` layer is the only one that goes above a full-screen window,
+//! typically a game. Same building blocks as the Wayland host of the cursor
+//! overlay, but a surface of the size of the meme rather than of the screen:
+//! only its own pixels are sent.
 //!
-//! **Ouverture en deux temps.** Pour tirer une place au hasard, il faut la
-//! taille de l'écran, que Wayland ne donne qu'au premier `configure`. La
-//! surface naît donc ancrée aux quatre bords, sans contenu — le compositeur y
-//! répond avec la taille de l'écran —, puis elle est réancrée en haut à gauche,
-//! à sa taille, décalée par ses marges.
+//! **Opening in two steps.** Drawing a random place requires the size of the
+//! screen, which Wayland only gives at the first `configure`. The surface is
+//! therefore born anchored to the four edges, without content (the compositor
+//! answers with the size of the screen), then it is anchored again at the top
+//! left, at its size, shifted by its margins.
 //!
-//! Chaque meme a sa propre connexion : les memes vivent sur leurs propres fils
-//! et se ferment indépendamment, sans hôte partagé à orchestrer.
+//! Each meme has its own connection: the memes live on their own threads and
+//! close independently, without a shared host to orchestrate.
 
 use std::io::{Seek, SeekFrom, Write};
 use std::os::fd::AsFd;
@@ -30,15 +30,15 @@ use wayland_protocols_wlr::layer_shell::v1::client::{
     zwlr_layer_surface_v1::{Anchor, Event as LayerEvent, ZwlrLayerSurfaceV1},
 };
 
-/// Attente maximale d'un `configure`.
+/// Longest wait for a `configure`.
 const DELAI_CONFIGURE: Duration = Duration::from_secs(2);
 
 #[derive(Default)]
 struct Etat {
-    /// Dernière taille accordée par le compositeur, pas encore consommée.
+    /// Last size granted by the compositor, not consumed yet.
     configure: Option<(u32, u32)>,
     ferme: bool,
-    /// Tampons rendus au compositeur et pas encore relâchés.
+    /// Buffers given to the compositor and not released yet.
     occupes: [bool; 2],
 }
 
@@ -50,8 +50,8 @@ pub(super) struct FenetreWayland {
     couche: ZwlrLayerSurfaceV1,
     pool: WlShmPool,
     fichier: std::fs::File,
-    /// Deux tampons en alternance : on écrit dans l'un pendant que le
-    /// compositeur lit l'autre.
+    /// Two alternating buffers: one is written while the compositor reads the
+    /// other.
     tampons: [WlBuffer; 2],
     suivant: usize,
     largeur: u32,
@@ -79,28 +79,27 @@ impl FenetreWayland {
         let surface = compositeur.create_surface(&qh, ());
         let couche = layer_shell.get_layer_surface(
             &surface,
-            // Le compositeur choisit l'écran : celui où l'on se trouve, là
-            // où se joue la partie.
+            // The compositor chooses the screen: the one where the user is.
             None,
             Layer::Overlay,
             "sion-meme".to_string(),
             &qh,
             (),
         );
-        // Aucune entrée : le clic traverse le meme et va au jeu dessous.
+        // No input: the click goes through the meme to the game below.
         let region = compositeur.create_region(&qh, ());
         surface.set_input_region(Some(&region));
         region.destroy();
         couche.set_exclusive_zone(-1);
 
-        // 1) Plein écran, sans contenu : le `configure` donne la taille.
+        // 1) Full screen, without content: the `configure` gives the size.
         couche.set_anchor(Anchor::Top | Anchor::Bottom | Anchor::Left | Anchor::Right);
         couche.set_size(0, 0);
         surface.commit();
         let mut etat = Etat::default();
         let (ecran_l, ecran_h) = attendre_configure(&mut queue, &mut etat)?;
 
-        // 2) À sa taille, à sa place.
+        // 2) At its size, in its place.
         let (x, y) = placer(ecran_l, ecran_h);
         couche.set_anchor(Anchor::Top | Anchor::Left);
         couche.set_size(largeur, hauteur);
@@ -138,7 +137,7 @@ impl FenetreWayland {
         })
     }
 
-    /// `bgra` est exactement l'`ARGB8888` de `wl_shm` en petit-boutiste.
+    /// `bgra` is exactly the `ARGB8888` of `wl_shm` in little-endian.
     pub(super) fn presenter(&mut self, bgra: &[u8]) -> Result<(), String> {
         self.queue
             .roundtrip(&mut self.etat)
@@ -146,11 +145,11 @@ impl FenetreWayland {
         if self.etat.ferme {
             return Err("surface retirée par le compositeur".into());
         }
-        // Un nouveau `configure` (changement d'écran…) est acquitté par le
-        // gestionnaire ; la taille demandée, elle, ne change pas.
+        // A new `configure` (change of screen…) is acknowledged by the handler;
+        // the requested size does not change.
         self.etat.configure = None;
-        // Les deux tampons encore lus : on saute cette image plutôt que
-        // d'écrire sous les yeux du compositeur.
+        // Both buffers are still being read: skip this frame rather than write
+        // under the eyes of the compositor.
         let Some(i) = [self.suivant, 1 - self.suivant]
             .into_iter()
             .find(|&i| !self.etat.occupes[i])
@@ -206,8 +205,8 @@ fn attendre_configure(queue: &mut EventQueue<Etat>, etat: &mut Etat) -> Result<(
     }
 }
 
-/// Un fichier de `/dev/shm` délié aussitôt créé : il ne survit pas au
-/// processus et n'a pas de nom exploitable.
+/// A `/dev/shm` file unlinked as soon as it is created: it does not outlive the
+/// process and has no usable name.
 fn memoire_partagee(taille: usize) -> Result<std::fs::File, String> {
     let chemin = format!(
         "/dev/shm/sion-meme-{}-{:?}",
@@ -243,7 +242,8 @@ impl Dispatch<ZwlrLayerSurfaceV1, ()> for Etat {
                 width,
                 height,
             } => {
-                // Sans acquittement, le compositeur ne présente jamais rien.
+                // Without an acknowledgement, the compositor never shows
+                // anything.
                 couche.ack_configure(serial);
                 etat.configure = Some((width.max(1), height.max(1)));
             }
@@ -262,11 +262,10 @@ impl Dispatch<WlBuffer, usize> for Etat {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        if matches!(event, wayland_client::protocol::wl_buffer::Event::Release) {
-            if let Some(o) = etat.occupes.get_mut(*index) {
+        if matches!(event, wayland_client::protocol::wl_buffer::Event::Release)
+            && let Some(o) = etat.occupes.get_mut(*index) {
                 *o = false;
             }
-        }
     }
 }
 

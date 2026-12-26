@@ -26,12 +26,10 @@ permissions:
   contents: write   # needed to create a GitHub Release
 
 jobs:
-  # -------------------------------------------------------------------------
-  # GPUI Linux : FFmpeg 9.0.2 STATIQUE compilé ici pour linux64 et win64
-  # (sources épinglées par SHA-256 dans build-ffmpeg-static.sh), archive
-  # autonome .tar.gz vérifiée puis AppImage, et sion_video.dll cross-compilé pour le job Windows,
-  # qui ne compile plus le module. Mêmes étapes que `gpui-linux-video` (ci.yml).
-  # -------------------------------------------------------------------------
+  # GPUI Linux: FFmpeg 9.0.2 compiled here as STATIC libraries for linux64 and win64 (sources
+  # pinned by SHA-256 in build-ffmpeg-static.sh), a checked self-contained .tar.gz then the
+  # AppImage, and sion_video.dll cross-compiled for the Windows job, which no longer compiles the
+  # module. Same steps as `gpui-linux-video` (ci.yml).
   build-gpui-linux:
     runs-on: ubuntu-24.04
     steps:
@@ -39,8 +37,8 @@ jobs:
         with:
           ref: ${{ inputs.tag || github.ref }}
 
-      # FFmpeg statique ×2, libwebrtc et le build release : le disque du
-      # runner (~14 Go libres) est juste.
+      # Two static FFmpegs, libwebrtc and the release build barely fit on the
+      # runner (~14 GB free).
       - name: Libérer de la place
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost \
@@ -71,15 +69,17 @@ jobs:
           sudo apt-get install -y clang-21 libclang-21-dev
           echo "LIBCLANG_PATH=/usr/lib/llvm-21/lib" >> "$GITHUB_ENV"
 
-      # Même chaîne que sion-gpui/ et crates/sion-video/ (rust-toolchain.toml).
+      # Same toolchain as sion-gpui/ and crates/sion-video/
+      # (rust-toolchain.toml).
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: '1.100.1'
           components: rustfmt, clippy
           targets: x86_64-unknown-linux-gnu, x86_64-pc-windows-gnu, x86_64-pc-windows-msvc
 
-      # Caches restaurés ici et sauvés juste après leur étape : un échec plus
-      # loin (paquet, Windows) ne force pas à recompiler FFmpeg (~25 min).
+      # Caches are restored here and saved right after their step: a later
+      # failure (package, Windows) does not force FFmpeg to be compiled again
+      # (~25 min).
       - name: Restore FFmpeg statique (sources + prefixe)
         id: ffmpeg-cache
         uses: actions/cache/restore@v5
@@ -113,8 +113,8 @@ jobs:
 
       - name: Composants FFmpeg (filtres, codecs, conteneurs, indev)
         run: |
-          python3 build-scripts/check-ffmpeg-lite.py ~/.cache/sion-gpui/ffmpeg-static/linux64/prefix
-          python3 build-scripts/check-ffmpeg-lite.py ~/.cache/sion-gpui/ffmpeg-static/win64/prefix
+          python3 build-scripts/check-ffmpeg-static.py ~/.cache/sion-gpui/ffmpeg-static/linux64/prefix
+          python3 build-scripts/check-ffmpeg-static.py ~/.cache/sion-gpui/ffmpeg-static/win64/prefix
 
       - name: Build the Linux package
         env:
@@ -122,7 +122,7 @@ jobs:
           CXX: clang++-21
         run: bash build-scripts/package-gpui.sh
 
-      # Même après un échec : la compilation faite resservira au prochain essai.
+      # Even after a failure: what was compiled serves the next attempt.
       - name: Save cargo registry + release build
         if: always() && steps.cargo-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v5
@@ -154,8 +154,8 @@ jobs:
           fi
           python3 build-scripts/check-gpui-package.py --no-gui
 
-      # L'archive vérifiée ci-dessus reste interne : la release publie
-      # l'AppImage, qui se met à jour en se remplaçant (updater.rs).
+      # The archive checked above stays internal: the release publishes the
+      # AppImage, which updates itself by replacing its own file (updater.rs).
       - name: Build the AppImage
         run: bash build-scripts/package-gpui-appimage.sh
 
@@ -168,13 +168,11 @@ jobs:
             dist/gpui/sion-gpui-x86_64.AppImage.sha256
           if-no-files-found: error
 
-  # -------------------------------------------------------------------------
-  # Module vidéo Windows (sion_video.dll), cross-compilé sous Linux contre le
-  # FFmpeg statique win64. Job à part, en parallèle du paquet Linux : le job
-  # Windows n'attend que lui (~4 min) et non tout le paquet Linux (~20-30 min).
-  # Le cache FFmpeg n'est que relu ici : build-gpui-linux le construit
-  # (linux64 + win64) et l'enregistre quand il manque.
-  # -------------------------------------------------------------------------
+  # Windows video module (sion_video.dll), cross-compiled on Linux against the
+  # static win64 FFmpeg. A separate job next to the Linux package: the Windows
+  # job only waits for this one (~4 min) and not for the whole Linux package
+  # (~20-30 min). The FFmpeg cache is only read here; build-gpui-linux builds it
+  # (linux64 + win64) and saves it when missing.
   build-gpui-video-win:
     runs-on: ubuntu-24.04
     steps:
@@ -182,8 +180,8 @@ jobs:
         with:
           ref: ${{ inputs.tag || github.ref }}
 
-      # Même liste que build-gpui-linux : si le cache FFmpeg manque, le
-      # FFmpeg win64 se construit ici avec les mêmes outils.
+      # Same list as build-gpui-linux: without the FFmpeg cache, the win64
+      # FFmpeg is built here with the same tools.
       - name: Install build dependencies
         run: |
           sudo apt-get update
@@ -193,7 +191,7 @@ jobs:
             gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 binutils-mingw-w64-x86-64 \
             libc6-dev linux-libc-dev zlib1g-dev
 
-      # libclang de bindgen : la même version que le paquet Linux.
+      # libclang for bindgen: same version as the Linux package.
       - name: Install clang 21
         run: |
           wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key \
@@ -220,13 +218,13 @@ jobs:
         run: bash build-scripts/build-ffmpeg-static.sh win64
 
       - name: Composants FFmpeg win64 (filtres, codecs, conteneurs, indev)
-        run: python3 build-scripts/check-ffmpeg-lite.py ~/.cache/sion-gpui/ffmpeg-static/win64/prefix
+        run: python3 build-scripts/check-ffmpeg-static.py ~/.cache/sion-gpui/ffmpeg-static/win64/prefix
 
       - name: Cross-build sion_video.dll and run the Wine smoke test
         run: bash build-scripts/build-gpui-video-win.sh --smoke
 
-      # Fichiers d'un même dossier : l'artefact est plat (sion_video.dll et
-      # ses traces à la racine), ce que le job Windows attend.
+      # Files from one folder: the artifact is flat (sion_video.dll and its
+      # traces at the root), as the Windows job expects.
       - name: Upload the Windows video module for the native job
         uses: actions/upload-artifact@v7
         with:
@@ -237,11 +235,9 @@ jobs:
             target-win64/x86_64-pc-windows-gnu/release/sion-gpui-libs/FFMPEG-STATIC.txt
           if-no-files-found: error
 
-  # -------------------------------------------------------------------------
-  # GPUI Windows : sion-gpui.exe (MSVC) avec les codecs NVIDIA, le module
-  # vidéo de build-gpui-video-win et les DLL de transcription ;
-  # package-gpui.ps1 vérifie le contenu et produit sion-gpui-windows-x64.zip.
-  # -------------------------------------------------------------------------
+  # GPUI Windows: sion-gpui.exe (MSVC) with the NVIDIA codecs, the video module
+  # from build-gpui-video-win and the transcription DLLs; package-gpui.ps1
+  # checks the content and produces sion-gpui-windows-x64.zip.
   build-gpui-windows:
     needs: build-gpui-video-win
     runs-on: windows-latest
@@ -267,8 +263,8 @@ jobs:
           key: ${{ runner.os }}-cargo-gpui-${{ hashFiles('sion-gpui/Cargo.lock') }}
           restore-keys: ${{ runner.os }}-cargo-gpui-
 
-      # Même archive épinglée que le job Tauri Windows : webrtc-sys compile
-      # NVENC/NVDEC dès qu'il trouve <CUDA_HOME>\include\cuda.h et lib\x64\cuda.lib.
+      # webrtc-sys compiles NVENC/NVDEC as soon as it finds
+      # <CUDA_HOME>\include\cuda.h and lib\x64\cuda.lib. The archive is pinned.
       - name: En-têtes CUDA (NVENC)
         shell: pwsh
         run: |
@@ -333,25 +329,24 @@ jobs:
             dist/gpui/sion-gpui-windows-x64.zip.sha256
           if-no-files-found: error
 
-  # -------------------------------------------------------------------------
-  # Android (APK arm64). Même script qu'en local (build-scripts/build-android.sh
-  # build) : moteur Matrix Rust, voix Rust (libwebrtc Android précompilée,
-  # libwebrtc.jar). Signé avec la clé des 1.x — secrets ANDROID_* — sans quoi
-  # Android refuserait de l'installer par-dessus : le certificat est vérifié.
-  # -------------------------------------------------------------------------
+  # Android (arm64 APK). Same script as locally (build-scripts/build-android.sh
+  # build): Rust Matrix core, Rust voice (prebuilt Android libwebrtc,
+  # libwebrtc.jar). Signed with the key of the 1.x versions (ANDROID_* secrets),
+  # without which Android would refuse to install over them: the certificate is
+  # checked.
   build-android:
     runs-on: ubuntu-24.04
     env:
       NDK_VERSION: '30.0.16248370'
-      # Empreinte du certificat des APK publiés (1.0.0 comprise).
+      # Fingerprint of the certificate of the published APKs (1.0.0 included).
       CERTIFICAT_ATTENDU: '1b43b5f11f07ba1560ffc6929c325c8909ebe4ec25bd7859fb20cbec503fce1e'
     steps:
       - uses: actions/checkout@v6
         with:
           ref: ${{ inputs.tag || github.ref }}
 
-      # Rust (release, deux cibles) + libwebrtc + Gradle : le disque du runner
-      # (~14 Go libres) n'y suffit pas. Le SDK Android, lui, reste.
+      # Rust (release, two targets) + libwebrtc + Gradle do not fit on the
+      # runner (~14 GB free). The Android SDK stays.
       - name: Libérer de la place
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost \
@@ -363,10 +358,10 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      # Avant les 40 minutes de compilation : un secret faux (mot de passe,
-      # alias, base64 mal copié) ou une autre clé que celle des 1.x fait
-      # échouer ici, en une minute. L'alias est trouvé seul s'il n'y a
-      # qu'une clé dans le keystore.
+      # Before the 40 minutes of compilation: a wrong secret (password, alias,
+      # badly copied base64) or another key than the one of the 1.x versions
+      # fails here, within a minute. The alias is found on its own when the
+      # keystore holds a single key.
       - name: Clé de signature (celle des 1.x)
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -404,7 +399,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             src-tauri/target
-          # Clé à part : le cache Linux (x86_64) ne servirait à rien ici.
+          # Separate key: the Linux cache (x86_64) would be useless here.
           key: android-cargo-${{ hashFiles('src-tauri/Cargo.lock') }}
           restore-keys: android-cargo-
 
@@ -414,9 +409,9 @@ jobs:
       - name: Build APK
         env:
           VITE_KLIPY_API_KEY: ${{ secrets.KLIPY_API_KEY }}
-          # Lus par build.gradle.kts (signingConfigs) : pas de fichier de
-          # propriétés, où un « \ » ou un « : » d'un mot de passe serait mal lu.
-          # SION_KEYSTORE_FILE et SION_KEY_ALIAS : posés par l'étape de la clé.
+          # Read by build.gradle.kts (signingConfigs): no properties file, where
+          # a "\" or a ":" in a password would be misread. SION_KEYSTORE_FILE
+          # and SION_KEY_ALIAS are set by the key step.
           SION_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           SION_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD || secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: ./build-scripts/build-android.sh build
@@ -431,10 +426,9 @@ jobs:
           APK=$(ls build-apps/*.apk | head -1)
           APKSIGNER=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner
           echo "outil : $APKSIGNER"
-          # Sortie affichée en entier (certificat et empreintes : publics).
-          # L'empreinte est cherchée sans dépendre de la formulation, qui
-          # varie selon la version des outils (« certificat : » vide au
-          # premier essai, 30/09).
+          # Output shown in full (certificate and fingerprints are public). The
+          # fingerprint is searched for without relying on the wording, which
+          # changes with the version of the tools.
           SORTIE=$("$APKSIGNER" verify --print-certs "$APK" 2>&1) || {
             echo "$SORTIE"; echo "::error::apksigner refuse l'APK (non signé ?)"; exit 1; }
           echo "$SORTIE" | grep -v "^WARNING"
@@ -453,9 +447,9 @@ jobs:
           path: build-apps/*.apk
           if-no-files-found: error
 
-      # L'APK embarque la bibliothèque native SANS ses symboles (41 Mo au
-      # lieu de 156) : sa version complète est gardée ici, non publiée, pour
-      # lire la trace d'un plantage natif (ndk-stack, llvm-symbolizer).
+      # The APK embeds the native library WITHOUT its symbols (41 MB instead of
+      # 156): the full version is kept here, unpublished, to read the trace of a
+      # native crash (ndk-stack, llvm-symbolizer).
       - name: Upload native symbols as artifact
         uses: actions/upload-artifact@v7
         with:
@@ -488,16 +482,16 @@ jobs:
           merge-multiple: true
           path: ./gpui
 
-      # La release publie l'AppImage et l'installeur, nommés d'après la
-      # version. L'installeur NSIS est fait ici, sous Linux, à partir du zip
-      # vérifié par le job Windows (même commande qu'en local).
+      # The release publishes the AppImage and the installer, named after the
+      # version. The NSIS installer is made here, on Linux, from the zip checked
+      # by the Windows job (same command as locally).
       - name: Name the AppImage and build the Windows installer
         run: |
           set -euo pipefail
           VERSION="${{ inputs.tag || github.ref_name }}"
           VERSION="${VERSION#v}"
           mkdir -p ./artifacts
-          # Le client 3.0 (GPUI) reprend les noms des paquets 2.0 (Sion Client).
+          # The 3.0 client (GPUI) keeps the package names of 2.0 (Sion Client).
           mv ./gpui/sion-gpui-x86_64.AppImage "./artifacts/Sion_Client-${VERSION}-x86_64.AppImage"
           sudo apt-get update -qq
           sudo apt-get install -y -qq nsis
@@ -506,9 +500,9 @@ jobs:
           rm -f ./artifacts/*.sha256
           ls -la ./artifacts
 
-      # Le client GPUI n'installe une mise à jour qu'avec une signature
-      # minisign valide de la clé des mises à jour (la même que Tauri) : le
-      # `.sig` de chaque paquet est publié à côté (updater.rs).
+      # The GPUI client only installs an update carrying a valid minisign
+      # signature from the update key: the `.sig` of each package is published
+      # next to it (updater.rs).
       - uses: actions/setup-node@v6
         with:
           node-version: '26'
@@ -536,11 +530,11 @@ jobs:
           name: android-apk
           path: ./artifacts
 
-      # Manifeste du programme de mise à jour du client 2.0 (Tauri) : sans
-      # lui, il n'offre que « Télécharger ». Il pointe sur l'AppImage et
-      # l'installeur de la 3.0, signés de la même clé : « Installer »
-      # remplace l'AppImage, ou lance l'installeur en mode passif (/P /R).
-      # Android n'en dépend pas (updateService.ts).
+      # Manifest read by the updater of the 2.0 client (Tauri); without it, that
+      # client only offers "Download". It points to the 3.0 AppImage and
+      # installer, signed with the same key: "Install" replaces the AppImage, or
+      # runs the installer in passive mode (/P /R). Android does not depend on
+      # it (updateService.ts).
       - name: Create signed update manifest
         env:
           RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
@@ -556,17 +550,17 @@ jobs:
           # update banner (updateService.ts) never offers a beta to everyone.
           PRERELEASE=""
           case "$TAG" in *-*) PRERELEASE="--prerelease" ;; esac
-          # Notes rédigées si le dépôt en fournit pour ce tag
-          # (docs/release-notes-<version>.md), sinon notes auto depuis les
-          # commits (`gh release create --generate-notes`).
+          # Written notes when the repository has some for this tag
+          # (docs/release-notes-<version>.md), otherwise automatic notes from
+          # the commits (`gh release create --generate-notes`).
           NOTES_FILE="docs/release-notes-${TAG#v}.md"
           if [ -f "$NOTES_FILE" ]; then
             NOTES_ARGS=(--notes-file "$NOTES_FILE")
           else
             NOTES_ARGS=(--generate-notes)
           fi
-          # APK présent seulement si le job Android a réussi : nullglob ne
-          # retire un fichier absent que s'il est écrit comme un motif.
+          # The APK is only there when the Android job succeeded: nullglob drops
+          # a missing file only when it is written as a pattern.
           shopt -s nullglob
           FICHIERS=(./artifacts/*.AppImage ./artifacts/*.exe ./artifacts/*.apk ./artifacts/*.sig ./artifacts/updater*.json)
           printf '%s\n' "${FICHIERS[@]}"
@@ -575,8 +569,8 @@ jobs:
             # curated notes from the same source revision as the binaries.
             echo "Release $TAG déjà existante — remplacement des artefacts."
             gh release upload "$TAG" "${FICHIERS[@]}" --clobber
-            # Paquets GPUI d'une construction précédente qui ne sont plus
-            # publiés (archives .tar.gz/.zip, noms « Sion-GPUI-… ») : retirés.
+            # GPUI packages of a previous build that are no longer published
+            # (.tar.gz/.zip archives, "Sion-GPUI-…" names) are removed.
             PUBLIES=$(printf '%s\n' "${FICHIERS[@]}" | xargs -n1 basename)
             gh release view "$TAG" --json assets --jq '.assets[].name' | while read -r NOM; do
               case "$NOM" in

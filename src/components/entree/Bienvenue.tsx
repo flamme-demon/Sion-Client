@@ -11,14 +11,16 @@ import { CarteMonProfil } from "../sidebar/CarteMonProfil";
 import { UserAvatar } from "../sidebar/UserAvatar";
 import { CadreEntree, Champ, Etapes, Icone, Refus, Titre, type NomIcone } from "./pieces";
 
-/** Accueil d'un compte neuf, une fois validé : la clé, le profil, le premier
- *  espace. Même parcours que l'ordinateur (`sion-gpui/src/ui/onboarding.rs`). */
+/**
+ * Welcome of a new account, once approved: the key, the profile, the first
+ * space. Same path as on the computer (`sion-gpui/src/ui/onboarding.rs`).
+ */
 export function Bienvenue() {
   const { t } = useTranslation();
   const etape = useBienvenueStore((s) => s.etape);
   return (
     <CadreEntree>
-      <Etapes noms={[t("bienvenue.stepSecurity"), t("bienvenue.stepProfile"), t("bienvenue.stepJoin")]} courante={etape} />
+      <Etapes noms={[t("bienvenue.stepSecurity"), t("account.profileSection"), t("common.join")]} courante={etape} />
       {etape === 0 ? <Securite /> : etape === 1 ? <Profil /> : <Rejoindre />}
     </CadreEntree>
   );
@@ -38,13 +40,13 @@ function Securite() {
   const [copiee, setCopiee] = useState(false);
   const partager = (window as unknown as { __SION_PARTAGE__?: { partagerTexte?(titre: string, texte: string): boolean } }).__SION_PARTAGE__;
   const suite = () => {
-    // Plus de clé en mémoire : la fenêtre de la clé ne la montrera pas encore.
+    // No key left in memory: the key window will not show it again.
     if (cle) useMatrixStore.getState().dismissRecoveryKey();
     useBienvenueStore.getState().aller(1);
   };
 
-  // Compte qui avait déjà une identité (créé ailleurs, ouvert par le
-  // navigateur) : sa clé existe, il n'y a rien à créer ici.
+  // Account that already had an identity (created elsewhere, opened by the
+  // browser): its key exists, there is nothing to create here.
   useEffect(() => {
     if (!lu || cle || !nonVerifie) return;
     let actif = true;
@@ -79,7 +81,7 @@ function Securite() {
         <>
           <div className="sion-bienvenue-cle">{cle.replace(/\s+/g, "").match(/.{1,4}/g)?.map((g, i) => <span key={i}>{g}</span>)}</div>
           <div className="sion-entree-pile">
-            <button type="button" className="sion-entree-bouton" data-second onClick={() => void copier()}>{copiee ? t("bienvenue.keyCopied") : t("bienvenue.keyCopy")}</button>
+            <button type="button" className="sion-entree-bouton" data-second onClick={() => void copier()}>{copiee ? t("bienvenue.keyCopied") : t("common.copy")}</button>
             {partager?.partagerTexte && (
               <button type="button" className="sion-entree-bouton" data-second onClick={() => partager.partagerTexte!(t("bienvenue.keyShareTitle"), cle)}>{t("bienvenue.keyShare")}</button>
             )}
@@ -89,7 +91,7 @@ function Securite() {
             {t("bienvenue.keyConfirm")}
           </label>
           <Refus texte={erreur} />
-          <button type="button" className="sion-entree-bouton" disabled={!rangee} onClick={suite}>{t("bienvenue.continue")}</button>
+          <button type="button" className="sion-entree-bouton" disabled={!rangee} onClick={suite}>{t("common.continue")}</button>
         </>
       ) : creation || occupe || !lu ? (
         <p role="status" className="sion-entree-doux">{t("bienvenue.keyCreating")}</p>
@@ -97,7 +99,7 @@ function Securite() {
         <>
           <Refus texte={erreur ?? (nonVerifie ? t("bienvenue.keyFailed") : null)} />
           {!nonVerifie && !erreur && <p>{t("bienvenue.keyLost")}</p>}
-          <button type="button" className="sion-entree-bouton" onClick={() => void creer()}>{nonVerifie || erreur ? t("bienvenue.retry") : t("bienvenue.keyCreate")}</button>
+          <button type="button" className="sion-entree-bouton" onClick={() => void creer()}>{nonVerifie || erreur ? t("common.retry") : t("bienvenue.keyCreate")}</button>
           <button type="button" className="sion-entree-lien" onClick={suite}>{t("bienvenue.continueWithoutKey")}</button>
           <p className="sion-entree-note">{t("bienvenue.keyLater")}</p>
         </>
@@ -106,7 +108,10 @@ function Securite() {
   );
 }
 
-/** Nom proposé : celui du profil, sinon l'identifiant sans son serveur. */
+/**
+ * Suggested name: that of the profile, otherwise the identifier without its
+ * server.
+ */
 const nomPropose = (nom: string | undefined, id: string) =>
   nom?.trim() && nom.trim() !== id ? nom.trim() : id.replace(/^@/, "").split(":")[0];
 
@@ -141,7 +146,7 @@ function Profil() {
         <div><strong>{nom}</strong><span>{t("bienvenue.previewMessage")}</span></div>
       </div>
       <Refus texte={erreur} />
-      <button type="button" className="sion-entree-bouton" disabled={occupe || !nom.trim()} onClick={() => void suite()}>{occupe ? t("bienvenue.saving") : t("bienvenue.continue")}</button>
+      <button type="button" className="sion-entree-bouton" disabled={occupe || !nom.trim()} onClick={() => void suite()}>{occupe ? t("common.saving") : t("common.continue")}</button>
     </>
   );
 }
@@ -178,10 +183,10 @@ function Rejoindre() {
     }
   };
 
-  /** Entre, ou demande l'accès quand l'espace l'exige. */
+  /** Enters, or asks to join when the space requires it. */
   const entrer = (entree: string, nomConnu?: string) => agir(async () => {
     const { adresse: cible, via } = adresseEspace(entree);
-    // Un serveur peut refuser l'aperçu et accepter l'entrée : pas bloquant.
+    // A server may refuse the preview and accept the entry: not blocking.
     const apercu = await apercuAcces(cible, via).catch(() => null);
     if (apercu && !apercu.espace) throw new Error("spaces.notSpace");
     const nom = apercu?.nom ?? nomConnu ?? cible;
@@ -230,7 +235,7 @@ function Rejoindre() {
           <h1>{t("bienvenue.inviteTitle")}</h1>
           <Champ nom={t("bienvenue.inviteField")} value={adresse} onChange={(e) => setAdresse(e.target.value)} />
           {notes}
-          <button type="submit" className="sion-entree-bouton" data-second disabled={occupe || !adresse.trim()}>{occupe ? t("bienvenue.joining") : t("bienvenue.join")}</button>
+          <button type="submit" className="sion-entree-bouton" data-second disabled={occupe || !adresse.trim()}>{occupe ? t("bienvenue.joining") : t("common.join")}</button>
         </form>
       ) : vue === "explorer" ? (
         <Annuaire serveur={serveur} occupe={occupe} notes={notes} entrer={entrer} />
@@ -239,11 +244,11 @@ function Rejoindre() {
           <h1>{t("bienvenue.createTitle")}</h1>
           <Champ nom={t("bienvenue.spaceName")} value={nomEspace} autoCapitalize="sentences" onChange={(e) => setNomEspace(e.target.value)} />
           {notes}
-          <button type="submit" className="sion-entree-bouton" data-second disabled={occupe || !nomEspace.trim()}>{occupe ? t("bienvenue.joining") : t("bienvenue.create")}</button>
+          <button type="submit" className="sion-entree-bouton" data-second disabled={occupe || !nomEspace.trim()}>{occupe ? t("bienvenue.joining") : t("common.create")}</button>
         </form>
       )}
       <div className="sion-bienvenue-pied">
-        <button type="button" className="sion-entree-lien" disabled={occupe} onClick={retour}>{vue ? t("bienvenue.allOptions") : t("bienvenue.back")}</button>
+        <button type="button" className="sion-entree-lien" disabled={occupe} onClick={retour}>{vue ? t("bienvenue.allOptions") : t("common.back")}</button>
         <button type="button" className="sion-entree-bouton" disabled={occupe} onClick={terminer}>{t("bienvenue.finish")}</button>
       </div>
     </>
@@ -269,18 +274,19 @@ function Annuaire({ serveur, occupe, notes, entrer }: {
       .catch((e) => { if (actif) setReponse({ demande, erreur: message(e) }); });
     return () => { actif = false; };
   }, [demande, serveur]);
-  // La réponse d'un serveur quitté entre-temps ne s'affiche pas sous l'autre.
+  // The answer of a server left in the meantime is not shown under the other
+  // one.
   const lue = reponse?.demande === demande ? reponse : null;
   return (
     <div className="sion-bienvenue-vue">
       <h1>{t("bienvenue.discoverTitle")}</h1>
       <form onSubmit={(e) => { e.preventDefault(); if (saisie.trim()) setDemande({ serveur: saisie.trim() }); }}>
-        <Champ nom={t("bienvenue.server")} value={saisie} inputMode="url" onChange={(e) => setSaisie(e.target.value)}
+        <Champ nom={t("boards.server")} value={saisie} inputMode="url" onChange={(e) => setSaisie(e.target.value)}
           apres={<button type="submit" className="sion-entree-lien">{t("bienvenue.search")}</button>} />
       </form>
       {notes}
       <Refus texte={lue?.erreur ?? null} />
-      {!lue && <p role="status" className="sion-entree-doux">{t("bienvenue.loading")}</p>}
+      {!lue && <p role="status" className="sion-entree-doux">{t("common.loading")}</p>}
       {lue?.entrees?.length === 0 && <p className="sion-entree-doux">{t("bienvenue.noSpaces")}</p>}
       {!!lue?.entrees?.length && (
         <ul className="sion-bienvenue-annuaire">
@@ -300,7 +306,7 @@ function Annuaire({ serveur, occupe, notes, entrer }: {
                 </div>
                 <button type="button" className="sion-entree-lien" disabled={occupe || membre || envoyee}
                   onClick={() => void entrer(lien, nom).then((ok) => { if (ok) setFaites((f) => [...f, e.room_id]); })}>
-                  {membre ? t("bienvenue.member") : envoyee ? t("bienvenue.asked") : surDemande ? t("bienvenue.ask") : t("bienvenue.join")}
+                  {membre ? t("bienvenue.member") : envoyee ? t("bienvenue.asked") : surDemande ? t("bienvenue.ask") : t("common.join")}
                 </button>
               </li>
             );

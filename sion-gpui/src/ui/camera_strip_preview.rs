@@ -1,17 +1,17 @@
-//! Fixture graphique de la bande caméra (L3), sans webcam ni appel réel.
+//! Graphical fixture of the camera strip, without a webcam nor a real call.
 //!
-//! Le scénario `parity-camera-strip[-en]` installe deux caméras et un partage
-//! puis le harnais pilote mute / démutage / retrait et la piste locale par un
-//! canal de commandes. Chaque commande écrit un rapport exploitable par
-//! `check-gpui-camera.py`. Aucune API LiveKit, aucun compte : les frames sont
-//! des dégradés et les événements imitent ceux du moteur.
+//! The `parity-camera-strip[-en]` scenario installs two cameras and a share,
+//! then the harness drives mute / unmute / removal and the local track through
+//! a command channel. Each command writes a report that `check-gpui-camera.py`
+//! can use. No LiveKit API, no account: the frames are gradients and the events
+//! imitate those of the engine.
 use super::*;
 
 pub(super) const REMOTE_CAMERA: &str = "camera:@camille:sion.test:APPAREIL";
 const SHARE_KEY: &str = "@alex:sion.test";
 const REMOTE_SID: &str = "sid-camera-1";
 
-/// Deux caméras et quatre partages : six flux pour la réunion L7a.
+/// Two cameras and four shares: six streams for the meeting.
 const MEETING_REMOTE: &str = "camera:@camille:sion.test:APPAREIL";
 const MEETING_SHARES: [(&str, [u8; 3]); 4] = [
     ("@alex:sion.test", [90, 110, 220]),
@@ -105,8 +105,8 @@ impl SionApp {
                             );
                         }
                         "late-frame" => {
-                            // Arrivée après le mute : la garde de présentation
-                            // doit la jeter, comme une frame restée en vol.
+                            // Arrives after the mute: the presentation guard
+                            // must throw it away, like a frame left in flight.
                             this.preview_camera_strip_frame(
                                 remote,
                                 [30, 200, 60],
@@ -230,10 +230,10 @@ impl SionApp {
         .detach();
     }
 
-    // ── Réunion caméras + partages (L7a) ──────────────────────────────────
+    // --- Meeting with cameras and shares ---
 
-    /// Deux caméras publiées et quatre partages : six flux, au-delà de
-    /// l'ancien plafond de quatre. Aucune webcam, aucun appel réel.
+    /// Two published cameras and four shares: six streams, more than the old
+    /// limit of four. No webcam, no real call.
     pub(super) fn preview_camera_meeting(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.voice.room = Some("!preview-meeting:sion.test".into());
         self.voice.connected = true;
@@ -285,9 +285,9 @@ impl SionApp {
             .directory
             .join("preview-meeting-command.json");
         cx.spawn_in(window, async move |view, cx| {
-            // Le rapport est réécrit à chaque tour : il garde l'id de la
-            // dernière commande traitée, sinon le tour suivant le remettait à
-            // `null` avant que le contrôle ne l'ait lu.
+            // The report is written at each turn: it keeps the id of the last
+            // command handled, otherwise the next turn would put it back to
+            // `null` before the check could read it.
             let mut last_id = Value::Null;
             loop {
                 cx.background_executor()
@@ -302,8 +302,8 @@ impl SionApp {
                 }
                 let id = last_id.clone();
                 let updated = view.update_in(cx, |this, window, cx| {
-                    // Le rapport est réécrit à chaque tour, pas seulement sur
-                    // commande : un clic réel sur la carte reste observable.
+                    // The report is written at each turn, not only on a
+                    // command: a real click on the card can still be observed.
                     let value = parsed.unwrap_or_else(|| json!({}));
                     let action = value["action"].as_str().unwrap_or("");
                     let key = value["key"].as_str().unwrap_or("");
@@ -346,8 +346,9 @@ impl SionApp {
                             );
                         }
                         "late-frame" => {
-                            // Arrivée après le retrait : la garde de la caméra
-                            // doit la jeter, jamais repeindre l'ancienne.
+                            // Arrives after the removal: the guard of the
+                            // camera must throw it away, never paint the old
+                            // one again.
                             this.preview_meeting_frame(MEETING_REMOTE, [30, 200, 60], window, cx);
                         }
                         _ => {}
@@ -418,17 +419,17 @@ impl SionApp {
     }
 }
 
-// ── L7b : flux suspendus et 9e item sans première image ─────────────────
+// --- Suspended streams and ninth item without a first picture ---
 
-/// Caméra distante présente au catalogue du moteur mais sans pixels.
+/// Remote camera present in the catalogue of the engine but without pixels.
 const SUSPENDED_REMOTE: &str = "camera:@sacha:sion.test:APPAREIL";
 const SUSPENDED_CAMERA_SID: &str = "sid-suspended-camera";
 const SUSPENDED_ROOM: &str = "!preview-suspended:sion.test";
-/// Seuil réduit contrôlé : admet le partage focalisé, quatre vignettes et une
-/// caméra (six flux distants sur huit) ; le dernier partage et la seconde
-/// caméra restent suspendus. Le budget normal (192 Mio) admet les huit.
+/// Controlled reduced threshold: admits the focused share, four thumbnails and
+/// one camera (six remote streams out of eight); the last share and the second
+/// camera stay suspended. The normal budget (192 MiB) admits all eight.
 const ADMISSION_BUDGET: u64 = 148_000_000;
-/// Six partages : le dernier n'a jamais livré de première image.
+/// Six shares: the last one never delivered a first picture.
 const SUSPENDED_SHARES: [(&str, [u8; 3]); 6] = [
     ("@alex:sion.test", [90, 110, 220]),
     ("@bruno:sion.test", [220, 150, 60]),
@@ -439,11 +440,11 @@ const SUSPENDED_SHARES: [(&str, [u8; 3]); 6] = [
 ];
 
 impl SionApp {
-    /// Neuf flux au catalogue (caméra locale publiée + 2 caméras + 6
-    /// partages). Le catalogue et les `receiving` viennent du vrai
-    /// `VideoAdmission` : budget réduit contrôlé, le dernier partage et la
-    /// caméra suspendue sont réellement refusés par le plan. Aucun appel SFU :
-    /// le plan est appliqué à un transport factice.
+    /// Nine streams in the catalogue (published local camera + 2 cameras + 6
+    /// shares). The catalogue and the `receiving` values come from the real
+    /// `VideoAdmission`: controlled reduced budget, the last share and the
+    /// suspended camera are really refused by the plan. No SFU call: the plan
+    /// is applied to a fake transport.
     pub(super) fn preview_camera_suspended(
         &mut self,
         window: &mut Window,
@@ -467,12 +468,12 @@ impl SionApp {
             .preview_camera_track(SUSPENDED_REMOTE, SUSPENDED_CAMERA_SID, true);
         #[cfg(debug_assertions)]
         {
-            // Les frames de ce scénario passent la garde d'admission réelle.
+            // The frames of this scenario go through the real admission guard.
             self.preview_engine_gate = true;
         }
-        // Ordre d'arrivée du moteur : les partages d'abord, puis les caméras.
-        // À budget réduit, le dernier partage et la seconde caméra sont les
-        // derniers candidats et restent hors admission.
+        // Order of arrival of the engine: the shares first, then the cameras.
+        // With a reduced budget, the last share and the second camera are the
+        // last candidates and are not admitted.
         let mut catalog: Vec<(String, bool)> = Vec::new();
         for (key, _) in &SUSPENDED_SHARES {
             catalog.push(((*key).into(), false));
@@ -482,9 +483,9 @@ impl SionApp {
         self.backend
             .voice
             .preview_video_reset(SUSPENDED_ROOM, ADMISSION_BUDGET, catalog);
-        // Première passe sans focus : elle peuple le catalogue UI dont
-        // `video_view_demand` déduit le partage ciblé. La seconde passe
-        // applique cette demande au plan réel.
+        // First pass without a focus: it fills the UI catalogue from which
+        // `video_view_demand` deduces the target share. The second pass applies
+        // this demand to the real plan.
         let (catalog_snapshot, _) = self.backend.voice.preview_video_step();
         self.voice.video_streams = catalog_snapshot;
         self.sync_video_view();
@@ -492,9 +493,10 @@ impl SionApp {
         self.preview_camera_suspended_command(window, cx);
     }
 
-    /// Applique le plan réel au transport factice, puis aligne les pixels :
-    /// un flux non admis perd son image, un flux réadmis en reçoit une. Le
-    /// snapshot publié (`video_streams`) vient uniquement du plan.
+    /// Applies the real plan to the fake transport, then aligns the pixels: a
+    /// stream that is not admitted loses its picture, one admitted again
+    /// receives one. The published snapshot (`video_streams`) comes only from
+    /// the plan.
     fn preview_suspended_admission(
         &mut self,
         window: &mut Window,
@@ -520,8 +522,8 @@ impl SionApp {
                     );
                 }
             } else {
-                // Événement du moteur : pixels retirés, entrée de catalogue,
-                // sélection et fenêtre conservées.
+                // Event of the engine: pixels removed, catalogue entry,
+                // selection and window kept.
                 self.receive_voice(
                     crate::voice::VoiceEvent::VideoSuspended(stream.key.clone()),
                     window,
@@ -534,8 +536,8 @@ impl SionApp {
         }
     }
 
-    /// Neuf caméras (huit distantes + la locale) au budget normal : toutes
-    /// admises et peintes dans une seule carte de réunion.
+    /// Nine cameras (eight remote ones + the local one) with the normal budget:
+    /// all admitted and painted in a single meeting card.
     fn preview_suspended_nine_cameras(
         &mut self,
         window: &mut Window,
@@ -620,17 +622,17 @@ impl SionApp {
                             this.preview_suspended_nine_cameras(window, cx);
                         }
                         "mosaic-off" => {
-                            // Le panneau fermé garde des onglets par partage :
-                            // la mosaïque n'en peint aucun.
+                            // The closed panel keeps tabs per share: the mosaic
+                            // paints none.
                             this.preferences.layout.share_mosaic = false;
                             this.sync_video_view();
                             cx.notify();
                         }
                         _ => {}
                     }
-                    // Le plan réel est recalculé après chaque action, jamais à
-                    // chaque frame : l'UI n'a poussé la vue que sur un vrai
-                    // changement.
+                    // The real plan is computed again after each action, never
+                    // at each frame: the UI only pushed the view on a real
+                    // change.
                     this.preview_suspended_admission(window, cx, false);
                     let mode = match this.meeting.mode {
                         meeting::MeetingMode::Closed => "closed",
@@ -723,7 +725,7 @@ impl SionApp {
     }
 }
 
-/// Couleur stable d'un flux du scénario suspendu.
+/// Stable colour of a stream of the suspended scenario.
 fn suspended_color(key: &str) -> [u8; 3] {
     if key == MEETING_REMOTE {
         return [210, 80, 80];

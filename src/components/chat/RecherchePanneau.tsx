@@ -1,7 +1,7 @@
 import { useRef } from "react";
 import { CloseIcon } from "../icons";
 
-/** Recherche dans un panneau, avec ses actions intégrées au champ. */
+/** Search in a panel, with its actions inside the field. */
 export function RecherchePanneau({ valeur, onChange, libelle, ajout, effacer }: {
   valeur: string;
   onChange: (valeur: string) => void;

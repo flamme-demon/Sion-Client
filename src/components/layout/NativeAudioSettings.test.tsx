@@ -28,7 +28,7 @@ vi.mock("../../services/voiceNativeService", () => ({
   getVoiceNativeAudioLevel: native.audioLevel, testVoiceNativeSpeaker: native.speakerTest,
   setVoiceNativeAudioQuality: native.quality,
 }));
-vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
+vi.mock("react-i18next", () => { const t = (key: string) => key; return { useTranslation: () => ({ t }) }; });
 
 let root: Root;
 let container: HTMLDivElement;
@@ -49,7 +49,7 @@ beforeEach(() => {
   native.speakerTest.mockResolvedValue(undefined);
   native.quality.mockResolvedValue(undefined);
   native.active.mockReturnValue("native");
-  useSettingsStore.setState({ nativeAudioInputDevice: "", nativeAudioOutputDevice: "", audioInputDevice: "browser-mic", echoCancellation: true, autoGainControl: true, aiNoiseSuppression: true, aiNoiseSuppressionMix: 1, audioQuality: "voiceHD", micThreshold: 0.015 });
+  useSettingsStore.setState({ nativeAudioInputDevice: "", nativeAudioOutputDevice: "", echoCancellation: true, autoGainControl: true, aiNoiseSuppression: true, aiNoiseSuppressionMix: 1, audioQuality: "voiceHD", micThreshold: 0.015 });
   useAppStore.setState({ connectedVoiceChannel: "!voice:hs" });
   container = document.createElement("div");
   document.body.append(container);
@@ -85,12 +85,11 @@ async function select(index: number, value: string) {
   });
 }
 
-it("applique le GUID natif et mémorise le choix sans écraser le périphérique JS", async () => {
+it("applique le GUID natif et mémorise le choix", async () => {
   await render();
   await select(0, "native-mic");
   expect(native.switchDevice).toHaveBeenCalledWith("input", "native-mic");
   expect(useSettingsStore.getState().nativeAudioInputDevice).toBe("native-mic");
-  expect(useSettingsStore.getState().audioInputDevice).toBe("browser-mic");
   await select(1, "native-speaker");
   expect(native.switchDevice).toHaveBeenCalledWith("output", "native-speaker");
   await select(1, "");

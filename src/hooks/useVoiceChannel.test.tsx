@@ -21,10 +21,8 @@ vi.mock("../services/nativeVoiceSession", () => ({
   disconnectNativeSession: services.disconnect,
   waitForNativeSessionCleanup: services.wait,
 }));
-vi.mock("../services/moteur", () => ({ moteurRust: () => true }));
 vi.mock("../services/matrixService", () => ({
   joinRoom: services.joinRoom,
-  getMatrixClient: () => null,
   getLocalVoiceState: () => ({ muted: false, deafened: false }),
   sendCallMemberEvent: vi.fn(), removeCallMemberEvent: vi.fn(), republishCallMember: vi.fn(),
 }));

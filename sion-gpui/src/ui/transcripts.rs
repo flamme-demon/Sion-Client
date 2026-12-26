@@ -1,30 +1,29 @@
-//! Transcription des salons vocaux — modèle d'état et interface.
+//! Transcription of the voice rooms: state model and interface.
 //!
-//! Tauri (`src/components/chat/TranscriptPanel.tsx`) organise le module autour
-//! de la session : onglets Direct/Historique, une seule action utile par état,
-//! historique séparé (liste puis détail) et corpus toujours limité à la
-//! session regardée. Ce module porte les mêmes règles à partir des événements
-//! Matrix durables (`com.sion.transcript.session` pour le cycle de vie,
-//! `com.sion.transcript` pour les segments), sans toucher au moteur ASR.
+//! The module is organised around the session: Live/History tabs, a single
+//! useful action per state, separate history (list then detail) and corpus
+//! always limited to the session being looked at. The rules work from the
+//! durable Matrix events (`com.sion.transcript.session` for the life cycle,
+//! `com.sion.transcript` for the segments), without touching the ASR engine.
 
 use super::*;
 use sion_matrix::EvenementSion;
 
 pub(super) const TRANSCRIPT_TYPE: &str = "com.sion.transcript";
 pub(super) const SESSION_TYPE: &str = "com.sion.transcript.session";
-/// Limite de fraîcheur d'un `start` pour devenir la session courante, comme
-/// `SESSION_FRESHNESS_MS` (Tauri) et la reconstruction de `voice.rs`.
+/// Freshness limit of a `start` to become the current session, like the
+/// reconstruction of `voice.rs`.
 const FRESHNESS_MS: i64 = 12 * 3600 * 1000;
 const MAX_EVENTS: usize = 2000;
-/// Vue « anciens segments sans session » : identifiant vide, jamais un id de
-/// session réel.
+/// "Older segments without a session" view: empty identifier, never a real
+/// session id.
 pub(super) const LEGACY_SESSION: &str = "";
 
-/// Corrélation de la demande d'historique. L'UI alloue un id monotone, une
-/// seule demande est en vol, et toute réponse qui ne porte pas exactement le
-/// couple (id, salon) courant est ignorée : un salon rouvert, un changement de
-/// compte ou un essai plus récent rendent les réponses précédentes caduques.
-/// Un échec laisse le cache intact et un état retentable.
+/// Matching of the history request. The UI allocates a monotonic id, a single
+/// request is in flight, and any answer that does not carry exactly the current
+/// (id, room) pair is ignored: a room opened again, a change of account or a
+/// more recent attempt make the earlier answers void. A failure leaves the
+/// cache intact and a state that can be retried.
 #[derive(Clone, Debug, Default)]
 pub(super) struct TranscriptHistory {
     pending: Option<(u64, String)>,
@@ -32,8 +31,8 @@ pub(super) struct TranscriptHistory {
 }
 
 impl TranscriptHistory {
-    /// Ouvrir le module ou entrer en vocal ne redemande pas un historique déjà
-    /// en vol pour ce salon ; un échec, lui, reste retentable.
+    /// Opening the module or entering the voice does not ask again for a
+    /// history already in flight for this room; a failure can still be retried.
     pub(super) fn needs_request(&self, room: &str) -> bool {
         self.pending
             .as_ref()
@@ -49,9 +48,9 @@ impl TranscriptHistory {
         true
     }
 
-    /// Accepte uniquement la réponse de la demande courante. Le résultat est
-    /// rendu à l'appelant seulement dans ce cas ; sinon `None`, sans toucher au
-    /// chargement ni au cache.
+    /// Only accepts the answer to the current request. The result is given to
+    /// the caller only in this case; otherwise `None`, without touching the
+    /// loading nor the cache.
     pub(super) fn resolve(
         &mut self,
         request: u64,
@@ -93,38 +92,38 @@ impl TranscriptHistory {
             .map(|(_, message)| message.as_str())
     }
 
-    /// Un changement de compte rend toutes les réponses antérieures
-    /// inacceptables, y compris pour un salon rouvert.
+    /// A change of account makes all the earlier answers unacceptable, even for
+    /// a room opened again.
     pub(super) fn clear(&mut self) {
         self.pending = None;
         self.error = None;
     }
 }
 
-/// État d'interface de la suppression d'une session (plan 4.9). Une seule
-/// opération est en vol à la fois : la file est séquentielle. Les faits et le
-/// pouvoir sont scopés au salon de session.
+/// Interface state of the deletion of a session. A single operation is in
+/// flight at a time: the queue is sequential. The facts and the power are
+/// scoped to the session room.
 #[derive(Clone, Debug, Default)]
 pub(super) struct TranscriptDelete {
-    /// Mon niveau de pouvoir par salon (100 = starter, « Supprimer » offert).
+    /// The user's power level per room (100 = starter, "Delete" offered).
     pub pouvoir: HashMap<String, i64>,
     pub faits: HashMap<String, crate::transcript_delete::FaitsSuppression>,
-    /// File active par salon de session, persistée à chaque étape.
+    /// Active queue per session room, persisted at each step.
     pub taches: HashMap<String, crate::transcript_delete::TacheSuppression>,
     pub faits_pending: Option<(u64, String)>,
     pub redact_pending: Option<(u64, String, String)>,
     pub step_pending: Option<(u64, String, String)>,
-    /// Confirmation en deux temps : (salon, mode).
+    /// Two-step confirmation: (room, mode).
     pub confirmation: Option<(String, crate::transcript_delete::ModeSuppression)>,
-    /// Mode choisi dont la file attend les faits relus.
+    /// Chosen mode whose queue waits for the facts read again.
     pub demarrer_apres_faits: Option<crate::transcript_delete::ModeSuppression>,
-    /// Salons dont la file persistée doit être confrontée à une relecture.
+    /// Rooms whose persisted queue must be compared with a new reading.
     pub reprise: HashSet<String>,
-    /// Les files du compte ont déjà été chargées depuis le disque.
+    /// The queues of the account were already loaded from the disk.
     pub charge: bool,
-    /// Attente de limite serveur en cours, par salon (millisecondes).
+    /// Wait for the limit of the server in progress, per room (milliseconds).
     pub attente: HashMap<String, u64>,
-    /// Message d'arrêt (403) ou d'échec d'étape, par salon.
+    /// Stop (403) or failed step message, per room.
     pub erreur: HashMap<String, String>,
 }
 
@@ -156,8 +155,8 @@ impl TranscriptDelete {
         }
     }
 
-    /// Un changement de compte efface tout : les réponses antérieures ne
-    /// doivent pas piloter une file du nouveau compte.
+    /// A change of account erases everything: the earlier answers must not
+    /// drive a queue of the new account.
     pub(super) fn clear(&mut self) {
         *self = Self::default();
     }
@@ -169,8 +168,8 @@ pub(super) struct TranscriptSession {
     pub ts: i64,
     pub started_by: String,
     pub ended_at: Option<i64>,
-    /// Salon de session lié (marqueur v2 projeté). Vide pour une session v1
-    /// publiée dans le salon vocal ou pour une ligne sans session.
+    /// Linked session room (projected v2 marker). Empty for a v1 session
+    /// published in the voice room or for a line without a session.
     pub room: String,
 }
 
@@ -189,13 +188,13 @@ pub(super) struct TranscriptSegment {
     pub session: String,
 }
 
-/// Vue reconstruite d'un salon vocal. Aucun id de session n'est partagé entre
-/// salons : elle est recalculée depuis les seuls événements de son salon.
+/// Rebuilt view of a voice room. No session id is shared between rooms: it is
+/// computed again from the events of its room only.
 #[derive(Clone, Debug, Default)]
 pub(super) struct RoomTranscript {
-    /// Sessions du plus récent au plus ancien (`startedBy` conservé).
+    /// Sessions from the most recent to the oldest (`startedBy` kept).
     pub sessions: Vec<TranscriptSession>,
-    /// Dernière session adoptée, terminée ou non (Tauri `sessions[room]`).
+    /// Last adopted session, ended or not.
     pub current: Option<TranscriptSession>,
     pub segments: Vec<TranscriptSegment>,
 }
@@ -216,8 +215,8 @@ impl RoomTranscript {
         self.count_for(LEGACY_SESSION)
     }
 
-    /// Segments d'une session précise ; l'id vide désigne les anciennes lignes
-    /// sans session. Aucune autre session n'y entre.
+    /// Segments of a given session; the empty id designates the older lines
+    /// without a session. No other session enters.
     pub(super) fn segments_for<'a>(&'a self, session: &str) -> Vec<&'a TranscriptSegment> {
         self.segments
             .iter()
@@ -225,30 +224,7 @@ impl RoomTranscript {
             .collect()
     }
 
-    /// Corpus affiché. `None` = Direct : uniquement les segments de la
-    /// session courante, y compris une dernière session déjà terminée (elle
-    /// reste affichée comme telle). Les lignes sans session viennent de
-    /// clients d'avant les marqueurs : elles n'appartiennent à aucune réunion
-    /// et restent cantonnées au groupe « Anciennes transcriptions » de
-    /// l'Historique. Sans session courante, le Direct ne montre rien.
-    /// (Conservé pour les tests ; l'UI résout les caches par salon.)
-    #[allow(dead_code)]
-    pub(super) fn scope<'a>(&'a self, viewed: Option<&str>) -> Vec<&'a TranscriptSegment> {
-        match viewed {
-            Some(id) => self.segments_for(id),
-            None => {
-                let Some(current) = self.current.as_ref() else {
-                    return Vec::new();
-                };
-                self.segments
-                    .iter()
-                    .filter(|segment| segment.session == current.id)
-                    .collect()
-            }
-        }
-    }
-
-    /// Identifiant de la session active, jamais celui d'une session terminée.
+    /// Identifier of the active session, never that of an ended one.
     pub(super) fn active_id(&self) -> Option<&str> {
         self.current
             .as_ref()
@@ -257,19 +233,19 @@ impl RoomTranscript {
     }
 }
 
-/// Salon de session lié au vocal, tel que la liste des salons GPUI le connaît
-/// (aucun appel serveur : `is_transcript` + `transcript_parent`).
+/// Session room linked to the voice room, as the list of the GPUI rooms knows
+/// it (no server call: `is_transcript` + `transcript_parent`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct SessionRoomInfo {
     pub room: String,
     pub created_at: i64,
 }
 
-/// Session affichée en Direct : celle du moteur quand un lien v2 est connu.
-/// Le lien n'a pas la fenêtre de fraîcheur de la reconstruction : une
-/// réunion peut durer plus de 12 h, et le marqueur projeté peut manquer au
-/// cache alors que le moteur tourne déjà. Sans lien, la reconstruction du
-/// fil vocal reste la seule source.
+/// Session displayed in Live: that of the engine when a v2 link is known. The
+/// link does not have the freshness window of the reconstruction: a meeting may
+/// last more than 12 h, and the projected marker may be missing from the cache
+/// while the engine is already running. Without a link, the reconstruction of
+/// the voice timeline stays the only source.
 pub(super) fn direct_transcript_session(
     voice: &RoomTranscript,
     voice_room: &str,
@@ -292,10 +268,10 @@ pub(super) fn direct_transcript_session(
     })
 }
 
-/// Entrée de l'Historique. `key` identifie la ligne : salon de session pour
-/// une session v2, `legacy:<id>` pour une session v1, vide pour le groupe des
-/// lignes sans session. `session` reste vide tant que le salon n'a pas été
-/// chargé (on ne lit son contenu qu'à la sélection).
+/// Entry of the History. `key` identifies the line: session room for a v2
+/// session, `legacy:<id>` for a v1 session, empty for the group of the lines
+/// without a session. `session` stays empty as long as the room was not loaded
+/// (its content is only read at the selection).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct HistoryEntry {
     pub key: String,
@@ -311,8 +287,8 @@ pub(super) fn legacy_key(session: &str) -> String {
     format!("legacy:{session}")
 }
 
-/// Un salon de session reste listé dans l'historique seulement s'il est
-/// rejoint, lié à CE vocal et pas tombstoné (vu ou supprimé par moi).
+/// A session room only stays listed in the history when it is joined, linked to
+/// THIS voice room and without a tombstone (seen, or deleted by the user).
 pub(super) fn session_room_visible(
     is_transcript: bool,
     membership: &str,
@@ -323,9 +299,9 @@ pub(super) fn session_room_visible(
     is_transcript && membership == "join" && !supprime && parent == Some(voice_room)
 }
 
-/// Corpus réellement affiché, résolu vers le bon cache : salon de session
-/// pour une réunion v2, salon vocal pour le legacy. Aucun segment d'un autre
-/// salon ni d'une autre session n'y entre.
+/// Corpus really displayed, resolved to the right cache: session room for a v2
+/// meeting, voice room for the legacy. No segment of another room nor of
+/// another session enters.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct TranscriptScope {
     pub key: String,
@@ -391,9 +367,9 @@ pub(super) fn history_entries(
     entries
 }
 
-/// Résumé publié dans un salon de session (`com.sion.transcript.summary`).
-/// `complete` faux couvre un participant arrivé en cours de route : l'UI le
-/// marque « partiel » mais il reste lisible.
+/// Summary published in a session room (`com.sion.transcript.summary`).
+/// `complete` false covers a participant who arrived along the way: the UI
+/// marks it "partial" but it stays readable.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct PublishedSummary {
     pub event_id: String,
@@ -430,8 +406,8 @@ pub(super) fn published_summary(event: &EvenementSion) -> Option<PublishedSummar
     })
 }
 
-/// Tous les résumés publiés d'une session, sans doublon de contenu (l'écho
-/// local et sa copie serveur ne comptent qu'une fois).
+/// All the published summaries of a session, without a duplicate content (the
+/// local echo and its server copy only count once).
 pub(super) fn published_summaries(
     events: &[EvenementSion],
     session: &str,
@@ -461,7 +437,8 @@ pub(super) fn published_summaries(
     summaries
 }
 
-/// Résumé affiché : le plus récent `complete: true`, sinon le plus récent.
+/// Displayed summary: the most recent `complete: true`, otherwise the most
+/// recent.
 pub(super) fn select_summary(summaries: &[PublishedSummary]) -> Option<&PublishedSummary> {
     summaries
         .iter()
@@ -474,8 +451,8 @@ pub(super) fn select_summary(summaries: &[PublishedSummary]) -> Option<&Publishe
         .or_else(|| summaries.last())
 }
 
-/// Plafond du texte d'un résumé : un événement Matrix fait ~64 Kio, on garde
-/// de la marge pour le reste du contenu.
+/// Limit of the text of a summary: a Matrix event is ~64 KiB, some room is kept
+/// for the rest of the content.
 pub(super) const SUMMARY_TEXT_LIMIT: usize = 32 * 1024;
 
 pub(super) fn cap_summary_text(text: &str) -> (String, bool) {
@@ -489,8 +466,8 @@ pub(super) fn cap_summary_text(text: &str) -> (String, bool) {
     (text[..end].to_owned(), true)
 }
 
-/// Payload `com.sion.transcript.summary` (plan 3.3.7). Aucun `m.room.message`
-/// n'est jamais produit pour un résumé.
+/// `com.sion.transcript.summary` payload. No `m.room.message` is ever produced
+/// for a summary.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn summary_payload(
     session: &str,
@@ -518,18 +495,18 @@ pub(super) fn summary_payload(
     payload
 }
 
-/// `complete` : présent du début de la session. Sans horodatage de join, on
-/// est le starter (ou un participant déjà là) : complet. La marge couvre
-/// l'ordre d'arrivée des premiers événements.
+/// `complete`: present from the start of the session. Without a join timestamp,
+/// this is the starter (or a participant already there): complete. The margin
+/// covers the order of arrival of the first events.
 pub(super) const SUMMARY_COMPLETE_MARGIN_MS: i64 = 60_000;
 
 pub(super) fn summary_complete(joined_at: Option<i64>, started_at: i64) -> bool {
     joined_at.is_none_or(|joined| joined <= started_at + SUMMARY_COMPLETE_MARGIN_MS)
 }
 
-/// Invitation visible dans le chat du vocal : soit des participants attendent
-/// un second micro, soit une session est déjà active sans nous. Notre propre
-/// attente est exclue : le module affiche alors « Annuler ».
+/// Invitation visible in the chat of the voice room: either participants wait
+/// for a second microphone, or a session is already active without the user.
+/// Their own wait is excluded: the module then shows "Cancel".
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum TranscriptInvite {
     Pending,
@@ -554,9 +531,9 @@ pub(super) fn transcript_invite(
     None
 }
 
-/// Une fermeture locale vaut jusqu'à la prochaine invitation ou la prochaine
-/// session : la clé change dès que l'un des deux change, ce qui fait
-/// réapparaître le ruban sans dépendre d'un effet de rendu.
+/// A local closing holds until the next invitation or the next session: the key
+/// changes as soon as one of the two changes, which brings the ribbon back
+/// without depending on a render effect.
 pub(super) fn invite_key(
     room: &str,
     armed_peers: &[String],
@@ -588,8 +565,8 @@ fn segment_text(event: &EvenementSion) -> String {
     event.content["text"].as_str().unwrap_or_default().to_owned()
 }
 
-/// Reconstruit l'état d'un salon. `now` est injecté pour que la fenêtre de
-/// fraîcheur soit testable sans horloge murale.
+/// Rebuilds the state of a room. `now` is injected so that the freshness window
+/// can be tested without a wall clock.
 pub(super) fn rebuild(events: &[EvenementSion], now: i64) -> RoomTranscript {
     let mut ordered: Vec<&EvenementSion> = events
         .iter()
@@ -597,8 +574,8 @@ pub(super) fn rebuild(events: &[EvenementSion], now: i64) -> RoomTranscript {
         .collect();
     ordered.sort_by(|a, b| a.ts.cmp(&b.ts).then_with(|| a.event_id.cmp(&b.event_id)));
 
-    // 1. Historique durable : un `end` vu avant son `start` sème `ts` avec sa
-    //    fin, que le vrai début corrige ensuite (`upsertHistorySession`).
+    // 1. Durable history: an `end` seen before its `start` seeds `ts` with its
+    //    end, which the real start then corrects.
     let mut history: BTreeMap<String, TranscriptSession> = BTreeMap::new();
     for event in ordered
         .iter()
@@ -654,9 +631,9 @@ pub(super) fn rebuild(events: &[EvenementSion], now: i64) -> RoomTranscript {
         }
     }
 
-    // 2. Session courante, dans l'ordre du fil. Un `end` déjà vu pour cet id
-    //    interdit de le ressusciter ; deux `start` concurrents convergent sur
-    //    le plus ancien, puis sur le plus petit id (Tauri et `voice.rs`).
+    // 2. Current session, in the order of the timeline. An `end` already seen
+    //    for this id forbids bringing it back; two concurrent `start` converge
+    //    on the oldest one, then on the smallest id (like `voice.rs`).
     let mut current: Option<TranscriptSession> = None;
     let mut ended_before: HashSet<String> = HashSet::new();
     for event in ordered
@@ -673,8 +650,8 @@ pub(super) fn rebuild(events: &[EvenementSion], now: i64) -> RoomTranscript {
                 if ended_before.contains(id) || now.saturating_sub(ts) > FRESHNESS_MS {
                     continue;
                 }
-                if let Some(adopted) = &current {
-                    if adopted.active() {
+                if let Some(adopted) = &current
+                    && adopted.active() {
                         if adopted.id == id {
                             continue;
                         }
@@ -682,7 +659,6 @@ pub(super) fn rebuild(events: &[EvenementSion], now: i64) -> RoomTranscript {
                             continue;
                         }
                     }
-                }
                 current = Some(TranscriptSession {
                     id: id.to_owned(),
                     ts,
@@ -696,18 +672,17 @@ pub(super) fn rebuild(events: &[EvenementSion], now: i64) -> RoomTranscript {
             }
             "end" => {
                 ended_before.insert(id.to_owned());
-                if let Some(adopted) = &mut current {
-                    if adopted.id == id && adopted.active() {
+                if let Some(adopted) = &mut current
+                    && adopted.id == id && adopted.active() {
                         adopted.ended_at = Some(ts);
                     }
-                }
             }
             _ => {}
         }
     }
 
-    // 3. Segments : id d'événement unique, et signature stable pour l'écho
-    //    local (`~id`) qui arrive ensuite avec son id serveur.
+    // 3. Segments: unique event id, and stable signature for the local echo
+    //    (`~id`) that then arrives with its server id.
     let mut seen_ids: HashSet<String> = HashSet::new();
     let mut seen_content: HashSet<(String, i64, String)> = HashSet::new();
     let mut segments = Vec::new();
@@ -748,10 +723,10 @@ pub(super) fn rebuild(events: &[EvenementSion], now: i64) -> RoomTranscript {
     }
 }
 
-/// Fusionne un historique relu avec les événements déjà reçus en direct. Un
-/// id n'existe qu'une fois ; l'ordre du fil est rétabli et la borne garde les
-/// plus récents (un `insert` brut écrasait les segments live arrivés après la
-/// requête).
+/// Merges a history read again with the events already received live. An id
+/// only exists once; the order of the timeline is restored and the limit keeps
+/// the most recent ones (a raw `insert` would overwrite the live segments that
+/// arrived after the request).
 pub(super) fn merge_history(
     existing: Vec<EvenementSion>,
     incoming: Vec<EvenementSion>,
@@ -775,10 +750,10 @@ pub(super) enum MicOutcome {
     Noop,
 }
 
-/// Revérifie au clic le salon, la session et l'état réels : un menu resté
-/// ouvert pendant un changement de salon ou la fin de la session ne doit pas
-/// agir sur le nouveau contexte, et un second clic sur un état déjà atteint
-/// n'envoie rien.
+/// Checks the room, the session and the real state again at the click: a menu
+/// left open during a change of room or the end of the session must not act on
+/// the new context, and a second click on a state already reached sends
+/// nothing.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn mic_outcome(
     opened_room: &str,
@@ -810,10 +785,10 @@ pub(super) fn mic_outcome(
     }
 }
 
-/// Session active issue d'un lien v2 et dont nous ne sommes pas membre : le
-/// moteur ne transcrit rien, l'état doit montrer l'attente au lieu de
-/// « Arrêter mon micro ». `session_room` vide = session v1 publiée dans le
-/// salon vocal, jamais concernée.
+/// Active session that comes from a v2 link and of which the user is not a
+/// member: the engine transcribes nothing, the state must show the wait instead
+/// of "Stop my microphone". Empty `session_room` = v1 session published in the
+/// voice room, never concerned.
 pub(super) fn pending_session_invite(
     session_room: &str,
     linked_room: Option<&str>,
@@ -828,11 +803,10 @@ pub(super) enum EndOutcome {
     Refused,
 }
 
-/// « Terminer pour tous » : la cible du clic doit être encore exactement la
-/// session active du salon vocal courant, dans l'onglet Direct, module
-/// visible et vocal connecté. Une session perdue, terminée, remplacée ou
-/// absente ne déclenche aucun envoi ; l'écho et l'ACK sont ensuite arbitrés
-/// par le service vocal.
+/// "End for everyone": the target of the click must still be exactly the active
+/// session of the current voice room, in the Live tab, module visible and voice
+/// connected. A lost, ended, replaced or missing session sends nothing; the
+/// echo and the ACK are then settled by the voice service.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn end_outcome(
     opened_room: &str,
@@ -878,7 +852,7 @@ pub(super) fn speaker_name(sender: &str, users: &[sion_matrix::UtilisateurVocal]
         .unwrap_or_else(|| localpart(sender))
 }
 
-/// Teinte stable par intervenant, comme `colorForIdentity` de Tauri.
+/// Stable tint per speaker.
 pub(super) fn identity_color(identity: &str) -> Hsla {
     let mut hash: i32 = 0;
     for byte in identity.bytes() {
@@ -913,14 +887,7 @@ pub(super) fn transcript_date(ts: i64) -> String {
 
 impl SionApp {
     pub(super) fn transcript_voice_room(&self) -> Option<String> {
-        #[cfg(feature = "native-voice")]
-        {
-            self.voice.room.clone()
-        }
-        #[cfg(not(feature = "native-voice"))]
-        {
-            None
-        }
+        self.voice.room.clone()
     }
 
     pub(super) fn transcript_model(&self, room: &str) -> RoomTranscript {
@@ -931,9 +898,10 @@ impl SionApp {
                 .unwrap_or_default(),
             chrono::Utc::now().timestamp_millis(),
         );
-        // La session du moteur est autoritaire pour le Direct : elle ne
-        // dépend ni de la fenêtre de 12 h ni de la présence du marqueur dans
-        // le cache. Les autres salons (de session) gardent leur reconstruction.
+        // The session of the engine is authoritative for the Live view: it
+        // depends neither on the 12 h window nor on the presence of the marker
+        // in the cache. The other rooms (session rooms) keep their
+        // reconstruction.
         if self.transcript_voice_room().as_deref() == Some(room) {
             model.current =
                 direct_transcript_session(&model, room, self.voice.transcript_link.as_ref());
@@ -941,9 +909,9 @@ impl SionApp {
         model
     }
 
-    /// Salons de session rejoints liés à ce vocal, lus dans la liste GPUI
-    /// (aucun appel serveur). Un salon quitté n'y est plus : c'est cohérent
-    /// avec « retirer ma participation ».
+    /// Joined session rooms linked to this voice room, read in the list of the
+    /// GPUI rooms (no server call). A room that was left is no longer there:
+    /// consistent with "remove my participation".
     pub(super) fn transcript_session_rooms(&self, voice_room: &str) -> Vec<SessionRoomInfo> {
         self.rooms
             .iter()
@@ -963,9 +931,9 @@ impl SionApp {
             .collect()
     }
 
-    /// Diagnostic de l'onglet Historique, en compteurs seulement (ni nom, ni
-    /// texte) : une session terminée absente se lit alors dans le journal —
-    /// salon jamais publié, non rejoint, ou rattaché à un autre vocal.
+    /// Diagnostic of the History tab, in counters only (neither a name nor a
+    /// text): a missing ended session can then be read in the log — room never
+    /// published, not joined, or tied to another voice room.
     pub(super) fn log_transcript_history_sources(&self) {
         let Some(voice_room) = self.transcript_voice_room() else {
             log::info!("[Sion][transcribe] historique ouvert hors vocal");
@@ -1009,8 +977,8 @@ impl SionApp {
             .find(|entry| entry.key == key)
     }
 
-    /// Id de la session d'un salon de session déjà chargé : le dernier
-    /// `start`/`end` connu, sinon l'id du marqueur v2 du vocal.
+    /// Id of the session of a session room already loaded: the last known
+    /// `start`/`end`, otherwise the id of the v2 marker of the voice room.
     fn transcript_room_session(&self, voice_room: &str, room: &str) -> String {
         let model = self.transcript_model(room);
         model
@@ -1027,8 +995,8 @@ impl SionApp {
             .unwrap_or_default()
     }
 
-    /// Corpus de la vue : `None` = Direct, `Some("")` = lignes sans session,
-    /// `Some("legacy:<id>")` = session v1, `Some(salon)` = session v2.
+    /// Corpus of the view: `None` = Live, `Some("")` = lines without a session,
+    /// `Some("legacy:<id>")` = v1 session, `Some(room)` = v2 session.
     pub(super) fn transcript_scope(&self, viewed: Option<&str>) -> TranscriptScope {
         let Some(voice_room) = self.transcript_voice_room() else {
             return TranscriptScope::default();
@@ -1050,7 +1018,7 @@ impl SionApp {
                     TranscriptScope {
                         key: String::new(),
                         session: current.id.clone(),
-                        room: voice_room.clone(),
+                        room: voice_room,
                         legacy: true,
                         segments: collect(&voice, &current.id),
                     }
@@ -1100,8 +1068,9 @@ impl SionApp {
         }
     }
 
-    /// Résumé publié affiché pour une session : le plus récent complet, sinon
-    /// le plus récent. `None` pour une session legacy (jamais publiée).
+    /// Published summary displayed for a session: the most recent complete one,
+    /// otherwise the most recent. `None` for a legacy session (never
+    /// published).
     pub(super) fn transcript_published_summary(
         &self,
         room: &str,
@@ -1115,14 +1084,14 @@ impl SionApp {
         select_summary(&summaries).cloned()
     }
 
-    /// Ouvre une demande d'historique corrélée par un id monotone. Deux
-    /// déclencheurs (ouverture du module, entrée en vocal) ne lancent qu'une
-    /// requête tant que la première est en vol.
+    /// Opens a history request matched by a monotonic id. Two triggers (opening
+    /// of the module, entry into the voice) only start one request as long as
+    /// the first one is in flight.
     pub(super) fn request_transcript_history(&mut self, room: String) {
         #[cfg(debug_assertions)]
         if self.preview_mode {
-            // L'aperçu n'a pas de backend : une sélection ne reste jamais en
-            // chargement. Le harnais arme lui-même sa demande.
+            // The preview has no backend: a selection never stays loading. The
+            // harness arms its request by itself.
             return;
         }
         self.start_transcript_history(room);
@@ -1139,7 +1108,7 @@ impl SionApp {
         self.backend.dispatch(Action::Transcripts { request, room });
     }
 
-    /// Demande simulée du harnais : même corrélation, aucun backend.
+    /// Simulated request of the harness: same matching, no backend.
     #[cfg(debug_assertions)]
     pub(super) fn preview_request_transcript_history(&mut self, room: String) {
         if !self.transcript_history.needs_request(&room) {
@@ -1149,8 +1118,8 @@ impl SionApp {
         self.transcript_history.begin(request, &room);
     }
 
-    /// Relance explicite (bouton Réessayer) : en aperçu, la demande est
-    /// simulée comme au premier essai ; en production, elle part au backend.
+    /// Explicit retry (Retry button): in preview mode, the request is simulated
+    /// as at the first attempt; in production, it goes to the backend.
     pub(super) fn retry_transcript_history(&mut self, room: String) {
         #[cfg(debug_assertions)]
         if self.preview_mode {
@@ -1177,8 +1146,8 @@ impl SionApp {
             .unwrap_or_default()
     }
 
-    /// Session réellement regardée : l'id du détail historique, sinon la
-    /// session courante. Sert au ciblage du résumé et du corpus.
+    /// Session really being looked at: the id of the history detail, otherwise
+    /// the current session. Serves to target the summary and the corpus.
     pub(super) fn transcript_corpus_lines(&self) -> (Option<String>, Vec<String>) {
         let Some(voice_room) = self.transcript_voice_room() else {
             return (None, Vec::new());
@@ -1214,10 +1183,10 @@ impl SionApp {
         (session, lines)
     }
 
-    /// Le même résolveur que Paramètres et le worker ASR : chemin explicite
-    /// s'il correspond au preset et existe, sinon détection des actifs
-    /// installés. Le résultat est mémorisé par (preset, chemin) : un rendu ne
-    /// refait pas le scan, et un changement de modèle invalide la clé.
+    /// The same resolver as the Settings and the ASR worker: explicit path when
+    /// it matches the preset and exists, otherwise detection of the installed
+    /// assets. The result is remembered by (preset, path): a render does not
+    /// scan again, and a change of model invalidates the key.
     pub(super) fn transcription_model_ready(&self) -> bool {
         let preset = self.preferences.transcription_preset.as_str();
         let selected = self
@@ -1229,11 +1198,10 @@ impl SionApp {
         let key = format!("{preset}\u{1f}{selected}\u{1f}{exists}");
         {
             let cached = self.transcription_ready.borrow();
-            if let Some((cached_key, ready)) = cached.as_ref() {
-                if cached_key == &key {
+            if let Some((cached_key, ready)) = cached.as_ref()
+                && cached_key == &key {
                     return *ready;
                 }
-            }
         }
         let context = crate::model_storage::context(self.backend.directory.clone(), |_, _| {});
         let ready = crate::model_storage::asr_path(&context, &self.preferences, preset).is_some();
@@ -1241,8 +1209,9 @@ impl SionApp {
         ready
     }
 
-    /// Referme la confirmation de fin et retire ses sondes : un bouton
-    /// disparu ne doit laisser ni rectangle cliquable ni trace d'aperçu.
+    /// Closes the end confirmation and removes its probes: a button that
+    /// disappeared must leave neither a clickable rectangle nor a preview
+    /// trace.
     pub(super) fn cancel_transcript_end(&mut self) {
         self.transcript_end_confirm = false;
         self.transcript_end_room = None;
@@ -1251,9 +1220,10 @@ impl SionApp {
         self.forget_preview_bounds("transcript-end-cancel");
     }
 
-    /// Ouvre le module Transcription s'il est replié, sans le refermer quand il
-    /// est déjà visible. Utilisé par l'invitation du chat : le clic ouvre, mais
-    /// le micro n'est armé qu'après revalidation de la cible.
+    /// Opens the Transcription module when it is folded, without closing it
+    /// when it is already visible. Used by the invitation of the chat: the
+    /// click opens it, but the microphone is only armed after the target was
+    /// validated again.
     pub(super) fn transcript_open_module(
         &mut self,
         window: &mut Window,
@@ -1271,9 +1241,9 @@ impl SionApp {
         }
     }
 
-    /// « Rejoindre » du ruban du chat. La cible (salon + session) est
-    /// revérifiée juste avant l'ouverture et l'armement ; une invitation
-    /// périmée ouvre seulement l'état réel, sans basculer le micro.
+    /// "Join" of the ribbon of the chat. The target (room + session) is checked
+    /// again right before the opening and the arming; an outdated invitation
+    /// only opens the real state, without toggling the microphone.
     pub(super) fn transcript_banner_join(
         &mut self,
         room: String,
@@ -1312,8 +1282,8 @@ impl SionApp {
         }
     }
 
-    /// Session v2 liée dont nous ne sommes pas membre : le clic « Rejoindre »
-    /// demande une invitation au lieu d'armer le micro (plan 4.3).
+    /// Linked v2 session of which the user is not a member: the "Join" click
+    /// asks for an invitation instead of arming the microphone.
     pub(super) fn transcript_join_request(&self) -> Option<(String, String)> {
         let link = self.voice.transcript_link.as_ref()?;
         if self.voice.transcript_member {
@@ -1326,8 +1296,8 @@ impl SionApp {
         Some((room, link.id.clone()))
     }
 
-    /// Session v2 liée dont nous ne sommes pas membre : le panneau doit
-    /// montrer l'attente d'invitation, pas un micro actif.
+    /// Linked v2 session of which the user is not a member: the panel must show
+    /// the wait for an invitation, not an active microphone.
     pub(super) fn transcript_pending_invite(&self, model: &RoomTranscript) -> bool {
         let Some(current) = model.current.as_ref().filter(|session| session.active()) else {
             return false;
@@ -1374,10 +1344,10 @@ impl SionApp {
             want_armed,
         );
         self.cancel_transcript_end();
-        // Session v2 liée, pas encore membre : « Rejoindre » publie une
-        // demande de join et n'arme jamais le micro (plan 4.3).
-        if want_armed && outcome == MicOutcome::Dispatch {
-            if let Some((room, session)) = self.transcript_join_request() {
+        // Linked v2 session, not a member yet: "Join" publishes a request to
+        // join and never arms the microphone.
+        if want_armed && outcome == MicOutcome::Dispatch
+            && let Some((room, session)) = self.transcript_join_request() {
                 #[cfg(debug_assertions)]
                 if self.preview_mode {
                     self.preview_transcript_request_trace(&room, &session);
@@ -1386,7 +1356,6 @@ impl SionApp {
                     cx.notify();
                     return;
                 }
-                #[cfg(feature = "native-voice")]
                 self.backend
                     .voice
                     .dispatch(crate::voice::VoiceCommand::TranscriptJoinRequest {
@@ -1396,7 +1365,6 @@ impl SionApp {
                 cx.notify();
                 return;
             }
-        }
         #[cfg(debug_assertions)]
         if self.preview_mode {
             self.preview_transcript_mic_trace(&expected, outcome, want_armed);
@@ -1413,10 +1381,9 @@ impl SionApp {
             cx.notify();
             return;
         }
-        // Intention explicite : le moteur revérifie le salon et la génération
-        // à l'exécution. Deux clics successifs ne s'annulent plus comme la
-        // bascule historique.
-        #[cfg(feature = "native-voice")]
+        // Explicit intention: the engine checks the room and the generation
+        // again when it runs. Two clicks in a row do not cancel each other as a
+        // toggle would.
         self.backend
             .voice
             .dispatch(crate::voice::VoiceCommand::TranscriptionArmed {
@@ -1427,15 +1394,15 @@ impl SionApp {
         cx.notify();
     }
 
-    /// « Terminer pour tous » : la session visée est revérifiée au clic, puis
-    /// de nouveau par le service vocal juste avant l'envoi. Un id périmé, un
-    /// onglet Historique ou un vocal quitté n'envoient rien ; l'échec d'envoi
-    /// laisse la session active et retentable.
+    /// "End for everyone": the targeted session is checked again at the click,
+    /// then once more by the voice service right before the sending. An
+    /// outdated id, a History tab or a voice room that was left send nothing; a
+    /// failed sending leaves the session active and able to be retried.
     pub(super) fn transcript_end_for_all(&mut self, cx: &mut Context<Self>) {
         let current = self.transcript_voice_room();
         let opened = self.transcript_end_room.clone();
         let opened_session = self.transcript_end_session.clone();
-        let expected = opened.clone().or_else(|| current.clone()).unwrap_or_default();
+        let expected = opened.or_else(|| current.clone()).unwrap_or_default();
         let current_session = current.as_deref().and_then(|room| {
             self.transcript_model(room)
                 .active_id()
@@ -1469,22 +1436,19 @@ impl SionApp {
         let Some(session) = opened_session else {
             return;
         };
-        // Le service vocal revérifie salon, session et génération et publie
-        // le `end` ; son ACK emprunte le même chemin qu'un écho Matrix.
-        #[cfg(feature = "native-voice")]
+        // The voice service checks room, session and generation again and
+        // publishes the `end`; its ACK takes the same path as a Matrix echo.
         self.backend
             .voice
             .dispatch(crate::voice::VoiceCommand::EndTranscriptSession {
                 room: expected,
                 session,
             });
-        #[cfg(not(feature = "native-voice"))]
-        let _ = session;
         cx.notify();
     }
 
-    /// Sélection d'un détail d'historique : lit mon pouvoir et le contenu du
-    /// salon une seule fois, sans jamais commencer une suppression au rendu.
+    /// Selection of a history detail: reads the user's power and the content of
+    /// the room only once, without ever starting a deletion at the render.
     pub(super) fn transcript_delete_charger_faits(
         &mut self,
         room: String,
@@ -1510,8 +1474,8 @@ impl SionApp {
             .dispatch(Action::TranscriptDeleteFacts { request, room });
     }
 
-    /// Premier clic d'une action destructive : jamais de suppression immédiate,
-    /// une confirmation en deux temps porte la portée et les limites.
+    /// First click of a destructive action: never an immediate deletion, a
+    /// two-step confirmation carries the scope and the limits.
     pub(super) fn transcript_delete_demander(
         &mut self,
         mode: crate::transcript_delete::ModeSuppression,
@@ -1529,7 +1493,7 @@ impl SionApp {
         {
             return;
         }
-        // File déjà en cours : « Reprendre » plutôt qu'une seconde file.
+        // Queue already in progress: "Resume" rather than a second queue.
         if self.transcript_delete.taches.contains_key(&room) {
             self.transcript_delete_reprendre(room, cx);
             return;
@@ -1539,9 +1503,9 @@ impl SionApp {
         cx.notify();
     }
 
-    /// Recharge depuis le disque les files du compte (démarrage / prochaine
-    /// ouverture). La reprise relit le fil avant de reprendre : les ids déjà
-    /// redacted sont écartés, aucun doublon.
+    /// Reloads the queues of the account from the disk (startup / next
+    /// opening). The resumption reads the timeline again before going on: the
+    /// ids already redacted are set aside, no duplicate.
     pub(super) fn transcript_delete_resume_all(&mut self, cx: &mut Context<Self>) {
         if self.transcript_delete.charge {
             return;
@@ -1565,25 +1529,25 @@ impl SionApp {
         cx.notify();
     }
 
-    /// « Reprendre » après un 403 ou un échec d'étape : relit le fil puis
-    /// continue la même file, sans jamais recréer d'entrées déjà faites.
+    /// "Resume" after a 403 or a failed step: reads the timeline again then
+    /// goes on with the same queue, without ever creating again entries already
+    /// done.
     pub(super) fn transcript_delete_reprendre(&mut self, room: String, cx: &mut Context<Self>) {
         self.transcript_delete.erreur.remove(&room);
         self.transcript_delete.attente.remove(&room);
-        if let Some(tache) = self.transcript_delete.taches.get(&room) {
-            if tache.prochain().is_none() {
-                // Plus de contenu : reprendre directement les kicks/leave.
+        if let Some(tache) = self.transcript_delete.taches.get(&room)
+            && tache.prochain().is_none() {
+                // No content left: go directly on with the kicks/leave.
                 self.transcript_delete_continue(room, cx);
                 return;
             }
-        }
         self.transcript_delete.reprise.insert(room.clone());
         self.transcript_delete.faits.remove(&room);
         self.transcript_delete_charger_faits(room, cx);
     }
 
-    /// Confirmation d'une suppression : première lecture des faits, puis
-    /// démarrage. Aucun appel au rendu.
+    /// Confirmation of a deletion: first reading of the facts, then start. No
+    /// call at the render.
     pub(super) fn transcript_delete_confirmer(
         &mut self,
         mode: crate::transcript_delete::ModeSuppression,
@@ -1598,16 +1562,16 @@ impl SionApp {
         };
         self.transcript_delete.confirmation = None;
         self.transcript_delete.erreur.remove(&room);
-        // Démarrage = relecture fraîche du fil, jamais les faits de l'ouverture
-        // du détail (des segments ont pu arriver entre-temps).
+        // Start = fresh reading of the timeline, never the facts of the opening
+        // of the detail (segments may have arrived in the meantime).
         self.transcript_delete.faits.remove(&room);
         self.transcript_delete.demarrer_apres_faits = Some(mode);
         self.transcript_delete_charger_faits(room, cx);
     }
 
-    /// Démarre la file depuis les faits relus. « Supprimer la session »
-    /// termine d'abord la session v2 dans le vocal si elle est encore active,
-    /// puis pose le tombstone avant toute redaction.
+    /// Starts the queue from the facts read again. "Delete the session" first
+    /// ends the v2 session in the voice room when it is still active, then puts
+    /// the tombstone before any redaction.
     fn transcript_delete_demarrer(
         &mut self,
         room: String,
@@ -1643,9 +1607,8 @@ impl SionApp {
             .map(|entry| entry.session)
             .filter(|session| !session.is_empty())
             .unwrap_or_default();
-        // « Supprimer la session » termine la session v2 du vocal : le moteur
-        // vocal revérifie lui-même salon et id avant de publier.
-        #[cfg(feature = "native-voice")]
+        // "Delete the session" ends the v2 session of the voice room: the voice
+        // engine checks room and id by itself before publishing.
         if mode == ModeSuppression::All
             && self.voice.connected
             && !self.preview_mode
@@ -1666,7 +1629,7 @@ impl SionApp {
         }
         let file = construire_file(mode, &account, &facts.events);
         let kicks = if mode == ModeSuppression::All {
-            facts.members.clone()
+            facts.members
         } else {
             Vec::new()
         };
@@ -1682,7 +1645,7 @@ impl SionApp {
             deleted_at,
             &account,
         );
-        // Une reprise déjà en cours garde ses `done`.
+        // A resumption already in progress keeps its `done`.
         if let Some(ancienne) = self.transcript_delete.taches.get(&room) {
             tache.done = ancienne.done.clone();
             tache.pending.retain(|id| !tache.done.contains(id));
@@ -1696,7 +1659,8 @@ impl SionApp {
         self.transcript_delete_continue(room, cx);
     }
 
-    /// Avance la file d'un cran. Séquentiel : une seule requête en vol.
+    /// Moves the queue one step forward. Sequential: a single request in
+    /// flight.
     pub(super) fn transcript_delete_continue(&mut self, room: String, cx: &mut Context<Self>) {
         use crate::transcript_delete::ModeSuppression;
         if self.transcript_delete.attente.contains_key(&room)
@@ -1713,8 +1677,7 @@ impl SionApp {
             return;
         }
         let request = self.next_request();
-        let tache = tache;
-        // 1. Tombstone, avant la moindre redaction (mode complet).
+        // 1. Tombstone, before any redaction (complete mode).
         if tache.mode == ModeSuppression::All && !tache.tombstone {
             self.transcript_delete.step_pending =
                 Some((request, room.clone(), "tombstone".into()));
@@ -1738,7 +1701,7 @@ impl SionApp {
             });
             return;
         }
-        // 2. Contenu, un id à la fois.
+        // 2. Content, one id at a time.
         if let Some(event) = tache.prochain().map(str::to_owned) {
             self.transcript_delete_persister(&tache);
             self.transcript_delete.redact_pending =
@@ -1773,12 +1736,11 @@ impl SionApp {
             });
             return;
         }
-        // 4. Leave + forget, dernier geste.
-        // « Retirer ma participation » qui laisse la session sans aucun
-        // membre : terminer d'abord le lien v2 dans le vocal, sinon il reste
-        // actif sans personne pour inviter ni transcrire. Le moteur vocal
-        // revérifie salon, session et lien avant de publier.
-        #[cfg(feature = "native-voice")]
+        // 4. Leave + forget, last gesture. "Remove my participation" that
+        //    leaves the session without any member: first end the v2 link in
+        //    the voice room, otherwise it stays active without anyone to invite
+        //    or transcribe. The voice engine checks room, session and link
+        //    again before publishing.
         if tache.mode == ModeSuppression::Own {
             self.transcript_end_session_if_last(&tache);
         }
@@ -1797,18 +1759,18 @@ impl SionApp {
         let _ = crate::transcript_delete::ecrire(&self.backend.directory, tache);
     }
 
-    /// « Retirer ma participation » : si la session est encore le lien actif
-    /// du vocal et que je suis le dernier membre joint du salon de session,
-    /// publier `end` dans le vocal avant le leave. Sans cela le lien survit à
-    /// tout le monde et le prochain clic Démarrer le reprend pour rien.
-    #[cfg(feature = "native-voice")]
+    /// "Remove my participation": when the session is still the active link of
+    /// the voice room and the user is the last joined member of the session
+    /// room, publish `end` in the voice room before the leave. Otherwise the
+    /// link outlives everyone and the next Start click would pick it up for
+    /// nothing.
     fn transcript_end_session_if_last(&self, tache: &crate::transcript_delete::TacheSuppression) {
         if self.preview_mode || !self.voice.connected {
             return;
         }
-        // Faits lus au démarrage de la file : `members` exclut ce compte et
-        // ne contient que les membres joints. Absents = on ne sait pas, donc
-        // on ne termine pas à l'aveugle.
+        // Facts read at the start of the queue: `members` excludes this account
+        // and only contains the joined members. Missing = unknown, so do not
+        // end blindly.
         let Some(faits) = self.transcript_delete.faits.get(&tache.room) else {
             return;
         };
@@ -1830,8 +1792,9 @@ impl SionApp {
             });
     }
 
-    /// Faits simulés du harnais : mêmes types et même forme que le backend,
-    /// sans serveur. Le pouvoir vient de la fixture du scénario.
+    /// Simulated facts of the harness: same types and same shape as the
+    /// backend, without a server. The power comes from the fixture of the
+    /// scenario.
     #[cfg(debug_assertions)]
     pub(super) fn preview_delete_facts(
         &self,
@@ -1867,8 +1830,8 @@ impl SionApp {
         }
     }
 
-    /// Redaction simulée : trace chaque tentative, et honore un 429 armé par
-    /// `preview-transcript-command.json` avant de réussir le même id.
+    /// Simulated redaction: traces each attempt, and honours a 429 armed by
+    /// `preview-transcript-command.json` before succeeding with the same id.
     #[cfg(debug_assertions)]
     fn preview_transcript_redact(
         &mut self,
@@ -1893,7 +1856,7 @@ impl SionApp {
         self.transcript_delete_redacted(request, room, event, sion_matrix::IssueRedaction::Reussi, cx);
     }
 
-    /// Ligne de trace du harnais (aucun serveur, aucune redaction réelle).
+    /// Trace line of the harness (no server, no real redaction).
     #[cfg(debug_assertions)]
     pub(super) fn transcript_delete_preview_trace(&self, value: serde_json::Value) {
         use std::io::Write;
@@ -1910,7 +1873,8 @@ impl SionApp {
         }
     }
 
-    /// État de suppression du détail regardé, pour les assertions du harnais.
+    /// Deletion state of the detail being looked at, for the assertions of the
+    /// harness.
     #[cfg(debug_assertions)]
     pub(super) fn preview_delete_state(&self) -> serde_json::Value {
         let room = self
@@ -1940,8 +1904,8 @@ impl SionApp {
         })
     }
 
-    /// Faits reçus : pouvoir mémorisé, file éventuellement reprise, puis
-    /// démarrage différé après confirmation.
+    /// Facts received: power remembered, queue possibly resumed, then deferred
+    /// start after a confirmation.
     pub(super) fn transcript_delete_faits_arrives(
         &mut self,
         request: u64,
@@ -1966,8 +1930,8 @@ impl SionApp {
         self.transcript_delete
             .faits
             .insert(room.clone(), facts.clone());
-        if self.transcript_delete.reprise.remove(&room) {
-            if let Some(tache) = self.transcript_delete.taches.get_mut(&room) {
+        if self.transcript_delete.reprise.remove(&room)
+            && let Some(tache) = self.transcript_delete.taches.get_mut(&room) {
                 let redacted: HashSet<String> = facts
                     .events
                     .iter()
@@ -1983,23 +1947,21 @@ impl SionApp {
                 let tache = tache.clone();
                 self.transcript_delete_persister(&tache);
             }
-        }
         if let Some(mode) = self.transcript_delete.demarrer_apres_faits.take() {
             self.transcript_delete_demarrer(room, mode, facts, cx);
         } else if self.transcript_delete.taches.contains_key(&room) {
             self.transcript_delete_continue(room.clone(), cx);
         }
-        // Une seule lecture de faits en vol : enchaîne la file suivante de la
-        // reprise au démarrage.
-        if self.transcript_delete.faits_pending.is_none() {
-            if let Some(suivante) = self.transcript_delete.reprise.iter().next().cloned() {
+        // A single reading of facts in flight: goes on with the next queue of
+        // the resumption at startup.
+        if self.transcript_delete.faits_pending.is_none()
+            && let Some(suivante) = self.transcript_delete.reprise.iter().next().cloned() {
                 self.transcript_delete_charger_faits(suivante, cx);
             }
-        }
     }
 
-    /// Issue d'une redaction : 404 = fait, 429/5xx = attente et même id, 403
-    /// = arrêt avec la file intacte.
+    /// Outcome of a redaction: 404 = done, 429/5xx = wait and same id, 403 =
+    /// stop with the queue intact.
     pub(super) fn transcript_delete_redacted(
         &mut self,
         request: u64,
@@ -2018,8 +1980,8 @@ impl SionApp {
             return;
         };
         if tache.prochain() != Some(event.as_str()) {
-            // Réponse périmée (reprise, autre id) : ne consomme jamais un
-            // autre événement. Un id déjà fait relance simplement la file.
+            // Outdated answer (resumption, other id): never consumes another
+            // event. An id already done simply restarts the queue.
             if tache.done.contains(&event) {
                 self.transcript_delete_continue(room, cx);
             }
@@ -2045,9 +2007,9 @@ impl SionApp {
     }
 
 
-    /// Résultat d'une étape (tombstone, kick, leave). Un kick en échec ne
-    /// bloque pas le leave ; un tombstone ou un leave en échec s'arrête avec
-    /// la file intacte et « Reprendre ».
+    /// Result of a step (tombstone, kick, leave). A failed kick does not block
+    /// the leave; a failed tombstone or leave stops with the queue intact and
+    /// "Resume".
     pub(super) fn transcript_delete_step_arrive(
         &mut self,
         request: u64,
@@ -2092,7 +2054,7 @@ impl SionApp {
         self.transcript_delete_continue(room, cx);
     }
 
-    /// Attente affichée puis reprise automatique du même id.
+    /// Wait displayed then automatic resumption of the same id.
     fn transcript_delete_attendre(&mut self, room: String, ms: u64, cx: &mut Context<Self>) {
         let attente = ms.max(1);
         self.transcript_delete.attente.insert(room.clone(), attente);
@@ -2110,8 +2072,9 @@ impl SionApp {
         .detach();
     }
 
-    /// Fin de la file : le salon de session disparaît de l'historique local,
-    /// la file est effacée et mon ASR s'arrête si cette session tournait.
+    /// End of the queue: the session room disappears from the local history,
+    /// the queue is erased and the user's ASR stops when this session was
+    /// running.
     pub(super) fn transcript_delete_terminee(&mut self, room: String, cx: &mut Context<Self>) {
         let Some(tache) = self.transcript_delete.taches.get(&room).cloned() else {
             return;
@@ -2126,16 +2089,16 @@ impl SionApp {
             self.transcript_tab_history = true;
         }
         self.cancel_transcript_end();
-        // File suivante éventuelle de la reprise au démarrage : une seule
-        // opération en vol, celle-ci vient de se terminer.
+        // Possible next queue of the resumption at startup: a single operation
+        // in flight, this one has just ended.
         if let Some(suivante) = self.transcript_delete.reprise.iter().next().cloned() {
             self.transcript_delete_charger_faits(suivante, cx);
         }
         cx.notify();
     }
 
-    /// Arrête mon ASR quand le salon supprimé est bien la session liée au
-    /// vocal courant (plan 4.9 : arrêt avant leave/forget).
+    /// Stops the user's ASR when the deleted room is the session linked to the
+    /// current voice room (stop before leave/forget).
     fn transcript_stop_asr_for(&mut self, room: &str, parent: Option<&str>, session: Option<&str>) {
         let _ = session;
         let liee = self
@@ -2151,7 +2114,6 @@ impl SionApp {
         ) {
             self.voice.transcription_armed = false;
             self.voice.transcribing = false;
-            #[cfg(feature = "native-voice")]
             if let Some(parent) = parent.filter(|parent| !parent.is_empty()) {
                 self.backend
                     .voice
@@ -2164,19 +2126,19 @@ impl SionApp {
         }
     }
 
-    /// Tombstone vu en direct ou à la synchro : quitter, oublier, arrêter
-    /// l'ASR et retirer la session de l'historique (plan 3.3.9).
+    /// Tombstone seen live or at the synchronisation: leave, forget, stop the
+    /// ASR and remove the session from the history.
     pub(super) fn transcript_session_deleted(
         &mut self,
         event: &EvenementSion,
         cx: &mut Context<Self>,
     ) {
         let room = event.salon.clone();
-        // Mon propre tombstone (mode complet) revient par la synchro pendant
-        // que ma file travaille : elle le gère, le tombstone ne doit pas la
-        // préempter.
+        // The user's own tombstone (complete mode) comes back through the
+        // synchronisation while their queue is working: the queue handles it,
+        // the tombstone must not preempt it.
         if self.transcript_delete.taches.contains_key(&room)
-            && event.sender == self.user_id().to_owned()
+            && event.sender == self.user_id()
         {
             return;
         }
@@ -2196,7 +2158,7 @@ impl SionApp {
         self.transcript_delete.oublier_salon(&room);
         if let Some(tache) = crate::transcript_delete::lire(
             &self.backend.directory,
-            &self.user_id().to_owned(),
+            self.user_id(),
             &room,
         ) {
             crate::transcript_delete::oublier(&self.backend.directory, &tache);
@@ -2219,10 +2181,9 @@ impl SionApp {
         cx.notify();
     }
 
-    /// ACK local d'une fin de session publiée : le panneau affiche l'état
-    /// terminé sans attendre l'écho Matrix. L'écho, lui, retombe sur le même
-    /// id et ne rejoue rien ; un échec d'envoi n'appelle jamais cette
-    /// fonction.
+    /// Local ACK of a published end of session: the panel shows the ended state
+    /// without waiting for the Matrix echo. The echo falls on the same id and
+    /// replays nothing; a failed sending never calls this function.
     pub(super) fn transcript_session_ended_locally(
         &mut self,
         room: &str,
@@ -2416,7 +2377,7 @@ impl SionApp {
                 cx,
             ),
         )
-        .child(t("transcript.tabHistory"))
+        .child(t("transcript.history"))
         .child(self.record_bounds("transcript-tab-history"));
         div()
             .id("transcript-header")
@@ -2508,10 +2469,10 @@ impl SionApp {
         (title, subtitle)
     }
 
-    /// Actions destructives du détail historique. Deux temps : le premier
-    /// clic ouvre une confirmation qui dit exactement ce qui reste sur le
-    /// serveur ; la file n'est créée qu'à la confirmation. Rien n'est peint
-    /// pour une session legacy (aucun contenu v2 à supprimer).
+    /// Destructive actions of the history detail. Two steps: the first click
+    /// opens a confirmation that says exactly what stays on the server; the
+    /// queue is only created at the confirmation. Nothing is painted for a
+    /// legacy session (no v2 content to delete).
     fn transcript_delete_controls(
         &mut self,
         room: &str,
@@ -2602,7 +2563,7 @@ impl SionApp {
                         .gap(px(6.))
                         .child(self.transcript_small(
                             "transcript-delete-cancel",
-                            t("transcript.deleteCancel"),
+                            t("common.cancel"),
                             UiAction::TranscriptDeleteCancel,
                             false,
                             horizontal,
@@ -2620,7 +2581,7 @@ impl SionApp {
                             .rounded(px(8.))
                             .text_size(taille)
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child(t("transcript.deleteConfirm"))
+                            .child(t("common.confirm"))
                             .child(self.record_bounds("transcript-delete-confirm")),
                         ),
                 );
@@ -2677,9 +2638,9 @@ impl SionApp {
         let p = self.palette;
         let can_transcribe = self.voice.connected;
         let voice_room = self.transcript_voice_room();
-        // Sondes des contrôles conditionnels : `record_bounds` garde sinon le
-        // rectangle d'un bouton disparu (Annuler après annulation, Démarrer
-        // après démarrage, Retour hors du détail).
+        // Probes of the conditional controls: `record_bounds` would otherwise
+        // keep the rectangle of a button that disappeared (Cancel after a
+        // cancellation, Start after a start, Back outside the detail).
         let history_list_state =
             self.transcript_tab_history && self.transcript_viewed.is_none();
         let history_loading = history_list_state
@@ -2756,7 +2717,7 @@ impl SionApp {
             .min_w_0()
             .flex()
             .flex_col()
-            // Bande : 98 px pour les onglets, l'état et une rangée de contrôles.
+            // Strip: 98 px for the tabs, the state and a row of controls.
             .gap(px(if horizontal { 2. } else { 8. }));
         let mut filled = false;
         if self.transcript_tab_history {
@@ -2781,7 +2742,7 @@ impl SionApp {
                         )
                         .child(self.transcript_small(
                             "transcript-retry",
-                            t("gpui.ui.retry_transcript_history"),
+                            t("common.retry"),
                             UiAction::TranscriptRetry,
                             false,
                             horizontal,
@@ -2816,7 +2777,7 @@ impl SionApp {
                         )
                         .child(self.transcript_small(
                             "transcript-selected-retry",
-                            t("gpui.ui.voice_reference_retry"),
+                            t("common.retry"),
                             UiAction::TranscriptRetry,
                             false,
                             horizontal,
@@ -2856,18 +2817,19 @@ impl SionApp {
                 }
                 filled = true;
             }
-        } else if let Some(session) = &model.current {
-            if session.active() {
-                // Notre voix ne compte que si elle alimente vraiment la
-                // session : un lien v2 sans adhésion n'en transcrit rien.
+        } else if let Some(session) = &model.current
+            && session.active() {
+                // The user's voice only counts when it really feeds the
+                // session: a v2 link without a membership transcribes none of
+                // it.
                 let mine = !pending_invite && running;
-                // Texte en flux bloc, point en absolu, troncature sans
-                // `whitespace_nowrap` (comme les noms du panneau Membres).
-                // GPUI fige la première mesure d'un texte `nowrap` et la
-                // dernière d'un texte qui passe à la ligne : l'ancienne rangée
-                // `w_full` + `flex_1` finissait mesurée à largeur nulle sous
-                // Windows et chaque lettre passait à la ligne par-dessus le
-                // module. Ici la largeur suit toujours la colonne.
+                // Text in block flow, dot in absolute position, truncation
+                // without `whitespace_nowrap` (like the names of the Members
+                // panel). GPUI freezes the first measure of a `nowrap` text and
+                // the last one of a text that wraps: a `w_full` + `flex_1` row
+                // would end up measured at zero width on Windows, with each
+                // letter wrapping over the module. Here the width always
+                // follows the column.
                 let line = |text: String, size: f32, color: Hsla| {
                     div()
                         .overflow_hidden()
@@ -2898,8 +2860,8 @@ impl SionApp {
                         .rounded_full()
                         .bg(p.error),
                 );
-                // Bande de 100 px : une seule ligne d'état ; la question de la
-                // confirmation la remplace, à hauteur constante.
+                // 100 px strip: a single state line; the question of the
+                // confirmation replaces it, at a constant height.
                 status = if horizontal && confirming {
                     status.child(line(t("gpui.transcript.endConfirm").to_owned(), 11., p.text))
                 } else if horizontal {
@@ -2914,7 +2876,8 @@ impl SionApp {
                     .child(status);
                 if can_transcribe && !self.voice.transcript_waiting {
                     if pending_invite && running {
-                        // Lien v2 sans adhésion : la voix attend d'être admise.
+                        // v2 link without a membership: the voice waits to be
+                        // admitted.
                         content = content
                             .child(self.transcript_box(horizontal, t("transcript.waitingJoin")));
                     }
@@ -2969,7 +2932,6 @@ impl SionApp {
                 }
                 filled = true;
             }
-        }
         if !self.transcript_tab_history && !model.session_active() && self.voice.transcribing {
             content = content
                 .child(self.transcript_box(
@@ -2978,7 +2940,7 @@ impl SionApp {
                 ))
                 .child(self.transcript_small(
                     "transcript-cancel",
-                    t("transcript.cancel"),
+                    t("common.cancel"),
                     UiAction::TranscriptMic(false),
                     true,
                     horizontal,
@@ -2996,7 +2958,7 @@ impl SionApp {
                 ))
                 .child(self.transcript_small(
                     "transcript-cancel",
-                    t("transcript.cancel"),
+                    t("common.cancel"),
                     UiAction::TranscriptMic(false),
                     true,
                     horizontal,
@@ -3055,8 +3017,8 @@ impl SionApp {
             filled = true;
         }
         if !model_ready {
-            // Le modèle se choisit et se télécharge dans Paramètres → Canal :
-            // le panneau n'ouvre plus d'explorateur de fichiers, il y renvoie.
+            // The model is chosen and downloaded in the Settings: the panel
+            // leads there.
             content = content
                 .child(self.caption(t(
                     "gpui.ui.choose_a_transcription_model_in_audio_settings",
@@ -3090,8 +3052,8 @@ impl SionApp {
             .into_any_element()
     }
 
-    /// Interrupteur « Ma voix » : transcrite ou non. Toute la pastille est
-    /// cliquable ; même piste que `switch_control` des réglages.
+    /// "My voice" switch: transcribed or not. The whole pill is clickable; same
+    /// track as `switch_control` of the settings.
     fn transcript_voice_switch(
         &self,
         on: bool,
@@ -3100,7 +3062,7 @@ impl SionApp {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let p = self.palette;
-        // Bande de 100 px : piste et marges réduites pour tenir sous les onglets.
+        // 100 px strip: track and margins reduced to fit under the tabs.
         let (track_w, track_h, knob) = if horizontal { (26., 14., 10.) } else { (30., 18., 12.) };
         let inset = (track_h - knob) / 2.;
         let track = div()
@@ -3154,8 +3116,8 @@ impl SionApp {
             .child(self.record_bounds("transcript-voice"))
     }
 
-    /// « Terminer » : visible mais secondaire (contour rouge), il ne fait
-    /// qu'ouvrir la confirmation qui fige la session visée.
+    /// "End": visible but secondary (red outline), it only opens the
+    /// confirmation that freezes the targeted session.
     fn transcript_end_button(&self, horizontal: bool, cx: &mut Context<Self>) -> Stateful<Div> {
         let p = self.palette;
         self.bare_control("transcript-end", UiAction::TranscriptEndAsk, cx)
@@ -3177,8 +3139,8 @@ impl SionApp {
             .child(self.record_bounds("transcript-end"))
     }
 
-    /// Confirmation en place de « Terminer » : la fin touche tous les
-    /// participants, l'action est donc explicite et annulable.
+    /// In-place confirmation of "End": the end affects all the participants, so
+    /// the action is explicit and can be cancelled.
     fn transcript_end_confirmation(&self, horizontal: bool, cx: &mut Context<Self>) -> Div {
         let p = self.palette;
         let buttons = div()
@@ -3187,7 +3149,7 @@ impl SionApp {
             .child(
                 self.transcript_small(
                     "transcript-end-cancel",
-                    t("transcript.cancel"),
+                    t("common.cancel"),
                     UiAction::TranscriptEndCancel,
                     false,
                     horizontal,
@@ -3208,7 +3170,7 @@ impl SionApp {
                 .when(horizontal, |d| d.py(px(1.)))
                 .flex_1(),
             );
-        // Bande : la question occupe déjà la ligne d'état.
+        // Strip: the question already takes the state line.
         if horizontal {
             return buttons;
         }
@@ -3249,11 +3211,11 @@ impl SionApp {
         };
         self.bare_control(id, action, cx)
             .relative()
-            // Pas de `w_full()` : `transcript-content` est un flex_col dont
-            // l'étirement par défaut remplit déjà la colonne. En GPUI 0.2.2,
-            // une largeur relative (100%) se résout ici contre une taille
-            // croisée indéfinie et retombe sur le max-content : le bouton
-            // faisait 162 px au lieu des 274 px de la colonne.
+            // No `w_full()`: `transcript-content` is a flex_col whose default
+            // stretching already fills the column. A relative width (100%) is
+            // resolved here against an indefinite cross size and falls back to
+            // the max-content: the button would measure 162 px instead of the
+            // 274 px of the column.
             .justify_center()
             .px(px(if horizontal { 6. } else { 10. }))
             .py(px(if horizontal { 4. } else { 7. }))
@@ -3267,9 +3229,9 @@ impl SionApp {
             .child(self.record_bounds(id))
     }
 
-    /// Bouton d'export Markdown de la session affichée. Désactivé (corpus
-    /// vide), il n'est plus un contrôle : ni clic, ni survol — même opacité,
-    /// comme `transcript_primary(None)`.
+    /// Markdown export button of the displayed session. Disabled (empty
+    /// corpus), it is no longer a control: neither click nor hover — same
+    /// opacity, like `transcript_primary(None)`.
     fn transcript_export_control(
         &self,
         label: String,
@@ -3304,7 +3266,7 @@ impl SionApp {
             .child(self.record_bounds("transcript-export"))
     }
 
-    /// Erreur d'écriture de l'export, sous la rangée d'actions.
+    /// Write error of the export, under the row of actions.
     fn transcript_export_error(&self) -> Option<Div> {
         let p = self.palette;
         self.transcript_export.error.as_ref().map(|error| {
@@ -3337,9 +3299,9 @@ impl SionApp {
         };
         element
             .relative()
-            // Même règle que `transcript_small` : l'étirement de la colonne
-            // flex suffit. Ne pas remettre `w_full()`, qui rendait le bouton
-            // principal étroit comme son libellé.
+            // Same rule as `transcript_small`: the stretching of the flex
+            // column is enough. Do not put `w_full()` back, which would make
+            // the main button as narrow as its label.
             .justify_center()
             .px(px(12.))
             .py(px(if horizontal { 7. } else { 9. }))
@@ -3438,8 +3400,8 @@ impl SionApp {
             .px(px(if horizontal { 4. } else { 12. }))
             .py(px(if horizontal { 4. } else { 8. }))
             .overflow_y_scroll();
-        if horizontal {
-            if let Some(viewed) = viewed {
+        if horizontal
+            && let Some(viewed) = viewed {
                 let (title, subtitle) = self.transcript_detail_title(model, viewed);
                 list = list.child(
                     div()
@@ -3460,7 +3422,6 @@ impl SionApp {
                         }),
                 );
             }
-        }
         if scope.segments.is_empty()
             && (viewed.is_some() || !self.transcript_pending_invite(model))
         {
@@ -3573,11 +3534,9 @@ impl SionApp {
                 .sessions
                 .iter()
                 .find(|session| session.id == entry.session)
-            {
-                if !session.started_by.is_empty() {
+                && !session.started_by.is_empty() {
                     subtitle = format!("{} · {}", subtitle, localpart(&session.started_by));
                 }
-            }
             let control = if entry.session.is_empty() {
                 entry.key.clone()
             } else {
@@ -3655,9 +3614,9 @@ impl SionApp {
         .into_any_element()
     }
 
-    /// Bande d'outils de la transcription : résumé local et copie du corpus.
-    /// Les deux actions portent sur la liste affichée ; le résumé garde sa
-    /// cible au clic et n'est jamais lancé au rendu.
+    /// Tool strip of the transcription: local summary and copy of the corpus.
+    /// Both actions concern the displayed list; the summary keeps its target at
+    /// the click and is never started at the render.
     fn transcript_artifacts(
         &mut self,
         model: &RoomTranscript,
@@ -3671,8 +3630,8 @@ impl SionApp {
         } else {
             None
         };
-        // Le corpus suit exactement la liste affichée : détail historique
-        // isolé, ou Direct de la session courante.
+        // The corpus follows the displayed list exactly: isolated history
+        // detail, or Live view of the current session.
         let scope = self.transcript_scope(viewed);
         let text = scope
             .segments
@@ -3686,16 +3645,16 @@ impl SionApp {
             })
             .collect::<Vec<_>>()
             .join("\n");
-        // Export Markdown : même corpus que Copier, et activation identique
-        // (aucun fichier vide). Le succès s'affiche brièvement sur le bouton.
+        // Markdown export: same corpus as Copy, and identical activation (no
+        // empty file). The success shows briefly on the button.
         let export_enabled = !text.is_empty();
         let export_label = if self.transcript_export.done {
             format!("✓ {}", t("gpui.ui.transcript_exported"))
         } else {
             t("transcript.export").to_owned()
         };
-        // Cible du compte-rendu : salon de session + id de session pour une
-        // réunion v2 ; salon vocal pour le legacy (cache local seulement).
+        // Target of the summary: session room + session id for a v2 meeting;
+        // voice room for the legacy (local cache only).
         let summary_account = self.user_id().to_owned();
         let summary_room = if scope.room.is_empty() {
             self.transcript_voice_room().unwrap_or_default()
@@ -3748,13 +3707,12 @@ impl SionApp {
                 .progress_text()
                 .unwrap_or_else(|| t("transcript.summarizing").to_owned())
         } else if summary_error.is_some() {
-            // « Réessayer » n'existe que sur un échec : aucun recalcul
-            // implicite après un succès.
-            t("gpui.ui.voice_reference_retry").to_owned()
+            // "Retry" only exists on a failure: no implicit computation again
+            // after a success.
+            t("common.retry").to_owned()
         } else if summary_linked {
-            // Après succès, l'action principale est la lecture du résultat
-            // déjà obtenu (lien « Voir le résumé » de Tauri), des deux
-            // layouts. Elle ne relance jamais le modèle.
+            // After a success, the main action is the reading of the result
+            // already obtained, in both layouts. It never runs the model again.
             if summary_open {
                 t("transcript.hideSummary").to_owned()
             } else {
@@ -3775,7 +3733,7 @@ impl SionApp {
             UiAction::Summarize
         };
         let summary_tip = if summary_busy {
-            t("transcript.cancel")
+            t("common.cancel")
         } else if summary_linked {
             if summary_open {
                 t("transcript.hideSummary")
@@ -3817,16 +3775,16 @@ impl SionApp {
         } else {
             None
         };
-        // Le lien secondaire « Voir le résumé » est remplacé par l'action
-        // principale : sa sonde ne doit pas survivre.
+        // The secondary "See the summary" link is replaced by the main action:
+        // its probe must not survive.
         self.forget_preview_bounds("transcript-summary-view");
         if summary_error.is_none() {
             self.forget_preview_bounds("transcript-summary-error");
         }
 
         if horizontal {
-            // Bande de 100 px : une ligne d'état, puis une seule rangée
-            // d'actions. L'erreur remplace la ligne de fin de session.
+            // 100 px strip: a state line, then a single row of actions. The
+            // error replaces the end of session line.
             if let Some(error) = &summary_error {
                 footer = footer.child(
                     div()
@@ -3881,7 +3839,7 @@ impl SionApp {
                     .child(div().flex_1().min_w_0().child(summarize))
                     .child(div().flex_1().min_w_0().child(copy))
                     .child(div().flex_1().min_w_0().child(self.transcript_export_control(
-                        export_label.clone(),
+                        export_label,
                         export_enabled,
                         horizontal,
                         cx,
@@ -3938,7 +3896,7 @@ impl SionApp {
                         ))
                         .child(div().flex_1().min_w_0().child(
                             self.transcript_export_control(
-                                export_label.clone(),
+                                export_label,
                                 export_enabled,
                                 horizontal,
                                 cx,
@@ -3974,7 +3932,7 @@ impl SionApp {
                 )
                 .child(self.transcript_small(
                     "transcript-summary-publish-retry",
-                    t("gpui.ui.voice_reference_retry"),
+                    t("common.retry"),
                     UiAction::TranscriptSummaryRepublish,
                     false,
                     horizontal,
@@ -3984,12 +3942,10 @@ impl SionApp {
         footer.into_any_element()
     }
 
-    /// Menu ⋯ de la session active, peint à la racine : la bande de 100 px et
-    /// le scroller de la colonne d'outils le rogneraient sinon.
-    /// Ruban de transcription dans le chat du vocal connecté, sous l'en-tête
-    /// comme `TranscriptInviteBanner.tsx`. Il ne peint rien dans un autre
-    /// salon, ne s'ouvre ni n'arme le micro sans clic, et reste fermé
-    /// localement jusqu'à la prochaine invitation ou session.
+    /// Transcription ribbon in the chat of the connected voice room, under the
+    /// header. It paints nothing in another room, neither opens nor arms the
+    /// microphone without a click, and stays closed locally until the next
+    /// invitation or session.
     pub(super) fn render_transcript_invite(
         &mut self,
         room: &str,
@@ -4002,9 +3958,9 @@ impl SionApp {
             || self.voice.transcription_armed
             || self.voice.transcribing
         {
-            // Le ruban n'est plus peint : ses rectangles ne doivent pas
-            // survivre dans la disposition d'aperçu (autre chat, session
-            // active ou micro engagé).
+            // The ribbon is no longer painted: its rectangles must not survive
+            // in the preview layout (other chat, active session or engaged
+            // microphone).
             self.forget_preview_bounds("transcript-invite-");
             return div().into_any_element();
         }
@@ -4043,7 +3999,7 @@ impl SionApp {
                 Some(session.clone()),
             ),
         };
-        let can_join = cfg!(feature = "native-voice");
+        let can_join = true;
         let mut banner = div()
             .id("transcript-invite-banner")
             .relative()
@@ -4090,7 +4046,7 @@ impl SionApp {
                 .rounded(px(14.))
                 .text_size(px(12.))
                 .font_weight(FontWeight::SEMIBOLD)
-                .child(t("transcript.joinShort"))
+                .child(t("common.join"))
                 .child(self.record_bounds("transcript-invite-join")),
             );
         }
@@ -4111,7 +4067,7 @@ impl SionApp {
                 .text_color(p.muted)
                 .hover(|style| style.bg(p.high))
                 .tooltip(|window, cx| {
-                    gpui_component::tooltip::Tooltip::new(t("members.close")).build(window, cx)
+                    gpui_component::tooltip::Tooltip::new(t("common.close")).build(window, cx)
                 })
                 .child("×")
                 .child(self.record_bounds("transcript-invite-dismiss")),
@@ -4301,8 +4257,8 @@ impl SionApp {
         }
     }
 
-    /// Trace de la demande de join : le couple `(id, room)` tracé est
-    /// exactement celui du payload `com.sion.transcript.request`.
+    /// Trace of the request to join: the traced `(id, room)` pair is exactly
+    /// that of the `com.sion.transcript.request` payload.
     #[cfg(debug_assertions)]
     fn preview_transcript_request_trace(&self, voice_room: &str, session: &str) {
         use std::io::Write;
@@ -4330,9 +4286,9 @@ impl SionApp {
     }
 
 
-    /// Trace du geste « Terminer pour tous » : salon et id visés, décision
-    /// réelle. Un refus n'écrit pas la même ligne qu'un envoi, ce qui permet
-    /// au harnais de prouver qu'un id périmé n'a rien dispatché.
+    /// Trace of the "End for everyone" gesture: targeted room and id, real
+    /// decision. A refusal does not write the same line as a sending, which
+    /// lets the harness prove that an outdated id dispatched nothing.
     #[cfg(debug_assertions)]
     fn preview_transcript_end_trace(
         &self,
@@ -4435,12 +4391,17 @@ mod tests {
 
     const NOW: i64 = 1_800_000_000_000;
 
+    /// Segments of the current session, as the live view shows them.
+    fn live_segments(model: &super::RoomTranscript) -> Vec<&super::TranscriptSegment> {
+        model.current.as_ref().map(|session| model.segments_for(&session.id)).unwrap_or_default()
+    }
+
     #[test]
     fn direct_scope_is_exactly_the_current_session_and_legacy_stays_in_history() {
-        // Deux sessions et trois vieilles lignes sans session juste avant la
-        // réunion : le Direct ne doit contenir que la session courante, et le
-        // groupe « Anciennes transcriptions » doit se rouvrir avec les trois
-        // lignes, jamais un segment d'une session.
+        // Two sessions and three old lines without a session right before the
+        // meeting: the Live view must only contain the current session, and the
+        // "Older transcriptions" group must open again with the three lines,
+        // never a segment of a session.
         let events = vec![
             start(
                 "$old-start",
@@ -4515,8 +4476,7 @@ mod tests {
             model.sessions.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(),
             vec!["session-live", "session-old"]
         );
-        let corpus: Vec<_> = model
-            .scope(None)
+        let corpus: Vec<_> = live_segments(&model)
             .iter()
             .map(|s| s.event_id.as_str())
             .collect();
@@ -4525,18 +4485,16 @@ mod tests {
             corpus.iter().all(|id| !id.starts_with("$legacy")),
             "aucune ligne sans session dans le Direct : {corpus:?}"
         );
-        // Réouverture du groupe legacy : exactement les trois anciennes
-        // lignes, dans l'ordre du fil, sans segment de session.
-        let legacy: Vec<_> = model
-            .scope(Some(LEGACY_SESSION))
+        // Legacy group opened again: exactly the three older lines, in the
+        // order of the timeline, without a session segment.
+        let legacy: Vec<_> = model.segments_for(LEGACY_SESSION)
             .iter()
             .map(|s| s.event_id.as_str())
             .collect();
         assert_eq!(legacy, vec!["$legacy-1", "$legacy-2", "$legacy-3"]);
         assert_eq!(model.legacy_count(), 3);
-        // Une session passée reste isolée elle aussi.
-        let old: Vec<_> = model
-            .scope(Some("session-old"))
+        // A past session stays isolated too.
+        let old: Vec<_> = model.segments_for("session-old")
             .iter()
             .map(|s| s.event_id.as_str())
             .collect();
@@ -4563,10 +4521,9 @@ mod tests {
         assert_eq!(current.id, "live");
         assert_eq!(current.ended_at, Some(NOW - 10_000));
         assert_eq!(model.active_id(), None);
-        // Le Direct garde le corpus de la session fraîchement terminée, sans
-        // réintroduire les vieilles lignes sans session.
-        let corpus: Vec<_> = model
-            .scope(None)
+        // The Live view keeps the corpus of the session that just ended,
+        // without bringing back the old lines without a session.
+        let corpus: Vec<_> = live_segments(&model)
             .iter()
             .map(|s| s.event_id.as_str())
             .collect();
@@ -4630,7 +4587,7 @@ mod tests {
             start("$c", "omega", NOW - 120_000, "@lou:sion.test"),
         ];
         let model = rebuild(&events, NOW);
-        // Le plus ancien gagne, même arrivé en dernier dans le fil trié.
+        // The oldest wins, even when it arrived last in the sorted timeline.
         assert_eq!(model.current.as_ref().unwrap().id, "omega");
         assert_eq!(model.sessions.len(), 3);
 
@@ -4647,8 +4604,8 @@ mod tests {
 
     #[test]
     fn end_before_start_never_resurrects_the_session() {
-        // Réponses désordonnées : le `start` a un contenu plus ancien mais
-        // arrive après le `end` (ts d'événement plus tardif).
+        // Answers out of order: the `start` has an older content but arrives
+        // after the `end` (later event ts).
         let events = vec![
             event(
                 "$e1",
@@ -4670,8 +4627,8 @@ mod tests {
         assert!(model.current.is_none());
         assert_eq!(model.sessions[0].id, "finished");
         assert_eq!(model.sessions[0].ended_at, Some(NOW - 20_000));
-        // À l'inverse, un `end` reçu après son `start` garde la session
-        // affichée comme terminée, jamais active.
+        // Conversely, an `end` received after its `start` keeps the session
+        // displayed as ended, never active.
         let ordered = vec![
             start("$s1", "done", NOW - 60_000, "@camille:sion.test"),
             end("$e1", "done", NOW - 20_000),
@@ -4702,8 +4659,8 @@ mod tests {
         let model = rebuild(&events, NOW);
         assert!(model.current.is_none());
         assert_eq!(model.sessions.len(), 1);
-        assert!(model.scope(None).is_empty());
-        // La même session à la borne exacte est encore adoptée.
+        assert!(live_segments(&model).is_empty());
+        // The same session at the exact limit is still adopted.
         let boundary = vec![start("$s1", "edge", NOW - FRESHNESS_MS, "@camille:sion.test")];
         assert_eq!(rebuild(&boundary, NOW).current.unwrap().id, "edge");
     }
@@ -4729,7 +4686,7 @@ mod tests {
             start("$s1", "live", NOW - 60_000, "@camille:sion.test"),
             segment("$a", Some("live"), "@camille:sion.test", NOW - 50_000, "Bonjour"),
             segment("$a", Some("live"), "@camille:sion.test", NOW - 50_000, "Bonjour"),
-            // Écho local : même contenu, id différent.
+            // Local echo: same content, different id.
             segment("~a", Some("live"), "@camille:sion.test", NOW - 50_000, "Bonjour"),
         ];
         let model = rebuild(&events, NOW);
@@ -4754,7 +4711,7 @@ mod tests {
 
     #[test]
     fn mic_action_rechecks_the_room_the_session_and_the_current_state() {
-        // Direct, module visible, vocal connecté, aucune session attendue.
+        // Live, module visible, voice connected, no session expected.
         assert_eq!(
             mic_outcome(
                 "!a",
@@ -4800,8 +4757,8 @@ mod tests {
             ),
             MicOutcome::Refused
         );
-        // Menu ouvert sur la session s1 : une fin de session entre le rendu et
-        // le clic est refusée, même si le salon n'a pas changé.
+        // Menu open on session s1: an end of session between the render and the
+        // click is refused, even when the room did not change.
         assert_eq!(
             mic_outcome(
                 "!a",
@@ -4832,7 +4789,7 @@ mod tests {
             ),
             MicOutcome::Refused
         );
-        // Onglet Historique, module replié ou vocal déconnecté : rien.
+        // History tab, folded module or disconnected voice: nothing.
         assert_eq!(
             mic_outcome(
                 "!a",
@@ -4878,7 +4835,7 @@ mod tests {
             ),
             MicOutcome::Refused
         );
-        // Le second clic sur l'état déjà atteint n'envoie rien.
+        // The second click on the state already reached sends nothing.
         assert_eq!(
             mic_outcome(
                 "!a",
@@ -4928,14 +4885,15 @@ mod tests {
 
     #[test]
     fn une_session_v2_sans_adhesion_attend_une_invitation() {
-        // V2 liée à cette session et pas membre : attente, même micro armé.
+        // v2 linked to this session and not a member: wait, even with an armed
+        // microphone.
         assert!(pending_session_invite("!session", Some("!session"), false));
-        // Membre : état actif normal.
+        // Member: normal active state.
         assert!(!pending_session_invite("!session", Some("!session"), true));
-        // Session v1 (pas de salon lié) : jamais concernée.
+        // v1 session (no linked room): never concerned.
         assert!(!pending_session_invite("", Some("!session"), false));
         assert!(!pending_session_invite("!session", None, false));
-        // Lien d'un autre salon de session : ne pilote pas cet affichage.
+        // Link of another session room: does not drive this display.
         assert!(!pending_session_invite("!session", Some("!autre"), false));
     }
 
@@ -4948,7 +4906,7 @@ mod tests {
         );
         assert!(model.sessions.is_empty());
         assert_eq!(model.segments_for(LEGACY_SESSION).len(), 1);
-        assert!(model.scope(None).is_empty());
+        assert!(live_segments(&model).is_empty());
     }
 
     #[test]
@@ -4979,7 +4937,7 @@ mod tests {
         history.begin(7, "!a");
         assert!(!history.needs_request("!a"));
         assert!(history.is_loading("!a"));
-        // Autre salon, puis ancien id : la demande courante reste en vol.
+        // Other room, then old id: the current request stays in flight.
         assert_eq!(history.resolve(7, "!b", Ok(Vec::new())), None);
         assert_eq!(history.resolve(6, "!a", Ok(Vec::new())), None);
         assert!(history.is_loading("!a"));
@@ -5025,8 +4983,8 @@ mod tests {
         );
         history.begin(2, "!a");
         assert_eq!(history.error_for("!a"), None, "le nouvel essai efface l'erreur");
-        // Réponse de l'essai précédent, même salon : ignorée, pas de levée du
-        // chargement courant.
+        // Answer of the previous attempt, same room: ignored, the current
+        // loading is not lifted.
         let stale = vec![segment(
             "$old",
             Some("s"),
@@ -5076,19 +5034,19 @@ mod tests {
 
     #[test]
     fn terminer_pour_tous_refuse_un_id_perime_un_autre_salon_ou_un_autre_onglet() {
-        // Session exacte, salon connecté, Direct, module visible : seul cas
-        // qui envoie quelque chose.
+        // Exact session, connected room, Live, module visible: the only case
+        // that sends something.
         assert_eq!(
             end_outcome("!a", Some("!a"), Some("s1"), Some("s1"), true, true, true),
             EndOutcome::Dispatch
         );
-        // Id périmé : la session active a changé entre l'ouverture du menu et
-        // le clic.
+        // Outdated id: the active session changed between the opening of the
+        // menu and the click.
         assert_eq!(
             end_outcome("!a", Some("!a"), Some("s1"), Some("s2"), true, true, true),
             EndOutcome::Refused
         );
-        // Session terminée (plus de session courante) ou absente au clic.
+        // Session ended (no current session left) or missing at the click.
         assert_eq!(
             end_outcome("!a", Some("!a"), Some("s1"), None, true, true, true),
             EndOutcome::Refused
@@ -5101,7 +5059,7 @@ mod tests {
             end_outcome("!a", Some("!a"), Some(""), Some(""), true, true, true),
             EndOutcome::Refused
         );
-        // Changement de salon, vocal quitté, onglet Historique, module fermé.
+        // Change of room, voice left, History tab, closed module.
         assert_eq!(
             end_outcome("!a", Some("!b"), Some("s1"), Some("s1"), true, true, true),
             EndOutcome::Refused
@@ -5130,8 +5088,8 @@ mod tests {
 
     #[test]
     fn une_fin_locale_puis_son_echo_ne_termine_et_ne_compte_qu_une_fois() {
-        // L'ACK local écrit une fin d'id `$local-...` ; l'écho Matrix arrive
-        // ensuite avec un autre id d'événement mais le même id de session.
+        // The local ACK writes an end with a `$local-...` id; the Matrix echo
+        // then arrives with another event id but the same session id.
         let start = event(
             "$start",
             SESSION_TYPE,
@@ -5163,8 +5121,8 @@ mod tests {
 
     #[test]
     fn un_marqueur_v2_n_est_jamais_une_session_v1() {
-        // Mêmes champs utiles, seul le type diffère : `rebuild` doit l'ignorer
-        // entièrement (ni session courante, ni historique).
+        // Same useful fields, only the type differs: `rebuild` must ignore it
+        // entirely (neither a current session nor a history).
         let start = event(
             "$v2-start",
             crate::transcription::V2_MARKER_EVENT_TYPE,
@@ -5182,7 +5140,7 @@ mod tests {
         let model = rebuild(&[start, link], NOW + 1);
         assert!(model.current.is_none(), "aucune session adoptée");
         assert!(model.sessions.is_empty(), "aucun historique");
-        // La même payload en v1 reste, elle, une session lisible.
+        // The same payload in v1 stays a readable session.
         let v1 = event(
             "$v1-start",
             SESSION_TYPE,
@@ -5244,8 +5202,9 @@ mod tests {
         assert_eq!(entries[0].session, "s-live");
         assert_eq!(entries[1].started_at, NOW - 10_000);
         assert!(entries[2].legacy);
-        // Le salon d'un autre vocal, même passé à la fonction, ne vient pas
-        // d'une liste filtrée : il n'a ni marqueur ni session et reste sans id.
+        // The room of another voice room, even given to the function, does not
+        // come from a filtered list: it has neither a marker nor a session and
+        // stays without an id.
         let autre = history_entries(&voice, &rooms[2..]);
         let entry = autre
             .iter()
@@ -5307,14 +5266,14 @@ mod tests {
             summary("$c", true, NOW - 5, "complet récent"),
             summary("$autre", true, NOW, "autre session"),
         ];
-        // La dernière ligne porte une autre session : elle est écartée.
+        // The last line carries another session: it is set aside.
         let mut events = events.to_vec();
         events[3].content["session"] = json!("s2");
         let summaries = published_summaries(&events, "s1");
         let selected = select_summary(&summaries).expect("un résumé");
         assert_eq!(selected.text, "complet récent");
         assert!(selected.complete);
-        // Sans aucun complet, le plus récent partiel est retenu.
+        // Without any complete one, the most recent partial one is kept.
         let only_partial = published_summaries(&events[1..2], "s1");
         assert_eq!(select_summary(&only_partial).unwrap().text, "partiel récent");
     }
@@ -5349,8 +5308,8 @@ mod tests {
     fn le_direct_suit_le_lien_du_moteur_meme_apres_douze_heures() {
         let voice = "!voix:sion.test";
         let session_room = "!session:sion.test";
-        // Le `start` projeté a plus de 12 h : la reconstruction seule ne le
-        // retient pas comme session courante.
+        // The projected `start` is more than 12 h old: the reconstruction alone
+        // does not keep it as the current session.
         let events = vec![start(
             "$vieux-start",
             "session-veille",
@@ -5359,7 +5318,7 @@ mod tests {
         )];
         let model = rebuild(&events, NOW);
         assert!(model.current.is_none());
-        // Le moteur, lui, a encore ce lien : le Direct doit l'afficher.
+        // The engine still has this link: the Live view must show it.
         let link = crate::transcription::LinkedSession {
             id: "session-veille".into(),
             room: session_room.into(),
@@ -5371,9 +5330,9 @@ mod tests {
         assert_eq!(direct.id, "session-veille");
         assert_eq!(direct.room, session_room);
         assert_eq!(direct.ts, NOW - FRESHNESS_MS - 60_000);
-        // Sans lien, la reconstruction reprend la main et ne montre rien.
+        // Without a link, the reconstruction takes over and shows nothing.
         assert!(direct_transcript_session(&model, voice, None).is_none());
-        // Un lien d'un autre vocal est ignoré.
+        // A link of another voice room is ignored.
         let autre = crate::transcription::LinkedSession {
             parent: "!autre:sion.test".into(),
             ..link
@@ -5390,7 +5349,7 @@ mod tests {
             Some("!vocal:hs"),
             "!vocal:hs"
         ));
-        // Tombstone vu ou suppression terminée : jamais relisté.
+        // Tombstone seen or deletion finished: never listed again.
         assert!(!session_room_visible(
             true,
             "join",

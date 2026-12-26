@@ -6,10 +6,8 @@ import { AndroidVideoPlayer } from "./AndroidVideoPlayer";
 import { definirLecteurActif } from "../../services/lecteurActif";
 
 const resolveUrl = vi.hoisted(() => vi.fn());
-const decrypt = vi.hoisted(() => vi.fn());
 const leases = vi.hoisted(() => ({ acquire: vi.fn(), release: vi.fn() }));
 vi.mock("../../services/matrixCore", () => ({ urlLecture: resolveUrl, retenirMediaLecture: leases.acquire, libererMediaLecture: leases.release }));
-vi.mock("../../utils/decryptMedia", () => ({ createDecryptedObjectUrl: decrypt }));
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 
 let root: Root;
@@ -18,7 +16,6 @@ beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   definirLecteurActif(null);
   resolveUrl.mockReset();
-  decrypt.mockReset();
   leases.acquire.mockReset().mockResolvedValue(17);
   leases.release.mockReset().mockResolvedValue(undefined);
   vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
@@ -51,7 +48,6 @@ it("ne télécharge aucune vidéo à l'ouverture d'un fil, même avec de nombreu
   )}</>));
   expect(resolveUrl).not.toHaveBeenCalled();
   expect(leases.acquire).not.toHaveBeenCalled();
-  expect(decrypt).not.toHaveBeenCalled();
   expect(container.querySelectorAll("video")).toHaveLength(0);
   expect(container.querySelectorAll('[aria-label="chat.play"]')).toHaveLength(100);
 });
@@ -82,25 +78,6 @@ it("ignore une résolution tardive quand la carte change de fichier", async () =
   await start();
   await act(async () => finishOld("http://127.0.0.1:41234/matrix/aaaaaaaaaaaaaaaa"));
   expect(container.querySelector("video")!.src).toContain("/bbbbbbbbbbbbbbbb");
-});
-
-it("diffère le déchiffrement au clic et libère le blob à la fermeture", async () => {
-  decrypt.mockResolvedValue("blob:decrypted-video");
-  const file = attachment("https://example.test/encrypted", { thumbnailUrl: "https://example.test/poster.jpg", encryptedFile: {
-    url: "mxc://hs/video", iv: "iv", hashes: { sha256: "hash" }, v: "v2",
-    key: { alg: "A256CTR", key_ops: ["decrypt"], kty: "oct", k: "key", ext: true },
-  } });
-  await render(file);
-  expect(decrypt).not.toHaveBeenCalled();
-  await start();
-  expect(decrypt).toHaveBeenCalledWith(file.url, file.encryptedFile, file.mimeType);
-  expect(resolveUrl).not.toHaveBeenCalled();
-  expect(container.querySelector("video")!.src).toBe("blob:decrypted-video");
-  expect(container.querySelector("video")!.poster).toBe(file.thumbnailUrl);
-  await act(async () => container.querySelector("button")!.click());
-  expect(container.querySelector("video")).toBeNull();
-  expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:decrypted-video");
-  expect(leases.acquire).not.toHaveBeenCalled();
 });
 
 it("signale un serveur indisponible et permet une nouvelle tentative", async () => {

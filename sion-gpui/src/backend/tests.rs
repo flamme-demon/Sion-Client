@@ -4,16 +4,7 @@ use std::time::Duration;
 #[test]
 fn logout_cancels_a_draft_before_it_acquires_the_upload_slot() {
     let directory = tempfile::tempdir().unwrap();
-    let preferences = Preferences {
-        global_shortcuts: false,
-        ..Default::default()
-    };
-    let (backend, events) = Backend::with_vault(
-        directory.path().into(),
-        &preferences,
-        Arc::new(sion_matrix::CoffreMemoire::refusant()),
-    )
-    .unwrap();
+    let (backend, events) = crate::test_support::backend(directory.path());
     backend.runtime.block_on(async {
         let permit = backend.draft_sends.acquire().await.unwrap();
         backend.dispatch(Action::SendDraft(crate::composer_backend::DraftBatch {
@@ -47,16 +38,7 @@ fn logout_cancels_a_draft_before_it_acquires_the_upload_slot() {
 #[test]
 fn pin_refreshes_coalesce_bursts_but_read_again_after_an_inflight_change() {
     let directory = tempfile::tempdir().unwrap();
-    let preferences = Preferences {
-        global_shortcuts: false,
-        ..Default::default()
-    };
-    let (backend, events) = Backend::with_vault(
-        directory.path().into(),
-        &preferences,
-        Arc::new(sion_matrix::CoffreMemoire::refusant()),
-    )
-    .unwrap();
+    let (backend, events) = crate::test_support::backend(directory.path());
     backend.runtime.block_on(async {
         let permits = backend.pin_fetches.acquire_many(2).await.unwrap();
         for _ in 0..100 {
@@ -95,16 +77,7 @@ fn pin_refreshes_coalesce_bursts_but_read_again_after_an_inflight_change() {
 #[test]
 fn message_reads_cancel_before_io_and_keep_their_request_on_failure() {
     let directory = tempfile::tempdir().unwrap();
-    let preferences = Preferences {
-        global_shortcuts: false,
-        ..Default::default()
-    };
-    let (backend, events) = Backend::with_vault(
-        directory.path().into(),
-        &preferences,
-        Arc::new(sion_matrix::CoffreMemoire::refusant()),
-    )
-    .unwrap();
+    let (backend, events) = crate::test_support::backend(directory.path());
     backend.runtime.block_on(async {
         let permits = backend.message_fetches.acquire_many(2).await.unwrap();
         for request in 700..800 {
@@ -154,16 +127,7 @@ fn message_reads_cancel_before_io_and_keep_their_request_on_failure() {
 #[test]
 fn cancelling_media_while_waiting_for_cache_never_publishes_a_late_file_or_failure() {
     let directory = tempfile::tempdir().unwrap();
-    let preferences = Preferences {
-        global_shortcuts: false,
-        ..Default::default()
-    };
-    let (backend, events) = Backend::with_vault(
-        directory.path().into(),
-        &preferences,
-        Arc::new(sion_matrix::CoffreMemoire::refusant()),
-    )
-    .unwrap();
+    let (backend, events) = crate::test_support::backend(directory.path());
     backend.runtime.block_on(async {
         let cache = backend.media_cache.write().await;
         for request in [900, 901] {
@@ -200,16 +164,7 @@ fn cancelling_media_while_waiting_for_cache_never_publishes_a_late_file_or_failu
 #[test]
 fn media_requests_keep_their_identity_and_purge_waits_for_cache_users() {
     let directory = tempfile::tempdir().unwrap();
-    let preferences = Preferences {
-        global_shortcuts: false,
-        ..Default::default()
-    };
-    let (backend, events) = Backend::with_vault(
-        directory.path().into(),
-        &preferences,
-        Arc::new(sion_matrix::CoffreMemoire::refusant()),
-    )
-    .unwrap();
+    let (backend, events) = crate::test_support::backend(directory.path());
     backend.runtime.block_on(async {
         // Unsupported media fails locally, with the same request as the click.
         backend.dispatch(Action::OpenMedia {
@@ -283,7 +238,6 @@ fn media_requests_keep_their_identity_and_purge_waits_for_cache_users() {
     });
 }
 
-#[cfg(feature = "native-voice")]
 #[test]
 fn releasing_push_closes_capture_while_connect_is_queued() {
     let directory = tempfile::tempdir().unwrap();
@@ -291,12 +245,7 @@ fn releasing_push_closes_capture_while_connect_is_queued() {
         push_to_talk: true,
         ..Default::default()
     };
-    let (backend, _events) = Backend::with_vault(
-        directory.path().into(),
-        &preferences,
-        Arc::new(sion_matrix::CoffreMemoire::refusant()),
-    )
-    .unwrap();
+    let (backend, _events) = crate::test_support::backend_with(directory.path(), &preferences);
     backend.runtime.block_on(async {
         use crate::voice::VoiceCommand;
         backend
@@ -341,18 +290,8 @@ fn encrypted_roundtrip_through_the_gpui_backend() {
     );
     let directory = tempfile::tempdir().unwrap();
     let peer_directory = tempfile::tempdir().unwrap();
-    let (backend, events) = Backend::with_vault(
-        directory.path().into(),
-        &Preferences::default(),
-        Arc::new(sion_matrix::CoffreMemoire::refusant()),
-    )
-    .unwrap();
-    let (peer, peer_events) = Backend::with_vault(
-        peer_directory.path().into(),
-        &Preferences::default(),
-        Arc::new(sion_matrix::CoffreMemoire::refusant()),
-    )
-    .unwrap();
+    let (backend, events) = crate::test_support::backend(directory.path());
+    let (peer, peer_events) = crate::test_support::backend(peer_directory.path());
     backend.runtime.block_on(async {
         let account = format!("gpui-{}", uuid::Uuid::new_v4().simple());
         let sign_up = |name: &str| Action::Register {
@@ -445,7 +384,7 @@ fn un_salon_est_commun_par_sa_regle_publique_ou_son_allow_d_espace() {
 fn un_avatar_est_recadre_en_carre_256_pixels_avant_l_envoi() {
     use crate::image_crop::{crop_rect, decode, final_image};
     use image::{Rgba, RgbaImage};
-    // 400×240 : le carré vient de la hauteur (240), centré, puis 256×256.
+    // 400×240: the square comes from the height (240), centred, then 256×256.
     let source = RgbaImage::from_fn(400, 240, |x, y| {
         Rgba([(x % 256) as u8, (y % 256) as u8, 40, 255])
     });
@@ -460,7 +399,7 @@ fn un_avatar_est_recadre_en_carre_256_pixels_avant_l_envoi() {
     let decoded = image::load_from_memory(&jpeg).unwrap();
     assert_eq!((decoded.width(), decoded.height()), (256, 256));
     assert!(jpeg.starts_with(&[0xFF, 0xD8]), "l'avatar part en JPEG");
-    // Un fichier vide ou illisible est refusé explicitement.
+    // An empty or unreadable file is explicitly refused.
     assert!(decode(b"pas une image").is_err());
 }
 
@@ -478,8 +417,8 @@ fn un_avatar_trop_grand_est_refuse_avant_decodage() {
 
 #[test]
 fn la_hierarchie_espace_fusionne_les_pages_sans_perdre_children_state() {
-    // `hierarchieEspace` de Tauri suit `next_batch` : la première page porte le
-    // children_state de la racine, les suivantes les salons plus lointains.
+    // The first page carries the children_state of the root, the next ones the
+    // more distant rooms.
     let page1 = json!({
         "rooms": [
             {
@@ -503,19 +442,19 @@ fn la_hierarchie_espace_fusionne_les_pages_sans_perdre_children_state() {
     let fusion = fusionner_hierarchie(vec![page1, page2]);
     let rooms = fusion["rooms"].as_array().unwrap();
     assert_eq!(rooms.len(), 3);
-    // La racine garde son children_state (elle vient de la première page).
+    // The root keeps its children_state (it comes from the first page).
     assert_eq!(rooms[0]["room_id"], "!espace:test");
     assert_eq!(rooms[0]["children_state"][0]["content"]["suggested"], true);
-    // Un doublon ne remplace pas la première version.
+    // A duplicate does not replace the first version.
     assert_eq!(rooms[1]["name"], "A");
     assert_eq!(rooms[2]["room_id"], "!b:test");
 }
 
 #[test]
 fn un_echec_de_lecture_apres_creation_conserve_l_id_de_l_espace() {
-    // Contrat de `space_create` dès que `creer_espace` a réussi : une lecture
-    // de détails qui échoue devient un échec partiel, l'ID reste renvoyé et
-    // l'UI peut reprendre sans créer un second Espace.
+    // Contract of `space_create` once `creer_espace` has succeeded: a failed
+    // reading of the details becomes a partial failure, the ID is still
+    // returned and the UI can resume without creating a second space.
     let payload = Backend::space_create_payload(
         "!cree:sion.test",
         vec!["!cree:sion.test : lecture impossible".to_owned()],
@@ -527,8 +466,8 @@ fn un_echec_de_lecture_apres_creation_conserve_l_id_de_l_espace() {
     assert!(complet["partial_failures"].as_array().unwrap().is_empty());
 }
 
-/// Petit serveur HTTP local : `/` redirige vers `location`, toute autre page
-/// répond « secret ». Renvoie le port et le compteur des pages secrètes servies.
+/// Small local HTTP server: `/` redirects to `location`, any other page answers
+/// "secret". Returns the port and the counter of the secret pages served.
 fn redirecting_server(
     location: impl Fn(u16) -> String + Send + 'static,
 ) -> (u16, Arc<std::sync::atomic::AtomicUsize>) {
@@ -561,16 +500,16 @@ fn redirecting_server(
 #[tokio::test]
 async fn media_from_messages_never_reaches_the_local_network() {
     let (port, secrets) = redirecting_server(|port| format!("http://127.0.0.1:{port}/secret"));
-    // Adresse privée d'emblée : refusée avant toute connexion.
+    // Private address from the start: refused before any connection.
     assert!(download_http(&format!("http://127.0.0.1:{port}/secret"), false).await.is_err());
-    // Redirection vers le réseau local : refusée AVANT d'être suivie. Le
-    // premier saut est forcé ici par le client public lui-même (un vrai
-    // appelant aurait refusé l'adresse de départ).
+    // Redirection to the local network: refused BEFORE being followed. The
+    // first hop is forced here through the public client itself (a real caller
+    // would have refused the starting address).
     let client = crate::link_preview_fetch::public_client_builder().build().unwrap();
     assert!(client.get(format!("http://127.0.0.1:{port}/")).send().await.is_err());
     assert!(crate::link_preview_fetch::client().get(format!("http://127.0.0.1:{port}/")).send().await.is_err());
     assert_eq!(secrets.load(std::sync::atomic::Ordering::SeqCst), 0, "aucune page privée servie");
-    // L'adresse tapée par l'utilisateur lui-même (son de signal) passe.
+    // The address typed by the user themselves (cue sound) goes through.
     assert_eq!(download_http(&format!("http://127.0.0.1:{port}/secret"), true).await.unwrap(), b"secret");
 }
 

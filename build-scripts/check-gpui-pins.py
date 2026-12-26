@@ -27,11 +27,12 @@ def exercise(window, process, log, destination):
         return f.status()["message_preview"]
 
     def snapshot(*keys):
-        """Trace d'une seule frame : `preview-layout.json` est réécrit pendant
-        la peinture, une clé volatile peut manquer dans un instantané pris
-        entre la purge et son `record_bounds`. On relit jusqu'à ce qu'une même
-        frame porte toutes les clés demandées (jamais pour constater une
-        absence : une absence se prouve sur plusieurs lectures)."""
+        """Trace of a single frame: `preview-layout.json` is rewritten during the
+        paint, and a volatile key may be missing from a snapshot taken between
+        the purge and its `record_bounds`. It is read until one frame holds all
+        the requested keys (never to prove an absence, which takes several
+        readings).
+        """
         captured = {}
 
         def complete():
@@ -87,13 +88,13 @@ def exercise(window, process, log, destination):
         f.xdo("key", "--window", window, *(["Down"]*(menu["labels"].index(label)+1)), "Return")
 
     def long_message(name, window_height=900):
-        """Ouvre l'épinglé long, défile jusqu'à la borne et la mesure.
+        """Opens the long pinned message, scrolls to the limit and measures it.
 
-        La barre de défilement ne doit pas suivre l'offset : après 50 crans de
-        molette, le bas du message est aligné au bas de la zone (±1 px) et
-        `scroll-max` vaut le contenu moins la fenêtre. Le bloc de code non vide
-        est peint (pixels de texte), et le bloc de code vide de la fixture n'a
-        produit ni cadre ni sonde.
+        The scroll bar must not follow the offset: after 50 wheel notches, the
+        bottom of the message is aligned with the bottom of the area (±1 px) and
+        `scroll-max` is the content minus the window. The non-empty code block
+        is painted (text pixels), and the empty code block of the fixture
+        produced neither a frame nor a probe.
         """
         click_pin("$old-text")
         reply(long=True)
@@ -163,12 +164,12 @@ def exercise(window, process, log, destination):
         return geometry
 
     def report_preview(kind, width, height):
-        """Aperçu du rapport réel fourni, MD ou HTML, à la taille demandée.
+        """Preview of the real report provided, MD or HTML, at the requested size.
 
-        Au bas : l'offset atteint la borne, le bas du message est celui de la
-        zone, le pouce de la barre touche le bas, aucun vide ne subsiste après
-        le dernier bloc, les cinq tableaux tiennent dans la bulle et le bloc
-        de code visible porte du texte peint (pas seulement son cadre).
+        At the bottom: the offset reaches the limit, the bottom of the message
+        is that of the area, the thumb of the bar touches the bottom, no gap
+        remains after the last block, the five tables fit in the bubble and the
+        visible code block carries painted text (not only its frame).
         """
         name = f"report-{kind}-{width}"
         click_pin("$old-text")
@@ -176,9 +177,9 @@ def exercise(window, process, log, destination):
         f.wait(ready, f"Rapport {kind} absent")
         f.xdo("windowsize", "--sync", window, width, height)
 
-        # Le rapport fait ~7 700 px à 718 : le premier rendu après
-        # redimensionnement est lent sous Lavapipe et l'ancienne géométrie
-        # reste dans le fichier. Attendre une fenêtre réellement recentrée.
+        # The report is ~7,700 px at 718: the first render after a resize is
+        # slow under Lavapipe and the old geometry stays in the file. Wait for a
+        # window that is really centred again.
         def dialog_settled():
             try:
                 geometry = f.load("preview-layout.json")
@@ -201,8 +202,8 @@ def exercise(window, process, log, destination):
         assert dialog[3] <= height*.85 + 1, ("Aperçu plus haut que la fenêtre", dialog)
         view = bounds("scroll-view-message-preview-content")
         assert 0 <= view[3] <= height*.85, ("Zone du rapport absente", view)
-        # Le premier bloc de code est en haut de l'aperçu : c'est là que le
-        # texte peint est mesuré (au bas, seul le dernier paragraphe reste).
+        # The first code block is at the top of the preview: the painted text is
+        # measured there (at the bottom only the last paragraph remains).
         def top_code():
             geometry = f.load("preview-layout.json")
             viewport = geometry["scroll-view-message-preview-content"]
@@ -225,9 +226,9 @@ def exercise(window, process, log, destination):
         assert top_bright > 40, f"Texte du bloc de code absent : {top_bright} pixels clairs"
         f.point(dialog[0] + 120, dialog[1] + 180)
 
-        # Un tableau qui couvre la zone (le plus grand fait 1 145 px) : on
-        # mesure sa partie visible. Des pas de 5 crans (~315 px) ne peuvent
-        # pas sauter les fenêtres des tableaux de 290 px.
+        # A table that covers the area (the largest is 1,145 px): its visible
+        # part is measured. Steps of 5 notches (~315 px) cannot skip the windows
+        # of the 290 px tables.
         table = None
         for _ in range(30):
             geometry = f.load("preview-layout.json")
@@ -265,11 +266,10 @@ def exercise(window, process, log, destination):
         groups = sum(i == 0 or y > rows_with_text[i-1] + 1 for i, y in enumerate(rows_with_text))
         assert bright > 30 and groups >= 3, (
             f"Tableau illisible ({table_key}) : {bright} lignes de texte, {groups} rangées")
-        # Un tableau dont la première colonne est écrasée écrit son en-tête
-        # une lettre par ligne : la largeur peinte d'une ligne de cette
-        # colonne doit couvrir un mot, pas un glyphe. On mesure l'étendue
-        # horizontale des pixels clairs (les lettres ont des trous, une
-        # plage continue ne mesure pas un mot).
+        # A table whose first column is crushed writes its header one letter per
+        # line: the painted width of a line of this column must cover a word,
+        # not a glyph. The horizontal extent of the light pixels is measured
+        # (letters have holes, a continuous range does not measure a word).
         left = crop.crop((0, 0, max(1, round(crop.width * 0.20)), crop.height))
         extent = 0
         for y in range(left.height):
@@ -279,7 +279,7 @@ def exercise(window, process, log, destination):
         assert extent >= 25, (
             f"Première colonne illisible ({table_key}) : mot peint large de {extent} px")
 
-        # Descente jusqu'à la butée basse.
+        # Down to the lower limit.
         deadline = time.monotonic() + 90
         while time.monotonic() < deadline:
             geometry = f.load("preview-layout.json")
@@ -353,19 +353,19 @@ def exercise(window, process, log, destination):
                f"Rapport {kind} non inséré dans le fil")
 
     def thread_report(kind, width, height):
-        """Rapport réel dans le fil virtualisé.
+        """Real report in the virtualised thread.
 
-        La ligne occupe la largeur du fil, la bulle ne la dépasse pas, le
-        document markdown la remplit sans vide interne, et le message suivant
-        commence exactement à son bas. Le fil atteint sa butée : le dernier
-        message inséré repose sur le rembourrage bas de la liste.
+        The line takes the width of the thread, the bubble does not exceed it,
+        the markdown document fills it without an inner gap, and the next
+        message starts exactly at its bottom. The thread reaches its limit: the
+        last inserted message rests on the bottom padding of the list.
         """
         name = f"thread-{kind}-{width}"
         suffix = "html" if kind == "html" else "md"
         f.xdo("windowsize", "--sync", window, width, height)
-        # La fenêtre change de mode (compact/large) et la géométrie du fichier
-        # reste celle de l'ancienne taille un moment : n'utiliser que des
-        # rectangles lus après que `workspace` porte la taille demandée.
+        # The window changes mode (compact/wide) and the geometry of the file
+        # stays that of the old size for a while: only use rectangles read after
+        # `workspace` has the requested size.
         f.wait(lambda: (lambda g: g.get("workspace") is not None
                         and abs(g["workspace"][2] - width) <= 1
                         and abs(g["workspace"][3] - height) <= 1)(f.load("preview-layout.json")),
@@ -395,11 +395,11 @@ def exercise(window, process, log, destination):
             time.sleep(.25)
         assert last_at_bottom(), f"Le fil n'atteint pas sa butée ({name})"
 
-        # Le rapport HTML est le dernier : son bas est déjà dans la zone. Pour
-        # le Markdown, il faut remonter au-dessus du rapport HTML et de sa
-        # suite. La ligne est peinte dès qu'elle touche la zone (fenêtre de
-        # plusieurs milliers de pixels), puis on ajuste son bas au cran près :
-        # sous Lavapipe, des pas de 20 crans sautent la bande visée.
+        # The HTML report is the last one: its bottom is already in the area.
+        # For the Markdown one, go up above the HTML report and what follows.
+        # The line is painted as soon as it touches the area (window of several
+        # thousand pixels), then its bottom is adjusted to the nearest notch:
+        # under Lavapipe, steps of 20 notches skip the target band.
         def bubble_bottom():
             bubble = f.load("preview-layout.json").get(f"bubble-report-thread-{suffix}")
             return None if bubble is None else bubble[1] + bubble[3]
@@ -537,8 +537,8 @@ def exercise(window, process, log, destination):
         close()
         f.xdo("windowsize", "--sync", window, 1440, 900)
         f.wait(lambda: bounds("pins-body")[0] > 1000, "La disposition large n'est pas revenue")
-        # Taille de la fenêtre du rapport utilisateur : 720×1137. Le même
-        # message long doit s'arrêter au bas de la zone, sans réserve vide.
+        # Narrow tall window: 720×1137. The same long message must stop at the
+        # bottom of the area, without an empty reserve.
         f.xdo("windowsize", "--sync", window, 720, 1137)
         time.sleep(.8)
         long_message("old-message-long-720", 1137)
@@ -547,9 +547,9 @@ def exercise(window, process, log, destination):
         f.wait(lambda: bounds("pins-body")[0] > 1000, "La disposition large n'est pas revenue")
         long_message("old-message-long-scrolled")
         close()
-        # Rapport réel fourni par l'utilisateur (bloc de code externe coupé,
-        # cinq tableaux), rendu MD puis HTML, dans l'aperçu et dans le fil
-        # virtualisé, aux deux tailles mesurées (720×1137 et 1440×900).
+        # Real report provided from outside (external code block cut, five
+        # tables), rendered as MD then HTML, in the preview and in the
+        # virtualised thread, at both measured sizes (720×1137 and 1440×900).
         for kind in ("markdown", "html"):
             for width, height in [(718, 1150), (1440, 900)]:
                 report_preview(kind, width, height)

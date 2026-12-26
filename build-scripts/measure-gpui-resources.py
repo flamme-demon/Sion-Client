@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
-"""Mesure isolée RSS/PSS/FD/threads/enfants/CPU/DRM d'un scénario GPUI.
+"""Isolated RSS/PSS/FD/threads/children/CPU/DRM measure of a GPUI scenario.
 
-Pilote extrait de `docs/audit-ressources-gpui.md` §3.6, étendu pour conserver :
-- l'empreinte du binaire et du module `libsion_video.so` réellement mappé ;
-- les noms de threads (décodeurs `sion-video-native` / `sion-audio-*`) ;
-- la distinction sortie propre Ctrl+Q / arrêt de secours du harnais ;
-- un inventaire des fichiers d'import après sortie confirmée.
+It also keeps:
+- the fingerprint of the binary and of the `libsion_video.so` module really mapped;
+- the names of the threads (`sion-video-native` / `sion-audio-*` decoders);
+- the difference between a clean Ctrl+Q exit and an emergency stop by the harness;
+- an inventory of the import files after a confirmed exit.
 
-Aucun réseau, aucun compte, aucune caméra : uniquement les fixtures de preview.
-Les métriques ne portent que sur le PID lancé par ce script et ses descendants ;
-`vram_bytes`/`gtt_bytes` valent `null` quand le noyau ne les expose pas (jamais 0).
+No network, account or camera: preview fixtures only. The metrics only cover the
+PID started by this script and its descendants; `vram_bytes`/`gtt_bytes` are `null`
+when the kernel does not expose them (never 0).
 """
 import argparse
 import hashlib
@@ -28,8 +28,8 @@ ROOT = Path(__file__).resolve().parent.parent
 FIXTURES = ROOT / "build-scripts/fixtures/media"
 CLOCK = os.sysconf("SC_CLK_TCK")
 DECODER_HINTS = ("sion-video", "sion-audio", "ffmpeg")
-# S2 charge la même image locale que `check-gpui-images.py` ; le serveur
-# n'écoute que sur 127.0.0.1 et le cache produit reste borné à 32 MiB / 256.
+# S2 loads the same local picture as `check-gpui-images.py`; the server only
+# listens on 127.0.0.1 and the product cache stays limited to 32 MiB / 256.
 IMAGE_FIXTURE = ROOT / "public/branding/demarrage-desktop.webp"
 IMAGE_ENTRIES = 1600
 IMAGE_CACHE_LIMIT = 32 * 1024 * 1024
@@ -54,7 +54,7 @@ def text(path):
 
 
 def kib(value):
-    """Valeur /proc en KiB (les champs s'appellent `*_kib`)."""
+    """/proc value in KiB (the fields are called `*_kib`)."""
     parts = value.split()
     if len(parts) != 2:
         return None
@@ -70,7 +70,7 @@ def kib(value):
 
 
 def bytes_of(value):
-    """Valeur /proc en octets (compteurs DRM, exprimés en kB par le noyau)."""
+    """/proc value in bytes (DRM counters, given in kB by the kernel)."""
     size = kib(value)
     return size * 1024 if size is not None else None
 
@@ -424,9 +424,9 @@ def run_share(f, out, provenance, warmup, lot_cycles, lots, rest):
     for _ in range(max(1, rest // 10)):
         time.sleep(10)
         sampler.sample("share/rest", "share", "rest", None)
-    # État laissé par le dernier cycle : le pilote réarme un flux avant le
-    # repos. On copie le rapport existant sans commande supplémentaire, pour
-    # distinguer ce repos armé du checkpoint propre `share/removed`.
+    # State left by the last cycle: the driver arms a stream again before the
+    # rest. The existing report is copied without an extra command, to tell this
+    # armed rest from the clean checkpoint `share/removed`.
     try:
         (out / "final-share-report.json").write_text(
             json.dumps(f.load("preview-share-report.json"), indent=2) + "\n")
@@ -438,11 +438,11 @@ def run_share(f, out, provenance, warmup, lot_cycles, lots, rest):
 
 
 def visible_board_cards(geometry, panel):
-    """Cartes de bibliothèque dont le rectangle touche le panneau memeboard.
+    """Library cards whose rectangle touches the memeboard panel.
 
-    `preview-layout.json` conserve les clés des cartes déjà peintes puis
-    sorties du viewport ; compter les clés brutes gonflerait le nombre de
-    cartes visibles. Le filtre garde la preuve de défilement honnête.
+    `preview-layout.json` keeps the keys of the cards painted then moved out of
+    the viewport; counting the raw keys would inflate the number of visible
+    cards. The filter keeps the scrolling proof honest.
     """
     cards = {}
     if not panel:
@@ -470,7 +470,7 @@ def capture_window(f, path):
 
 
 def pixel_changed_ratio(before, after):
-    """Fraction de pixels gris dont l'écart dépasse 8/255 (captures redimensionnées)."""
+    """Fraction of grey pixels whose difference exceeds 8/255 (resized captures)."""
     from PIL import Image, ImageChops
     size = (480, 300)
     with Image.open(before) as left, Image.open(after) as right:
@@ -482,10 +482,11 @@ def pixel_changed_ratio(before, after):
 
 
 def run_images(f, out, provenance, warmup, lot_cycles, lots, rest, requests):
-    """S2 court : charge réelle, défilement, évictions et rechargements du cache.
+    """Short S2: real loading, scrolling, evictions and reloads of the cache.
 
-    `requests` est la liste des GET réellement reçus par le serveur local ;
-    `preview-images.json` donne l'état interne du cache (`loaded`, `bytes`).
+    `requests` is the list of the GETs really received by the local server;
+    `preview-images.json` gives the internal state of the cache (`loaded`,
+    `bytes`).
     """
     metrics = out / "metrics.jsonl"
     metrics.unlink(missing_ok=True)
@@ -536,8 +537,8 @@ def run_images(f, out, provenance, warmup, lot_cycles, lots, rest, requests):
         return {
             "requests": len(requests), "unique_requests": len(set(requests)),
             "loaded": now_cache.get("loaded"), "bytes": now_cache.get("bytes"),
-            # `preview-layout.json` conserve les rectangles des cartes déjà
-            # peintes : ce nombre est cumulatif, pas le nombre visible.
+            # `preview-layout.json` keeps the rectangles of the cards already
+            # painted: this number is cumulative, not the visible count.
             "painted_cards": len(now_cards),
             "min_card": min(now_cards) if now_cards else None,
             "max_card": max(now_cards) if now_cards else None,
@@ -565,8 +566,8 @@ def run_images(f, out, provenance, warmup, lot_cycles, lots, rest, requests):
         capture_window(f, before_png)
         f.xdo("mousemove", "--window", f.window,
               round(panel[0] + panel[2] / 2), round(panel[1] + panel[3] / 2))
-        # 128 crans : assez pour charger plusieurs rangées et atteindre le
-        # plafond du cache (32 MiB / 256 entrées) sur 10 cycles.
+        # 128 notches: enough to load several rows and reach the limit of the
+        # cache (32 MiB / 256 entries) over 10 cycles.
         f.xdo("click", "--repeat", 128, "--delay", 15, 5)
         wait_for_scroll(previous)
         time.sleep(2.0)
@@ -578,11 +579,10 @@ def run_images(f, out, provenance, warmup, lot_cycles, lots, rest, requests):
             "defilement insuffisant", previous, after)
         assert after["requests"] > previous["requests"], ("aucune image chargee", after)
         assert (after["bytes"] or 0) <= IMAGE_CACHE_LIMIT, ("cache hors limite", after)
-        # La fixture renvoie la même image pour toutes les cartes : après
-        # quelques écrans, deux captures peuvent être identiques alors que la
-        # liste a bien avancé. La preuve de défilement est l'index de carte
-        # maximale + les GET ; le diff pixel est gardé et vérifié au moins une
-        # fois sur la passe.
+        # The fixture sends the same picture for all the cards: after a few
+        # screens, two captures may be identical although the list did move. The
+        # scrolling proof is the largest card index + the GETs; the pixel
+        # difference is kept and checked at least once in the run.
         sampler.sample("images/scrolled", "images", phase, cycle, {
             "lot": lot, **after, "pixel_changed": changed,
         })
@@ -590,8 +590,8 @@ def run_images(f, out, provenance, warmup, lot_cycles, lots, rest, requests):
 
     assert diffs and max(diffs) >= 0.02, (
         "aucun changement visuel pendant la passe", diffs)
-    # Retour en haut : 6 × 100 crans, puis on laisse le rendu et les
-    # rechargements se stabiliser. La passe mesurée a utilisé ce retour.
+    # Back to the top: 6 × 100 notches, then the rendering and the reloads
+    # settle.
     top_png = out / "images-retour-haut.png"
     for _ in range(6):
         f.xdo("click", "--repeat", 100, "--delay", 10, 4)
@@ -684,15 +684,15 @@ def run_close_import(binary, out, mode, quit_path="keyboard"):
         f = feedback.Fixture(window, process, log, destination)
         folder = f.profile / "cache/imports"
         folder.mkdir(parents=True, exist_ok=True)
-        # Un fichier d'une autre instance ne doit jamais être balayé : il porte
-        # un nom que l'import courant ne possède pas et reste après la sortie.
+        # A file of another instance must never be swept: it has a name that the
+        # current import does not own, and stays after the exit.
         marker = folder / "sentinelle-autre-job.bin"
         marker_bytes = b"sentinelle d'une autre instance\n"
         marker.write_bytes(marker_bytes)
         sentinel.update({"path": str(marker), "before": hashed(marker),
                          "exists_after": None})
-        # L'original choisi par l'utilisateur vit hors de cache/imports et ne
-        # doit être ni déplacé ni supprimé par le nettoyage.
+        # The original chosen by the user lives outside cache/imports and must
+        # be neither moved nor deleted by the cleaning.
         drafts = f.profile / "drafts"
         drafts.mkdir(parents=True, exist_ok=True)
         original = drafts / f"original-sentinelle.{'mp4' if meme else 'wav'}"
@@ -739,7 +739,7 @@ def run_close_import(binary, out, mode, quit_path="keyboard"):
             if prepared:
                 prepared["exists_after_close"] = Path(prepared["path"]).is_file()
         else:
-            staged["exists_after_close"] = None  # modale laissée ouverte
+            staged["exists_after_close"] = None  # dialog left open
             if prepared:
                 prepared["exists_after_close"] = None
         (destination / "staged.json").write_text(json.dumps(staged, indent=2) + "\n")
@@ -749,13 +749,13 @@ def run_close_import(binary, out, mode, quit_path="keyboard"):
 
     started = time.monotonic()
     error = None
-    # WM_DELETE_WINDOW est le chemin « gestionnaire de fenêtre » ; le rendu
-    # reste headless (capture Xvfb), la sortie seule change.
+    # WM_DELETE_WINDOW is the "window manager" path; the rendering stays
+    # headless (Xvfb capture), only the exit changes.
     if quit_path == "window-manager":
         os.environ["SION_GPUI_QUIT"] = "window"
     try:
         ui.run_scenario(binary, destination, scenario, exercise=exercise)
-    except BaseException as exception:  # le harnais a tué le processus : on le dit
+    except BaseException as exception:  # the harness killed the process: say so
         error = repr(exception)
     finally:
         os.environ.pop("SION_GPUI_QUIT", None)
@@ -900,7 +900,7 @@ def main():
             threading.Thread(target=server.serve_forever, daemon=True).start()
             os.environ["SION_GPUI_TEST_IMAGE_ORIGIN"] = (
                 f"http://127.0.0.1:{server.server_port}")
-            # Boucle locale : refusée hors d'un aperçu de fixture.
+            # Loopback: refused outside a fixture preview.
             os.environ["SION_GPUI_PREVIEW_LINK_FIXTURE"] = "1"
             os.environ["SION_GPUI_TEST_BOARD_ENTRIES"] = str(IMAGE_ENTRIES)
             try:

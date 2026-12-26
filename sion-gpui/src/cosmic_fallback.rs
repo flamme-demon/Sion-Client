@@ -1,9 +1,9 @@
-//! Patch `cosmic-text/0001` : un caractère absent des polices prévues.
+//! Patch `cosmic-text/0001`: a character missing from the expected fonts.
 //!
-//! Sans le patch, cosmic-text essaie alors chaque police du système, puis les
-//! garde toutes chargées : 245 polices et ~37 Mo (fichiers projetés et tables
-//! de mise en forme) dans une session réelle, 930 fichiers projetés dans ce
-//! test. Chaque nouvelle mise en page du caractère refait le balayage.
+//! Without the patch, cosmic-text then tries every font of the system, and
+//! keeps them all loaded: 245 fonts and ~37 MB (mapped files and shaping
+//! tables) in a real session, 930 mapped files in this test. Each new layout of
+//! the character scans them again.
 use cosmic_text::{Attrs, Buffer, FontSystem, Metrics, Shaping, Weight};
 
 fn shape(fonts: &mut FontSystem, text: &str) {
@@ -22,9 +22,9 @@ fn a_rare_character_loads_the_system_fonts_once_and_keeps_only_useful_ones() {
     }
     shape(&mut fonts, "Sion");
     let baseline = fonts.loaded_font_count();
-    // U+0378 : jamais attribué, aucune police. U+1BC00 (duployé), U+E0A0 et
-    // U+F09B (icônes Powerline et Nerd Font) : présents seulement dans des
-    // polices que les replis prévus ne citent pas, quand elles sont installées.
+    // U+0378: never assigned, no font. U+1BC00 (Duployan), U+E0A0 and U+F09B
+    // (Powerline and Nerd Font icons): only present in fonts that the expected
+    // fallbacks do not list, when they are installed.
     for (rank, rare) in ['\u{378}', '\u{1BC00}', '\u{E0A0}', '\u{F09B}'].into_iter().enumerate() {
         let before = fonts.font_load_count();
         shape(&mut fonts, &format!("Sion {rare}"));
@@ -35,7 +35,7 @@ fn a_rare_character_loads_the_system_fonts_once_and_keeps_only_useful_ones() {
             "U+{:04X} : {kept} polices gardées ({baseline} avant, {scanned} essayées)",
             rare as u32
         );
-        // Même caractère dans un autre texte : ni balayage ni rechargement.
+        // Same character in another text: neither a scan nor a reload.
         let loads = fonts.font_load_count();
         shape(&mut fonts, &format!("Encore {rare} ici"));
         assert_eq!(

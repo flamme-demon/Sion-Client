@@ -22,7 +22,7 @@ export function useMeetingStreams(): MeetingStream[] {
   const local = useCameraStore((s) => s.published);
   const localIdentity = useCameraStore((s) => s.identity);
   const room = useAppStore((s) => s.connectedVoiceChannel);
-  // Les niveaux audio ne changent pas ce catalogue ; aucune frame dans React.
+  // The audio levels do not change this catalog; no frame in React.
   const peers = useLiveKitStore(useShallow((s) => s.participants
     .filter((p) => p.isCameraEnabled || p.isScreenSharing)
     .map((p) => JSON.stringify([p.identity, p.name, !!p.isCameraEnabled, p.isScreenSharing, !!p.isScreenSharingAudio]))));
@@ -46,7 +46,7 @@ export function selectedMeetingStreams(streams: MeetingStream[], selection: stri
   return selection === null ? streams : streams.filter((s) => selection.includes(s.key));
 }
 
-/** Détache les flux dans la fenêtre flottante de l'application. */
+/** Detaches the streams in the floating window of the application. */
 export function showVideoMeeting(streams: MeetingStream[]) {
   const state = useVideoMeetingStore.getState();
   const selection = state.mode === "closed" ? null : state.selection;

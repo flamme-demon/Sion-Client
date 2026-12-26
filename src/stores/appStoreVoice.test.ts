@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll, beforeEach } from "vitest";
 
-// Le store lit localStorage dès son évaluation (fichiers téléchargés) : sans ce
-// stub préalable, le simple import échoue dans l'environnement node.
+// The store reads localStorage as soon as it is evaluated (downloaded files):
+// without this stub first, the import alone fails in the node environment.
 const store: Record<string, string> = {};
 beforeAll(() => {
   Object.defineProperty(globalThis, "localStorage", {
@@ -27,21 +27,8 @@ describe("disconnectVoice", () => {
       connectedVoiceChannel: "!salon:example.org",
       isMuted: true,
       isDeafened: true,
-      isScreenSharing: true,
       e2eeUnhealthy: true,
     });
-  });
-
-  /**
-   * Une coupure réseau est réparée par LiveKit, qui republie les pistes : le
-   * partage reprend et l'indicateur reste juste. Un kick est au contraire une
-   * déconnexion définitive suivie d'une nouvelle session, où rien n'est
-   * republié — laisser l'indicateur allumé faisait que le premier clic au
-   * retour tentait d'arrêter un partage inexistant au lieu d'en démarrer un.
-   */
-  it("éteint le partage d'écran", () => {
-    useAppStore.getState().disconnectVoice();
-    expect(useAppStore.getState().isScreenSharing).toBe(false);
   });
 
   it("remet à zéro l'état vocal complet", () => {

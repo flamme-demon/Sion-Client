@@ -63,7 +63,7 @@ export function AttachButton({ action = "menu", disabled = false }: { action?: "
                 onMouseEnter={(e) => { e.currentTarget.style.background = 'var(--color-surface-container-highest)'; }}
                 onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; }}
                 onClick={() => { setMenuOpen(false); inputRef.current?.click(); }}>
-                <FileIcon /> {t("chat.attachFileItem")}
+                <FileIcon /> {t("common.file")}
               </button>
               <button type="button" style={itemStyle} disabled={!activeChannel}
                 onMouseEnter={(e) => { e.currentTarget.style.background = 'var(--color-surface-container-highest)'; }}
@@ -76,11 +76,11 @@ export function AttachButton({ action = "menu", disabled = false }: { action?: "
         )}
       </div>
 
-      {/* HORS du bloc de survol, et c'est tout le sujet. Ces fenêtres ont un
-          fond plein écran : rendues dedans, tout l'écran devenait « le
-          trombone ». Le menu se rouvrait au moindre mouvement sur la fenêtre,
-          puis ne se refermait plus — la souris n'en sortait jamais — et restait
-          posé sur l'aperçu du fichier qu'on venait d'importer (22/09). */}
+      {/* OUTSIDE the hover block, and that is the whole point. These windows
+          have a full screen background: rendered inside it, the whole screen
+          became "the paperclip". The menu opened again at the slightest move
+          over the window, then never closed, since the pointer never left it,
+          and stayed over the preview of the imported file. */}
       {showPoll && activeChannel && <PollCreateModal roomId={activeChannel} onClose={() => setShowPoll(false)} />}
     </>
   );

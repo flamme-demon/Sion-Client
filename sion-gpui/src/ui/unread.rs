@@ -1,19 +1,19 @@
-//! Pastilles de non-lus : le cœur ne publie aucun compteur, l'interface les
-//! calcule comme le client Tauri — messages reçus après le repère de lecture
-//! du salon, hors messages propres et hors salon actif, puis somme par espace.
-//! Les repères vivent dans les préférences : sans persistance, chaque
-//! relancement repartirait de zéro et aucune pastille n'apparaîtrait.
+//! Unread badges: the core publishes no counter, the interface computes them —
+//! messages received after the read marker of the room, without the user's own
+//! messages and without the active room, then a sum per space. The markers live
+//! in the preferences: without persistence, each restart would begin from zero
+//! and no badge would appear.
 use super::*;
 
 #[derive(Default, Debug, PartialEq)]
 pub(super) struct Unread {
     pub rooms: HashMap<String, usize>,
     pub spaces: HashMap<String, usize>,
-    /// Somme des non-lus des conversations privées : la pastille du bouton MP
-    /// du rail, `unreadDMs` côté Tauri.
+    /// Sum of the unread messages of the direct messages: the badge of the DM
+    /// button of the rail.
     pub dms: usize,
-    /// Somme des non-lus des salons hors Espace : la pastille du bouton
-    /// Accueil. Chaque salon n'alimente qu'une pastille du rail.
+    /// Sum of the unread messages of the rooms outside any space: the badge of
+    /// the Home button. Each room feeds only one badge of the rail.
     pub home: usize,
 }
 
@@ -26,14 +26,14 @@ impl Unread {
     }
 }
 
-/// Un salon alimente la pastille de son espace s'il est réellement listé par
-/// le rail de cet espace. C'est la règle de `useNonLusNavigation` côté Tauri
-/// (`salonsDansEspace`) : ni espace, ni tableau sonore, ni MP, ni invitation.
+/// A room feeds the badge of its space when it is really listed by the rail of
+/// this space: neither a space, nor a soundboard, nor a direct message, nor an
+/// invitation.
 ///
-/// Le Soundboard d'un espace est un `m.space.child` comme un autre, mais il se
-/// consulte par le panneau dédié et n'apparaît jamais dans le rail : Tauri
-/// l'écarte avant de compter. Sans ce filtre, ses messages gonflent la
-/// pastille de l'espace alors qu'aucun salon visible ne porte de pastille.
+/// The Soundboard of a space is an `m.space.child` like any other, but it is
+/// viewed through the dedicated panel and never appears in the rail. Without
+/// this filter, its messages would swell the badge of the space while no
+/// visible room carries a badge.
 pub(super) fn compte_dans_espace(salon: &Salon) -> bool {
     !super::salon_masque(salon)
         && !salon.is_space
@@ -42,9 +42,9 @@ pub(super) fn compte_dans_espace(salon: &Salon) -> bool {
         && salon.membership != "invite"
 }
 
-/// Les salons rangés dans un Espace rejoint. Un Espace où l'on n'est
-/// qu'invité ne s'ouvre pas depuis le rail : ses salons déjà rejoints vont à
-/// l'Accueil, sinon on ne les verrait nulle part.
+/// The rooms stored in a joined space. A space to which the user is only
+/// invited does not open from the rail: its rooms already joined go to Home,
+/// otherwise they would be seen nowhere.
 pub(super) fn rattaches(rooms: &[Salon]) -> HashSet<&str> {
     rooms
         .iter()
@@ -53,13 +53,14 @@ pub(super) fn rattaches(rooms: &[Salon]) -> HashSet<&str> {
         .collect()
 }
 
-/// Un salon de l'Accueil : un salon que listerait un Espace, mais rangé dans
-/// aucun Espace rejoint (rejoint par un lien, une invitation directe…).
+/// A room of Home: a room that a space would list, but stored in no joined
+/// space (joined through a link, a direct invitation…).
 pub(super) fn hors_espace(salon: &Salon, rattaches: &HashSet<&str>) -> bool {
     compte_dans_espace(salon) && !rattaches.contains(salon.id.as_str())
 }
 
-/// Ce que les fils changent au compte, quand l'affichage est « Fils à part ».
+/// What the threads change to the count, when the display is "Separate
+/// threads".
 pub(super) struct ThreadPrefs<'a> {
     pub separate: bool,
     pub markers: &'a BTreeMap<String, i64>,
@@ -92,10 +93,10 @@ pub(super) fn compter(
     compter_fils(timelines, markers, fallback, me, active, rooms, admin, &ThreadPrefs::default())
 }
 
-/// [`compter`] selon l'affichage des fils. En « Fils à part », une réponse de
-/// fil ne se lit pas dans le salon : elle compte si son fil est suivi et
-/// qu'elle est plus récente que le repère de ce fil, sauf « envoyée aussi
-/// dans le salon », comptée comme un message du salon.
+/// [`compter`] following the display of the threads. In "Separate threads", a
+/// thread reply is not read in the room: it counts when its thread is followed
+/// and it is more recent than the marker of this thread, except "also sent to
+/// the room", counted like a message of the room.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn compter_fils(
     timelines: &HashMap<String, FilSalon>,
@@ -108,19 +109,18 @@ pub(super) fn compter_fils(
     threads: &ThreadPrefs<'_>,
 ) -> Unread {
     let mut unread = Unread::default();
-    // On boucle sur les salons publiés, pas sur les fils chargés : Tauri ne
-    // compte que les `channels` qu'il connaît, et un fil orphelin (salon
-    // quitté, identifiant absent de la liste) ne doit pas produire de pastille.
+    // The loop goes over the published rooms, not the loaded timelines: an
+    // orphan timeline (room left, identifier missing from the list) must not
+    // produce a badge.
     for room in rooms {
-        // Même filtre d'entrée que Tauri : un espace, un tableau sonore ou une
-        // invitation ne porte jamais de pastille de salon. Les MP restent
-        // comptés, leur pastille s'affiche sur la ligne des messages privés.
+        // A space, a soundboard or an invitation never carries a room badge.
+        // The direct messages stay counted, their badge shows on the direct
+        // messages line.
         if room.is_space || room.is_soundboard || room.membership == "invite" || super::salon_masque(room) {
             continue;
         }
-        // Le salon d'administration ne compte jamais, ni pour lui-même ni
-        // reporté sur son espace : `useNonLusNavigation` l'écarte de la boucle
-        // avant tout calcul (`ch.id === adminRoom`).
+        // The administration room never counts, neither for itself nor for its
+        // space.
         if active == Some(room.id.as_str()) || admin == Some(room.id.as_str()) {
             continue;
         }
@@ -138,8 +138,8 @@ pub(super) fn compter_fils(
         let mut followed: HashMap<&str, bool> = HashMap::new();
         let mut count = 0;
         for message in &timeline.messages {
-            // Les réponses du robot de commandes ne sont pas des messages :
-            // une salle où il est le seul expéditeur reste à zéro.
+            // The answers of the command bot are not messages: a room where it
+            // is the only sender stays at zero.
             if message.sender_id == me || crate::notifications::is_admin_bot(&message.sender_id) {
                 continue;
             }
@@ -161,16 +161,16 @@ pub(super) fn compter_fils(
         if count > 0 {
             unread.rooms.insert(room.id.clone(), count);
         }
-        // Tauri calcule `unreadDMs` en sommant les salons `isDM` : le MP garde
-        // sa pastille de ligne dans `rooms` et alimente en plus le bouton MP.
+        // The direct message keeps its line badge in `rooms` and also feeds the
+        // DM button.
         if room.is_dm {
             unread.dms += count;
         }
     }
-    // La pastille d'un espace est la somme des pastilles de ses salons
-    // affichables. Un enfant absent de la liste publiée (salon non rejoint,
-    // quitté) n'a pas de fil et ne compte pas ; un tableau sonore, un MP ou un
-    // sous-espace n'est pas dans le rail et ne compte pas non plus.
+    // The badge of a space is the sum of the badges of its rooms that can be
+    // displayed. A child missing from the published list (room not joined,
+    // left) has no timeline and does not count; a soundboard, a direct message
+    // or a sub-space is not in the rail and does not count either.
     let par_id: HashMap<&str, &Salon> = rooms.iter().map(|room| (room.id.as_str(), room)).collect();
     for space in rooms.iter().filter(|room| room.is_space) {
         let total: usize = space
@@ -194,9 +194,9 @@ pub(super) fn compter_fils(
 }
 
 impl SionApp {
-    /// Retient que tout est lu dans ce salon. Appelé quand on l'ouvre et à
-    /// chaque message qui y arrive : le repère suit la vue, et il est écrit
-    /// sur disque (le backend regroupe les écritures).
+    /// Remembers that everything is read in this room. Called when it is opened
+    /// and at each message that arrives there: the marker follows the view, and
+    /// it is written to the disk (the backend groups the writes).
     pub(super) fn mark_room_read(&mut self, room: &str) {
         let Some(newest) = self
             .timelines
@@ -219,10 +219,10 @@ impl SionApp {
         self.preferences.last_seen_at = seen.max(newest);
         self.persist();
     }
-    /// Repère des salons jamais ouverts : le dernier instant où l'utilisateur
-    /// a lu quelque chose, d'une session à l'autre. Au tout premier
-    /// lancement il n'existe pas, et on ne compte alors que ce qui arrive
-    /// après le démarrage plutôt que tout l'historique rechargé.
+    /// Marker of the rooms never opened: the last time the user read something,
+    /// from one session to the next. At the very first launch it does not
+    /// exist, and only what arrives after the startup is then counted rather
+    /// than the whole reloaded history.
     pub(super) fn read_fallback(&self) -> i64 {
         if self.preferences.last_seen_at > 0 {
             self.preferences.last_seen_at
@@ -230,7 +230,7 @@ impl SionApp {
             self.started_at
         }
     }
-    /// Repère de lecture d'un salon (son repère, sinon le repère commun).
+    /// Read marker of a room (its own marker, otherwise the shared one).
     pub(super) fn room_marker(&self, room: &str) -> i64 {
         self.preferences
             .read_markers
@@ -258,7 +258,7 @@ impl SionApp {
 
 #[cfg(test)]
 mod tests {
-    // Pas de `use super::*` : le prélude de GPUI exporte un attribut `test`.
+    // No `use super::*`: the GPUI prelude exports a `test` attribute.
     use super::{Unread, compter};
     use sion_matrix::{FilSalon, Message, Salon};
     use std::collections::{BTreeMap, HashMap};
@@ -299,25 +299,8 @@ mod tests {
         Salon {
             id: id.into(),
             name: id.trim_start_matches('!').into(),
-            topic: None,
-            icon: None,
-            has_voice: false,
-            voice_users: vec![],
-            created_at: 0,
-            last_activity: 0,
-            is_dm: false,
-            dm_user_id: None,
-            dm_avatar_url: None,
-            is_soundboard: false,
-            is_space: false,
-            space_children: vec![],
-            common_room_ids: vec![],
             membership: "join".into(),
-            board_room_id: None,
-            is_transcript: false,
-            transcript_parent: None,
-            knock_requests: 0,
-            invited_by: None,
+            ..Salon::default()
         }
     }
 
@@ -336,9 +319,9 @@ mod tests {
         }
     }
 
-    /// La maison porte la somme des salons rangés dans aucun Espace rejoint :
-    /// ni ceux de l'Espace, ni les MP, ni le salon d'administration. Un
-    /// Espace seulement invité ne range rien.
+    /// The house carries the sum of the rooms stored in no joined space:
+    /// neither those of the space, nor the direct messages, nor the
+    /// administration room. A space that is only an invitation stores nothing.
     #[test]
     fn la_pastille_de_l_accueil_somme_les_salons_hors_espace() {
         let mut timelines = HashMap::new();
@@ -365,8 +348,8 @@ mod tests {
         assert_eq!(unread.dms, 4);
     }
 
-    /// On ne retient que ce qui est arrivé après le repère, hors messages de
-    /// l'utilisateur, et on l'agrège par espace.
+    /// Only what arrived after the marker is kept, without the user's messages,
+    /// and it is summed per space.
     #[test]
     fn counts_only_newer_incoming_messages_and_sums_spaces() {
         let mut timelines = HashMap::new();
@@ -383,7 +366,7 @@ mod tests {
                 ],
             ),
         );
-        // Salon jamais ouvert : on ne compte que depuis le lancement.
+        // Room never opened: only counted since the launch.
         timelines.insert(
             "!b".to_string(),
             timeline(
@@ -411,7 +394,7 @@ mod tests {
         assert_eq!(unread.room("!b"), 1);
         assert_eq!(unread.space("!espace"), 3);
 
-        // Le salon actif ne compte pas pour lui-même ; l'espace suit.
+        // The active room does not count for itself; the space follows.
         let unread = compter(
             &timelines,
             &markers,
@@ -451,10 +434,11 @@ mod tests {
                 vec![
                     racine,
                     autre,
-                    // Fil lancé par moi : suivi, compté après son repère.
+                    // Thread started by the user: followed, counted after its
+                    // marker.
                     reponse(3_000, "@alex:sion.test", "$suivi"),
                     reponse(4_000, "@alex:sion.test", "$suivi"),
-                    // Fil non suivi : jamais compté.
+                    // Thread not followed: never counted.
                     reponse(5_000, "@alex:sion.test", "$autre"),
                     reponse(6_000, "@alex:sion.test", "$autre"),
                 ],
@@ -477,7 +461,7 @@ mod tests {
             &super::ThreadPrefs { separate: true, markers: &fils, follow: &suivi },
         );
         assert_eq!(separe.room("!a"), 1);
-        // Suivre l'autre fil à la main fait compter sa réponse.
+        // Following the other thread by hand makes its reply count.
         let suivi = BTreeMap::from([("$autre".to_string(), true)]);
         let separe = super::compter_fils(
             &timelines,
@@ -511,8 +495,8 @@ mod tests {
         assert_eq!(unread, Unread::default());
     }
 
-    /// Un repère persisté d'une session précédente doit rendre non lus les
-    /// messages arrivés entre-temps, sans avoir rouvert le salon.
+    /// A marker persisted by a previous session must make the messages that
+    /// arrived in the meantime unread, without the room being opened again.
     #[test]
     fn a_persisted_marker_counts_messages_received_while_away() {
         let mut timelines = HashMap::new();
@@ -540,11 +524,10 @@ mod tests {
         assert_eq!(unread.room("!a"), 1);
     }
 
-    /// Tauri écarte le salon d'administration avant tout calcul
-    /// (`useNonLusNavigation` : `ch.id === adminRoom`) et ne compte pas les
-    /// réponses du robot : aucune pastille sur la salle, aucun report sur
-    /// l'espace ni sur le total, et le MP avec le robot ne garde que les
-    /// messages humains.
+    /// The administration room is set aside before any computation and the
+    /// answers of the bot do not count: no badge on the room, nothing carried
+    /// to the space nor to the total, and the direct message with the bot only
+    /// keeps the human messages.
     #[test]
     fn the_admin_room_and_the_bot_never_count_as_unread() {
         let mut timelines = HashMap::new();
@@ -559,8 +542,8 @@ mod tests {
                 ],
             ),
         );
-        // MP avec le robot : l'élection ne le désigne pas, mais ses réponses
-        // ne comptent pas et le message humain, si.
+        // Direct message with the bot: the election does not designate it, but
+        // its answers do not count while the human message does.
         timelines.insert(
             "!bot-dm".to_string(),
             timeline(
@@ -571,9 +554,9 @@ mod tests {
                 ],
             ),
         );
-        // L'espace contient le salon admin et le MP, comme l'agrégat Tauri :
-        // le MP est un salon privé, il ne compte pas dans la pastille d'espace
-        // (`salonsDansEspace` l'écarte) mais garde la sienne sur la ligne MP.
+        // The space contains the admin room and the direct message: the latter
+        // does not count in the badge of the space but keeps its own on the DM
+        // line.
         let mut mp = salon("!bot-dm");
         mp.is_dm = true;
         let rooms = vec![
@@ -592,12 +575,13 @@ mod tests {
             Some("!admin"),
         );
         assert_eq!(unread.room("!admin"), 0);
-        // Le MP du robot est la pastille de la ligne de MP : un humain, un.
+        // The direct message of the bot is the badge of the DM line: one human,
+        // one.
         assert_eq!(unread.room("!bot-dm"), 1);
         assert_eq!(unread.space("!espace"), 0);
 
-        // Avant que la navigation n'ait élu le salon (démarrage), le filtre
-        // d'expéditeur tient déjà : seuls les humains du salon admin restent.
+        // Before the navigation elected the room (startup), the sender filter
+        // already holds: only the humans of the admin room are left.
         let unread = compter(
             &timelines,
             &BTreeMap::new(),
@@ -610,10 +594,10 @@ mod tests {
         assert_eq!(unread.room("!admin"), 2);
     }
 
-    /// La pastille du bouton MP est la somme des non-lus des conversations
-    /// privées (`unreadDMs` côté Tauri) : chaque MP garde aussi sa pastille de
-    /// ligne, mais un MP n'est jamais listé par le rail et n'alimente donc pas
-    /// la pastille d'un espace.
+    /// The badge of the DM button is the sum of the unread messages of the
+    /// direct messages: each one also keeps its line badge, but a direct
+    /// message is never listed by the rail and so does not feed the badge of a
+    /// space.
     #[test]
     fn direct_messages_sum_on_the_dm_button_and_never_feed_a_space() {
         let mut timelines = HashMap::new();
@@ -663,8 +647,8 @@ mod tests {
         );
     }
 
-    /// Les exclusions de `unreadDMs` : le MP actif, ses propres messages et une
-    /// invitation ne portent aucune pastille sur le bouton MP.
+    /// Exclusions: the active direct message, the user's own messages and an
+    /// invitation carry no badge on the DM button.
     #[test]
     fn active_own_and_invited_direct_messages_do_not_count() {
         let mut timelines = HashMap::new();
@@ -703,8 +687,8 @@ mod tests {
         assert_eq!(unread, Unread::default());
     }
 
-    /// La règle d'agrégation est celle du rail : un salon n'alimente la
-    /// pastille de l'espace que s'il y est réellement listé.
+    /// The aggregation rule is that of the rail: a room only feeds the badge of
+    /// the space when it is really listed there.
     #[test]
     fn only_the_rooms_listed_by_the_rail_feed_the_space_badge() {
         use super::compte_dans_espace;
@@ -726,16 +710,16 @@ mod tests {
         assert!(!compte_dans_espace(&invitation));
     }
 
-    /// Capture du 17/11 : « Le Noobistant » affichait 4 alors qu'aucun salon
-    /// visible n'avait de pastille et que l'utilisateur venait d'écrire dans le
-    /// salon actif. Les 4 venaient du Soundboard (`#soundboard:`, un
-    /// `m.space.child` caché du rail) : quatre vidéos reçues après le repère.
-    /// La pastille d'espace doit être la somme des pastilles visibles.
+    /// A space showed 4 while no visible room had a badge and the user had just
+    /// written in the active room. The 4 came from the Soundboard
+    /// (`#soundboard:`, an `m.space.child` hidden from the rail): videos
+    /// received after the marker. The badge of a space must be the sum of the
+    /// visible badges.
     #[test]
     fn a_hidden_soundboard_child_does_not_feed_the_space_badge() {
         let mut timelines = HashMap::new();
-        // Salon actif : mes deux derniers messages, donc dernier expéditeur =
-        // moi, et le repère vaut leur horodatage.
+        // Active room: the user's last two messages, so the last sender is the
+        // user, and the marker equals their timestamp.
         timelines.insert(
             "!chihuahua".to_string(),
             timeline(
@@ -747,7 +731,7 @@ mod tests {
                 ],
             ),
         );
-        // Soundboard : quatre messages reçus après 1_430, aucun repère propre.
+        // Soundboard: four messages received after 1_430, no marker of its own.
         timelines.insert(
             "!soundboard".to_string(),
             timeline(
@@ -760,8 +744,8 @@ mod tests {
                 ],
             ),
         );
-        // Un vrai salon visible porte deux non-lus : c'est le seul report
-        // attendu sur l'espace.
+        // A real visible room carries two unread messages: this is the only sum
+        // expected on the space.
         timelines.insert(
             "!general".to_string(),
             timeline(
@@ -772,7 +756,7 @@ mod tests {
                 ],
             ),
         );
-        // Fil orphelin (salon quitté/absent de la liste) : jamais de pastille.
+        // Orphan timeline (room left/missing from the list): never a badge.
         timelines.insert(
             "!ghost".to_string(),
             timeline(
@@ -847,8 +831,8 @@ mod tests {
         assert_eq!(unread.room("!session"), 0, "salon de session masqué");
         assert_eq!(unread.space("!espace"), 0, "aucune pastille reportée");
         assert!(!super::compte_dans_espace(&session));
-        // Un salon ordinaire, lui, compte toujours.
-        assert_eq!(unread.room("!general"), 0); // pas de fil chargé
+        // An ordinary room always counts.
+        assert_eq!(unread.room("!general"), 0); // no loaded timeline
         assert!(super::compte_dans_espace(&salon("!general")));
     }
 }

@@ -1,19 +1,17 @@
-//! Autocomplétion du composeur : mentions « @ » et smileys « : ».
+//! Autocompletion of the composer: "@" mentions and ":" emojis.
 //!
-//! Réplique de `src/components/chat/ChatInput.tsx` — détection sur le texte
-//! avant le curseur (`@(\w*)$`, puis `:(\w{2,})$` seulement sans mention),
-//! filtrage des membres du salon actif (nom affiché ou identifiant, sans
-//! casse, huit au plus), shortcodes qui commencent par la requête d'abord puis
-//! ceux qui la contiennent, insertion qui remplace la requête et replace le
-//! curseur après le texte inséré. La liste se peint au-dessus de la zone de
-//! saisie (Tauri : `bottom: 100%`, 320 px de haut, ligne active surlignée).
+//! Detection on the text before the cursor (`@(\w*)$`, then `:(\w{2,})$` only
+//! without a mention), filtering of the members of the active room (displayed
+//! name or identifier, case-insensitive, eight at most), shortcodes that start
+//! with the query first then those that contain it, insertion that replaces the
+//! query and puts the cursor after the inserted text. The list is painted above
+//! the input area (320 px high, active line highlighted).
 //!
-//! L'envoi d'une mention n'est pas traité ici : le moteur construit
-//! `formatted_body` (liens matrix.to) et `m.mentions` à partir du seul texte
-//! (`src-tauri/sion-matrix/src/envoi.rs::mentions`, appelé par
-//! `envoyer_texte_transaction`), exactement comme le `parseMentions` du client
-//! Tauri. Insérer `@NomAffiché ` suffit donc : les deux clients produisent le
-//! même événement.
+//! Sending a mention is not handled here: the engine builds `formatted_body`
+//! (matrix.to links) and `m.mentions` from the text alone
+//! (`src-tauri/sion-matrix/src/envoi.rs::mentions`, called by
+//! `envoyer_texte_transaction`). Inserting `@DisplayedName ` is therefore
+//! enough.
 
 use super::*;
 
@@ -30,8 +28,8 @@ impl Kind {
             Self::Emoji => ':',
         }
     }
-    /// `@(\w*)` accepte la requête vide (le bouton « @ » ouvre la liste),
-    /// `:(\w{2,})` exige deux caractères comme la regex du client Tauri.
+    /// `@(\w*)` accepts the empty query (the "@" button opens the list),
+    /// `:(\w{2,})` requires two characters.
     fn minimum(self) -> usize {
         match self {
             Self::Mention => 0,
@@ -40,7 +38,7 @@ impl Kind {
     }
 }
 
-/// Requête en cours, telle que la détection l'a produite (minuscules).
+/// Current query, as the detection produced it (lower case).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Query {
     pub kind: Kind,
@@ -60,9 +58,8 @@ pub(super) enum Item {
     },
 }
 
-/// État de la liste flottante. `query` survit à Échap : la liste reste fermée
-/// tant que le texte ne change pas, puis la frappe suivante la rouvre, comme
-/// la remise à zéro de `mentionQuery`/`emojiQuery` côté Tauri.
+/// State of the floating list. `query` survives Escape: the list stays closed
+/// as long as the text does not change, then the next keystroke opens it again.
 #[derive(Clone, Debug, Default)]
 pub(super) struct Autocomplete {
     pub query: Option<Query>,
@@ -95,8 +92,8 @@ impl Autocomplete {
     }
 }
 
-/// `@(\w*)$` sur le texte avant le curseur, sinon `:(\w{2,})$`.
-/// `cursor` est un décalage d'octets (fin de sélection inclusive de l'Input).
+/// `@(\w*)$` on the text before the cursor, otherwise `:(\w{2,})$`. `cursor` is
+/// a byte offset (inclusive end of the selection of the Input).
 pub(super) fn detect(text: &str, cursor: usize) -> Option<Query> {
     let before = text.get(..cursor)?;
     for kind in [Kind::Mention, Kind::Emoji] {
@@ -123,8 +120,8 @@ pub(super) fn detect(text: &str, cursor: usize) -> Option<Query> {
     None
 }
 
-/// `getRoomMembers` filtré : nom affiché **ou** identifiant contenant la
-/// requête, sans casse, huit membres au plus, dans l'ordre du salon.
+/// Displayed name **or** identifier that contains the query, case-insensitive,
+/// eight members at most, in the order of the room.
 pub(super) fn mentions(members: &[sion_matrix::MembreSalon], query: &str) -> Vec<Item> {
     members
         .iter()
@@ -147,15 +144,15 @@ struct Shortcode {
     emoji: String,
 }
 
-/// Catalogue GitHub des shortcodes, dans l'ordre d'`EMOJI_DATA` de
-/// `src/utils/emojiData.ts` (même fichier source emojibase, même ordre), pour
-/// que la liste propose exactement les mêmes entrées.
+/// GitHub catalogue of the shortcodes, in the order of `EMOJI_DATA` of
+/// `src/utils/emojiData.ts` (same emojibase source file), so that both
+/// applications offer exactly the same entries.
 static SHORTCODES: std::sync::LazyLock<Vec<Shortcode>> = std::sync::LazyLock::new(|| {
     serde_json::from_str(include_str!("../../assets/emoji-shortcodes.json"))
         .expect("catalogue de shortcodes intégré")
 });
 
-/// `startsWith` d'abord, puis `contains`, huit au plus.
+/// `startsWith` first, then `contains`, eight at most.
 pub(super) fn emojis(query: &str) -> Vec<Item> {
     let (mut starts, mut rest) = (Vec::new(), Vec::new());
     for entry in SHORTCODES.iter() {
@@ -176,9 +173,10 @@ pub(super) fn emojis(query: &str) -> Vec<Item> {
         .collect()
 }
 
-/// Remplace la requête (`@mot` ou `:mot`) avant le curseur par `replacement`
-/// et rend le nouveau texte avec la position du curseur après le remplacement.
-/// Sans marqueur devant le mot, le texte est simplement inséré au curseur.
+/// Replaces the query (`@word` or `:word`) before the cursor with `replacement`
+/// and returns the new text with the position of the cursor after the
+/// replacement. Without a marker before the word, the text is simply inserted
+/// at the cursor.
 pub(super) fn replace(text: &str, cursor: usize, kind: Kind, replacement: &str) -> (String, usize) {
     let Some(before) = text.get(..cursor) else {
         return (text.to_owned(), cursor);
@@ -205,7 +203,7 @@ pub(super) fn replace(text: &str, cursor: usize, kind: Kind, replacement: &str) 
     (new_text, new_cursor)
 }
 
-/// Position (ligne, colonne en caractères) attendue par
+/// Position (line, column in characters) expected by
 /// `InputState::set_cursor_position`.
 pub(super) fn position(text: &str, cursor: usize) -> gpui_component::input::Position {
     let before = text.get(..cursor).unwrap_or(text);
@@ -215,10 +213,9 @@ pub(super) fn position(text: &str, cursor: usize) -> gpui_component::input::Posi
 }
 
 impl SionApp {
-    /// Recalcule la requête à chaque frame : le curseur bouge sans événement
-    /// `Change` (flèches, clic) et le client Tauri réévalue aussi dans
-    /// `handleChange`, appelé par `onSelect`. Quand le salon n'a pas encore ses
-    /// membres, la requête de détails existante est relancée.
+    /// Computes the query again at each frame: the cursor moves without a
+    /// `Change` event (arrows, click). When the room does not have its members
+    /// yet, the existing details request is sent again.
     pub(super) fn sync_autocomplete(&mut self, cx: &App) {
         let (text, cursor) = {
             let input = self.composer.read(cx);
@@ -240,13 +237,12 @@ impl SionApp {
                     .and_then(|room| self.details.get(room))
                     .map(|details| details.membres.as_slice())
                     .unwrap_or_default();
-                if let Some(room) = room {
-                    if !self.details.contains_key(&room)
+                if let Some(room) = room
+                    && !self.details.contains_key(&room)
                         && self.selecting_rooms.insert(room.clone())
                     {
                         self.backend.dispatch(Action::MemberDetails(room));
                     }
-                }
                 mentions(members, &query.text)
             }
             Kind::Emoji => emojis(&query.text),
@@ -256,10 +252,10 @@ impl SionApp {
         self.autocomplete.query = Some(query);
     }
 
-    /// Touches de la liste, lues avant les raccourcis de l'Input (qui lie
-    /// Entrée, Tab, haut/bas et Échap dans son contexte) : `intercept_keystrokes`
-    /// les capture au niveau de l'application. Rend `true` quand la liste a
-    /// consommé la touche.
+    /// Keys of the list, read before the shortcuts of the Input (which binds
+    /// Enter, Tab, up/down and Escape in its context): `intercept_keystrokes`
+    /// captures them at the level of the application. Returns `true` when the
+    /// list consumed the key.
     pub(super) fn autocomplete_key(
         &mut self,
         event: &gpui::KeystrokeEvent,
@@ -301,7 +297,7 @@ impl SionApp {
         }
     }
 
-    /// Insère l'entrée choisie à la place de la requête, sans envoyer.
+    /// Inserts the chosen entry in place of the query, without sending.
     pub(super) fn pick_autocomplete(
         &mut self,
         index: usize,
@@ -323,8 +319,8 @@ impl SionApp {
             Item::Emoji { emoji, .. } => emoji.clone(),
         };
         let (new_text, new_cursor) = replace(&text, cursor, query.kind, &replacement);
-        // La requête ne correspond plus au texte inséré : la prochaine frame
-        // ferme la liste sans la rouvrir.
+        // The query no longer matches the inserted text: the next frame closes
+        // the list without opening it again.
         self.autocomplete.close();
         self.composer.update(cx, |input, cx| {
             input.set_value(new_text.clone(), window, cx);
@@ -334,9 +330,9 @@ impl SionApp {
         cx.notify();
     }
 
-    /// Liste flottante au-dessus de la zone de saisie. Peinte en `deferred`
-    /// par `render_composer` : la carte de conversation est `overflow_hidden`,
-    /// une liste simplement absolue y serait rognée.
+    /// Floating list above the input area. Painted as `deferred` by
+    /// `render_composer`: the conversation card is `overflow_hidden`, a simply
+    /// absolute list would be cropped there.
     pub(super) fn render_autocomplete(
         &mut self,
         window: &mut Window,
@@ -404,7 +400,7 @@ impl SionApp {
                                 .text_size(px(11.))
                                 .text_color(p.outline)
                                 .whitespace_nowrap()
-                                .child(user_id.clone()),
+                                .child(user_id),
                         );
                 }
                 Item::Emoji { shortcode, emoji } => {
@@ -459,7 +455,7 @@ mod tests {
         assert_eq!(mention("salut @ca").unwrap().text, "ca");
         assert_eq!(mention("@CA").unwrap().text, "ca");
         assert_eq!(mention("@_x1").unwrap().text, "_x1");
-        // Curseur au milieu : seul le texte avant le curseur compte.
+        // Cursor in the middle: only the text before the cursor counts.
         assert_eq!(detect("salut @carla", 9).unwrap().text, "ca");
         assert!(
             mention("salut@ca").is_some(),
@@ -486,8 +482,8 @@ mod tests {
         assert!(
             matches!(&tous[0], super::Item::Member { display_name, .. } if display_name == "Camille")
         );
-        // « c » est dans « Camille », « Aperçu » (identifiant), Carla, Cécile,
-        // Colin, Carlos et Chloé, mais pas dans Alex, Lou ni Sam.
+        // "c" is in "Camille", "Aperçu" (identifier), Carla, Cécile, Colin,
+        // Carlos and Chloé, but not in Alex, Lou or Sam.
         assert_eq!(mentions(&salon, "c").len(), 7);
         assert_eq!(
             mentions(&salon, "").len(),
@@ -529,7 +525,7 @@ mod tests {
         );
         let joy = emojis("joy");
         assert!(matches!(&joy[0], super::Item::Emoji { emoji, .. } if emoji == "😂"));
-        // Les shortcodes qui commencent par la requête passent devant.
+        // The shortcodes that start with the query come first.
         let heart = emojis("heart");
         let tetes: Vec<&str> = heart
             .iter()

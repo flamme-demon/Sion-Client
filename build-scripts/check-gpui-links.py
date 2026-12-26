@@ -1,22 +1,20 @@
 #!/usr/bin/env python3
-"""Liens d'invitation ouverts par le système (deep_links.rs, incoming_links.rs).
+"""Invitation links opened by the system (deep_links.rs, incoming_links.rs).
 
-Chaque essai lance un vrai second Sion sur le profil d'une fenêtre d'aperçu
-(`SION_GPUI_DATA_DIR`), comme le navigateur le fait avec un lien `matrix:` ou
-`sion:`. Ce second processus doit confier le lien à la fenêtre ouverte et
-s'arrêter aussitôt.
+Each attempt starts a real second Sion on the profile of a preview window
+(`SION_GPUI_DATA_DIR`), as the browser does with a `matrix:` or `sion:` link. This
+second process must hand the link to the open window and stop at once.
 
-`workspace` : salon rejoint (on y va), espace rejoint (on y va), salon
-inconnu (Découvrir s'ouvre, « Rejoindre » prérempli, rien n'est rejoint sans
-clic), lien d'utilisateur refusé (bandeau d'erreur), relancement sans lien
-(simple réveil).
+`workspace`: joined room (opened), joined space (opened), unknown room (Discover opens,
+"Join" prefilled, nothing is joined without a click), user link refused (error banner),
+restart without a link (mere wake-up).
 
-`login` : le lien attend la connexion, sur disque et dans un rappel de
-l'écran ; « Oublier » l'efface. Reçu à nouveau, il traverse l'inscription
-et la validation du compte puis s'ouvre dans Découvrir.
+`login`: the link waits for the sign-in, on disk and in a reminder on the screen;
+"Forget" erases it. Received again, it goes through the sign-up and the approval of the
+account, then opens in Discover.
 
-À lancer sous Xvfb privé, son coupé :
-    python3 build-scripts/run-gpui-headless.py python3 build-scripts/check-gpui-links.py
+To run under a private Xvfb, sound muted: python3 build-scripts/run-gpui-headless.py
+python3 build-scripts/check-gpui-links.py
 """
 import importlib.util
 import json
@@ -43,9 +41,9 @@ login = module("login", "build-scripts/check-gpui-login.py")
 
 
 def launch(profile, *args):
-    """Second lancement sur le profil de la fenêtre ouverte."""
-    # Dossiers Tauri vides : un lancement hors aperçu ne doit jamais voir la
-    # vraie session du client 2.0, même si le verrou le renvoie tout de suite.
+    """Second start on the profile of the open window."""
+    # Empty Tauri folders: a start outside the preview must never see the real
+    # session of the 2.0 client, even when the lock sends it back at once.
     tauri = Path(profile) / "tauri-vide"
     (tauri / "data").mkdir(parents=True, exist_ok=True)
     (tauri / "webview").mkdir(parents=True, exist_ok=True)
@@ -84,7 +82,7 @@ def workspace(window, process, log, destination):
     space = state["joined_spaces"][0] if state["joined_spaces"] else None
     durations = []
 
-    # 1. Salon rejoint : la fenêtre y va, rien ne reste en attente.
+    # 1. Joined room: the window goes there, nothing stays pending.
     local = room.removeprefix("!")
     durations.append(launch(f.profile, f"matrix:roomid/{local}?via=sion.test&action=join"))
     f.wait(lambda: outcomes(f)[-1:] == [{"link": f"matrix:roomid/{local}?via=sion.test&action=join", "outcome": "room"}],
@@ -93,14 +91,14 @@ def workspace(window, process, log, destination):
     assert not (f.profile / "pending-link.json").exists(), "un lien ouvert reste sur disque"
     f.capture("links-room")
 
-    # 2. Espace rejoint, par la page Sion (lien https passé en argument).
+    # 2. Joined space, through the Sion page (https link given as an argument).
     if space:
         lien = f"https://join.sionchat.fr/#/{space.replace('!', '%21').replace(':', '%3A')}?via=sion.test"
         durations.append(launch(f.profile, lien))
         f.wait(lambda: outcomes(f)[-1]["outcome"] == "space", "l'espace rejoint n'est pas ouvert")
         f.wait(lambda: links(f)["active_space"] == space, "l'espace n'est pas devenu actif")
 
-    # 3. Salon inconnu : Découvrir, « Rejoindre » prérempli, aucune adhésion.
+    # 3. Unknown room: Discover, "Join" prefilled, no membership.
     inconnu = "sion:roomid/inconnu:sionchat.fr?via=sionchat.fr"
     durations.append(launch(f.profile, inconnu))
     f.wait(lambda: outcomes(f)[-1] == {"link": inconnu, "outcome": "discover"}, "Découvrir ne s'ouvre pas")
@@ -114,8 +112,8 @@ def workspace(window, process, log, destination):
                                              for l in actions.read_text().splitlines()),
            "« Rejoindre » n'envoie pas le lien reçu")
 
-    # 3 bis. Salon rejoint pendant que Découvrir est ouvert : le salon passe
-    # devant et Découvrir se ferme, sinon il le cacherait.
+    # 3 b. Joined room while Discover is open: the room comes forward and
+    # Discover closes, or it would hide it.
     autre = next(r for r in links(f)["joined_rooms"] if r != links(f)["active_room"])
     lien_autre = f"matrix:roomid/{autre.removeprefix('!')}?via=sion.test"
     durations.append(launch(f.profile, lien_autre))
@@ -124,13 +122,13 @@ def workspace(window, process, log, destination):
     f.wait(lambda: links(f)["active_room"] == autre and not links(f)["discover"],
            "Découvrir reste ouvert devant le salon")
 
-    # 4. Lien d'utilisateur : refusé, bandeau d'erreur, rien en attente.
+    # 4. User link: refused, error banner, nothing pending.
     durations.append(launch(f.profile, "matrix:u/@quelquun:sionchat.fr"))
     f.wait(lambda: outcomes(f)[-1]["outcome"] == "rejected", "un lien d'utilisateur n'est pas refusé")
     f.wait(lambda: "global-error" in f.load("preview-layout.json"), "pas de bandeau pour un lien refusé")
     assert links(f)["pending"] is None
 
-    # 5. Relancement sans lien : la fenêtre répond, rien de neuf n'est ouvert.
+    # 5. Restart without a link: the window answers, nothing new is opened.
     count = len(outcomes(f))
     durations.append(launch(f.profile))
     time.sleep(0.5)
@@ -146,7 +144,7 @@ def pending(window, process, log, destination):
     f.wait(lambda: "login-form" in layout(), "écran de connexion absent")
     lien = "https://join.sionchat.fr/#/%21equipe%3Asionchat.fr?via=sionchat.fr"
 
-    # 1. Avant connexion : en attente, rappel à l'écran, sur disque.
+    # 1. Before signing in: pending, reminder on the screen, on disk.
     launch(f.profile, lien)
     f.wait(lambda: outcomes(f)[-1] == {"link": lien, "outcome": "pending"}, "le lien n'est pas mis en attente")
     f.wait(lambda: "pending-link" in layout() and links(f)["pending"] == lien, "pas de rappel du lien en attente")
@@ -158,11 +156,11 @@ def pending(window, process, log, destination):
     time.sleep(0.3)
     f.capture("links-pending")
 
-    # 2. « Oublier » : plus de rappel, plus de fichier.
+    # 2. "Forget": no reminder, no file.
     press("pending-link-forget", lambda: "pending-link" not in layout(), "« Oublier » ne retire pas le rappel")
     assert not (f.profile / "pending-link.json").exists(), "le lien oublié reste sur disque"
 
-    # 3. Reçu à nouveau, il attend toute l'inscription et la validation.
+    # 3. Received again, it waits for the whole sign-up and approval.
     launch(f.profile, lien)
     f.wait(lambda: "pending-link" in layout(), "le second lien n'est pas rappelé")
     press("registration", lambda: status()["register"], "l'inscription ne s'ouvre pas")

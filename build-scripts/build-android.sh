@@ -1,25 +1,24 @@
 #!/usr/bin/env bash
-# Build Android (docs/plan-android-2.1.md).
+# Android build.
 #
-# Mêmes features que sur ordinateur : moteur Matrix Rust et voix Rust
-# (libwebrtc précompilé pour Android, classes Java dans libwebrtc.jar). Plus
-# aucune retouche de Cargo.toml : ce qui est propre au bureau est exclu par
-# `cfg(not(target_os = "android"))` dans le code.
+# Same features as on a computer: Matrix core and voice in Rust (prebuilt
+# libwebrtc for Android, Java classes in libwebrtc.jar).
 #
-#   debug : APK de dev (com.sion.client.dev, installable à côté de la version
-#           publiée), installé et lancé si un téléphone est branché ;
-#   build : APK de publication (signé si gen/android/keystore.properties existe) ;
-#   dev   : `tauri android dev` (rechargement à chaud depuis Vite, même réseau).
+# debug: development APK (com.sion.client.dev, installable next to the published
+# version), installed and started when a phone is plugged in;
+# build: release APK (signed when gen/android/keystore.properties exists);
+# dev: `tauri android dev` (hot reload from Vite, same network).
 set -euo pipefail
-# Un arrêt sur erreur dit où : sans cela, `set -e` quittait en silence (CI).
+# A stop on error says where: otherwise `set -e` left silently (CI).
 trap 'echo "[Sion] échec ligne $LINENO : $BASH_COMMAND" >&2' ERR
 
 PROJECT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$PROJECT_DIR"
-# vendor/ n'est pas suivi : généré depuis crates.io + vendor-patches/ (rapide si à jour).
+# vendor/ is not tracked: generated from crates.io + vendor-patches/ (fast when up to
+# date).
 python3 build-scripts/vendor-patches.py ensure
 
-# rustc de rustup (cibles Android installées), pas celui du système.
+# rustc from rustup (Android targets installed), not that of the system.
 export PATH="$HOME/.cargo/bin:$PATH"
 export ANDROID_HOME="${ANDROID_HOME:-$HOME/Android/Sdk}"
 export NDK_HOME="${NDK_HOME:-$ANDROID_HOME/ndk/30.0.16248370}"
@@ -32,10 +31,11 @@ fi
 APP_DIR="src-tauri/gen/android/app"
 APPLICATION_ID="com.sion.client"
 
-# ── libwebrtc.jar ─────────────────────────────────────────────────────────────
-# Même version que la libwebrtc liée par webrtc-sys : son tag vient de la
-# crate `webrtc-sys-build` du Cargo.lock. Pris dans l'archive déjà téléchargée
-# par un build précédent, sinon téléchargé.
+# --- libwebrtc.jar ---
+#
+# Same version as the libwebrtc linked by webrtc-sys: its tag comes from the
+# `webrtc-sys-build` crate of Cargo.lock. Taken from the archive already
+# downloaded by a previous build, else downloaded.
 preparer_libwebrtc_jar() {
     local version tag jar cache
     cargo fetch --manifest-path src-tauri/Cargo.toml --quiet
@@ -44,8 +44,8 @@ preparer_libwebrtc_jar() {
         | head -1 | sed -E 's/.*"(.*)".*/\1/')
     [ -n "$tag" ] || { echo "[Sion] tag libwebrtc introuvable (webrtc-sys-build $version)"; exit 1; }
 
-    # `target` n'existe pas encore sur une machine neuve (CI sans cache) :
-    # `find` y échoue, ce qui ne doit pas arrêter le script.
+    # `target` does not exist yet on a new machine (CI without a cache): `find`
+    # fails there, which must not stop the script.
     jar=$(find src-tauri/target -path "*/livekit/android-arm64-release-$tag/android-arm64-release/libwebrtc.jar" \
         2>/dev/null | head -1 || true)
     if [ -z "$jar" ]; then
@@ -67,13 +67,13 @@ preparer_libwebrtc_jar() {
 
 preparer_libwebrtc_jar
 
-# ── versionCode ───────────────────────────────────────────────────────────────
-# Tauri calcule majeur×1 000 000 + mineur×1 000 + patch et ignore la
-# pré-version : toutes les bêtas d'une version auraient le même code et ne
-# s'installeraient pas l'une sur l'autre. Ici : majeur×10 000 000 +
-# mineur×100 000 + patch×1 000 + rang de la pré-version (alpha.N → N,
-# beta.N → 100+N, rc.N → 500+N, finale → 999). 2.1.0-beta.1 → 20100101,
-# 2.1.0 → 20100999 ; toujours au-dessus des 1.x (1 000 000).
+# --- versionCode ---
+#
+# Tauri computes major×1,000,000 + minor×1,000 + patch and ignores the
+# pre-release: all the betas of a version would have the same code and would not
+# install over each other. Here: major×10,000,000 + minor×100,000 + patch×1,000
+# + rank of the pre-release (alpha.N → N, beta.N → 100+N, rc.N → 500+N, final →
+# 999). 2.1.0-beta.1 → 20100101, 2.1.0 → 20100999.
 version_code() {
     local version=$1 base pre rang ma mi pa
     base=${version%%-*}
@@ -95,15 +95,15 @@ echo "[Sion] $VERSION → versionCode $VERSION_CODE"
 
 case "${1:-}" in
     debug)
-        # Sans les informations de débogage complètes, l'APK de dev passait
-        # 1,3 Go ; les numéros de ligne suffisent aux traces de plantage.
+        # With full debug information the development APK exceeded 1.3 GB; line
+        # numbers are enough for crash traces.
         CARGO_PROFILE_DEV_DEBUG=line-tables-only \
             bun run tauri android build --debug --apk --target aarch64 --config "$CONFIG_ANDROID"
         APK=$(find "$APP_DIR/build/outputs/apk" -name "*debug*.apk" -newer "$APP_DIR/libs/libwebrtc.jar" | head -1)
         [ -n "$APK" ] || { echo "[Sion] APK de dev introuvable"; exit 1; }
         echo "[Sion] APK de dev : $APK ($(du -h "$APK" | cut -f1))"
-        # Le téléphone branché en USB (ANDROID_SERIAL, sinon le premier appareil
-        # USB) — jamais un appareil réseau (TV…) apparu dans adb entre-temps.
+        # The phone plugged in by USB (ANDROID_SERIAL, else the first USB
+        # device), never a network device (TV…) that appeared in adb.
         SERIAL=${ANDROID_SERIAL:-$(adb devices | awk 'NR > 1 && $2 == "device" && $1 !~ /:/ { print $1; exit }')}
         if [ -n "$SERIAL" ]; then
             adb -s "$SERIAL" install -r "$APK"

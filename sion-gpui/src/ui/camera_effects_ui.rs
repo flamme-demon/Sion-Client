@@ -1,15 +1,14 @@
-//! Panneau d'effets de la caméra — parité `CameraEffectsPanel.tsx`.
+//! Camera effects panel.
 //!
-//! Une seule règle de tuiles pour la modale d'aperçu et pour la page
-//! Paramètres → Caméra : même carte (échantillon pleine largeur de 38 px,
-//! libellé réservé sur deux lignes), même sélection par bordure et teinte
-//! opaque, mêmes actions. La page étroite choisit seulement moins de colonnes
-//! (3 au lieu de 5) pour ne pas rogner les libellés.
+//! A single tile rule for the preview dialog and for the Settings → Camera
+//! page: same card (38 px sample over the whole width, label reserved on two
+//! lines), same selection by border and opaque tint, same actions. The narrow
+//! page only chooses fewer columns (3 instead of 5) so as not to crop the
+//! labels.
 //!
-//! Les aperçus sont dessinés : dégradé Aurore, repère de visage pour Flou et
-//! Aurore, logo Sion existant, et portraits distincts pour chaque filtre
-//! (noir et blanc, cinéma, VHS, pixels) — aucun filtre ne réutilise la même
-//! vignette.
+//! The previews are drawn: Aurora gradient, face mark for Blur and Aurora,
+//! existing Sion logo, and distinct portraits for each filter (black and white,
+//! cinema, VHS, pixels): no filter reuses the same thumbnail.
 
 use super::*;
 
@@ -25,7 +24,7 @@ fn effect_label(prefix: &str, id: &str) -> String {
 }
 
 impl SionApp {
-    /// Panneau complet de la modale. `None` quand il est fermé.
+    /// Complete panel of the dialog. `None` when it is closed.
     pub(super) fn camera_effects_panel(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let tab = {
             let modal = self.camera_modal.as_ref()?;
@@ -194,8 +193,8 @@ impl SionApp {
                 .min_w_0()
                 .gap(px(14.))
                 .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                    // Clavier du flou seulement sur l'onglet Fond + mode Flou,
-                    // comme le curseur Tauri qui n'existe que là.
+                    // Keyboard of the blur only on the Background tab + Blur
+                    // mode, the only place where the slider exists.
                     let blur_visible = this.camera_modal.as_ref().is_some_and(|modal| {
                         modal.effects_tab == 0
                             && this.camera_effects.editing["background"].as_str() == Some("blur")
@@ -220,10 +219,10 @@ impl SionApp {
         )
     }
 
-    /// Grille de tuiles partagée. `columns` est choisi par le conteneur :
-    /// 5 dans la modale large, 3 dans le panneau Paramètres de 280 px. Une
-    /// rangée incomplète reçoit des ressorts vides pour que toutes les tuiles
-    /// gardent exactement la même largeur, y compris la dernière rangée.
+    /// Shared grid of tiles. `columns` is chosen by the container: 5 in the
+    /// wide dialog, 3 in the 280 px Settings panel. An incomplete row receives
+    /// empty springs so that all the tiles keep exactly the same width,
+    /// including the last row.
     pub(super) fn camera_effect_tiles(
         &self,
         category: &str,
@@ -269,15 +268,14 @@ impl SionApp {
                     )
                 };
                 let sample = self.camera_effect_sample(category, id, &key);
-                // La cellule porte la largeur égale ; la carte la remplit. Une
-                // carte `flex_1` avec bordure et une cale vide n'ont pas le
-                // même modèle de boîte : la dernière rangée incomplète sortait
-                // 4 px plus large que les rangées pleines (Paramètres → 3
-                // colonnes). La cellule neutre `flex_1().min_w_0()` donne la
-                // même base aux tuiles et aux cales ; la carte y grandit en
-                // `flex_1` (un `w_full` en pourcentage se résout sur une
-                // largeur indéfinie dans cette rangée et retombait sur la
-                // largeur du libellé).
+                // The cell carries the equal width; the card fills it. A
+                // `flex_1` card with a border and an empty spacer do not have
+                // the same box model: the last incomplete row would come out 4
+                // px wider than the full ones (Settings → 3 columns). The
+                // neutral `flex_1().min_w_0()` cell gives the same base to the
+                // tiles and to the spacers; the card grows in it as `flex_1` (a
+                // `w_full` percentage resolves on an indefinite width in this
+                // row and would fall back to the width of the label).
                 row = row.child(
                     div().flex_1().min_w_0().flex().child(
                         self.camera_effect_tile(
@@ -304,9 +302,9 @@ impl SionApp {
         grid
     }
 
-    /// Une carte d'effet : échantillon de 38 px pleine largeur, libellé sur
-    /// une zone réservée (FR/EN, deux lignes possibles), sélection par
-    /// bordure accentuée et fond opaque mélangé — jamais un fond transparent.
+    /// An effect card: 38 px sample over the whole width, label in a reserved
+    /// area (FR/EN, two lines possible), selection by accent border and mixed
+    /// opaque background, never a transparent one.
     fn camera_effect_tile(
         &self,
         key: &str,
@@ -365,7 +363,7 @@ impl SionApp {
             .child(self.record_bounds(key))
     }
 
-    /// Rangée de réglage partagée : libellé, piste et pas de 2 (4–24).
+    /// Shared setting row: label, track and step of 2 (4–24).
     pub(super) fn camera_blur_row(
         &self,
         prefix: &str,
@@ -461,8 +459,8 @@ impl SionApp {
             .into_any_element()
     }
 
-    /// Ligne à bascule partagée (Réglages) : même hauteur et même état coché
-    /// dans la modale et dans Paramètres.
+    /// Shared toggle line (Settings): same height and same ticked state in the
+    /// dialog and in Settings.
     pub(super) fn camera_effect_toggle(
         &self,
         id: &str,
@@ -560,8 +558,8 @@ impl SionApp {
         }
     }
 
-    /// Vignettes de fond : dégradé Aurore, repère de visage sur Flou et
-    /// Aurore, logo Sion existant, tuile « ＋ » pour le fond personnel.
+    /// Background thumbnails: Aurora gradient, face mark on Blur and Aurora,
+    /// existing Sion logo, "＋" tile for the personal background.
     fn camera_background_sample(&self, id: &str, key: &str) -> AnyElement {
         let p = self.palette;
         let face = |size: f32| {
@@ -675,8 +673,8 @@ impl SionApp {
                 .flex()
                 .items_center()
                 .justify_center()
-                // Le logo texte est sombre : un support clair le rend lisible
-                // sur le dégradé, sans ajouter d'asset.
+                // The text logo is dark: a light support makes it readable on
+                // the gradient, without adding an asset.
                 .child(
                     div()
                         .rounded(px(4.))
@@ -703,9 +701,9 @@ impl SionApp {
             .into_any_element()
     }
 
-    /// Aperçus de filtre distincts, sans réutiliser le même emoji : portrait
-    /// en couleurs, en niveaux de gris, chaud avec bandes cinéma, aberration
-    /// chromatique VHS, ou blocs de pixels.
+    /// Distinct filter previews, without reusing the same emoji: portrait in
+    /// colours, in shades of grey, warm with cinema bars, VHS chromatic
+    /// aberration, or blocks of pixels.
     fn camera_filter_sample(&self, id: &str, key: &str) -> AnyElement {
         let p = self.palette;
         let (bg, skin, shirt, pixel): (Hsla, Hsla, Hsla, bool) = match id {

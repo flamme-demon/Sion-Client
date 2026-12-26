@@ -1,13 +1,13 @@
-# vendor/ n'est pas suivi par git : les dependances corrigees sont generees
-# depuis crates.io + vendor-patches/ par build-scripts/vendor-patches.py
-# (`ensure` ne lit que les tampons quand tout est a jour). Appele par les
-# scripts de build Windows avant cargo.
+# vendor/ is not tracked by git: the patched dependencies are generated from
+# crates.io + vendor-patches/ by build-scripts/vendor-patches.py (`ensure` only
+# reads the stamps when everything is up to date). Called by the Windows build
+# scripts before cargo.
 #
-# Sans Python 3.11+, les dossiers deja presents (copies depuis Linux avec leur
-# tampon .sion-vendor.json) sont utilises tels quels ; s'ils manquent, echec.
+# Without Python 3.11+, the folders already there (copied from Linux with their
+# .sion-vendor.json stamp) are used as they are; if they are missing, it fails.
 
 param(
-    # Fichier dont l'absence signifie "vendor/ jamais genere".
+    # File whose absence means "vendor/ never generated".
     [Parameter(Mandatory = $true)][string]$Probe
 )
 
@@ -19,15 +19,15 @@ foreach ($candidate in @("py -3", "python", "python3")) {
     $parts = $candidate -split " "
     if (-not (Get-Command $parts[0] -ErrorAction SilentlyContinue)) { continue }
     $arguments = @($parts | Select-Object -Skip 1) + @($Tool, "ensure")
-    # Sortie lue puis affichee : l'alias du Microsoft Store ecrit un message
-    # d'installation a taire. "Continue" le temps de l'appel, sinon Windows
-    # PowerShell 5.1 change la premiere ligne de stderr en erreur fatale.
+    # Output read then shown: the Microsoft Store alias writes an installation
+    # message that must be silenced. "Continue" during the call, or Windows
+    # PowerShell 5.1 turns the first line of stderr into a fatal error.
     $previous = $ErrorActionPreference
     $ErrorActionPreference = "Continue"
     $output = & $parts[0] @arguments 2>&1
     $code = $LASTEXITCODE
     $ErrorActionPreference = $previous
-    # 9009 : alias "python" du Microsoft Store, pas un vrai Python.
+    # 9009: "python" alias of the Microsoft Store, not a real Python.
     if ($code -eq 9009) { continue }
     $output | ForEach-Object { Write-Host "$_" }
     if ($code -eq 0) { return }

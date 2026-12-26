@@ -4,7 +4,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 pub(super) struct InlinePlayer {
     pub detached: bool,
-    /// Son seul : lu dans la carte du message, sans image ni mini-lecteur.
+    /// Sound alone: played in the card of the message, without a picture nor a
+    /// mini-player.
     pub audio: bool,
     pub id: u64,
     pub room: String,
@@ -36,7 +37,7 @@ pub(super) enum SeekDrag {
         bounds: Bounds<Pixels>,
         duration: u64,
         position: u64,
-        /// La barre de la fenêtre du lecteur, pas celle du fil.
+        /// The bar of the player window, not that of the timeline.
         popup: bool,
     },
     Volume {
@@ -47,8 +48,8 @@ pub(super) enum SeekDrag {
 fn fraction(position: Point<Pixels>, bounds: Bounds<Pixels>) -> f32 {
     ((f32::from(position.x - bounds.left())) / f32::from(bounds.size.width).max(1.)).clamp(0., 1.)
 }
-/// Pastille ronde des barres (position, volume) : elle glisse dans la piste,
-/// sans en déborder au début ni à la fin.
+/// Round knob of the bars (position, volume): it slides within the track,
+/// without overflowing at either end.
 fn media_knob(fraction: f32, color: Hsla) -> Div {
     div()
         .absolute()
@@ -123,7 +124,7 @@ fn controls(width: f32, height: f32, duration: u64) -> Controls {
         counter_width: counter_width * scale,
     }
 }
-/// La fenêtre du lecteur n'a un cadre d'image que pour une vidéo.
+/// The player window only has a picture frame for a video.
 pub(super) fn popup_has_video(player: &crate::media::Player) -> bool {
     player.info.width > 0 && player.info.height > 0
 }
@@ -201,7 +202,7 @@ impl SionApp {
         });
         #[cfg(debug_assertions)]
         if self.preview_mode {
-            // Fichiers locaux du scénario des sons, servis comme le cache.
+            // Local files of the scenario of the sounds, served like the cache.
             if let Some(file) = url.strip_prefix("mxc://sion.test/fixture/") {
                 let path = self.backend.directory.join(file);
                 if path.is_file() {
@@ -270,18 +271,7 @@ impl SionApp {
         p.pending_pause = paused;
         p.error = None;
         let gain = self.preferences.video_volume;
-        let tx = self.backend.events.clone();
-        self.backend.runtime.spawn_blocking(move || {
-            let event =
-                match crate::media::Player::open_with_state(path, offset, gain, true, tx.clone()) {
-                    Ok(player) => Event::PlayerOpened { request, player },
-                    Err(error) => Event::MediaFailed {
-                        request,
-                        message: error.to_string(),
-                    },
-                };
-            let _ = tx.send_blocking(event);
-        });
+        self.open_player(request, path, offset, gain);
     }
     pub(super) fn inline_opened(
         &mut self,
@@ -316,18 +306,17 @@ impl SionApp {
         let Some(player) = p.player.as_ref().filter(|player| player.id == id) else {
             return;
         };
-        // Vidéo finie : retour à l'aperçu et à son ▶ rond, sans croix ni
-        // mini-lecteur qui traînent (un son, lui, revient à 0:00 dans sa carte).
+        // Finished video: back to the preview and its round ▶, without a cross
+        // nor a mini-player left behind (a sound goes back to 0:00 in its card).
         if !p.audio && player.ended() && self.inline_drag.is_none() {
             self.stop_inline(window);
             return;
         }
         if let Some(mut next) = player.take_frame() {
-            if let Some(old) = &p.image {
-                if !Arc::get_mut(&mut next).is_some_and(|next| window.reuse_image(old, next)) {
+            if let Some(old) = &p.image
+                && !Arc::get_mut(&mut next).is_some_and(|next| window.reuse_image(old, next)) {
                     let _ = window.drop_image(old.clone());
                 }
-            }
             p.image = Some(next);
             #[cfg(debug_assertions)]
             {
@@ -386,7 +375,7 @@ impl SionApp {
                 let _ = player.audio.set_gain(self.preferences.video_volume);
             }
         }
-        // Un seul volume pour les sons et vidéos : la fenêtre du lecteur suit.
+        // A single volume for the sounds and videos: the player window follows.
         self.player_gain = self.preferences.video_volume;
         if let Some(Overlay {
             kind: OverlayKind::Player(player),
@@ -428,12 +417,11 @@ impl SionApp {
         let owner = cx.entity().downgrade();
         window.on_next_frame(move |_, cx| {
             let _ = owner.update(cx, |this, cx| {
-                if let Some(p) = this.inline.as_mut().filter(|p| p.id == id) {
-                    if p.visible != seen.get() {
+                if let Some(p) = this.inline.as_mut().filter(|p| p.id == id)
+                    && p.visible != seen.get() {
                         p.visible = seen.get();
                         cx.notify();
                     }
-                }
             });
         });
     }
@@ -485,7 +473,7 @@ impl SionApp {
         // Half-second thumbnails, one debounced, cancellable decode at a time.
         let target = target.map(|p| p / 500 * 500);
         let request = self.next_request();
-        // Un son n'a pas de vignette à montrer au survol de la barre.
+        // A sound has no thumbnail to show when its bar is hovered.
         let Some(p) = self.inline.as_mut().filter(|p| !p.audio) else {
             return;
         };
@@ -698,12 +686,12 @@ impl SionApp {
                         div()
                             .px_4()
                             .text_xs()
-                            .child(error.unwrap_or_else(|| t("chat.videoDownloading").into())),
+                            .child(error.unwrap_or_else(|| t("common.downloading").into())),
                     )
                     .when(!loading, |d| {
                         d.child(self.button(
                             SharedString::from(format!("inline-retry-{mode}")),
-                            t("chat.videoRetry"),
+                            t("common.retry"),
                             play,
                             cx,
                         ))
@@ -957,7 +945,7 @@ impl SionApp {
                         } else {
                             IconName::Volume2
                         },
-                        t("chat.volume"),
+                        t("common.volume"),
                         UiAction::InlineMute,
                         g.button,
                         cx,
@@ -997,8 +985,8 @@ impl SionApp {
             );
         surface.child(controls).into_any_element()
     }
-    /// Recherche dans la fenêtre du lecteur : le fichier est rouvert à la
-    /// position voulue, comme le faisaient les boutons ±10 s.
+    /// Seeking in the player window: the file is opened again at the requested
+    /// position.
     pub(super) fn seek_popup(&mut self, position: u64, window: &mut Window) {
         let Some(Overlay {
             kind: OverlayKind::Player(player),
@@ -1012,9 +1000,23 @@ impl SionApp {
         self.stop_player(window);
         self.start_player_gain(path, offset, self.player_gain);
     }
-    /// Barre de position des lecteurs du fil et de la fenêtre : piste fine,
-    /// remplissage et pastille à l'accent, glissable. `start` : clic sur la
-    /// barre d'un son encore jamais lancé, qui lance la lecture.
+    /// Thin track, filled part and knob shared by the position and the volume.
+    fn media_gauge(&self, key: &str, fraction: f32, track: Hsla) -> Stateful<Div> {
+        let accent = self.palette.accent;
+        let bar = || div().absolute().left_0().top(px(8.)).h(px(4.)).rounded_full();
+        div()
+            .id(SharedString::from(key.to_owned()))
+            .relative()
+            .h(px(20.))
+            .cursor_pointer()
+            .child(self.record_bounds(key))
+            .child(bar().right_0().bg(track))
+            .child(bar().w(relative(fraction)).bg(accent))
+            .child(media_knob(fraction, accent))
+    }
+    /// Position bar of the players of the timeline and of the window: thin
+    /// track, accent filling and knob, can be dragged. `start`: a click on the
+    /// bar of a sound never started yet, which starts the playback.
     #[allow(clippy::too_many_arguments)]
     fn media_seek_bar(
         &self,
@@ -1026,37 +1028,10 @@ impl SionApp {
         track: Hsla,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let accent = self.palette.accent;
         let bounds_key = key.clone();
-        div()
-            .id(SharedString::from(key.clone()))
-            .relative()
+        self.media_gauge(&key, fraction, track)
             .flex_1()
             .min_w(px(40.))
-            .h(px(20.))
-            .cursor_pointer()
-            .child(self.record_bounds(&key))
-            .child(
-                div()
-                    .absolute()
-                    .left_0()
-                    .right_0()
-                    .top(px(8.))
-                    .h(px(4.))
-                    .rounded_full()
-                    .bg(track),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .left_0()
-                    .top(px(8.))
-                    .h(px(4.))
-                    .w(relative(fraction))
-                    .rounded_full()
-                    .bg(accent),
-            )
-            .child(media_knob(fraction, accent))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
@@ -1079,7 +1054,7 @@ impl SionApp {
                 }),
             )
     }
-    /// Jauge du volume partagé par les sons et les vidéos (0 à 150 %).
+    /// Volume gauge shared by the sounds and the videos (0 to 150 %).
     fn media_volume_gauge(
         &self,
         key: String,
@@ -1089,37 +1064,10 @@ impl SionApp {
     ) -> Stateful<Div> {
         let gain = self.preferences.video_volume;
         let fraction = (gain / 1.5).clamp(0., 1.);
-        let accent = self.palette.accent;
         let bounds_key = key.clone();
-        div()
-            .id(SharedString::from(key.clone()))
-            .relative()
+        self.media_gauge(&key, fraction, track)
             .w(px(width))
-            .h(px(20.))
             .flex_shrink_0()
-            .cursor_pointer()
-            .child(self.record_bounds(&key))
-            .child(
-                div()
-                    .absolute()
-                    .left_0()
-                    .right_0()
-                    .top(px(8.))
-                    .h(px(4.))
-                    .rounded_full()
-                    .bg(track),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .left_0()
-                    .top(px(8.))
-                    .h(px(4.))
-                    .w(relative(fraction))
-                    .rounded_full()
-                    .bg(accent),
-            )
-            .child(media_knob(fraction, accent))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
@@ -1133,7 +1081,7 @@ impl SionApp {
                 }),
             )
     }
-    /// Bouton rond à l'accent : lecture, pause, ou attente du téléchargement.
+    /// Round accent button: play, pause, or waiting for the download.
     fn media_round_button(
         &self,
         key: String,
@@ -1186,7 +1134,7 @@ impl SionApp {
         }
         button
     }
-    /// Haut-parleur : coupe le son ou remet le volume d'avant.
+    /// Speaker: mutes, or restores the earlier volume.
     fn media_mute_button(&self, key: String, color: Hsla, cx: &mut Context<Self>) -> Stateful<Div> {
         let mut button = div()
             .id(SharedString::from(key.clone()))
@@ -1200,7 +1148,7 @@ impl SionApp {
             .cursor_pointer()
             .hover(|s| s.bg(rgba(0xffffff1a)))
             .tooltip(|window, cx| {
-                gpui_component::tooltip::Tooltip::new(t("chat.volume")).build(window, cx)
+                gpui_component::tooltip::Tooltip::new(t("common.volume")).build(window, cx)
             })
             .on_click(cx.listener(|this, _, window, cx| {
                 cx.stop_propagation();
@@ -1219,9 +1167,9 @@ impl SionApp {
         }
         button
     }
-    /// Carte d'un son dans le fil : ▶ rond, nom, barre, temps et volume.
-    /// La lecture passe par le lecteur intégré des vidéos : un seul média à
-    /// la fois, arrêt au changement de salon, volume partagé.
+    /// Card of a sound in the timeline: round ▶, name, bar, time and volume.
+    /// The playback goes through the built-in player of the videos: a single
+    /// media at a time, stopped when the room changes, shared volume.
     pub(super) fn render_audio_card(
         &mut self,
         room: &str,
@@ -1255,7 +1203,7 @@ impl SionApp {
                     ..
                 }),
             ) => *position,
-            // Fin du son : retour au début, prêt à être relancé.
+            // End of the sound: back to the start, ready to be played again.
             (Some(pl), _) if pl.ended() => 0,
             (Some(pl), _) => pl.position_ms(),
             _ => 0,
@@ -1281,13 +1229,13 @@ impl SionApp {
             start.clone()
         };
         let time_text = if loading {
-            t("chat.videoDownloading").to_owned()
+            t("common.downloading").to_owned()
         } else if duration > 0 {
             format!("{} / {}", time(position), time(duration))
         } else {
             time(position)
         };
-        // Carte étroite : le curseur de volume cède la place, le haut-parleur reste.
+        // Narrow card: the volume slider gives way, the speaker stays.
         let gauge = (width >= 330.)
             .then(|| self.media_volume_gauge(format!("audio-volume-{id}"), 72., p.highest, cx));
         let seek = self.media_seek_bar(
@@ -1375,9 +1323,9 @@ impl SionApp {
                 )
             })
     }
-    /// Fenêtre du lecteur (fichier ouvert hors du fil) : la vidéo et sa bande
-    /// de contrôles, celle du fil ; un son seul n'a que la rangée de la carte
-    /// d'un son, sans cadre noir.
+    /// Player window (file opened outside the timeline): the video and its
+    /// control strip, that of the timeline; a sound alone only has the row of
+    /// the card of a sound, without a black frame.
     pub(super) fn render_popup_player(
         &mut self,
         player: Arc<crate::media::Player>,
@@ -1385,8 +1333,8 @@ impl SionApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let body = self.popup_player_body(player, video_height, cx);
-        // La fenêtre masque la racine : glisser la barre ou la jauge doit se
-        // suivre et se relâcher ici aussi.
+        // The window hides the root: dragging the bar or the gauge must be
+        // followed and released here too.
         div()
             .w_full()
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
@@ -1522,7 +1470,7 @@ impl SionApp {
                     .flex_col()
                     .gap_1()
                     .on_click(|_, _, cx| cx.stop_propagation())
-                    // Rangée : dans la colonne, `flex_1` écraserait la hauteur.
+                    // Row: in the column, `flex_1` would crush the height.
                     .child(div().w_full().flex().child(seek))
                     .child(
                         div()
@@ -1566,7 +1514,7 @@ impl SionApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        // Un son se joue dans sa carte : ni plein écran ni mini-lecteur.
+        // A sound plays in its card: neither full space nor mini-player.
         let Some(p) = self.inline.as_ref().filter(|p| !p.audio) else {
             return div().into_any_element();
         };

@@ -1,9 +1,9 @@
-//! Trace de profilage du glisser, réservée au build de développement.
+//! Profiling trace of the dragging, reserved to the development build.
 //!
-//! Activée par `SION_GPUI_FRAME_TRACE=<chemin>` : les durées de sections du
-//! rendu et les rectangles de la carte sont écrits dans `<chemin>.render`,
-//! une écriture par frame. Sans la variable, seuls quelques appels
-//! `Instant::now` restent (aucune écriture, aucun formatage).
+//! Enabled by `SION_GPUI_FRAME_TRACE=<path>`: the durations of the sections of
+//! the render and the rectangles of the card are written to `<path>.render`,
+//! one write per frame. Without the variable, only a few `Instant::now` calls
+//! remain (no write, no formatting).
 
 #[cfg(debug_assertions)]
 mod imp {
@@ -28,7 +28,7 @@ mod imp {
             .unwrap_or(0)
     }
 
-    /// Ajoute une ligne au tampon de la frame courante (écrit par `flush`).
+    /// Adds a line to the buffer of the current frame (written by `flush`).
     pub(in crate::ui) fn record(label: &str, detail: &str) {
         if !enabled() {
             return;
@@ -95,19 +95,19 @@ mod imp {
 #[cfg(debug_assertions)]
 pub(super) use imp::{Span, flush, record};
 
-/// Chronomètre une section : la durée est consignée au `drop`.
+/// Times a section: the duration is recorded at the `drop`.
 #[cfg(debug_assertions)]
 pub(super) fn span(label: &'static str) -> Span {
     Span::new(label)
 }
 
-/// Ligne libre, horodatée, dans la trace de rendu.
+/// Free line, timestamped, in the render trace.
 #[cfg(debug_assertions)]
 pub(super) fn log(label: &str, detail: &str) {
     record(label, detail);
 }
 
-/// Écrit le tampon de la frame. À appeler une fois, à la fin du rendu.
+/// Writes the buffer of the frame. To call once, at the end of the render.
 #[cfg(debug_assertions)]
 pub(super) fn end_frame() {
     flush();

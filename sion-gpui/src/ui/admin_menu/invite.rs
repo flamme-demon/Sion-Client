@@ -1,22 +1,22 @@
-//! « Inviter quelqu'un » (Administration › Inscriptions) : un token
-//! d'inscription à usage unique, mis dans un lien de la page Sion et dans un
-//! QR code, à copier ou à envoyer par l'application de mail du système.
+//! "Invite someone" (Administration › Registrations): a single-use registration
+//! token, put in a link of the Sion page and in a QR code, to copy or to send
+//! with the mail application of the system.
 //!
-//! Continuwuity n'accepte qu'une limite par token (`--once` OU `--max-age`).
-//! Le token est donc à usage unique, et Sion le révoque lui-même une fois la
-//! durée choisie écoulée : chaque relecture de la liste des tokens sur cet
-//! appareil révoque les invitations échues qu'elle y trouve encore.
+//! Continuwuity only accepts one limit per token (`--once` OR `--max-age`). The
+//! token is therefore for a single use, and Sion revokes it itself once the
+//! chosen duration has elapsed: each reading of the token list on this device
+//! revokes the expired invitations it still finds there.
 //!
-//! Le même lien se crée depuis la fenêtre d'un espace (il mène alors à cet
-//! espace) et en réponse à la demande d'un membre (voir `asks.rs`). L'avis
-//! d'inscription du serveur ne dit pas quel token a servi : une invitation
-//! pour un espace qui disparaît de la liste avant son échéance est notée
-//! « utilisée », et la validation du compte suivant propose cet espace.
+//! The same link is created from the window of a space (it then leads to this
+//! space) and in answer to the request of a member (see `asks.rs`). The
+//! registration notice of the server does not say which token was used: an
+//! invitation for a space that disappears from the list before it expires is
+//! noted "used", and the approval of the next account offers this space.
 use super::*;
 use crate::ui::settings_kit::{KitButton, Segment};
 use std::sync::Arc;
 
-/// Invitations créées ici et leur échéance (le serveur n'en garde aucune).
+/// Invitations created here and their expiry (the server keeps none).
 const RECORDS_FILE: &str = "invitations.json";
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
@@ -28,7 +28,7 @@ pub(in crate::ui) enum InviteDuration {
 }
 
 impl InviteState {
-    /// Durée choisie, en toutes lettres (« 7 jours »).
+    /// Chosen duration, in words ("7 days").
     pub(super) fn duration_label(&self) -> &'static str {
         self.duration.label()
     }
@@ -55,25 +55,25 @@ impl InviteDuration {
 
     fn label(self) -> &'static str {
         match self {
-            Self::Day => t("gpui.adminWindow.invite.day"),
-            Self::Week => t("gpui.adminWindow.invite.week"),
-            Self::Month => t("gpui.adminWindow.invite.month"),
+            Self::Day => t("admin.invite.day"),
+            Self::Week => t("admin.invite.week"),
+            Self::Month => t("admin.invite.month"),
         }
     }
 }
 
-/// Emplacement d'un lien affiché : la carte d'Administration ou la fenêtre
-/// d'un espace.
+/// Place where a link is shown: the Administration card or the window of a
+/// space.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::ui) enum InviteSlot {
     Admin,
     Space,
 }
 
-/// Ouvre l'application de mail avec l'invitation prête.
+/// Opens the mail application with the invitation ready.
 pub(in crate::ui) fn open_invite_mail(server: &str, link: &str, expire: Option<i64>, cx: &mut App) {
     let date = expire.and_then(crate::ui::login::invitation_date).unwrap_or_default();
-    let subject = t_args("gpui.adminWindow.invite.mailSubject", &[("server", server.to_owned())]);
+    let subject = t_args("admin.invite.shareTitle", &[("server", server.to_owned())]);
     let body = t_args(
         "gpui.adminWindow.invite.mailBody",
         &[("server", server.to_owned()), ("link", link.to_owned()), ("date", date)],
@@ -96,14 +96,14 @@ pub(in crate::ui) struct InviteState {
     pub error: Option<String>,
 }
 
-/// Où va le lien créé.
+/// Where the created link goes.
 #[derive(Clone, Debug, PartialEq)]
 pub(in crate::ui) enum InviteTarget {
-    /// Carte « Inviter quelqu'un » d'Administration.
+    /// "Invite someone" card of Administration.
     Card,
-    /// Fenêtre d'un espace : le lien mène à cet espace.
+    /// Window of a space: the link leads to this space.
     Space(String),
-    /// Réponse à la demande d'un membre, dans son salon de demandes.
+    /// Answer to the request of a member, in their request room.
     Reply { room: String, request: String, space: Option<String> },
 }
 
@@ -117,20 +117,20 @@ impl InviteTarget {
     }
 }
 
-/// Combien de temps une invitation utilisée reste proposée à la validation.
+/// How long a used invitation is still offered at the approval.
 const USED_KEPT_SECONDS: i64 = 30 * 24 * 3600;
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(super) struct InviteRecord {
     token: String,
     expire: i64,
-    /// Espace où mène le lien.
+    /// Space where the link leads.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     space: Option<String>,
-    /// Vu absent de la liste avant son échéance (unix s) : il a servi.
+    /// Seen missing from the list before it expired (unix s): it was used.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     used: Option<i64>,
-    /// Compte validé dans cet espace grâce à cette fiche.
+    /// Account approved in this space thanks to this record.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     admitted: Option<String>,
 }
@@ -151,10 +151,10 @@ fn save_records(directory: &std::path::Path, records: &[InviteRecord]) {
     }
 }
 
-/// Fiches à garder et tokens à révoquer : une invitation échue encore listée
-/// par le serveur est due. Une fiche dont le token n'est plus listé est
-/// oubliée, sauf une invitation pour un espace disparue avant son échéance :
-/// elle a servi, et reste proposée à la validation pendant 30 jours.
+/// Records to keep and tokens to revoke: an expired invitation still listed by
+/// the server is due. A record whose token is no longer listed is forgotten,
+/// except an invitation for a space gone before it expired: it was used, and is
+/// still offered at the approval for 30 days.
 fn sweep(records: Vec<InviteRecord>, listed: &[&str], now: i64) -> (Vec<InviteRecord>, Vec<String>) {
     let mut kept = Vec::new();
     let mut due = Vec::new();
@@ -180,10 +180,9 @@ fn sweep(records: Vec<InviteRecord>, listed: &[&str], now: i64) -> (Vec<InviteRe
     (kept, due)
 }
 
-/// Espace à proposer à la validation d'un compte : celui de l'invitation
-/// utilisée le plus récemment, pas encore attribuée, parmi les espaces
-/// rejoints.
-/// Rend l'espace et le moment (unix s) où l'invitation a été vue utilisée.
+/// Space to offer at the approval of an account: that of the most recently used
+/// invitation, not attributed yet, among the joined spaces. Returns the space
+/// and the time (unix s) when the invitation was seen used.
 pub(super) fn suggested_space(records: &[InviteRecord], spaces: &[&str]) -> Option<(String, i64)> {
     records
         .iter()
@@ -194,8 +193,8 @@ pub(super) fn suggested_space(records: &[InviteRecord], spaces: &[&str]) -> Opti
         .map(|(used, space)| (space.to_owned(), used))
 }
 
-/// Le compte validé dans `space` consomme l'invitation utilisée la plus
-/// récente pour cet espace.
+/// The account approved in `space` consumes the most recent used invitation for
+/// this space.
 fn mark_admitted(records: &mut [InviteRecord], space: &str, user: &str) -> bool {
     let Some(record) = records
         .iter_mut()
@@ -208,8 +207,8 @@ fn mark_admitted(records: &mut [InviteRecord], space: &str, user: &str) -> bool 
     true
 }
 
-/// Adresse matrix.to d'un espace, pour le rejoindre une fois le compte
-/// validé : son propre serveur (s'il le porte) et celui de l'invitation.
+/// matrix.to address of a space, to join it once the account is approved: its
+/// own server (when it carries it) and that of the invitation.
 pub(in crate::ui) fn space_address(space: &str, server: &str) -> String {
     let mut via: Vec<&str> = Vec::new();
     if let Some((_, domain)) = space.split_once(':') {
@@ -232,7 +231,7 @@ pub(in crate::ui) fn space_address(space: &str, server: &str) -> String {
     format!("https://matrix.to/#/{encoded}?{}", via.join("&"))
 }
 
-/// Lien `mailto:` sans destinataire : objet et texte encodés (RFC 6068).
+/// `mailto:` link without a recipient: encoded subject and text (RFC 6068).
 fn mail_link(subject: &str, body: &str) -> String {
     fn encode(text: &str) -> String {
         let text = text.replace("\r\n", "\n").replace('\n', "\r\n");
@@ -249,14 +248,14 @@ fn mail_link(subject: &str, body: &str) -> String {
     format!("mailto:?subject={}&body={}", encode(subject), encode(body))
 }
 
-/// Serveur du compte (`@flamme:sionchat.fr` → `sionchat.fr`).
+/// Server of the account (`@alice:example.org` → `example.org`).
 pub(in crate::ui) fn own_server(user: &str) -> Option<String> {
     user.split_once(':').map(|(_, server)| server.to_owned()).filter(|server| !server.is_empty())
 }
 
 impl SionApp {
-    /// Ouvre ou referme la carte ; refermée, l'invitation affichée s'oublie
-    /// (le lien reste valable jusqu'à son échéance).
+    /// Opens or closes the card; once closed, the displayed invitation is
+    /// forgotten (the link stays valid until it expires).
     pub(in crate::ui) fn toggle_invite(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let open = !self.admin.invite.open;
         self.forget_invite(window);
@@ -292,14 +291,14 @@ impl SionApp {
         cx.notify();
     }
 
-    /// Demande un token à usage unique au robot ; la réponse ira à `target`.
+    /// Asks the bot for a single-use token; the answer will go to `target`.
     pub(super) fn issue_invite(&mut self, target: InviteTarget, duration: InviteDuration) {
         let expire = chrono::Utc::now().timestamp() + duration.seconds();
         self.admin_token_command(AdminRequest::InviteCreate { expire, target }, "!admin token issue --once".into());
     }
 
-    /// Réponse du robot : le token devient un lien et un QR code, et son
-    /// échéance est notée pour la révocation.
+    /// Answer of the bot: the token becomes a link and a QR code, and its
+    /// expiry is noted for the revocation.
     pub(super) fn invite_created(&mut self, result: Result<Value, String>, expire: i64, target: InviteTarget) {
         self.admin.token_busy = false;
         let failed = |this: &mut Self, error: String| match &target {
@@ -371,8 +370,8 @@ impl SionApp {
         cx.notify();
     }
 
-    /// L'application de mail du système s'ouvre avec le message prêt ; il ne
-    /// reste qu'à saisir l'adresse.
+    /// The mail application of the system opens with the message ready; only
+    /// the address is left to type.
     pub(in crate::ui) fn mail_invite(&mut self, slot: InviteSlot, cx: &mut Context<Self>) {
         let Some(created) = &self.invite_slot(slot).created else {
             return;
@@ -381,8 +380,8 @@ impl SionApp {
         open_invite_mail(&server, &link, expire, cx);
     }
 
-    /// Nouvelle validation dans `space` : l'invitation utilisée pour cet
-    /// espace est attribuée, elle ne sera plus proposée.
+    /// New approval in `space`: the invitation used for this space is
+    /// attributed, it will no longer be offered.
     pub(in crate::ui) fn invite_admitted(&mut self, space: &str, user: &str) {
         let mut records = load_records(&self.backend.directory);
         if mark_admitted(&mut records, space, user) {
@@ -390,7 +389,7 @@ impl SionApp {
         }
     }
 
-    /// Espace proposé pour valider un compte (voir `suggested_space`).
+    /// Space offered to approve an account (see `suggested_space`).
     pub(super) fn invite_suggestion(&self) -> Option<(String, i64)> {
         let spaces: Vec<&str> = self
             .rooms
@@ -401,8 +400,8 @@ impl SionApp {
         suggested_space(&load_records(&self.backend.directory), &spaces)
     }
 
-    /// Après chaque lecture de la liste : révoque une invitation échue (la
-    /// suivante attend la relecture qui suit la révocation).
+    /// After each reading of the list: revokes one expired invitation (the next
+    /// one waits for the reading that follows the revocation).
     pub(super) fn revoke_expired_invitations(&mut self) {
         if self.admin.token_busy {
             return;
@@ -416,8 +415,8 @@ impl SionApp {
         }
     }
 
-    /// Lien prêt : QR code, échéance, lien, puis Copier, Mail et « Nouvelle
-    /// invitation » (actions propres à chaque emplacement).
+    /// Link ready: QR code, expiry, link, then Copy, Mail and "New invitation"
+    /// (actions of each place).
     #[allow(clippy::too_many_arguments)]
     pub(in crate::ui) fn invite_card(
         &self,
@@ -447,7 +446,7 @@ impl SionApp {
         if let Some(action) = copy {
             buttons = buttons.child(self.kit_button(
                 format!("{prefix}-copy"),
-                if copied { t("gpui.adminWindow.invite.copied") } else { t("gpui.adminWindow.invite.copy") },
+                if copied { t("spaces.copied") } else { t("admin.invite.copy") },
                 action,
                 KitButton::Accent,
                 true,
@@ -467,7 +466,7 @@ impl SionApp {
         if let Some(action) = another {
             buttons = buttons.child(self.kit_button(
                 format!("{prefix}-new"),
-                t("gpui.adminWindow.invite.another"),
+                t("admin.invite.another"),
                 action,
                 KitButton::Ghost,
                 true,
@@ -495,7 +494,7 @@ impl SionApp {
                 div()
                     .text_size(px(12.))
                     .text_color(p.muted)
-                    .child(t_args("gpui.adminWindow.invite.validUntil", &[("date", date)])),
+                    .child(t_args("admin.invite.validUntil", &[("date", date)])),
             )
             .child(
                 div()
@@ -532,16 +531,16 @@ impl SionApp {
             )
     }
 
-    /// Carte « Inviter quelqu'un » de la rubrique Inscriptions.
+    /// "Invite someone" card of the Registrations section.
     pub(super) fn admin_invite_section(&mut self, cx: &mut Context<Self>) -> Div {
         let p = self.palette;
         let open = self.admin.invite.open;
         let mut section = div().flex().flex_col().gap(px(6.)).child(self.admin_caption_row(
-            t("gpui.adminWindow.invite.title").to_owned(),
+            t("admin.invite.title").to_owned(),
             vec![self
                 .kit_button(
                     "admin-invite-toggle",
-                    if open { t("gpui.adminWindow.invite.close") } else { t("gpui.adminWindow.invite.open") },
+                    if open { t("common.close") } else { t("admin.invite.open") },
                     UiAction::AdminInvite,
                     if open { KitButton::Ghost } else { KitButton::Accent },
                     true,
@@ -564,7 +563,7 @@ impl SionApp {
         if let Some(created) = &self.admin.invite.created {
             panel = panel.child(self.invite_card(
                 "admin-invite",
-                t("gpui.adminWindow.invite.ready"),
+                t("admin.invite.ready"),
                 &created.link,
                 created.qr.as_ref(),
                 created.invitation.expire,
@@ -591,7 +590,7 @@ impl SionApp {
                     div()
                         .text_size(px(12.))
                         .text_color(p.muted)
-                        .child(t("gpui.adminWindow.invite.duration")),
+                        .child(t("admin.invite.duration")),
                 )
                 .child(self.kit_segmented("admin-invite-duration", segments, true, cx))
                 .child(
@@ -608,9 +607,9 @@ impl SionApp {
                 div().flex().justify_end().child(self.kit_button(
                     "admin-invite-create",
                     if self.admin.token_busy {
-                        t("gpui.adminWindow.invite.creating")
+                        t("admin.invite.creating")
                     } else {
-                        t("gpui.adminWindow.invite.create")
+                        t("admin.asks.createLink")
                     },
                     UiAction::AdminInviteCreate,
                     KitButton::Accent,
@@ -666,17 +665,18 @@ mod tests {
         assert!(due.is_empty());
         assert_eq!(kept.iter().map(|r| r.token.as_str()).collect::<Vec<_>>(), vec!["jeux", "musique"]);
         assert_eq!(kept[0].used, Some(200));
-        // Une seconde lecture garde la date de la première.
+        // A second reading keeps the date of the first one.
         let (mut kept, _) = sweep(kept, &[], 500);
         assert_eq!(kept[0].used, Some(200));
         assert_eq!(kept[1].used, Some(500));
-        // L'espace rejoint le plus récent l'emporte ; un espace quitté non.
+        // The most recent joined space wins; a space that was left does not.
         assert_eq!(suggested_space(&kept, &["!jeux:s", "!musique:s"]).map(|(space, _)| space).as_deref(), Some("!musique:s"));
         assert_eq!(suggested_space(&kept, &["!jeux:s"]).map(|(space, _)| space).as_deref(), Some("!jeux:s"));
         assert!(mark_admitted(&mut kept, "!musique:s", "@lea:s"));
         assert!(!mark_admitted(&mut kept, "!musique:s", "@paul:s"));
         assert_eq!(suggested_space(&kept, &["!jeux:s", "!musique:s"]).map(|(space, _)| space).as_deref(), Some("!jeux:s"));
-        // Attribuée, la fiche s'oublie ; utilisée depuis plus de 30 jours aussi.
+        // Once attributed, the record is forgotten; also when it was used more
+        // than 30 days ago.
         let (kept, _) = sweep(kept, &[], 500 + 31 * 24 * 3600);
         assert!(kept.is_empty());
     }

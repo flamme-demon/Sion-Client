@@ -1,9 +1,8 @@
 /**
- * Connexion et inscription, le serveur d'abord : Sion lui demande comment on
- * y entre, puis ne montre que ce qui sert (mot de passe, page du serveur,
- * fournisseur, token, e-mail, captcha, conditions). Mêmes écrans et mêmes
- * règles que l'ordinateur (sion-gpui/src/ui/login.rs) ; le téléphone ajoute
- * les QR codes.
+ * Sign-in and sign-up, the server first: Sion asks it how to enter, then only
+ * shows what is needed (password, page of the server, provider, token, e-mail,
+ * captcha, terms). Same screens and same rules as on the computer
+ * (sion-gpui/src/ui/login.rs); the phone adds the QR codes.
  */
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
@@ -19,13 +18,11 @@ import {
 } from "../services/entree";
 import { lireTexteInvitation, ouvrirEspaceInvitation, retenirEspaceInvitation, useInvitationStore } from "../services/invitationEntrante";
 import { annulerEntree, jetonInscriptionValide, renvoyerCourriel, surEntree, verifierNom, type Invitation } from "../services/matrixCore";
-import { moteurRust } from "../services/moteur";
 import { useAuthStore } from "../stores/useAuthStore";
 import { useMatrixStore } from "../stores/useMatrixStore";
 import { openExternalUrl } from "../utils/openExternal";
-import { SUR_ANDROID } from "../utils/plateforme";
 
-/** Fin de frappe avant d'interroger le serveur. */
+/** End of typing before asking the server. */
 const PAUSE_FRAPPE_MS = 450;
 const PORTES: Record<GenrePorte, { cle: string; icone: NomIcone }> = {
   invitation: { cle: "invitation", icone: "cle" },
@@ -36,7 +33,7 @@ const PORTES: Record<GenrePorte, { cle: string; icone: NomIcone }> = {
   fournisseur: { cle: "provider", icone: "globe" },
 };
 
-/** Token à vérifier dès que le serveur a répondu. */
+/** Token to check as soon as the server has answered. */
 interface Reprise { jeton: string; invitation: Invitation | null }
 const echue = ({ invitation }: Reprise) => !!invitation?.expire && invitation.expire * 1000 <= Date.now();
 
@@ -44,7 +41,6 @@ export function LoginPage() {
   useEffect(terminerDemarrage, []);
   const { t } = useTranslation();
   const { login, loginJeton, register, entrerParNavigateur, isLoading: occupe, error, clearError, keyringUnavailable, restoreSession } = useAuthStore();
-  const scanner = SUR_ANDROID && moteurRust();
 
   const [creer, setCreer] = useState(false);
   const [etape, setEtape] = useState<"serveur" | "compte">("serveur");
@@ -52,7 +48,7 @@ export function LoginPage() {
     const garde = localStorage.getItem("sion_last_homeserver") ?? "";
     return garde.startsWith("http://") ? garde : nomServeur(garde);
   });
-  // `null` : réponse attendue.
+  // `null`: answer awaited.
   const [entrees, setEntrees] = useState<Entrees | null>(null);
   const [choix, setChoix] = useState(0);
   const [jeton, setJeton] = useState("");
@@ -76,20 +72,22 @@ export function LoginPage() {
   const adresse = adresseServeur(saisieServeur);
   const serveur = nomServeur(saisieServeur);
   const porte: Porte | undefined = entrees?.portes[choix];
-  // Le token se saisit aussi sans porte : seule une invitation peut en ouvrir une.
+  // The token can also be typed without a way in: only an invitation can open one.
   const veutJeton = !!entrees && (porte ? porte.jeton : entrees.joignable);
   const politique = entrees?.politique ?? INJOIGNABLE.politique;
   const page = entrees?.page || serveur;
 
-  // ── Serveur et invitation ────────────────────────────────────────────────
+  // --- Server and invitation ---
 
   const ticket = useRef(0);
   const enAttente = useRef<Reprise | null>(null);
 
   const ouvrirCompte = () => { setEtatJeton(""); setPerimee(false); setCourrielQuitte(false); setEtape("compte"); };
 
-  /** Token refusé : celui d'un lien vaut pour toute l'invitation, qui n'est
-   *  plus à corriger mais à redemander. */
+  /**
+   * Refused token: that of a link holds for the whole invitation, which is no
+   * longer to be corrected but to be asked for again.
+   */
   const refuserJeton = (parLien: boolean) => {
     setEtape("serveur");
     setEtatJeton("refuse");
@@ -102,14 +100,14 @@ export function LoginPage() {
   const verifierJeton = async (cible: string, { jeton: valeur, invitation: lue }: Reprise) => {
     const n = ticket.current;
     setEtatJeton("verifie");
-    // `null` : ce serveur ne sait pas vérifier un token à part, l'inscription tranchera.
-    const valable = moteurRust() ? await jetonInscriptionValide(cible, valeur).catch(() => null) : null;
+    // `null`: this server cannot check a token on its own, the sign-up will decide.
+    const valable = await jetonInscriptionValide(cible, valeur).catch(() => null);
     if (n !== ticket.current) return;
     if (valable === false) refuserJeton(!!lue);
     else ouvrirCompte();
   };
 
-  /** Oublie ce qu'on savait du serveur et le redemande. */
+  /** Forgets what was known of the server and asks it again. */
   const sonder = async (cible: string, attendre: number, reprise: Reprise | null = null) => {
     const n = ++ticket.current;
     enAttente.current = null;
@@ -139,7 +137,7 @@ export function LoginPage() {
     if (adresseServeur(valeur) !== adresse) void sonder(adresseServeur(valeur), PAUSE_FRAPPE_MS);
   };
 
-  /** Lien ouvert par Android, QR code scanné ou lien collé. */
+  /** Link opened by Android, QR code scanned or link pasted. */
   const appliquerInvitation = (lue: Invitation) => {
     setCreer(true);
     setSaisieServeur(lue.serveur);
@@ -149,7 +147,7 @@ export function LoginPage() {
     void sonder(adresseServeur(lue.serveur), 0, { jeton: lue.jeton, invitation: lue });
   };
 
-  // Au montage : le serveur gardé est sondé, sauf si une invitation attend.
+  // On mount: the remembered server is probed, unless an invitation is waiting.
   const initial = useRef({ appliquerInvitation, sonder, adresse });
   useEffect(() => { initial.current.appliquerInvitation = appliquerInvitation; });
   useEffect(() => {
@@ -173,7 +171,7 @@ export function LoginPage() {
     if (invitation && invitation.jeton !== valeur.trim()) setInvitation(null);
     clearTimeout(lienTape.current);
     if (!/inscription/i.test(valeur)) return;
-    // Tapé lettre à lettre, un lien se lit déjà avant sa fin.
+    // Typed letter by letter, a link can already be read before its end.
     lienTape.current = setTimeout(() => {
       void lireTexteInvitation(valeur).then((lue) => { if (lue) initial.current.appliquerInvitation(lue); });
     }, 250);
@@ -206,7 +204,7 @@ export function LoginPage() {
     if (!aVerifier) return;
     let perime = false;
     const minuterie = setTimeout(() => {
-      const reponse = moteurRust() ? verifierNom(adresse, nom) : Promise.resolve<Disponibilite>({ type: "inconnue" });
+      const reponse = verifierNom(adresse, nom);
       void reponse.catch((): Disponibilite => ({ type: "inconnue" })).then((resultat) => {
         if (!perime) setNomVu({ cle: cleNom, resultat });
       });
@@ -221,7 +219,7 @@ export function LoginPage() {
       return { texte: t("entry.usernameForbidden", { chars }), ton: "erreur" };
     }
     switch (vu?.type) {
-      case undefined: return { texte: t("entry.serverChecking") };
+      case undefined: return { texte: t("common.checking") };
       case "libre": return { texte: t("entry.usernameFree", { name: nom }), ton: "bon" };
       case "pris": return { texte: t("entry.usernameTaken", { name: nom, server: serveur }), ton: "erreur" };
       case "refuse": return { texte: t("entry.usernameRefused", { server: serveur, reason: vu.message }), ton: "erreur" };
@@ -232,21 +230,22 @@ export function LoginPage() {
   const pret = !!porte && nomUtilisable && motDePasseAccepte(politique, motDePasse)
     && (!porte.courriel || courrielComplet(courriel)) && (!porte.conditions || accord);
 
-  // ── Entrée ───────────────────────────────────────────────────────────────
+  // --- Entry ---
 
-  // Page à ouvrir ou e-mail à confirmer, annoncés par le cœur.
+  // Page to open or e-mail to confirm, announced by the core.
   useEffect(() => {
-    if (!moteurRust()) return;
     let arret: (() => void) | undefined;
     let demonte = false;
     void surEntree((recu) => {
       setSuivi(recu);
-      if (recu.type === "page") void openExternalUrl(recu.url);
+      if (recu.type === "page") openExternalUrl(recu.url);
     }).then((fin) => { if (demonte) fin(); else arret = fin; });
     return () => { demonte = true; arret?.(); };
   }, []);
 
-  /** Refus qui se corrigent dans l'écran ; les autres s'affichent tels quels. */
+  /**
+   * Refusals that are corrected in the screen; the others are shown as they are.
+   */
   const echec = useRef((_err: unknown) => {});
   useEffect(() => {
     echec.current = (err) => {
@@ -257,7 +256,7 @@ export function LoginPage() {
         setNomVu({ cle: cleNom, resultat: { type: "pris" } });
       } else if (creer && code === "M_INVALID_TOKEN") {
         clearError();
-        // Le serveur n'offre peut-être plus d'inscription du tout.
+        // The server may no longer offer any sign-up.
         void sonder(adresse, 0);
         refuserJeton(!!invitation);
         setJeton("");
@@ -281,7 +280,7 @@ export function LoginPage() {
     });
     const compte = useAuthStore.getState();
     retenirEspaceInvitation(invitation, compte.credentials?.userId);
-    // Serveur sans validation déjà synchronisé : l'espace s'ouvre tout de suite.
+    // Server without approval, already synchronised: the space opens at once.
     if (compte.credentials && !compte.isSuspended && useMatrixStore.getState().connectionStatus === "connected") {
       void ouvrirEspaceInvitation(compte.credentials.userId);
     }
@@ -297,7 +296,7 @@ export function LoginPage() {
       return void entrer(entrees.connexion.navigateur ? entrerParNavigateur(adresse, null, false) : login(adresse, identifiant.trim(), motDePasse));
     }
     if (etape === "compte") return void entrer(creerCompte());
-    // Serveur fermé : un token collé a pu rouvrir l'inscription.
+    // Closed server: a pasted token may have opened the sign-up again.
     if (!porte) return void sonder(adresse, 0, { jeton: jeton.trim(), invitation });
     if (porte.genre === "navigateur") return void entrer(entrerParNavigateur(adresse, null, true));
     if (porte.jeton) return void verifierJeton(adresse, { jeton: jeton.trim(), invitation });
@@ -320,8 +319,8 @@ export function LoginPage() {
   // ── Affichage ────────────────────────────────────────────────────────────
 
   const etapes = (p: Porte) => p.genre === "navigateur" || p.genre === "fournisseur"
-    ? [t("entry.steps.server"), t("entry.steps.browser")]
-    : [t("entry.steps.server"), t("entry.steps.account"), ...(p.courriel ? [t("entry.steps.mail")] : []), ...(p.captcha ? [t("entry.steps.captcha")] : [])];
+    ? [t("boards.server"), t("entry.steps.browser")]
+    : [t("boards.server"), t("entry.accountTitle"), ...(p.courriel ? [t("entry.steps.mail")] : []), ...(p.captcha ? [t("entry.steps.captcha")] : [])];
   const textePorte = (p: Porte) => {
     const lignes = [t(`entry.door.${PORTES[p.genre].cle}.text`, { server: serveur, page })];
     if (p.courriel && p.genre !== "courriel") lignes.push(t("entry.door.alsoMail"));
@@ -351,8 +350,8 @@ export function LoginPage() {
             icone={suivi.motif === "captcha" ? "bouclier" : "globe"}
             titre={suivi.motif === "captcha" ? t("entry.captchaTitle") : t("entry.browserTitle")}
             texte={suivi.motif === "captcha" ? t("entry.captchaText", { server: serveur }) : t("entry.browserText", { page })}
-            action={{ nom: t("entry.reopen"), faire: () => void openExternalUrl(suivi.url) }}
-            autre={{ nom: t("entry.cancel"), faire: abandonner }}
+            action={{ nom: t("entry.reopen"), faire: () => openExternalUrl(suivi.url) }}
+            autre={{ nom: t("common.cancel"), faire: abandonner }}
           />
         )}
       </CadreEntree>
@@ -365,22 +364,22 @@ export function LoginPage() {
   const parFournisseur = creer && porte?.genre === "fournisseur";
   const champMotDePasse = (
     <Champ
-      nom={t("entry.password")}
-      // Le remplissage automatique d'Android demande un vrai champ de mot de passe.
+      nom={t("common.password")}
+      // The Android autofill needs a real password field.
       type={visible ? "text" : "password"}
       name="password"
       autoComplete={compte ? "new-password" : "current-password"}
       value={motDePasse}
       disabled={occupe}
       onChange={(e) => setMotDePasse(e.target.value)}
-      apres={<button type="button" className="sion-entree-lien" aria-pressed={visible} onClick={() => setVisible(!visible)}>{visible ? t("entry.hide") : t("entry.show")}</button>}
+      apres={<button type="button" className="sion-entree-lien" aria-pressed={visible} onClick={() => setVisible(!visible)}>{visible ? t("common.hide") : t("common.show")}</button>}
     >
       {compte && <ReglesMotDePasse politique={politique} motDePasse={motDePasse} />}
     </Champ>
   );
   const champServeur = (
     <Champ
-      nom={t("entry.server")}
+      nom={t("boards.server")}
       inputMode="url"
       autoComplete="off"
       value={saisieServeur}
@@ -388,7 +387,7 @@ export function LoginPage() {
       onChange={(e) => changerServeur(e.target.value)}
       apres={adresse && (
         <span className="sion-entree-etat" style={{ "--etat": `var(--color-${!entrees ? "yellow" : joignable ? "green" : "error"})` } as React.CSSProperties}>
-          {!entrees ? t("entry.serverChecking") : !joignable ? t("entry.serverUnreachable") : entrees.logiciel?.split(" ")[0] ?? t("entry.serverReachable")}
+          {!entrees ? t("common.checking") : !joignable ? t("entry.serverUnreachable") : entrees.logiciel?.split(" ")[0] ?? t("entry.serverReachable")}
         </span>
       )}
     />
@@ -409,9 +408,9 @@ export function LoginPage() {
     </div>
   );
 
-  let action = t("entry.continue");
+  let action = t("common.continue");
   let actif = !occupe && !!entrees && !!adresse;
-  if (entrees && !joignable) action = t("entry.retry");
+  if (entrees && !joignable) action = t("common.retry");
   else if (!creer) {
     action = occupe ? t("entry.signingIn") : parPage ? t("entry.continueBrowser") : t("entry.signInTitle");
     actif &&= parPage || (!!identifiant.trim() && !!motDePasse);
@@ -419,7 +418,7 @@ export function LoginPage() {
     action = occupe ? t("entry.creating") : t("entry.create");
     actif &&= pret;
   } else {
-    if (etatJeton === "verifie") action = t("entry.serverChecking");
+    if (etatJeton === "verifie") action = t("common.checking");
     else if (porte?.genre === "navigateur") action = t("entry.continueBrowser");
     actif &&= etatJeton !== "verifie" && (!veutJeton || !!jeton.trim());
   }
@@ -441,7 +440,7 @@ export function LoginPage() {
           ? <Titre titre={t("entry.signUpTitle")} texte={t("entry.signUpSubtitle")} />
           : <Titre titre={t("entry.signInTitle")} texte={t("entry.signInSubtitle")} />}
 
-      {!creer && scanner && (
+      {!creer && (
         <>
           <div className="sion-entree-pile">
             <button type="button" className="sion-entree-bouton" disabled={occupe} onClick={() => { clearError(); setScan("session"); }}>
@@ -501,7 +500,7 @@ export function LoginPage() {
                 </label>
                 <div className="sion-entree-documents">
                   {entrees?.conditions.map((d) => documentPour(d, i18n.language.slice(0, 2))).filter(Boolean).map((d) => (
-                    <button key={d.url} type="button" className="sion-entree-lien" onClick={() => void openExternalUrl(d.url)}>{d.nom}</button>
+                    <button key={d.url} type="button" className="sion-entree-lien" onClick={() => openExternalUrl(d.url)}>{d.nom}</button>
                   ))}
                 </div>
               </div>
@@ -532,7 +531,7 @@ export function LoginPage() {
                 ))}
               </fieldset>
             )}
-            {veutJeton && scanner && (
+            {veutJeton && (
               <>
                 <button type="button" className="sion-entree-bouton" disabled={occupe} onClick={() => { clearError(); setScan("invitation"); }}>
                   <Icone nom="qr" taille={20} />{t("entry.scanInvitation")}
@@ -576,7 +575,7 @@ export function LoginPage() {
 
         <Refus texte={error} />
         {keyringUnavailable && (
-          <button type="button" className="sion-entree-bouton" data-second disabled={occupe} onClick={() => void restoreSession()}>{t("auth.retryKeyring")}</button>
+          <button type="button" className="sion-entree-bouton" data-second disabled={occupe} onClick={() => void restoreSession()}>{t("common.retry")}</button>
         )}
         <div className="sion-entree-pile">
           {!parFournisseur && <button type="submit" className="sion-entree-bouton" disabled={!actif}>{action}</button>}

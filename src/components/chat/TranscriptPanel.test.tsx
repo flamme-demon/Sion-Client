@@ -8,7 +8,6 @@ import type { Channel } from "../../types/matrix";
 import { TranscriptPanel } from "./TranscriptPanel";
 
 const core = vi.hoisted(() => ({ historiqueFiltre: vi.fn() }));
-vi.mock("../../i18n", () => ({ default: { t: (key: string) => key } }));
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key, i18n: { language: "fr" } }) }));
 vi.mock("../../services/matrixCore", () => core);
 vi.mock("../../services/voiceChannelSounds", () => ({}));

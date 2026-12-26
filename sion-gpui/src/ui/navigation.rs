@@ -1,34 +1,34 @@
 use super::*;
 
 pub(super) struct VoicePerson {
-    /// Identité LiveKit exacte de la ligne (`@user:serveur:APPAREIL`) quand la
-    /// session est connectée, sinon le user id Matrix. Clé des probes, de la
-    /// géométrie et du contexte : deux appareils d'un même compte ont deux
-    /// lignes, donc deux identités.
+    /// Exact LiveKit identity of the line (`@user:server:DEVICE`) when the
+    /// session is connected, otherwise the Matrix user id. Key of the probes,
+    /// of the geometry and of the context: two devices of a same account have
+    /// two lines, so two identities.
     pub(super) id: String,
-    /// User id Matrix du compte : profil, rôles, MP et modération. Jamais
-    /// l'identité suffixée — un même compte garde une seule conversation et
-    /// un seul profil, comme le menu Tauri.
+    /// Matrix user id of the account: profile, roles, direct messages and
+    /// moderation. Never the suffixed identity: a same account keeps a single
+    /// conversation and a single profile.
     pub(super) matrix_id: String,
-    /// Appareil déclaré dans `m.call.member`, quand l'identité le porte.
+    /// Device declared in `m.call.member`, when the identity carries it.
     pub(super) device_id: Option<String>,
-    /// Téléphone (android/ios) : badge de la liste déployée et du survol.
+    /// Phone (android/ios): badge of the unfolded list and of the hover card.
     pub(super) mobile: bool,
     pub(super) name: String,
     pub(super) avatar: Option<String>,
     pub(super) speaking: bool,
     pub(super) muted: bool,
     pub(super) deafened: bool,
-    /// Emoji du son Soundboard/Memeboard en cours chez ce participant
-    /// (`playingSoundEmoji` de Tauri). Lu dans `VoiceSnapshot::sound_badges`,
-    /// seulement pour le salon vocal où la session est réellement connectée.
+    /// Emoji of the soundboard/memeboard sound in progress at this participant.
+    /// Read from `VoiceSnapshot::sound_badges`, only for the voice room where
+    /// the session is really connected.
     pub(super) sound: Option<String>,
 }
 
-/// Rôle affiché d'un participant vocal, mêmes paliers que le client Tauri
-/// (`plToRole` : 100 administrateur, 50 modérateur, sinon membre). Le rôle
-/// vient des détails du salon ; un pair LiveKit absent des détails reste
-/// « user » plutôt que d'inventer un droit.
+/// Displayed role of a voice participant (100 administrator, 50 moderator,
+/// otherwise member). The role comes from the details of the room; a LiveKit
+/// peer missing from the details stays "user" rather than being given an
+/// invented right.
 pub(super) fn voice_role_key(power_level: Option<i64>) -> &'static str {
     match power_level {
         Some(level) if level >= 100 => "admin",
@@ -37,8 +37,8 @@ pub(super) fn voice_role_key(power_level: Option<i64>) -> &'static str {
     }
 }
 
-/// Hors appel (ou pendant une jonction), la liste Matrix agrégée reste la
-/// source : une ligne par compte, son état de compte et son `mobileOnly`.
+/// Outside a call (or while joining), the aggregated Matrix list stays the
+/// source: one line per account, its account state and its `mobileOnly`.
 fn lignes_matrix(declarations: &[sion_matrix::UtilisateurVocal]) -> Vec<VoicePerson> {
     declarations
         .iter()
@@ -57,15 +57,14 @@ fn lignes_matrix(declarations: &[sion_matrix::UtilisateurVocal]) -> Vec<VoicePer
         .collect()
 }
 
-/// Complète la liste Matrix avec les pairs présents dans LiveKit : dans
-/// l'appel, le SFU fait foi. Un participant dont la déclaration `call.member`
-/// est invalidée par un témoin (client Tauri qui ne s'auto-répare pas) est
-/// donc affiché quand même — le jeton LiveKit n'est délivré qu'aux membres du
-/// salon. Nom et avatar viennent du membre du salon, avec repli sur la partie
-/// locale de l'identifiant. La déduplication porte sur l'identité EXACTE :
-/// l'ordinateur et le téléphone d'un même compte sont deux participants du
-/// SFU et gardent deux lignes.
-#[cfg(feature = "native-voice")]
+/// Completes the Matrix list with the peers present in LiveKit: in the call,
+/// the SFU is authoritative. A participant whose `call.member` declaration is
+/// invalidated by a witness (client that does not repair itself) is therefore
+/// displayed all the same: the LiveKit token is only given to the members of
+/// the room. Name and avatar come from the member of the room, falling back to
+/// the local part of the identifier. The deduplication is on the EXACT
+/// identity: the computer and the phone of a same account are two participants
+/// of the SFU and keep two lines.
 fn ajouter_pairs_livekit(
     people: &mut Vec<VoicePerson>,
     livekit_identities: &[String],
@@ -87,9 +86,9 @@ fn ajouter_pairs_livekit(
         people.push(VoicePerson {
             id: identity.clone(),
             matrix_id: id.to_owned(),
-            // Résolu sur les déclarations du salon (`appareil_declare`) : un
-            // « dernier segment » brut confondrait le TLD d'un homeserver
-            // (`@a:sion.test`) avec un identifiant d'appareil.
+            // Resolved from the declarations of the room (`appareil_declare`):
+            // a raw "last segment" would take the TLD of a homeserver
+            // (`@a:sion.test`) for a device identifier.
             device_id: None,
             mobile: false,
             name,
@@ -102,16 +101,15 @@ fn ajouter_pairs_livekit(
     }
 }
 
-/// Utilisateur et appareil d'une identité LiveKit, résolus sur les
-/// déclarations du salon. Le préfixe le plus long gagne : `@a:hs.fr` ne doit
-/// pas être lu comme `@a:hs` + appareil `fr:DEV`. Une identité non suffixée
-/// donne l'utilisateur et `None` — jamais un appareil inventé.
+/// User and device of a LiveKit identity, resolved from the declarations of the
+/// room. The longest prefix wins: `@a:hs.fr` must not be read as `@a:hs` +
+/// device `fr:DEV`. An identity without a suffix gives the user and `None`,
+/// never an invented device.
 ///
-/// Un suffixe n'est retenu que s'il est réellement déclaré dans
-/// `user.devices` : sans cette garde, `@alice:hs:8448` (hôte avec port, ou
-/// identité historique de `@alice:hs:8448`) serait lu comme l'appareil `8448`
-/// d'un autre compte `@alice:hs`. Un match exact d'identité reste direct.
-#[cfg(feature = "native-voice")]
+/// A suffix is only kept when it is really declared in `user.devices`: without
+/// this guard, `@alice:hs:8448` (host with a port, or legacy identity of
+/// `@alice:hs:8448`) would be read as the device `8448` of another account
+/// `@alice:hs`. An exact match of the identity stays direct.
 fn appareil_declare<'a>(
     identity: &str,
     declarations: &'a [sion_matrix::UtilisateurVocal],
@@ -134,13 +132,11 @@ fn appareil_declare<'a>(
         .max_by_key(|(user, _)| user.id.len())
 }
 
-/// Lignes d'un appel connecté : une par identité LiveKit exacte, filtrées par
-/// l'appartenance Matrix du salon — c'est le `matrixMemberIds` de
-/// `ChannelItem.tsx`, qui empêche un SFU partagé de montrer les participants
-/// d'un autre salon. Chaque appareil reprend son propre mute/AFK/mobile depuis
-/// sa déclaration ; un appareil inconnu ne reçoit jamais le mute d'un autre.
-/// Un seul local : l'identité exacte de notre appareil.
-#[cfg(feature = "native-voice")]
+/// Lines of a connected call: one per exact LiveKit identity, filtered by the
+/// Matrix membership of the room, which keeps a shared SFU from showing the
+/// participants of another room. Each device takes its own mute/AFK/mobile
+/// state from its declaration; an unknown device never receives the mute state
+/// of another one. A single local one: the exact identity of this device.
 fn lignes_connectees(
     declarations: &[sion_matrix::UtilisateurVocal],
     livekit: &[String],
@@ -152,19 +148,19 @@ fn lignes_connectees(
     temoins: &[crate::call_witness::TemoinLocal],
     membre: impl Fn(&str) -> (Option<String>, Option<String>),
 ) -> Vec<VoicePerson> {
-    // Un pair n'est retenu que sur une preuve de CE salon : sa déclaration
-    // (`call.member`) ou un témoin local. Pas de repli sur `matrix_user_id_of`
-    // pour une identité ambiguë : il tronque un hôte avec port
-    // (`@alice:hs:8448` → `@alice:hs`) et accepterait un autre compte.
-    // Un pair dont la déclaration a été invalidée par un témoin disparaît de
-    // `room.voice_users` ; le SFU le voit encore et le témoin de CE salon
-    // prouve qu'il y était. C'est la seule dérogation au filtre d'appartenance
-    // de Tauri : un participant d'un autre salon (SFU partagé) n'a ni
-    // déclaration ni témoin ici et reste masqué.
+    // A peer is only kept on a proof of THIS room: its declaration
+    // (`call.member`) or a local witness. No fallback to `matrix_user_id_of`
+    // for an ambiguous identity: it truncates a host with a port
+    // (`@alice:hs:8448` → `@alice:hs`) and would accept another account. A peer
+    // whose declaration was invalidated by a witness disappears from
+    // `room.voice_users`; the SFU still sees it and the witness of THIS room
+    // proves that it was there. This is the only exception to the membership
+    // filter: a participant of another room (shared SFU) has neither a
+    // declaration nor a witness here and stays hidden.
     let temoin_ici = |identity: &str| {
         temoins.iter().any(|temoin| {
-            // Le témoin porte déjà (user, appareil) : on reconstruit
-            // l'identité exacte au lieu de re-découper un texte ambigu.
+            // The witness already carries (user, device): rebuild the exact
+            // identity instead of cutting an ambiguous text again.
             temoin.salon == salon
                 && identity == format!("{}:{}", temoin.user_id, temoin.device_id)
         })
@@ -172,8 +168,9 @@ fn lignes_connectees(
     let participants: Vec<String> = livekit
         .iter()
         .filter(|identity| {
-            // Exact ou suffixe d'appareil RÉELLEMENT déclaré, sinon le match
-            // ambigu est refusé ; le témoin exact du salon reste la reprise.
+            // Exact, or suffix of a device REALLY declared, otherwise the
+            // ambiguous match is refused; the exact witness of the room stays
+            // the way to recover it.
             appareil_declare(identity.as_str(), declarations).is_some()
                 || temoin_ici(identity.as_str())
         })
@@ -183,8 +180,8 @@ fn lignes_connectees(
     ajouter_pairs_livekit(&mut people, &participants, &membre);
     for person in &mut people {
         let Some((declaration, appareil)) = appareil_declare(&person.id, declarations) else {
-            // Pair restauré par un témoin seulement : son compte et son
-            // appareil viennent du témoin exact, jamais d'une troncature.
+            // Peer restored by a witness only: its account and its device come
+            // from the exact witness, never from a truncation.
             if let Some(temoin) = temoins.iter().find(|temoin| {
                 temoin.salon == salon
                     && person.id == format!("{}:{}", temoin.user_id, temoin.device_id)
@@ -213,11 +210,12 @@ fn lignes_connectees(
                     person.deafened = appareil.deafened;
                     person.mobile = appareil.mobile;
                 }
-                // Appareil absent des déclarations : aucune garantie de mute,
-                // et surtout pas celui d'un autre appareil du compte.
+                // Device missing from the declarations: no guarantee on the
+                // mute state, and above all not that of another device of the
+                // account.
             }
-            // Ancienne identité non suffixée : elle décrit le compte, son
-            // état agrégé est donc le bon.
+            // Older identity without a suffix: it describes the account, so its
+            // aggregated state is the right one.
             None => {
                 person.muted = declaration.muted;
                 person.deafened = declaration.deafened;
@@ -248,14 +246,14 @@ fn lignes_connectees(
     people
 }
 
-/// Une ligne du rail : la règle de `SionApp::sidebar_rooms`, pure pour être
-/// testable sans application. Un salon de session de transcription n'y entre
-/// jamais (ni à l'Accueil, ni dans les MP). Le salon d'administration non
-/// plus, même rangé dans l'Espace actif : il s'ouvre depuis la fenêtre
-/// Administration (choix GPUI, Tauri l'épinglait en tête).
+/// A line of the rail: the rule of `SionApp::sidebar_rooms`, pure so that it
+/// can be tested without the application. A transcription session room never
+/// enters it (neither in Home nor in the direct messages). Nor does the
+/// administration room, even when stored in the active space: it opens from the
+/// Administration window.
 ///
-/// Sans Espace actif, c'est l'Accueil : les seuls salons rangés dans aucun
-/// Espace rejoint (`rattaches`), pas tous les salons du compte.
+/// Without an active space, this is Home: only the rooms stored in no joined
+/// space (`rattaches`), not all the rooms of the account.
 pub(super) fn visible_dans_sidebar(
     salon: &Salon,
     space: Option<&Salon>,
@@ -269,9 +267,9 @@ pub(super) fn visible_dans_sidebar(
     if dm {
         salon.is_dm && !salon.is_space
     } else {
-        // Même règle que la somme des non-lus par espace
-        // (`unread::compter`) : la pastille d'un espace est la somme des
-        // pastilles de ces lignes, rien d'autre.
+        // Same rule as the sum of the unread counts per space
+        // (`unread::compter`): the badge of a space is the sum of the badges of
+        // these lines, nothing else.
         match space {
             Some(space) => {
                 super::unread::compte_dans_espace(salon)
@@ -294,9 +292,9 @@ impl SionApp {
             .filter(|n| n.administrateur)
             .and_then(|n| n.salon.as_deref())
     }
-    /// Le salon d'administration élu par le cœur, sans condition de droits :
-    /// `findAdminRoom()` côté Tauri ne consulte pas les pouvoirs, et c'est
-    /// cette salle-là que les non-lus, les alertes et les sons ignorent.
+    /// The administration room elected by the core, without a condition on the
+    /// rights: it is this room that the unread counts, the alerts and the
+    /// sounds ignore.
     pub(super) fn admin_salon(&self) -> Option<&str> {
         self.server_navigation
             .as_ref()
@@ -323,8 +321,8 @@ impl SionApp {
             .child(self.record_bounds(id))
             .children(self.admin_badge(id))
     }
-    /// L'Accueil a-t-il au moins un salon ? Sans salon hors Espace, son
-    /// bouton n'apparaît pas et le rail reste celui d'avant.
+    /// Does Home have at least one room? Without a room outside any space, its
+    /// button does not appear.
     pub(super) fn has_home_rooms(&self) -> bool {
         let rattaches = super::unread::rattaches(&self.rooms);
         let admin = self.admin_room();
@@ -332,9 +330,9 @@ impl SionApp {
             .iter()
             .any(|r| visible_dans_sidebar(r, None, false, admin, &rattaches))
     }
-    /// Sans Espace actif, on est à l'Accueil. S'il est vide, on passe au
-    /// premier Espace rejoint (hors `except`, l'Espace qu'on quitte) plutôt
-    /// que d'afficher une liste vide. Vrai si l'Espace actif a changé.
+    /// Without an active space, this is Home. When it is empty, go to the first
+    /// joined space (except `except`, the space being left) rather than show an
+    /// empty list. True when the active space changed.
     pub(super) fn leave_empty_home(&mut self, except: Option<&str>) -> bool {
         if self.preferences.active_space.is_some() || self.has_home_rooms() {
             return false;
@@ -381,10 +379,10 @@ impl SionApp {
         self.voice_avatar_scoped(person, size, "voice")
     }
 
-    /// Tuile nue : avatar, opacité et anneau, sans pastille. Les badges vivent
-    /// dans [`Self::voice_avatar_badges`], pour qu'une pile puisse les peindre
-    /// après tous ses avatars sans recourir à `deferred` (qui, lui, passe
-    /// par-dessus les modales et le lecteur d'images).
+    /// Bare tile: avatar, opacity and ring, without a badge. The badges live in
+    /// [`Self::voice_avatar_badges`], so that a stack can paint them after all
+    /// its avatars without `deferred` (which would go over the dialogs and the
+    /// picture viewer).
     fn voice_avatar_tile(&mut self, person: &VoicePerson, size: f32) -> Div {
         let p = self.palette;
         let avatar = self.avatar_tile(person.avatar.as_deref(), &person.name, size, true);
@@ -395,8 +393,8 @@ impl SionApp {
                 .child(avatar)
                 .child(self.record_bounds(&format!("voice-avatar-{}", person.id))),
         );
-        // Anneau : le jaune du son prime sur le vert du parleur, même micro
-        // coupé ou AFK (`UserAvatar.tsx:26-28`).
+        // Ring: the yellow of the sound wins over the green of the speaker,
+        // even when muted or AFK.
         let ring = if person.sound.is_some() {
             Some(p.yellow)
         } else if person.speaking && !person.muted && !person.deafened {
@@ -418,16 +416,15 @@ impl SionApp {
         }
         tile
     }
-    /// Pastilles d'un avatar vocal, dans une boîte de la taille de la tuile.
-    /// Aucune sonde de clic, aucun listener : la couche ne fait que peindre et
-    /// laisse les clics au contrôle qui la porte.
+    /// Badges of a voice avatar, in a box of the size of the tile. No click
+    /// probe, no listener: the layer only paints and leaves the clicks to the
+    /// control that carries it.
     fn voice_avatar_badges(&mut self, person: &VoicePerson, size: f32, scope: &str) -> AnyElement {
         let p = self.palette;
         let mut box_ = div().relative().size(px(size)).flex_shrink_0();
-        // Pastille d'emoji : 60 % de l'avatar, débordante d'un quart en bas à
-        // droite (`UserAvatar.tsx:31-34,84-107` ; rail 20 px → 12 px à −4,
-        // `ChannelItem.tsx:397-410`). Le son remplace le badge micro/AFK, comme
-        // la priorité `sound > afk > muted` du rail Tauri.
+        // Emoji badge: 60 % of the avatar, overflowing by a quarter at the
+        // bottom right (20 px rail → 12 px at −4). The sound replaces the
+        // microphone/AFK badge: `sound > afk > muted`.
         if person.sound.is_some() || self.preview_mode {
             let badge = (size * 0.6).round().max(12.);
             let offset = -(badge * 0.25).round().max(4.);
@@ -459,8 +456,9 @@ impl SionApp {
                         .child(emoji),
                 );
             }
-            // Le slot reste peint en aperçu sans son : il donne un rectangle
-            // stable au harnais, transparent, donc sans rien afficher.
+            // The slot stays painted in preview mode without a sound: it gives
+            // the harness a stable rectangle, transparent, so without showing
+            // anything.
             box_ =
                 box_.child(slot.child(self.record_bounds(&format!("{scope}-badge-{}", person.id))));
         }
@@ -491,11 +489,11 @@ impl SionApp {
         }
         box_.into_any_element()
     }
-    /// Même avatar, avec une sonde de pastille propre à la surface : une pile
-    /// compacte et la carte de survol peignent les mêmes personnes, et une clé
-    /// `voice-badge-*` partagée ferait mesurer le pixel de la mauvaise.
-    /// Sans voisin à recouvrir, les badges suivent la tuile dans l'arbre : pas
-    /// de `deferred`, donc plus de pastille au-dessus des fenêtres.
+    /// Same avatar, with a badge probe of its own surface: a compact stack and
+    /// the hover card paint the same people, and a shared `voice-badge-*` key
+    /// would measure the pixel of the wrong one. Without a neighbour to cover,
+    /// the badges follow the tile in the tree: no `deferred`, so no badge above
+    /// the windows.
     pub(super) fn voice_avatar_scoped(
         &mut self,
         person: &VoicePerson,
@@ -507,13 +505,12 @@ impl SionApp {
             .child(div().absolute().inset_0().child(badges))
             .into_any_element()
     }
-    /// Pile d'avatars vocaux : jusqu'à trois tuiles nues, puis — en dernier
-    /// child, donc peint après elles — une couche absolue qui porte les badges
-    /// de toutes les tuiles. Sans elle, l'avatar suivant recouvrait la pastille
-    /// du précédent. La couche réplique exactement la rangée (mêmes tailles,
-    /// mêmes chevauchements, copie invisible de la pilule « +N ») pour que le
-    /// centrage coïncide ; elle n'ajoute ni id ni listener, les clics
-    /// traversent.
+    /// Stack of voice avatars: up to three bare tiles, then, as the last child
+    /// (so painted after them), an absolute layer that carries the badges of
+    /// all the tiles. Without it, the next avatar would cover the badge of the
+    /// previous one. The layer copies the row exactly (same sizes, same
+    /// overlaps, invisible copy of the "+N" pill) so that the centring matches;
+    /// it adds neither an id nor a listener, the clicks go through.
     pub(super) fn voice_avatar_stack(
         &mut self,
         people: &[VoicePerson],
@@ -554,8 +551,8 @@ impl SionApp {
             );
         }
         if extra > 0 {
-            // Copie invisible : même largeur, même décalage, donc le centrage
-            // de la couche de badges reste identique à celui de la rangée.
+            // Invisible copy: same width, same offset, so the centring of the
+            // badge layer stays identical to that of the row.
             badges = badges.child(
                 div()
                     .flex()
@@ -566,8 +563,8 @@ impl SionApp {
         }
         row.child(badges).into_any_element()
     }
-    /// Pastille « +N » qui clôt une pile de trois avatars vocaux, comme
-    /// dans Tauri : même hauteur que les avatars, chevauchement identique.
+    /// "+N" badge that closes a stack of three voice avatars: same height as
+    /// the avatars, identical overlap.
     pub(super) fn voice_overflow(&self, extra: usize) -> AnyElement {
         let p = self.palette;
         div()
@@ -593,18 +590,11 @@ impl SionApp {
         // Matrix call.member describes every room, including calls we have
         // not joined. A shared SFU's remote participant list cannot do that.
         let mut people = lignes_matrix(&room.voice_users);
-        // Témoin de départ non publié (403, réseau) : le fantôme est écarté
-        // localement. Dès que LiveKit est connecté à ce salon, sa liste fait
-        // foi et le cache n'a plus à masquer personne.
+        // Witness of a leave that was not published (403, network): the ghost
+        // is set aside locally. As soon as LiveKit is connected to this room,
+        // its list is authoritative and the cache has nobody left to hide.
         let connecte_ici = {
-            #[cfg(feature = "native-voice")]
-            {
-                self.voice.room.as_ref() == Some(&room.id) && self.voice.connected
-            }
-            #[cfg(not(feature = "native-voice"))]
-            {
-                false
-            }
+            self.voice.room.as_ref() == Some(&room.id) && self.voice.connected
         };
         if !connecte_ici {
             let temoins = crate::call_witness::pour_salon(
@@ -629,10 +619,9 @@ impl SionApp {
                 });
             }
         }
-        #[cfg(feature = "native-voice")]
         if self.voice.room.as_ref() == Some(&room.id) {
-            // Une déclaration fantôme ou un pair sans déclaration : une ligne
-            // au journal, dédupliquée par le module (rendu à chaque image).
+            // A ghost declaration or a peer without a declaration: one line in
+            // the log, deduplicated by the module (rendered at each frame).
             if self.voice.connected {
                 let matrix: Vec<String> = room.voice_users.iter().map(|u| u.id.clone()).collect();
                 crate::call_witness::journaliser_ecart(
@@ -643,12 +632,11 @@ impl SionApp {
                 );
             }
             if self.voice.connected {
-                // Le call.member Matrix survit jusqu'à son TTL (~1 h) : dès
-                // que LiveKit est connecté, c'est sa liste de pairs qui fait
-                // foi, comme `liveKitParticipants` côté Tauri, mais par
-                // identité EXACTE : trois appareils d'un compte font trois
-                // lignes. Le filtre d'appartenance Matrix du salon reste
-                // celui de `ChannelItem.tsx` (SFU partagé entre salons).
+                // The Matrix call.member survives until its TTL (~1 h): as soon
+                // as LiveKit is connected, its list of peers is authoritative,
+                // by EXACT identity: three devices of an account make three
+                // lines. The Matrix membership of the room stays the filter
+                // (SFU shared between rooms).
                 let details = self.details.get(&room.id);
                 let local_name = self
                     .profile_name
@@ -675,10 +663,10 @@ impl SionApp {
                     },
                 );
             }
-            // Dans l'appel, les états sont ceux de l'IDENTITÉ de la ligne :
-            // un appareil ne prend ni le mute agrégé du compte ni celui d'un
-            // autre appareil. Hors appel (jonction), la projection Matrix
-            // agrégée garde l'ancienne comparaison par id réduit.
+            // In the call, the states are those of the IDENTITY of the line: a
+            // device takes neither the aggregated mute state of the account nor
+            // that of another device. Outside a call (joining), the aggregated
+            // Matrix projection keeps the comparison by reduced id.
             let exact_rows = self.voice.connected;
             for person in &mut people {
                 person.speaking = if exact_rows {
@@ -689,9 +677,9 @@ impl SionApp {
                             || identity.starts_with(&format!("{}:", person.id))
                     })
                 };
-                // AFK annoncé en direct (`sion-afk`) : badge et parole coupée,
-                // jamais la vidéo. L'état Matrix reste la base (il survit aux
-                // paquets manqués) ; LiveKit le rafraîchit sous 30 s.
+                // AFK announced live (`sion-afk`): badge and speech cut, never
+                // the video. The Matrix state stays the base (it survives
+                // missed packets); LiveKit refreshes it within 30 s.
                 person.deafened = person.deafened
                     || if exact_rows {
                         self.voice.afk.iter().any(|identity| identity == &person.id)
@@ -700,10 +688,9 @@ impl SionApp {
                             id == &person.id || id.starts_with(&format!("{}:", person.id))
                         })
                     };
-                // Badge de lecture : seulement quand on est réellement dans ce
-                // salon, comme `isConnectedChannel` côté Tauri. En appel le
-                // badge est celui de l'appareil exact ; hors appel l'id réduit
-                // accepte une identité suffixée.
+                // Playback badge: only when really in this room. In a call the
+                // badge is that of the exact device; outside a call the reduced
+                // id accepts a suffixed identity.
                 person.sound = if connecte_ici {
                     if exact_rows {
                         self.voice
@@ -727,8 +714,8 @@ impl SionApp {
                     person.deafened = self.voice.deafened;
                 }
             }
-            // Jonction en cours : la projection Matrix n'a pas encore
-            // l'identité exacte, on garde la ligne locale historique.
+            // Joining in progress: the Matrix projection does not have the
+            // exact identity yet, keep the older local line.
             if !self.voice.connected && !people.iter().any(|p| p.id == self.user_id()) {
                 people.push(VoicePerson {
                     id: self.user_id().into(),
@@ -777,15 +764,14 @@ impl SionApp {
             .flex_col()
             .child(self.record_bounds(&format!("voice-roster-{}", room.id)));
         for person in people {
-            // Même avatar que le rail et la carte de survol : anneau jaune du
-            // son (prioritaire sur le vert) et pastille d'emoji, comme
-            // `UserAvatar` dans la liste déployée de Tauri.
+            // Same avatar as the rail and the hover card: yellow ring of the
+            // sound (which wins over the green) and emoji badge.
             let tile = self.voice_avatar(person, 24.);
             let mut row = self
                 .control(
                     SharedString::from(format!("voice-person-{}-{}", room.id, person.id)),
-                    // Actions de compte : le user id Matrix, jamais l'identité
-                    // suffixée d'un appareil — même profil, même MP.
+                    // Account actions: the Matrix user id, never the suffixed
+                    // identity of a device: same profile, same direct message.
                     if person.matrix_id == self.user_id() {
                         UiAction::Page(Page::Profile)
                     } else {
@@ -812,12 +798,11 @@ impl SionApp {
                         .opacity(if person.deafened { 0.55 } else { 0.8 })
                         .child(person.name.clone()),
                 );
-            // Comme `ChannelItem.tsx` : téléphone, puis couronne/bouclier du
-            // rôle, avant micro et AFK. Le rôle se lit dans les détails du
-            // salon, la seule source de niveaux dont dispose la liste.
-            // `mobile` est l'appareil de CETTE ligne, pas le `mobileOnly` du
-            // compte : l'ordinateur d'un compte aussi présent sur téléphone ne
-            // porte pas l'icône.
+            // Phone, then crown/shield of the role, before microphone and AFK.
+            // The role is read from the details of the room, the only source of
+            // levels that the list has. `mobile` is the device of THIS line,
+            // not the `mobileOnly` of the account: the computer of an account
+            // also present on a phone does not carry the icon.
             if person.mobile {
                 row = row.child(
                     div()
@@ -856,41 +841,7 @@ impl SionApp {
                     }),
                 );
             }
-            if person.muted && !person.deafened {
-                row = row.child(
-                    div()
-                        .relative()
-                        .child(
-                            Icon::new(IconName::MicOff)
-                                .size(px(12.))
-                                .text_color(p.error),
-                        )
-                        .child(self.record_bounds(&format!("voice-muted-{}", person.id))),
-                );
-            }
-            if person.deafened {
-                row = row
-                    .child(
-                        div()
-                            .px(px(4.))
-                            .py(px(2.))
-                            .rounded(px(4.))
-                            .bg(p.error.opacity(0.12))
-                            .text_color(p.error)
-                            .text_size(px(9.))
-                            .child("AFK"),
-                    )
-                    .child(
-                        div()
-                            .relative()
-                            .child(
-                                Icon::new(IconName::HeadphoneOff)
-                                    .size(px(12.))
-                                    .text_color(p.error),
-                            )
-                            .child(self.record_bounds(&format!("voice-afk-{}", person.id))),
-                    );
-            }
+            row = self.voice_marks(row, person.muted, person.deafened, &person.id, "voice");
             let (user, name, avatar, room_id) = (
                 person.matrix_id.clone(),
                 person.name.clone(),
@@ -922,8 +873,8 @@ impl SionApp {
         roster.into_any_element()
     }
 
-    /// Lancement avec une session enregistrée : rien à saisir, la session
-    /// s'ouvre. Le formulaire n'apparaît que si la reprise échoue.
+    /// Start with a saved session: nothing to type, the session opens. The form
+    /// only appears when the resumption fails.
     pub(super) fn render_session_opening(&self) -> AnyElement {
         let p = self.palette;
         div()
@@ -974,7 +925,8 @@ impl SionApp {
             .as_ref()
             .and_then(|id| self.rooms.iter().find(|r| &r.id == id))
             .cloned();
-        // Ni MP ni Espace : l'Accueil, les salons rangés dans aucun Espace.
+        // Neither direct messages nor a space: Home, the rooms stored in no
+        // space.
         let home = !dm && space.is_none();
         let title = if dm {
             t("channels.directMessages").into()
@@ -1129,16 +1081,8 @@ impl SionApp {
                 )
                 .child(sort),
         );
-        if !dm && space.is_some() {
-            list = list.child(
-                self.control(
-                    "browse-channels",
-                    UiAction::SpaceBrowse(
-                        self.preferences.active_space.clone().unwrap_or_default(),
-                    ),
-                    cx,
-                )
-                .w_full()
+        let add_row = |d: Stateful<Div>| {
+            d.w_full()
                 .mt(px(4.))
                 .mb(px(8.))
                 .p(px(9.))
@@ -1149,27 +1093,28 @@ impl SionApp {
                 .border_color(p.border)
                 .text_size(px(12.))
                 .child(Icon::new(IconName::Plus).size(px(14.)))
+        };
+        if !dm && space.is_some() {
+            list = list.child(
+                self.control(
+                    "browse-channels",
+                    UiAction::SpaceBrowse(
+                        self.preferences.active_space.clone().unwrap_or_default(),
+                    ),
+                    cx,
+                )
+                .map(add_row)
                 .child(t("spaces.browseRooms")),
             );
         } else if home {
-            // L'Accueil n'a pas d'Espace à parcourir : son « + » ouvre
-            // Découvrir (annuaire public, lien, alias), d'où viennent
-            // justement les salons rangés nulle part.
+            // Home has no space to browse: its "+" opens Discover (public
+            // directory, link, alias), which is where the rooms stored nowhere
+            // come from.
             list = list.child(
                 self.control("home-discover", UiAction::Page(Page::Discover), cx)
                     .relative()
                     .child(self.record_bounds("home-discover"))
-                    .w_full()
-                    .mt(px(4.))
-                    .mb(px(8.))
-                    .p(px(9.))
-                    .gap_2()
-                    .rounded(px(12.))
-                    .border_1()
-                    .border_dashed()
-                    .border_color(p.border)
-                    .text_size(px(12.))
-                    .child(Icon::new(IconName::Plus).size(px(14.)))
+                .map(add_row)
                     .child(t("gpui.ui.discover_channels")),
             );
         }
@@ -1178,14 +1123,7 @@ impl SionApp {
         for room in rooms {
             let people = self.voice_people(&room);
             let connected = {
-                #[cfg(feature = "native-voice")]
-                {
-                    self.voice.room.as_ref() == Some(&room.id)
-                }
-                #[cfg(not(feature = "native-voice"))]
-                {
-                    false
-                }
+                self.voice.room.as_ref() == Some(&room.id)
             };
             let expanded = connected || self.expanded_voice_rooms.contains(&room.id);
             let icon = self.channel_icon(&room, false, true);
@@ -1218,8 +1156,8 @@ impl SionApp {
                         .text_ellipsis()
                         .child(room.name.clone()),
                 );
-            // Compteur de non-lus : la pastille se place avant les commandes du
-            // salon, alignée à droite comme dans le client Tauri.
+            // Unread counter: the badge comes before the controls of the room,
+            // aligned to the right.
             let pending = unread.room(&room.id);
             if pending > 0 {
                 let label: SharedString = if pending > 99 {
@@ -1243,8 +1181,8 @@ impl SionApp {
                         .child(label),
                 );
             }
-            // Demandes d'accès à traiter (modérateurs seulement) : la
-            // pastille ouvre l'onglet Accès du salon.
+            // Requests to join to handle (moderators only): the badge opens the
+            // Access tab of the room.
             if room.knock_requests > 0 {
                 let id = room.id.clone();
                 let key = format!("knock-badge-{}", room.id);
@@ -1267,13 +1205,7 @@ impl SionApp {
                         .child(Icon::new(IconName::Users).size(px(10.)))
                         .child(count.to_string())
                         .child(self.record_bounds(&key))
-                        .tooltip(move |window, cx| {
-                            gpui_component::tooltip::Tooltip::new(t_args(
-                                "gpui.access.requestsBadge",
-                                &[("count", count.to_string())],
-                            ))
-                            .build(window, cx)
-                        })
+                        .tooltip(knock_tooltip(count))
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_click(cx.listener(move |this, _, window, cx| {
                             cx.stop_propagation();
@@ -1306,7 +1238,7 @@ impl SionApp {
                     )
                     .text_size(px(10.))
                     .text_color(p.accent)
-                    .child(t("transcript.joinShort")),
+                    .child(t("common.join")),
                 );
             } else if room.has_voice {
                 if !people.is_empty() {
@@ -1326,8 +1258,8 @@ impl SionApp {
             row = row.relative().when(self.preview_mode, |d| {
                 d.child(self.record_bounds(&format!("channel-row-{}", room.id)))
             });
-            // Clic droit : le menu du salon, comme sur les espaces. Ouvert au
-            // niveau racine, un menu dans la colonne serait rogné.
+            // Right click: the menu of the room, as on the spaces. Opened at
+            // the root level: a menu in the column would be cropped.
             let menu_room = room.id.clone();
             row = row.on_mouse_down(
                 MouseButton::Right,
@@ -1353,9 +1285,9 @@ impl SionApp {
             .flex_col()
             .child(self.background_layer("channels", cx))
             .child(header)
-            // Barre retirée, comme dans Tauri : la liste défile à la molette
-            // et au pavé, mais une piste au bord de la carte se lit comme un
-            // défaut. Les modules du rail droit, eux, gardent la leur.
+            // No bar: the list scrolls with the wheel and the touchpad, but a
+            // track at the edge of the card reads as a defect. The modules of
+            // the right rail keep theirs.
             .child(list.track_scroll(&self.scroll_handle("channels")))
             .child(self.render_profile_card(cx))
             .into_any_element()
@@ -1376,19 +1308,12 @@ impl SionApp {
         let avatar = self.profile_avatar.clone();
         let avatar = self.avatar_tile(avatar.as_deref(), &name, 36., true);
         let subtitle: String = {
-            #[cfg(feature = "native-voice")]
-            {
-                self.voice
-                    .room
-                    .as_ref()
-                    .and_then(|id| self.rooms.iter().find(|r| &r.id == id))
-                    .map(|r| r.name.clone())
-                    .unwrap_or_else(|| t("server.online").into())
-            }
-            #[cfg(not(feature = "native-voice"))]
-            {
-                t("server.online").into()
-            }
+            self.voice
+                .room
+                .as_ref()
+                .and_then(|id| self.rooms.iter().find(|r| &r.id == id))
+                .map(|r| r.name.clone())
+                .unwrap_or_else(|| t("server.online").into())
         };
         let account = self
             .control("account-card", UiAction::Page(Page::Profile), cx)
@@ -1441,7 +1366,6 @@ impl SionApp {
             .items_center()
             .gap(px(4.))
             .when(compact, |d| d.flex_col());
-        #[cfg(feature = "native-voice")]
         {
             if self.voice.reprise.is_none() {
                 controls = controls
@@ -1485,7 +1409,6 @@ impl SionApp {
             .relative()
             .child(self.record_bounds("profile-settings")),
         );
-        #[cfg(feature = "native-voice")]
         if self.voice.room.is_some() && self.voice.reprise.is_none() {
             controls = controls.child(div().flex_1()).child(
                 self.bare_control("hangup", UiAction::LeaveVoice, cx)
@@ -1496,12 +1419,9 @@ impl SionApp {
                     .child(Icon::new(IconName::PhoneOff).size(px(IconName::PhoneOff.pixels()))),
             );
         }
-        // Bloc vocal remplacé par la carte de reprise quand une session est
-        // en cours de récupération ; vide sinon.
-        #[cfg(feature = "native-voice")]
+        // Voice block replaced by the resumption card when a session is being
+        // recovered; empty otherwise.
         let carte = self.render_reconnexion_card(compact, cx);
-        #[cfg(not(feature = "native-voice"))]
-        let carte = div().into_any_element();
         div()
             .relative()
             .w_full()
@@ -1523,9 +1443,9 @@ impl SionApp {
     }
 }
 
-// Test module volontairement sans `use super::*` : le prélude GPUI fournit un
-// `#[test]` qui casse celui de la bibliothèque standard.
-#[cfg(all(test, feature = "native-voice"))]
+// Test module without `use super::*` on purpose: the GPUI prelude provides a
+// `#[test]` that breaks that of the standard library.
+#[cfg(test)]
 mod tests {
     use super::{
         VoicePerson, ajouter_pairs_livekit, lignes_connectees, lignes_matrix, voice_role_key,
@@ -1592,7 +1512,7 @@ mod tests {
         assert_eq!(voice_role_key(Some(50)), "mod");
         assert_eq!(voice_role_key(Some(49)), "user");
         assert_eq!(voice_role_key(Some(0)), "user");
-        // Pair LiveKit absent des détails : aucun droit inventé.
+        // LiveKit peer missing from the details: no invented right.
         assert_eq!(voice_role_key(None), "user");
     }
 
@@ -1654,8 +1574,8 @@ mod tests {
 
     #[test]
     fn local_user_is_always_kept() {
-        // Identité locale absente du SFU (ou non déclarée) : une seule ligne
-        // locale exacte est ajoutée, jamais dupliquée.
+        // Local identity missing from the SFU (or not declared): a single exact
+        // local line is added, never duplicated.
         let declarations = vec![declaration(
             "@b:hs",
             "B",
@@ -1708,8 +1628,8 @@ mod tests {
         assert_eq!(people[0].matrix_id, "@a:hs", "le bon homeserver, pas hs.fr");
     }
 
-    /// Hôte avec port : `@alice:hs:8448` est le COMPTE, `:PC` son appareil.
-    /// L'ancien `matrix_user_id_of` tronquait en `@alice:hs` et perdait le pair.
+    /// Host with a port: `@alice:hs:8448` is the ACCOUNT, `:PC` its device.
+    /// Truncating to `@alice:hs` would lose the peer.
     #[test]
     fn un_hote_avec_port_garde_ses_appareils() {
         let declarations = vec![declaration(
@@ -1739,10 +1659,10 @@ mod tests {
         assert_eq!(alice.device_id.as_deref(), Some("PC"));
     }
 
-    /// L'identité ambiguë `@alice:hs:8448` n'est PAS l'appareil `8448` de
-    /// `@alice:hs` quand aucun appareil de ce nom n'est déclaré : c'est
-    /// l'identité historique d'un autre compte, et elle ne doit pas être
-    /// acceptée par troncature. Le témoin exact, lui, la restaure.
+    /// The ambiguous identity `@alice:hs:8448` is NOT the device `8448` of
+    /// `@alice:hs` when no device of this name is declared: it is the older
+    /// identity of another account, and must not be accepted by truncation. The
+    /// exact witness restores it.
     #[test]
     fn identite_ambigue_refusee_sans_appareil_declare_ni_temoin() {
         let declarations = vec![declaration(
@@ -1817,22 +1737,22 @@ mod tests {
             Some("mxc://sionchat.fr/picsou")
         );
         assert_eq!(people[1].name, "narkow", "repli sur la partie locale");
-        // Le même utilisateur sur un autre appareil EST une autre ligne.
+        // The same user on another device IS another line.
         ajouter_pairs_livekit(&mut people, &["@picsou:sionchat.fr:TEL".to_owned()], |_| {
             (None, None)
         });
         assert_eq!(people.len(), 3);
         assert_eq!(people[2].id, "@picsou:sionchat.fr:TEL");
         assert_eq!(people[2].matrix_id, "@picsou:sionchat.fr");
-        // Une identité répétée à l'identique ne crée jamais de doublon.
+        // An identity repeated identically never creates a duplicate.
         ajouter_pairs_livekit(&mut people, &["@picsou:sionchat.fr:TEL".to_owned()], |_| {
             (None, None)
         });
         assert_eq!(people.len(), 3);
     }
 
-    /// Régression du 19/11 : trois appareils d'un même compte font trois
-    /// lignes, chacune avec SES statuts, et un seul local exact.
+    /// Three devices of a same account make three lines, each with ITS states,
+    /// and a single exact local one.
     #[test]
     fn trois_appareils_du_meme_compte_font_trois_lignes_en_appel() {
         let local = "@apercu:sion.test";
@@ -1876,8 +1796,8 @@ mod tests {
             |_| (None, None),
         );
         assert_eq!(people.len(), 4, "4 lignes : local, 2 Picsou, Lou");
-        // Les pairs suivent l'ordre du SFU ; la ligne locale est ajoutée en
-        // fin (nos `participants` ne listent que les pairs).
+        // The peers follow the order of the SFU; the local line is added at the
+        // end (`participants` only lists the peers).
         assert_eq!(
             people.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(),
             vec![
@@ -1889,17 +1809,17 @@ mod tests {
         );
         assert_eq!(people[3].matrix_id, local, "la ligne locale est le compte");
         assert_eq!(people.iter().filter(|p| p.matrix_id == local).count(), 1);
-        // Ordinateur de Picsou : micro ouvert, pas de téléphone.
+        // Computer of Picsou: open microphone, not a phone.
         assert!(!people[0].muted && !people[0].mobile);
         assert_eq!(people[0].matrix_id, "@picsou:sion.test");
-        // Téléphone de Picsou : son propre mute et son badge téléphone.
+        // Phone of Picsou: its own mute state and its phone badge.
         assert!(people[1].muted && people[1].mobile);
         assert_eq!(people[1].matrix_id, "@picsou:sion.test");
         assert_eq!(people[1].device_id.as_deref(), Some("TEL"));
         assert!(people[2].mobile && people[2].deafened);
     }
 
-    /// Hors appel, Tauri relit `channel.voiceUsers` : une ligne par compte.
+    /// Outside a call: one line per account.
     #[test]
     fn hors_appel_l_agregat_matrix_reste_une_ligne_par_compte() {
         let declarations = vec![declaration(
@@ -1921,8 +1841,8 @@ mod tests {
         assert!(!people[0].mobile, "mobileOnly faux : le PC est déclaré");
     }
 
-    /// Identité historique non suffixée : une seule ligne de compte, jamais
-    /// une ligne par appareil déclaré.
+    /// Older identity without a suffix: a single account line, never one line
+    /// per declared device.
     #[test]
     fn identite_historique_sans_suffixe_ne_multiplie_pas_les_appareils() {
         let declarations = vec![declaration(
@@ -1954,7 +1874,7 @@ mod tests {
         assert!(!people[0].mobile);
     }
 
-    /// Un homeserver voisin (`hs` / `hs.fr`) ne doit jamais être confondu.
+    /// A neighbouring homeserver (`hs` / `hs.fr`) must never be confused.
     #[test]
     fn voisin_de_homeserver_ne_collisionne_pas() {
         let declarations = vec![
@@ -1980,7 +1900,7 @@ mod tests {
         assert_eq!(distants, vec!["@a:hs.fr:PC"]);
     }
 
-    /// Départ d'un seul appareil : seul le device resté dans le SFU s'affiche.
+    /// A single device leaves: only the device still in the SFU shows.
     #[test]
     fn depart_d_un_seul_appareil_retire_sa_ligne() {
         let declarations = vec![declaration(
@@ -2014,8 +1934,8 @@ mod tests {
         assert_eq!(distants, vec!["@picsou:sion.test:PC"]);
     }
 
-    /// Témoin du même salon : le pair dont la déclaration a été invalidée
-    /// reste affiché ; un participant d'un autre salon (SFU partagé) non.
+    /// Witness of the same room: the peer whose declaration was invalidated
+    /// stays displayed; a participant of another room (shared SFU) does not.
     #[test]
     fn temoin_du_salon_restaure_le_pair_sans_elargir_au_sfu_partage() {
         let declarations: Vec<sion_matrix::UtilisateurVocal> = Vec::new();
@@ -2041,12 +1961,12 @@ mod tests {
             .filter(|id| !id.starts_with("@apercu"))
             .collect();
         assert_eq!(distants, vec!["@picsou:sion.test:PC"]);
-        // Sans mute déclaré : aucune garantie inventée.
+        // Without a declared mute state: no invented guarantee.
         assert!(!people[0].muted);
     }
 
-    /// Le local est exact : un autre appareil du même compte n'hérite ni du
-    /// profil ni du mute local.
+    /// The local one is exact: another device of the same account inherits
+    /// neither the profile nor the local mute state.
     #[test]
     fn un_seul_local_exact_meme_avec_un_autre_appareil_du_compte() {
         let local = "@apercu:sion.test";
@@ -2076,7 +1996,7 @@ mod tests {
         assert_eq!(people[0].id, "@apercu:sion.test:PC-LOCAL");
         assert_eq!(people[1].id, "@apercu:sion.test:TEL");
         assert!(people[1].muted, "le téléphone garde SON mute");
-        // Le local n'est pas dupliqué hors SFU.
+        // The local one is not duplicated outside the SFU.
         assert_eq!(people.iter().filter(|p| p.id == "@apercu:sion.test:PC-LOCAL").count(), 1);
     }
 
@@ -2084,25 +2004,10 @@ mod tests {
         sion_matrix::Salon {
             id: id.into(),
             name: id.into(),
-            topic: None,
-            icon: None,
-            has_voice: false,
-            voice_users: vec![],
-            created_at: 0,
-            last_activity: 0,
-            is_dm: false,
-            dm_user_id: None,
-            dm_avatar_url: None,
-            is_soundboard: false,
-            is_space: false,
-            space_children: vec![],
-            common_room_ids: vec![],
             membership: "join".into(),
-            board_room_id: None,
             is_transcript: transcript,
             transcript_parent: transcript.then(|| "!vocal:sion.test".into()),
-            knock_requests: 0,
-            invited_by: None,
+            ..Default::default()
         }
     }
 
@@ -2113,10 +2018,10 @@ mod tests {
         let ordinaire = salon_lateral("!general", false);
         assert!(!visible_dans_sidebar(&session, None, false, None, &vide));
         assert!(!visible_dans_sidebar(&session, None, true, None, &vide));
-        // Même choisi comme salon d'administration, il reste masqué.
+        // Even chosen as the administration room, it stays hidden.
         assert!(!visible_dans_sidebar(&session, None, false, Some("!session"), &vide));
         assert!(visible_dans_sidebar(&ordinaire, None, false, None, &vide));
-        // Dans un espace qui le liste, il reste absent.
+        // In a space that lists it, it stays absent.
         let mut espace = salon_lateral("!espace", false);
         espace.is_space = true;
         espace.space_children = vec!["!session".into(), "!general".into()];
@@ -2132,15 +2037,15 @@ mod tests {
         let mut espace = salon_lateral("!espace", false);
         espace.is_space = true;
         espace.space_children = vec!["!admin".into(), "!general".into()];
-        // Ni à l'Accueil, ni dans un Espace qui le range, ni en MP :
-        // il s'ouvre depuis la fenêtre Administration.
+        // Neither in Home, nor in a space that stores it, nor in the direct
+        // messages: it opens from the Administration window.
         assert!(!visible_dans_sidebar(&admin, None, false, Some("!admin"), &vide));
         assert!(!visible_dans_sidebar(&admin, Some(&espace), false, Some("!admin"), &vide));
         assert!(!visible_dans_sidebar(&admin, None, true, Some("!admin"), &vide));
-        // Les autres salons ne sont pas touchés par ce choix.
+        // The other rooms are not affected by this choice.
         assert!(visible_dans_sidebar(&ordinaire, Some(&espace), false, Some("!admin"), &vide));
-        // Sans droits d'administration, `admin_room()` vaut `None` : le salon
-        // suit la règle ordinaire.
+        // Without administration rights, `admin_room()` is `None`: the room
+        // follows the ordinary rule.
         assert!(visible_dans_sidebar(&admin, Some(&espace), false, None, &vide));
     }
     #[test]
@@ -2153,13 +2058,13 @@ mod tests {
         let mut espace = salon_lateral("!espace", false);
         espace.is_space = true;
         espace.space_children = vec!["!general".into()];
-        // Un Espace où l'on n'est qu'invité ne range rien : il ne s'ouvre
-        // pas depuis le rail.
+        // A space to which the user is only invited stores nothing: it does not
+        // open from the rail.
         let mut invite = salon_lateral("!invite", false);
         invite.is_space = true;
         invite.membership = "invite".into();
         invite.space_children = vec!["!tournoi".into()];
-        let rooms = vec![range.clone(), libre.clone(), du_invite.clone(), mp.clone(), espace.clone(), invite];
+        let rooms = vec![range.clone(), libre.clone(), du_invite, mp.clone(), espace.clone(), invite];
         let rattaches = super::super::unread::rattaches(&rooms);
         let accueil: Vec<_> = rooms
             .iter()
@@ -2167,11 +2072,12 @@ mod tests {
             .map(|r| r.id.as_str())
             .collect();
         assert_eq!(accueil, ["!jardin", "!tournoi"]);
-        // L'Espace actif garde ses salons, les MP restent au bouton MP.
+        // The active space keeps its rooms, the direct messages stay under
+        // their button.
         assert!(visible_dans_sidebar(&range, Some(&espace), false, None, &rattaches));
         assert!(!visible_dans_sidebar(&libre, Some(&espace), false, None, &rattaches));
         assert!(visible_dans_sidebar(&mp, None, true, None, &rattaches));
-        // Le salon d'administration hors Espace n'ouvre pas l'Accueil.
+        // The administration room outside any space does not open Home.
         assert!(!visible_dans_sidebar(&libre, None, false, Some("!jardin"), &rattaches));
     }
 }

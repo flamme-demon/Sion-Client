@@ -10,7 +10,7 @@ export const LIBELLES_PLACEMENT: Record<ZonePanneau, string> = {
   left: "layout.panelLeft", right: "layout.panelRight", top: "layout.zoneTop", bottom: "layout.panelBottom",
 };
 
-/** État du geste uniquement : déplacer la souris ne modifie pas les préférences. */
+/** State of the action only: moving the pointer does not change the preferences. */
 export const useApercuPlacementModule = create<{
   saisie: { id: ModuleId; x: number; y: number } | null;
   cible: PlacementModule | null;
@@ -27,7 +27,7 @@ export const useApercuPlacementModule = create<{
   viser: (cible) => set((s) => s.cible?.zone === cible?.zone && s.cible?.avant === cible?.avant ? s : { cible }),
 }));
 
-/** Les quatre bords restent des destinations, sans cadres permanents. */
+/** The four edges stay destinations, without permanent frames. */
 export function placementSousPointeur(source: HTMLElement, id: ModuleId, x: number, y: number): PlacementModule | null {
   const racine = (id === "espaces" ? source.closest<HTMLElement>(".app-root--desktop") : null)
     ?? source.closest<HTMLElement>(".sion-main-area");
@@ -37,7 +37,7 @@ export function placementSousPointeur(source: HTMLElement, id: ModuleId, x: numb
   const calques = document.elementsFromPoint(x, y).filter((e) => !e.closest(".sion-apercu-deplacement, .sion-module-en-main"));
   const colonne = calques.map((e) => e.closest<HTMLElement>("[data-zone-panneaux]"))
     .find((e) => e && racine.contains(e));
-  // La barre des espaces se place au bord complet, pas entre deux panneaux.
+  // The bar of the spaces is placed on the whole edge, not between two panels.
   const navigation = id === "espaces" ? calques.map((e) => e.closest<HTMLElement>("[data-zone-espaces]"))
     .find((e) => e && racine.contains(e)) : undefined;
   let zone = (id === "espaces" ? navigation?.dataset.zoneEspaces : colonne?.dataset.zonePanneaux) as ZonePanneau | undefined;

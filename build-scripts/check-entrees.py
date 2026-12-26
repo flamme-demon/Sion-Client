@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
-"""Connexion et inscription du cœur Matrix face à de vrais serveurs, en local.
+"""Sign-in and registration of the Matrix core against real servers, locally.
 
-Démarre des serveurs jetables (Docker, 127.0.0.1 seulement, effacés à la fin) :
-  - Continuwuity : inscription par token, page OAuth ;
-  - Synapse « mail » : e-mail confirmé, conditions, règles de mot de passe, SSO ;
-  - Synapse « captcha » : captcha sur la page de secours du serveur.
-Une fausse boîte mail, un faux fournisseur de compte et un faux vérificateur de
-captcha tournent dans ce script. Aucun compte réel, aucun service extérieur.
+Starts disposable servers (Docker, 127.0.0.1 only, deleted at the end):
+- Continuwuity: registration by token, OAuth page;
+- Synapse "mail": confirmed e-mail, terms, password rules, SSO;
+- Synapse "captcha": captcha on the fallback page of the server.
+A fake mailbox, a fake account provider and a fake captcha checker run in this
+script. No real account, no outside service.
 
-  python3 build-scripts/check-entrees.py            # tout, puis nettoyage
-  python3 build-scripts/check-entrees.py --garder   # laisse les serveurs tourner
+python3 build-scripts/check-entrees.py            # everything, then cleanup
+python3 build-scripts/check-entrees.py --garder   # leaves the servers running
 
-`navigateur <adresse>` est utilisé par le test Rust : il joue la personne dans
-son navigateur (remplit les formulaires, suit les redirections jusqu'à Sion).
+`navigateur <adresse>` is used by the Rust test: it plays the person in their
+browser (fills in the forms, follows the redirections back to Sion).
 """
 import argparse
 import email
@@ -37,12 +37,12 @@ import urllib.parse
 import urllib.request
 
 ROOT = Path(__file__).resolve().parent.parent
-CONTINUWUITY = os.environ.get("SION_BANC_CONTINUWUITY", "forgejo.ellis.link/continuwuation/continuwuity:v26.11.1")  # celle de sionchat.fr
+CONTINUWUITY = os.environ.get("SION_BANC_CONTINUWUITY", "forgejo.ellis.link/continuwuation/continuwuity:v26.11.1")  # same version as sionchat.fr
 SYNAPSE = os.environ.get("SION_BANC_SYNAPSE", "matrixdotorg/synapse:latest")
 PORTS = {"cw": 6181, "mail": 6182, "captcha": 6183, "outils": 6184, "smtp": 6185}
 
 
-# ── La personne dans son navigateur ─────────────────────────────────────────
+# --- The person in their browser ---
 
 class Formulaires(html.parser.HTMLParser):
     def __init__(self):
@@ -63,9 +63,9 @@ class Formulaires(html.parser.HTMLParser):
 
 
 def naviguer(adresse, saisies):
-    """Suit la page jusqu'au retour dans Sion (127.0.0.1, code ou loginToken)."""
-    # Comme un vrai navigateur, 127.0.0.1 compte pour une adresse sûre : les
-    # cookies `Secure` y circulent en http.
+    """Follows the page until the return to Sion (127.0.0.1, code or loginToken)."""
+    # Like a real browser, 127.0.0.1 counts as a secure address: `Secure`
+    # cookies travel there over http.
     regles = http.cookiejar.DefaultCookiePolicy(secure_protocols=("http", "https"))
     ouvreur = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar(regles)))
 
@@ -100,7 +100,7 @@ def naviguer(adresse, saisies):
             sans_style = re.sub(r"(?s)<style.*?</style>", " ", page)
             texte = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", html.unescape(sans_style)))
             raise SystemExit(f"page inattendue (HTTP {statut}) {urllib.parse.urlsplit(url).path} : {texte[:500]}")
-        # Une personne remplit ce qu'elle voit ; le reste garde sa valeur.
+        # A person fills in what they see; the rest keeps its value.
         champs = {nom: saisies.get(nom, valeur) for nom, valeur in formulaire["champs"].items()}
         if "g-recaptcha" in page:
             champs["g-recaptcha-response"] = "ok"
@@ -110,7 +110,7 @@ def naviguer(adresse, saisies):
     raise SystemExit("trop de pages")
 
 
-# ── Outils : fournisseur de compte, vérificateur de captcha, boîte mail ─────
+# --- Tools: account provider, captcha checker, mailbox ---
 
 COURRIERS = {}
 
@@ -151,7 +151,7 @@ class Outils(http.server.BaseHTTPRequestHandler):
 
 
 class Boite(socketserver.StreamRequestHandler):
-    """SMTP réduit au strict nécessaire ; garde les liens de chaque message."""
+    """SMTP reduced to the bare minimum; keeps the links of each message."""
 
     def handle(self):
         dire = lambda texte: self.wfile.write((texte + "\r\n").encode())
@@ -216,8 +216,9 @@ def lancer_continuwuity(jeton):
 
 
 def premier_compte():
-    """Un serveur Continuwuity neuf n'honore son token qu'après un premier compte,
-    créé avec le token à usage unique de son journal."""
+    """A new Continuwuity server only honours its token after a first account,
+    created with the single-use token of its log.
+    """
     adresse = f"http://127.0.0.1:{PORTS['cw']}/_matrix/client/v3/register"
     limite = time.monotonic() + 20
     trouve = None

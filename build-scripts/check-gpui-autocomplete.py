@@ -1,19 +1,19 @@
 #!/usr/bin/env python3
-"""Autocomplétion du composeur : mentions « @ » et smileys « : ».
+"""Autocompletion of the composer: "@" mentions and ":" emojis.
 
-Deux scénarios (FR et EN) sur `parity-autocomplete`. Le harnais tape de vraies
-touches dans la zone de saisie et vérifie, sur les rectangles publiés par la
-peinture et sur les pixels de la capture :
+Two scenarios (FR and EN) on `parity-autocomplete`. The harness types real keys
+in the input area and checks, on the rectangles published by the paint and on
+the pixels of the capture:
 
-- « @a » filtre les membres du salon (Camille, Alex, Aperçu, Sam), la liste est
-  peinte **au-dessus** de la saisie, dans la fenêtre, avec la première ligne
-  surlignée (couleur prélevée dans la PNG) ;
-- ↓ ↓ puis Entrée insère « @Aperçu » sans envoyer le message (le composeur
-  garde le texte, aucune bulle d'envoi) ;
-- « :sm » propose huit shortcodes, « joy » en tête pour la requête exacte,
-  Tab insère l'emoji ;
-- Échap ferme la liste sans toucher au texte ;
-- le bouton « @ » insère le marqueur et ouvre la liste des membres.
+- "@a" filters the members of the room; the list is painted **above** the input,
+  inside the window, with the first line highlighted (colour taken from the
+  PNG);
+- ↓ ↓ then Enter inserts "@Aperçu" without sending the message (the composer
+  keeps the text, no sending bubble);
+- ":sm" offers eight shortcodes, "joy" first for the exact query, Tab inserts
+  the emoji;
+- Escape closes the list without touching the text;
+- the "@" button inserts the marker and opens the list of members.
 """
 import importlib.util
 import json
@@ -43,11 +43,11 @@ def exercise(window, process, log, destination):
         return status().get("autocomplete")
 
     def layout():
-        """Instantané cohérent : la liste et ses lignes dans la même lecture.
+        """Consistent snapshot: the list and its lines in the same reading.
 
-        Le tracé est réécrit plusieurs fois par frame (purge des clés
-        volatiles, puis chaque `record_bounds`) : une lecture au milieu d'une
-        frame peut voir la liste sans ses lignes.
+        The trace is rewritten several times per frame (purge of the volatile
+        keys, then each `record_bounds`): a reading in the middle of a frame may
+        see the list without its lines.
         """
         data = {}
         for _ in range(80):
@@ -67,12 +67,12 @@ def exercise(window, process, log, destination):
         f.wait(lambda: len(rows_in(layout())) == count, message + " (lignes absentes)")
 
     def wait_closed(message):
-        """Liste fermée : l'état publié, puis son absence dans le tracé.
+        """Closed list: the published state, then its absence from the trace.
 
-        Ne pas déplacer le curseur pour forcer une frame : `sync_autocomplete`
-        réévalue la requête à chaque frame (comme `onSelect` côté Tauri) et un
-        retour du curseur sur « :sm » rouvrirait la liste. L'absence est
-        confirmée sur trois lectures consécutives.
+        Do not move the cursor to force a frame: `sync_autocomplete` evaluates
+        the query again at each frame and putting the cursor back on ":sm" would
+        reopen the list. The absence is confirmed over three consecutive
+        readings.
         """
         f.wait(lambda: autocomplete() is None or autocomplete()["items"] == [], message)
         f.wait(lambda: "autocomplete-list" not in f.load("preview-layout.json")
@@ -106,7 +106,7 @@ def exercise(window, process, log, destination):
     f.wait(lambda: "composer" in f.status(), "État du composeur absent")
     assert status()["composer"] == "", "Le composeur de contrôle n'est pas vide"
 
-    # --- 1. Mention : « @a » filtre le salon, liste au-dessus de la saisie.
+    # --- 1. Mention: "@a" filters the room, list above the input ---
     phrase("@a")
     wait_list(4, "Liste de mentions incomplète pour « @a »")
     state = autocomplete()
@@ -120,8 +120,8 @@ def exercise(window, process, log, destination):
     rows = [box(data, key) for key in rows_in(data)]
     assert liste[1] + liste[3] <= saisie[1] + 1., (
         f"La liste n'est pas au-dessus de la saisie : liste {liste} saisie {saisie}")
-    # Tauri : liste ancrée au-dessus de la carte de saisie, `marginBottom: 4`.
-    # `record_bounds` mesure l'intérieur de la bordure de 2 px de la carte.
+    # The list is anchored 4 px above the input card. `record_bounds` measures
+    # inside the 2 px border of the card.
     bordure = 2.
     assert abs((champ[1] - bordure) - (liste[1] + liste[3]) - 4.) <= 1., (
         f"Écart liste/carte de saisie hors des 4 px de Tauri : {liste} {champ}")
@@ -139,8 +139,8 @@ def exercise(window, process, log, destination):
 
     capture = "autocomplete-mentions-en" if english else "autocomplete-mentions"
     path = f.capture(capture)
-    # La ligne active doit être peinte dans la capture, sinon la liste est
-    # rognée : sa couleur diffère de celle d'une ligne inactive au même x.
+    # The active line must be painted in the capture, or the list is cropped:
+    # its colour differs from that of an inactive line at the same x.
     with Image.open(path) as frame:
         image = frame.convert("RGB")
         x = round(liste[0] + 8)
@@ -150,7 +150,7 @@ def exercise(window, process, log, destination):
         assert image.getpixel((x, round(liste[1] + 2))) not in (active,), (
             "Le fond de la liste recouvre la ligne active")
 
-    # --- 2. ↓ ↓ puis Entrée : insertion sans envoi.
+    # --- 2. ↓ ↓ then Enter: inserted without sending ---
     f.key("Down")
     f.key("Down")
     f.wait(lambda: autocomplete()["index"] == 2, "La flèche bas ne parcourt pas la liste")
@@ -159,7 +159,7 @@ def exercise(window, process, log, destination):
     wait_closed("La liste reste ouverte après insertion")
     assert autocomplete() is None, "La liste garde une requête active après insertion"
 
-    # --- 3. Emoji : « :sm », huit shortcodes, Tab insère.
+    # --- 3. Emoji: ":sm", eight shortcodes, Tab inserts ---
     phrase(":sm")
     wait_list(8, "Liste de smileys incomplète pour « :sm »")
     state = autocomplete()
@@ -173,21 +173,21 @@ def exercise(window, process, log, destination):
     wait_closed("La liste de smileys reste ouverte après insertion")
 
     phrase(":joy")
-    # « joy » puis « joy_cat » (préfixe) avant « joystick » (contenu).
+    # "joy" then "joy_cat" (prefix) before "joystick" (contained).
     wait_list(3, "« :joy » ne propose pas les trois shortcodes attendus")
     assert [item["shortcode"] for item in autocomplete()["items"]] == ["joy", "joy_cat", "joystick"]
     assert autocomplete()["items"][0]["emoji"] == "😂", autocomplete()
     f.key("Tab")
     typed("😂", "Tab n'insère pas le smiley « joy »")
 
-    # --- 4. Échap ferme sans toucher au texte.
+    # --- 4. Escape closes without touching the text ---
     phrase(":sm")
     wait_list(8, "Liste absente avant Échap")
     f.key("Escape")
     wait_closed("Échap ne ferme pas la liste")
     assert status()["composer"] == ":sm", "Échap a modifié le texte"
 
-    # --- 5. Le bouton « @ » ouvre la liste.
+    # --- 5. The "@" button opens the list ---
     clear()
     f.click("mention")
     typed("@", "Le bouton « @ » n'insère pas le marqueur")

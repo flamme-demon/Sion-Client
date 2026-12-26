@@ -23,11 +23,10 @@ pub(super) struct Palette {
     pub on_tertiary_container: Hsla,
     pub secondary_container: Hsla,
     pub green: Hsla,
-    /// Orange du thème : pastille de reprise vocale (`--color-orange`).
+    /// Orange of the theme: voice resumption badge (`--color-orange`).
     pub orange: Hsla,
-    /// Jaune du thème (`color-yellow`, dark/light/custom) : anneau et pastille
-    /// d'un son Soundboard/Memeboard en cours, comme `var(--color-yellow)`
-    /// dans `UserAvatar.tsx`.
+    /// Yellow of the theme (`color-yellow`, dark/light/custom): ring and badge
+    /// of a soundboard/memeboard sound in progress.
     pub yellow: Hsla,
     pub error: Hsla,
     pub on_error: Hsla,
@@ -191,9 +190,8 @@ pub(super) fn component_theme(preferences: &Preferences, cx: &mut App) {
     theme.radius = px(10.);
     theme.radius_lg = px(20.);
     let c = &mut theme.colors;
-    // Les champs de saisie (Input) utilisent p.high comme fond (surface-container-high)
-    // et p.border comme couleur de bordure. Le texte est en p.muted (gris) pour
-    // correspondre au Tauri.
+    // The input fields (Input) use p.high as their background (surface-container-high)
+    // and p.border as their border colour. The text is in p.muted (grey).
     c.background = p.high;
     c.foreground = p.muted;
     c.primary = p.accent;
@@ -219,16 +217,15 @@ pub(super) fn component_theme(preferences: &Preferences, cx: &mut App) {
     c.accent_foreground = p.accent;
     c.slider_bar = p.accent;
     c.slider_thumb = p.accent;
-    // GPUI Kit 0.12 peint le curseur avec `tokens`, que `global_mut` ne
-    // réaligne pas sur `colors` : sans ces deux lignes, piste et pastille
-    // gardaient les teintes par défaut de la bibliothèque (blanc et noir).
+    // GPUI Kit 0.12 paints the slider with `tokens`, which `global_mut` does
+    // not align with `colors` again: without these two lines, track and knob
+    // would keep the default tints of the library (white and black).
     theme.tokens.slider_bar = p.accent.into();
     theme.tokens.slider_thumb = p.accent.into();
-    // `global_mut` ne reconstruit pas non plus le thème de base, que lit le
-    // markdown des messages : le code en ligne y gardait la police à chasse
-    // fixe par défaut au lieu de Sion Mono (sous Linux DejaVu Sans Mono, sans
-    // hauteur de capitales, et son fond se réduisait à une bande sous la
-    // ligne de base).
+    // `global_mut` does not rebuild the base theme either, which the markdown
+    // of the messages reads: the inline code would keep the default fixed-width
+    // font instead of Sion Mono (on Linux DejaVu Sans Mono, without a cap
+    // height, and its background would shrink to a strip under the baseline).
     Theme::sync_base(cx);
     super::code_colors::install(sion_highlight_theme(), cx);
 }

@@ -75,7 +75,7 @@ export function BibliothequeEspace({ espaceId, onBusyChange }: { espaceId: strin
   return <section className="sion-bibliotheque-espace">
     <div className="sion-espaces-titre-liste"><h3>{t("spaces.library")}</h3>
       <button type="button" disabled={occupe || chargement} aria-label={t("spaces.libraryRefresh")}
-        onClick={() => { setErreur(""); void charger(); }}><RefreshIcon />{t("spaces.refresh")}</button></div>
+        onClick={() => { setErreur(""); void charger(); }}><RefreshIcon />{t("common.refresh")}</button></div>
     {erreur && <p role="alert" className="sion-espaces-erreur">{erreur.startsWith("spaces.") ? t(erreur) : erreur}</p>}
     {info && <p role="status">{info}</p>}
     {chargement && <p role="status">{t("spaces.libraryLoading")}</p>}
@@ -113,8 +113,8 @@ export function BibliothequeEspace({ espaceId, onBusyChange }: { espaceId: strin
         <label>{t("spaces.libraryReason")}<input autoFocus value={raison} onChange={(e) => setRaison(e.target.value)} /></label>
         {cible.peutBannir && <label className="sion-espaces-check"><input type="checkbox" checked={bannir} disabled={!cible.peutExpulser || occupe} onChange={(e) => setBannir(e.target.checked)} />{t("spaces.libraryPreventReturn")}</label>}
         <p>{t(bannir ? "spaces.libraryBanHelp" : "spaces.libraryKickHelp")}</p>
-        <div className="sion-espaces-actions"><button type="button" onClick={annuler}>{t("auth.cancel")}</button>
-          <button type="submit" className="sion-espaces-danger" data-confirmer-exclusion-bibliotheque>{t(bannir ? "spaces.libraryBan" : "spaces.libraryRemove")}</button></div>
+        <div className="sion-espaces-actions"><button type="button" onClick={annuler}>{t("common.cancel")}</button>
+          <button type="submit" className="sion-espaces-danger" data-confirmer-exclusion-bibliotheque>{t(bannir ? "spaces.libraryBan" : "contextMenu.kickRoomShort")}</button></div>
       </form>}
       <h4>{t(`spaces.${libelles[liste]}`)} ({elements.length})</h4>
       <div id={idListe} className="sion-espaces-liste" aria-busy={chargement}>
@@ -125,7 +125,7 @@ export function BibliothequeEspace({ espaceId, onBusyChange }: { espaceId: strin
           {liste === "manquants" && acces.peutInviter && <button type="button" disabled={occupe || chargement}
             onClick={() => void inviter(membre.userId)}>{t("spaces.invite")}</button>}
           {liste === "membres" && (membre.peutExpulser || membre.peutBannir) && <button type="button" className="sion-espaces-danger" disabled={occupe || chargement}
-            onClick={(e) => { origine.current = e.currentTarget; setCible(membre); setRaison(""); setBannir(!membre.peutExpulser); }}>{t("spaces.libraryRemove")}</button>}
+            onClick={(e) => { origine.current = e.currentTarget; setCible(membre); setRaison(""); setBannir(!membre.peutExpulser); }}>{t("contextMenu.kickRoomShort")}</button>}
           {liste === "exclus" && membre.peutRetablir && <button type="button" disabled={occupe || chargement}
             onClick={() => void executer(async () => {
               await modererBibliothequeEspace(espaceId, acces.salon!, membre.userId, "retablir");

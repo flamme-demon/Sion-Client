@@ -1,3 +1,4 @@
+import { useTranslation } from "react-i18next";
 import { useState, useCallback, useRef, useEffect } from "react";
 import { MicIcon, HeadphoneIcon, DisconnectIcon } from "../icons";
 import { useAppStore } from "../../stores/useAppStore";
@@ -10,6 +11,7 @@ import { VoiceAudioSelector } from "./VoiceAudioSelector";
 export const MOBILE_VOICE_BAR_HEIGHT = 120;
 
 export function MobileVoiceBar() {
+  const { t } = useTranslation();
   const connectedVoice = useAppStore((s) => s.connectedVoiceChannel);
   const isMuted = useAppStore((s) => s.isMuted);
   const isDeafened = useAppStore((s) => s.isDeafened);
@@ -24,29 +26,27 @@ export function MobileVoiceBar() {
 
   const activeVoice = channels.find((c) => c.id === connectedVoice);
 
-  // Push-to-talk : capture gardée ouverte pendant l'appel, sinon chaque appui
-  // relance le micro Android et le début de la phrase se perd (29/09).
+  // Push-to-talk: the capture stays open during the call, otherwise each press
+  // starts the Android microphone again and the start of the sentence is lost.
   useEffect(() => {
     if (!connectedVoice) return;
     void setVoiceNativeCaptureMaintenue(true).catch(() => {});
     return () => { void setVoiceNativeCaptureMaintenue(false).catch(() => {}); };
   }, [connectedVoice]);
 
-  const setIsSpeaking = useAppStore((s) => s.setIsSpeaking);
-
-  // Push-to-talk : sans le son de micro activé / coupé à chaque appui
-  // (toggleMute(true) = silencieux).
+  // Push-to-talk: without the microphone on/off sound at each press
+  // (toggleMute(true) = silent).
   const handlePTTStart = useCallback(() => {
     if (pttTimeout.current) clearTimeout(pttTimeout.current);
     if (isMuted) {
       toggleMute(true);
-      // La voix part dès l'appui (porte de capture, sans aller-retour au
-      // serveur) : une vibration le confirme sous le doigt.
+      // The voice leaves as soon as the button is pressed (capture gate,
+      // without a round trip to the server): a vibration confirms it under the
+      // finger.
       navigator.vibrate?.(15);
     }
     setPttActive(true);
-    setIsSpeaking(true);
-  }, [isMuted, toggleMute, setIsSpeaking]);
+  }, [isMuted, toggleMute]);
 
   const handlePTTEnd = useCallback(() => {
     pttTimeout.current = setTimeout(() => {
@@ -54,9 +54,8 @@ export function MobileVoiceBar() {
         toggleMute(true);
       }
       setPttActive(false);
-      setIsSpeaking(false);
     }, 200);
-  }, [toggleMute, setIsSpeaking]);
+  }, [toggleMute]);
 
   if (!connectedVoice || !activeVoice) return null;
 
@@ -170,15 +169,16 @@ export function MobileVoiceBar() {
             boxShadow: pttActive ? '0 0 0 6px color-mix(in srgb, var(--color-green) 30%, transparent)' : '0 2px 8px rgba(0,0,0,0.3)',
           }}
         >
-          {/* En direct : on sait sans regarder le salon que la voix passe. */}
+          {/* Live: one knows without looking at the room that the voice goes
+              through. */}
           {pttActive && (
             <span style={{
               position: 'absolute', top: -26, left: '50%', transform: 'translateX(-50%)',
               padding: '2px 8px', borderRadius: 999, whiteSpace: 'nowrap',
               background: 'var(--color-green)', color: 'var(--color-on-primary)',
-              fontSize: 10, fontWeight: 700, letterSpacing: '0.06em',
+              fontSize: 10, fontWeight: 700, letterSpacing: '0.06em', textTransform: 'uppercase',
             }}>
-              EN DIRECT
+              {t("controls.live")}
             </span>
           )}
           <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">

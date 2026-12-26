@@ -16,25 +16,22 @@
 # debugging stack traces.
 #-keepattributes SourceFile,LineNumberTable
 
-# If you keep the line number information, uncomment this to
-# hide the original source file name.
-#-renamesourcefileattribute SourceFile
-# Appelées depuis le code natif (JNI) : invisibles pour ProGuard.
-# La libwebrtc de LiveKit renomme ses paquets sous `livekit.org` (webrtc,
-# webrtc.audio, jni_zero) : toute la libwebrtc.jar est appelée par JNI. Sans
-# cette règle, R8 les retirait de l'APK de publication et l'appli plantait au
-# démarrage (ClassNotFoundException livekit.org.jni_zero.JniZero, 30/09) ;
-# l'APK de dev, non minifié, les gardait.
+# Called from native code (JNI), which ProGuard cannot see. The libwebrtc of
+# LiveKit renames its packages under `livekit.org` (webrtc, webrtc.audio,
+# jni_zero), and all of libwebrtc.jar is called through JNI. Without this rule,
+# R8 removed them from the release APK and the application crashed at startup
+# (ClassNotFoundException livekit.org.jni_zero.JniZero); the debug APK, not
+# minified, kept them.
 -keep class livekit.org.** { *; }
-# Référencée par JniZero.setJniClassLoader mais absente de libwebrtc.jar ;
-# jamais chargée (la version de dev, sans R8, a la même jar et la voix marche).
+# Referred to by JniZero.setJniClassLoader but missing from libwebrtc.jar; never
+# loaded.
 -dontwarn livekit.org.jni_zero.JniZeroJni
 -keep class org.webrtc.** { *; }
 -keep, includedescriptorclasses class org.rustls.platformverifier.** { *; }
 -keep class com.sion.client.SionNatif { *; }
 -keep class com.sion.client.CameraBridge { *; }
 -keep class com.sion.client.CameraBridge$Companion { *; }
-# Pont du retour prédictif, invoqué depuis JavaScript.
+# Bridge of the predictive back gesture, called from JavaScript.
 -keepclassmembers class com.sion.client.MobileNavigationBridge {
     @android.webkit.JavascriptInterface <methods>;
 }

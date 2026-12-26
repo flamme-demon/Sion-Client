@@ -1,15 +1,17 @@
-//! Test d'intégration sur un VRAI compte — ignoré par défaut, jamais en CI.
+//! Integration test on a REAL account, ignored by default and never in CI.
 //!
-//! Valide le critère de T0 sur le serveur : connexion d'un nouvel appareil,
-//! reprise sans mot de passe après « fermeture », déconnexion, puis reprise
-//! impossible. L'appareil créé est supprimé à la fin.
+//! Checks on the server: sign-in of a new device, resuming without a password after
+//! closing, signing out, then resuming impossible. The created device is deleted at
+//! the end.
 //!
 //! ```sh
-//! SION_TEST_SERVEUR=sionchat.fr SION_TEST_IDENTIFIANT=… SION_TEST_MOT_DE_PASSE=… \
+//! SION_TEST_SERVEUR=sionchat.fr SION_TEST_IDENTIFIANT=… \
+//!   SION_TEST_MOT_DE_PASSE=… \
 //!   cargo test -p sion-matrix --test compte_reel -- --ignored --nocapture
 //! ```
-// Même raison que dans lib.rs : ce test attend directement des futurs du
-// cœur, dont la taille dépasse la profondeur de calcul par défaut.
+//!
+//! Same reason as in lib.rs for the limit: this test awaits futures of the core
+//! directly, whose size exceeds the default depth of computation.
 #![recursion_limit = "256"]
 use std::sync::Arc;
 
@@ -26,10 +28,10 @@ async fn connexion_reprise_deconnexion() {
         panic!("SION_TEST_SERVEUR, SION_TEST_IDENTIFIANT et SION_TEST_MOT_DE_PASSE sont requis");
     };
     let dossier = tempfile::tempdir().unwrap();
-    // Le même coffre d'un « lancement » à l'autre, comme le trousseau du système.
+    // The same keyring from one start to the next, like that of the system.
     let coffre = Arc::new(CoffreMemoire::default());
 
-    // 1. Connexion d'un nouvel appareil.
+    // 1. Sign-in of a new device.
     let premier = CoeurMatrix::nouveau(dossier.path().to_path_buf(), "Sion — test T0", coffre.clone());
     premier.connecter(&serveur, &identifiant, &mot_de_passe).await.expect("connexion");
     let EtatConnexion::Connecte { utilisateur, appareil, .. } = premier.etat_actuel() else {
@@ -39,7 +41,7 @@ async fn connexion_reprise_deconnexion() {
     let texte = std::fs::read_to_string(dossier.path().join("session.json")).unwrap();
     assert!(!texte.contains(&mot_de_passe), "le mot de passe ne doit jamais être écrit");
 
-    // T1 : la liste des salons arrive par la boucle de synchro.
+    // The room list arrives through the sync loop.
     let mut salons = premier.salons();
     let liste = tokio::time::timeout(std::time::Duration::from_secs(30), async {
         loop {
@@ -63,7 +65,7 @@ async fn connexion_reprise_deconnexion() {
         println!("   liste écrite dans {sortie}");
     }
 
-    // T2 : un fil publié par salon.
+    // One published thread per room.
     tokio::time::timeout(std::time::Duration::from_secs(30), async {
         while premier.fils_actuels().len() < liste.len() {
             tokio::time::sleep(std::time::Duration::from_millis(200)).await;
@@ -71,15 +73,15 @@ async fn connexion_reprise_deconnexion() {
     })
     .await
     .expect("fils non publiés en 30 s");
-    // Historique remonté comme le ferait l'interface à l'ouverture de chaque
-    // salon (~30 messages affichables).
+    // History loaded as the interface would when opening each room (~30
+    // displayable messages).
     for salon in &liste {
         premier.charger_historique(&salon.id).await.expect("historique");
     }
     let fils = premier.fils_actuels();
     let total: usize = fils.iter().map(|f| f.messages.len()).sum();
     println!("   {} fils, {total} messages", fils.len());
-    // Médias : le premier de chaque sorte est réellement servi par le cœur.
+    // Media: the first of each kind is really served by the core.
     let mut sortes = std::collections::BTreeSet::new();
     for piece in fils.iter().flat_map(|f| &f.messages).flat_map(|m| m.attachments.iter().flatten()) {
         let sorte = piece.mime_type.split('/').next().unwrap_or("").to_owned();
@@ -94,7 +96,7 @@ async fn connexion_reprise_deconnexion() {
             assert!(!octets.is_empty());
         }
     }
-    // Épinglés : un résumé par épinglé lisible, jamais plus.
+    // Pinned messages: one summary per readable one, never more.
     for fil in fils.iter().filter(|f| !f.epingles.is_empty()) {
         let resumes = premier.epingles(&fil.salon).await.expect("épinglés");
         assert!(resumes.len() <= fil.epingles.len());
@@ -105,9 +107,9 @@ async fn connexion_reprise_deconnexion() {
         std::fs::write(&sortie, serde_json::to_vec_pretty(&fils).unwrap()).unwrap();
         println!("   messages écrits dans {sortie}");
     }
-    // T5 : avec la clé de récupération du compte (facultative), l'appareil
-    // devient vérifié et la sauvegarde re-déchiffre l'historique. `recover`
-    // importe les secrets existants : rien n'est créé ni remplacé.
+    // With the recovery key of the account (optional), the device becomes
+    // verified and the backup decrypts the history again. `recover` imports the
+    // existing secrets: nothing is created or replaced.
     if let Ok(cle) = std::env::var("SION_TEST_CLE_RECUPERATION") {
         let avant = premier.fils_actuels().iter().flat_map(|f| &f.messages).filter(|m| m.msgtype.as_deref() == Some("m.encrypted")).count();
         let salons_restaures = premier.restaurer_par_cle(&cle).await.expect("récupération par clé");
@@ -122,13 +124,13 @@ async fn connexion_reprise_deconnexion() {
         }
         println!("   T5 : clé de récupération → vérifié, {salons_restaures} salon(s) restauré(s), indéchiffrables {avant} → {apres}");
     }
-    // T6 : soundboard et memes.
+    // Soundboard and memes.
     if let Ok(sortie) = std::env::var("SION_TEST_SORTIE_SONS") {
-        let resultat = serde_json::json!({ "sons": premier.sons().await.expect("sons"), "memes": premier.memes().await.expect("memes") });
+        let resultat = serde_json::json!({ "sons": premier.sons_dans(None).await.expect("sons"), "memes": premier.memes_dans(None).await.expect("memes") });
         std::fs::write(&sortie, serde_json::to_vec_pretty(&resultat).unwrap()).unwrap();
         println!("   soundboard : {} son(s), {} meme(s)", resultat["sons"].as_array().unwrap().len(), resultat["memes"].as_array().unwrap().len());
     }
-    // T4 : membres et niveaux de chaque salon.
+    // Members and power levels of each room.
     if let Ok(sortie) = std::env::var("SION_TEST_SORTIE_DETAILS") {
         let mut details = Vec::new();
         for salon in &liste {
@@ -138,13 +140,13 @@ async fn connexion_reprise_deconnexion() {
         std::fs::write(&sortie, serde_json::to_vec_pretty(&details).unwrap()).unwrap();
         println!("   détails écrits dans {sortie}");
     }
-    premier.fermer().await; // « fermeture de l'appli »
+    premier.fermer().await; // the application closes
     drop(premier);
 
-    // 2. Reprise au lancement suivant, sans mot de passe.
+    // 2. Resuming at the next start, without a password.
     let second = CoeurMatrix::nouveau(dossier.path().to_path_buf(), "Sion — test T0", coffre.clone());
     assert!(second.reprendre().await.expect("reprise"), "la session aurait dû être reprise");
-    // Au lancement suivant, les salons reviennent du magasin local.
+    // At the next start, the rooms come back from the local store.
     let mut salons = second.salons();
     tokio::time::timeout(std::time::Duration::from_secs(30), async {
         while salons.borrow_and_update().is_empty() {
@@ -162,14 +164,14 @@ async fn connexion_reprise_deconnexion() {
         autre => panic!("état après reprise : {autre:?}"),
     }
 
-    // 3. Déconnexion : appareil supprimé, session effacée.
+    // 3. Signing out: device deleted, session erased.
     second.deconnecter().await.expect("déconnexion");
     assert_eq!(second.etat_actuel(), EtatConnexion::Deconnecte);
     assert!(!dossier.path().join("session.json").exists());
     drop(second);
     println!("3. déconnecté, session effacée");
 
-    // 4. Plus rien à reprendre.
+    // 4. Nothing left to resume.
     let troisieme = CoeurMatrix::nouveau(dossier.path().to_path_buf(), "Sion — test T0", coffre);
     assert!(!troisieme.reprendre().await.expect("reprise vide"));
     println!("4. reprise impossible après déconnexion : correct");

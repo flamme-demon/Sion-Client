@@ -1,52 +1,51 @@
-//! Budget d'admission vidéo distant et boîte aux lettres bornée.
+//! Remote video admission budget and bounded mailbox.
 //!
-//! Ce module ne connaît ni LiveKit ni GPUI : il décide quels flux distants
-//! peuvent être reçus, produit la séquence d'abonnement/désabonnement, et
-//! comptabilise les trames en attente. `voice.rs` exécute le plan ; l'UI lit
+//! This module knows neither LiveKit nor GPUI: it decides which remote streams
+//! can be received, produces the subscription/unsubscription sequence, and
+//! counts the waiting frames. `voice.rs` runs the plan; the UI reads
 //! `StreamInfo`.
 //!
 //! ## Budget
 //!
-//! `REMOTE_BUDGET_BYTES` est une **estimation de travail conservatrice**, pas
-//! une mesure de RSS ni de VRAM. Chaque flux admis est compté trois fois sa
-//! trame cible en BGRA (`w * h * 4`) : dernière image décodée + conversion CPU
-//! en attente + copie prête pour le rendu/GPU. Les transitions sont incluses :
-//! un flux n'est jamais considéré libéré avant l'arrêt de sa pompe et le
-//! retrait de son image en attente, si bien qu'une promotion peut brièvement
-//! chevaucher l'ancien flux. Le budget ne prétend pas couvrir les allocations
-//! internes de libwebrtc ni la VRAM du compositeur.
+//! `REMOTE_BUDGET_BYTES` is a **conservative working estimate**, not a measure
+//! of RSS nor of VRAM. Each admitted stream counts for three times its target
+//! frame in BGRA (`w * h * 4`): last decoded picture + waiting CPU conversion +
+//! copy ready for the render/GPU. The transitions are included: a stream is
+//! never considered freed before its pump stopped and its waiting picture was
+//! removed, so a promotion may briefly overlap the old stream. The budget does
+//! not claim to cover the inner allocations of libwebrtc nor the VRAM of the
+//! compositor.
 //!
-//! Cibles : caméra distante 640×360 (qualité Medium Tauri), partage en
-//! vignette 1920×1080, partage focalisé 2560×1440. Le focus est toujours admis
-//! dans le budget normal (il évince le reste au besoin), jamais comme une
-//! exception illimitée.
+//! Targets: remote camera 640×360 (Medium quality), thumbnail share 1920×1080,
+//! focused share 2560×1440. The focus is always admitted in the normal budget
+//! (it evicts the rest when needed), never as an unlimited exception.
 //!
-//! La boîte aux lettres garde au plus une trame par clé. Son plafond d'octets
-//! utilise la taille réelle de la trame (`w * h * 4`, stride compris par
-//! `RenderImage`), séparé entre distant et voie locale publiée : la caméra
-//! locale n'est jamais suspendue par le budget distant.
+//! The mailbox keeps at most one frame per key. Its byte limit uses the real
+//! size of the frame (`w * h * 4`, stride included by `RenderImage`), kept
+//! apart between remote and published local track: the local camera is never
+//! suspended by the remote budget.
 use std::collections::HashMap;
 
-/// Part du budget de travail vidéo distant : 192 Mio estimés.
+/// Share of the remote video working budget: 192 MiB estimated.
 pub const REMOTE_BUDGET_BYTES: u64 = 192 * 1024 * 1024;
-/// Plafond des trames distantes en attente (une par clé).
+/// Limit of the waiting remote frames (one per key).
 pub const REMOTE_MAILBOX_BUDGET: u64 = 96 * 1024 * 1024;
-/// Plafond des trames de la voie locale publiée (aperçu public).
+/// Limit of the frames of the published local track (public preview).
 pub const LOCAL_MAILBOX_BUDGET: u64 = 16 * 1024 * 1024;
-/// Une trame individuelle absurde (écran 16K) est refusée avant comptage.
+/// An absurd single frame (16K screen) is refused before being counted.
 pub const MAX_FRAME_BYTES: u64 = 64 * 1024 * 1024;
 
 pub const CAMERA_FRAME: (u32, u32) = (640, 360);
 pub const SCREEN_VIGNETTE: (u32, u32) = (1920, 1080);
 pub const SCREEN_FOCUS: (u32, u32) = (2560, 1440);
 
-/// Coût d'une trame cible : trois copies BGRA (décodée, conversion, attente).
+/// Cost of a target frame: three BGRA copies (decoded, conversion, waiting).
 pub fn frame_cost(width: u32, height: u32) -> u64 {
     u64::from(width) * u64::from(height) * 4 * 3
 }
 
-/// Entrée du catalogue publiée à l'UI. `receiving` est faux pour un flux
-/// publié mais suspendu par le budget.
+/// Entry of the catalogue published to the UI. `receiving` is false for a
+/// stream published but suspended by the budget.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StreamInfo {
     pub key: String,
@@ -54,7 +53,7 @@ pub struct StreamInfo {
     pub receiving: bool,
 }
 
-/// Commande d'abonnement produite par le plan et exécutée par `voice.rs`.
+/// Subscription command produced by the plan and run by `voice.rs`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SubscriptionCommand {
     Subscribe { key: String, focus: bool },
@@ -68,9 +67,9 @@ struct Entry {
     seq: u64,
 }
 
-/// Admission des flux distants. Le catalogue est indépendant des premières
-/// images : il est rempli par `TrackPublished`/`Connected`/`Reconnected`, et
-/// `receiving` ne reflète que l'admission.
+/// Admission of the remote streams. The catalogue does not depend on the first
+/// pictures: it is filled by `TrackPublished`/`Connected`/`Reconnected`, and
+/// `receiving` only reflects the admission.
 #[derive(Clone, Debug)]
 pub struct VideoAdmission {
     entries: Vec<Entry>,
@@ -99,7 +98,7 @@ impl VideoAdmission {
         }
     }
 
-    /// Ajoute ou met à jour un flux. Rend vrai si le catalogue change.
+    /// Adds or updates a stream. Returns true when the catalogue changes.
     pub fn add_stream(&mut self, key: &str, camera: bool) -> bool {
         if let Some(entry) = self
             .entries
@@ -123,8 +122,8 @@ impl VideoAdmission {
         true
     }
 
-    /// Retire un flux (fin réelle, mute caméra, départ). Rend vrai s'il
-    /// existait.
+    /// Removes a stream (real end, muted camera, departure). Returns true when
+    /// it existed.
     pub fn remove_stream(&mut self, key: &str) -> bool {
         let before = self.entries.len();
         self.entries.retain(|entry| entry.key.as_str() != key);
@@ -135,8 +134,8 @@ impl VideoAdmission {
         true
     }
 
-    /// Remplace le catalogue (reconnexion) : les clés déjà connues gardent
-    /// leur rang d'arrivée, les nouvelles prennent la suite.
+    /// Replaces the catalogue (reconnection): the keys already known keep their
+    /// order of arrival, the new ones follow.
     pub fn replace_catalog<I>(&mut self, streams: I) -> bool
     where
         I: IntoIterator<Item = (String, bool)>,
@@ -172,10 +171,10 @@ impl VideoAdmission {
         changed
     }
 
-    /// Met à jour focus et demande visible. `None` = tous les flux éligibles
-    /// visibles ; `Some(vide)` = aucune demande visible. Rend vrai si la vue
-    /// ou l'admission change (canonisation incluse pour ne pas redéclencher au
-    /// rendu).
+    /// Updates focus and visible demand. `None` = all the eligible streams
+    /// visible; `Some(empty)` = no visible demand. Returns true when the view
+    /// or the admission changes (put in a canonical form so as not to trigger
+    /// again at the render).
     pub fn set_view(&mut self, focus: Option<&str>, visible: Option<&[String]>) -> bool {
         let focus = focus
             .map(str::trim)
@@ -219,7 +218,7 @@ impl VideoAdmission {
         &self.admitted
     }
 
-    /// Fin d'appel : ni catalogue, ni vue, ni file ne survivent.
+    /// End of the call: neither catalogue, nor view, nor queue survive.
     pub fn clear(&mut self) {
         self.entries.clear();
         self.admitted.clear();
@@ -228,7 +227,7 @@ impl VideoAdmission {
         self.next_seq = 0;
     }
 
-    /// Catalogue complet, trié par clé, avec l'état de réception.
+    /// Complete catalogue, sorted by key, with the reception state.
     pub fn snapshot(&self) -> Vec<StreamInfo> {
         let mut streams: Vec<StreamInfo> = self
             .entries
@@ -248,14 +247,14 @@ impl VideoAdmission {
         self.cost_of_admitted()
     }
 
-    /// Plafond effectif, exposé au harnais qui pilote un seuil réduit.
+    /// Effective limit, exposed to the harness that drives a reduced threshold.
     #[cfg(debug_assertions)]
     pub fn budget(&self) -> u64 {
         self.budget
     }
 
-    /// Séquence exacte à appliquer pour passer de `current` (pompes
-    /// réellement actives, ordre indifférent) à l'admission courante.
+    /// Exact sequence to apply to go from `current` (pumps really active, in
+    /// any order) to the current admission.
     pub fn plan(&self, current: &[String]) -> Vec<SubscriptionCommand> {
         let mut current: Vec<String> = current.to_vec();
         current.sort();
@@ -331,9 +330,9 @@ impl VideoAdmission {
         let mut used = 0u64;
         for (rank, _, _, entry) in candidates {
             let cost = self.cost_of(entry);
-            // Le focus est toujours admis dans le budget normal : il passe en
-            // premier, donc son coût seul tient sous le plafond, et il évince
-            // ensuite le reste au besoin.
+            // The focus is always admitted in the normal budget: it goes first,
+            // so its cost alone fits under the limit, and it then evicts the
+            // rest when needed.
             if rank == 0 || used.saturating_add(cost) <= self.budget {
                 used = used.saturating_add(cost);
                 admitted.push(entry.key.clone());
@@ -343,7 +342,7 @@ impl VideoAdmission {
     }
 }
 
-/// Distingue la voie locale publiée du budget distant.
+/// Tells the published local track from the remote budget.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FrameClass {
     Remote,
@@ -356,7 +355,7 @@ struct Pending<T> {
     class: FrameClass,
 }
 
-/// Trames en attente, au plus une par clé, comptées sur la taille réelle.
+/// Waiting frames, at most one per key, counted on their real size.
 pub struct PendingFrames<T> {
     frames: HashMap<String, Pending<T>>,
     tokens: HashMap<String, u64>,
@@ -392,9 +391,9 @@ impl<T> PendingFrames<T> {
         }
     }
 
-    /// Ouvre une génération de pompe pour cette clé. L'ancienne génération est
-    /// invalidée et sa trame en attente retirée : une ancienne pompe ne peut
-    /// plus insérer d'image, même si le SID a été réabonné.
+    /// Opens a pump generation for this key. The old generation is invalidated
+    /// and its waiting frame removed: an old pump can no longer insert a
+    /// picture, even when the SID was subscribed again.
     pub fn begin_stream(&mut self, key: &str) -> u64 {
         self.drop_pending(key);
         let token = self.next_token;
@@ -407,9 +406,9 @@ impl<T> PendingFrames<T> {
         self.tokens.get(key).copied()
     }
 
-    /// Insère une trame de production seulement si la génération est
-    /// courante. Une trame trop grosse ou qui dépasserait le budget est
-    /// refusée sans évincer les autres.
+    /// Inserts a production frame only when the generation is current. A frame
+    /// that is too big or that would exceed the budget is refused without
+    /// evicting the others.
     pub fn insert(
         &mut self,
         key: &str,
@@ -424,8 +423,8 @@ impl<T> PendingFrames<T> {
         self.insert_inner(key, payload, bytes, class)
     }
 
-    /// Insertion sans génération (fixtures UI, aperçu local) : jamais utilisée
-    /// pour une trame distante de production.
+    /// Insertion without a generation (UI fixtures, local preview): never used
+    /// for a remote production frame.
     pub fn insert_fixture(&mut self, key: &str, payload: T, bytes: u64, class: FrameClass) -> bool {
         self.insert_inner(key, payload, bytes, class)
     }
@@ -501,8 +500,8 @@ impl<T> PendingFrames<T> {
         Some(frame)
     }
 
-    /// Vide les images en attente pour le rendu ; les générations de pompe
-    /// restent valides.
+    /// Empties the waiting pictures for the render; the pump generations stay
+    /// valid.
     pub fn take(&mut self) -> HashMap<String, T> {
         self.remote_bytes = 0;
         self.local_bytes = 0;
@@ -627,16 +626,16 @@ mod tests {
         }
         assert_eq!(admission.admitted_keys(), &keys(&["k1", "k2"]));
 
-        // Une demande visible explicite passe avant le reste.
+        // An explicit visible demand goes before the rest.
         assert!(admission.set_view(None, Some(&keys(&["k3"]))));
         assert_eq!(admission.admitted_keys(), &keys(&["k3", "k1"]));
 
-        // Le focus passe avant la demande visible et évince le reste.
+        // The focus goes before the visible demand and evicts the rest.
         assert!(admission.set_view(Some("k2"), Some(&keys(&["k3"]))));
         assert_eq!(admission.admitted_keys(), &keys(&["k2", "k3"]));
 
-        // Même plus petit que son coût, le focus n'est jamais refusé ; il
-        // occupe alors tout le budget.
+        // Even when the budget is smaller than its cost, the focus is never
+        // refused; it then takes the whole budget.
         let mut tiny = VideoAdmission::with_budget(1);
         tiny.add_stream("focus", false);
         tiny.set_view(Some("focus"), None);
@@ -719,9 +718,9 @@ mod tests {
         let snapshot = admission.snapshot();
         assert_eq!(snapshot.len(), 2);
         assert_eq!(snapshot[0].key, "camera:@a:s");
-        assert_eq!(snapshot[0].camera, true);
+        assert!(snapshot[0].camera);
         assert_eq!(snapshot[1].key, "share");
-        assert_eq!(snapshot[1].camera, false);
+        assert!(!snapshot[1].camera);
         assert!(snapshot.iter().all(|stream| stream.receiving));
     }
 
@@ -743,7 +742,8 @@ mod tests {
         );
         assert_eq!(admission.admitted_keys(), before.as_slice());
 
-        // Le SFU ne publie plus share3 : sa place va au premier en attente.
+        // The SFU no longer publishes share3: its place goes to the first one
+        // waiting.
         let remaining: Vec<(String, bool)> = names
             .iter()
             .filter(|key| key.as_str() != "share3")

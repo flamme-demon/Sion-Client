@@ -5,8 +5,10 @@ export interface SalonDepart {
   partageAvec: Channel[];
 }
 
-/** Adhésions à quitter, descendants avant leurs parents. Les relations
- * actuelles des espaces rejoints priment sur le catalogue de découverte. */
+/**
+ * Memberships to leave, descendants before their parents. The current relations
+ * of the joined spaces win over the discovery catalog.
+ */
 export function planDepartEspace(channels: Channel[], espaceId: string,
   hierarchies: Record<string, string[]> = {}): SalonDepart[] {
   const rejoints = channels.filter((c) => c.membership !== "invite");
@@ -29,8 +31,8 @@ export function planDepartEspace(channels: Channel[], espaceId: string,
   };
   const ordre = descendants(espaceId).filter((id) => id !== espaceId);
   const candidats = new Set(ordre);
-  // Un sous-espace descendant exclusif ne rend pas ses propres salons
-  // "partagés". Seuls les espaces que l'on garde protègent leurs enfants.
+  // An exclusive descendant subspace does not make its own rooms "shared". Only
+  // the spaces that are kept protect their children.
   const autres = rejoints.filter((c) => c.isSpace && c.id !== espaceId && !candidats.has(c.id))
     .map((espace) => ({ espace, enfants: new Set(descendants(espace.id)) }));
   return ordre.flatMap((id) => {

@@ -3,8 +3,10 @@ import { useMemePopStore, type MemeAffiche } from "../../stores/useMemePopStore"
 import { MEME_DUREE_MAX_MS } from "../../services/memeboardService";
 import { playMemeVideo } from "../../services/memeAudio";
 
-/** Un meme reçu, posé par-dessus Sion (téléphone). Retiré à la fin de la
- *  vidéo, ou au bout de 10 s comme sur PC. */
+/**
+ * A received meme, set over Sion (phone). Removed at the end of the video, or
+ * after 10 s as on the computer.
+ */
 function Meme({ meme }: { meme: MemeAffiche }) {
   const video = useRef<HTMLVideoElement>(null);
   const retirer = useMemePopStore((s) => s.retirer);
@@ -43,7 +45,7 @@ function Meme({ meme }: { meme: MemeAffiche }) {
   );
 }
 
-/** Memes reçus sur téléphone (voir `useMemePopStore`). */
+/** Memes received on a phone (see `useMemePopStore`). */
 export function MemePopWeb() {
   const memes = useMemePopStore((s) => s.memes);
   return <>{memes.map((m) => <Meme key={m.id} meme={m} />)}</>;

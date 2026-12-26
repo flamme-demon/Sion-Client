@@ -1,9 +1,9 @@
 name: Cœur Matrix Rust
 
-# Garde-fou de la branche du moteur Matrix Rust (docs/plan-matrix-rust-sdk.md).
-# Léger : `sion-matrix` ne dépend ni de WebKit ni de libwebrtc. Il vérifie les
-# tests sous Linux et, surtout, la compilation sous Windows — matrix-sdk tire
-# aws-lc-rs (TLS), dont la compilation MSVC est le risque identifié en T0.
+# Guards the Rust Matrix core (docs/plan-matrix-rust-sdk.md). Light:
+# `sion-matrix` depends on neither WebKit nor libwebrtc. Runs the tests on Linux
+# and, above all, compiles on Windows, because matrix-sdk pulls in aws-lc-rs
+# (TLS), whose MSVC build is the known risk.
 
 on:
   push:
@@ -24,7 +24,8 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - name: Dépendances corrigées (crates.io + vendor-patches)
-        # vendor/ n'est pas suivi : généré avant que cargo lise les [patch].
+        # vendor/ is not tracked: generated before cargo reads the [patch]
+        # sections.
         run: python3 build-scripts/vendor-patches.py ensure
       - uses: dtolnay/rust-toolchain@stable
       - uses: actions/cache@v5
@@ -44,7 +45,8 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - name: Dépendances corrigées (crates.io + vendor-patches)
-        # vendor/ n'est pas suivi : généré avant que cargo lise les [patch].
+        # vendor/ is not tracked: generated before cargo reads the [patch]
+        # sections.
         run: python build-scripts/vendor-patches.py ensure
       - uses: dtolnay/rust-toolchain@stable
         with:

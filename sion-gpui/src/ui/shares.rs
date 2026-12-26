@@ -1,8 +1,8 @@
 use super::*;
 
-/// Volume résultant d'un clic sur le curseur, et coupure associée : zéro
-/// coupe le son, remonter le rétablit (même règle que Tauri). Pure pour être
-/// testable sans fenêtre.
+/// Volume that results from a click on the slider, and associated mute: zero
+/// mutes the sound, going back up restores it. Pure, so that it can be tested
+/// without a window.
 pub(super) fn volume_et_coupure(ratio: f32) -> (f32, bool) {
     let volume = ratio.clamp(0., 1.);
     (volume, volume == 0.)
@@ -14,33 +14,23 @@ pub(super) struct ShareGesture {
     resize: bool,
 }
 
-/// Rectangle du partage pour une position de pointeur : partagé par les
-/// mouvements et le relâchement, pour que la carte finisse sous le pointeur.
+/// Rectangle of the share for a pointer position: shared by the moves and the
+/// release, so that the card ends under the pointer.
 pub(super) fn share_rect_at(
     gesture: &ShareGesture,
     position: Point<Pixels>,
     viewport: (f32, f32),
 ) -> [f32; 4] {
-    let dx = f32::from(position.x - gesture.origin.x);
-    let dy = f32::from(position.y - gesture.origin.y);
-    let mut rect = gesture.rect;
-    if gesture.resize {
-        rect[2] += dx;
-        rect[3] += dy;
-    } else {
-        rect[0] += dx;
-        rect[1] += dy;
-    }
+    let rect = dragged_rect(gesture.rect, gesture.origin, position, gesture.resize);
     crate::layout::share_rect(rect, viewport.0 - 24., viewport.1 - 24.)
 }
 
 impl SionApp {
-    /// Partages affichables dans le panneau, en ordre stable (les clés d'une
-    /// table ne le sont pas) : ceux en incrustation ou détachés n'y sont plus.
-    /// Le catalogue vient du moteur, donc un partage sans première image ou
-    /// suspendu garde son onglet et reste sélectionnable.
+    /// Shares that the panel can show, in a stable order (the keys of a table
+    /// are not): those in an overlay or detached are not there. The catalogue
+    /// comes from the engine, so a share without a first picture or suspended
+    /// keeps its tab and can still be selected.
     pub(super) fn share_keys(&self) -> Vec<String> {
-        #[cfg(feature = "native-voice")]
         let mut cles: Vec<String> = self
             .video_catalog()
             .into_iter()
@@ -49,36 +39,22 @@ impl SionApp {
             .filter(|key| !self.pips.contains_key(key) && !self.popouts.contains_key(key))
             .filter(|key| !self.meeting_owns(key))
             .collect();
-        #[cfg(not(feature = "native-voice"))]
-        let mut cles: Vec<String> = self
-            .videos
-            .keys()
-            // Une caméra a sa propre bande au-dessus du chat : elle ne doit
-            // jamais apparaître comme un partage (onglet, mosaïque, son de
-            // partage). Le filtre est ici, à la source de toutes les vues.
-            .filter(|key| !key.starts_with("camera:"))
-            .filter(|key| !self.pips.contains_key(*key) && !self.popouts.contains_key(*key))
-            .filter(|key| !self.meeting_owns(key))
-            .cloned()
-            .collect();
         cles.sort();
         cles
     }
 
-    /// Partage de l'onglet actif (vue simple).
+    /// Share of the active tab (simple view).
     pub(super) fn active_share_key(&self) -> Option<String> {
         let cles = self.share_keys();
         cles.get(self.share_index.min(cles.len().saturating_sub(1)))
             .cloned()
     }
 
-    /// État son d'un partage : (coupé, volume 0..1 affiché).
+    /// Sound state of a share: (muted, displayed volume 0..1).
     pub(super) fn share_audio(&self, key: &str) -> (bool, f32) {
         let reglage = self.preferences.share_volumes.get(key);
         (
-            reglage
-                .map(|v| v.muted)
-                .unwrap_or(self.preferences.share_muted),
+            reglage.is_some_and(|v| v.muted),
             reglage
                 .map(|v| v.volume)
                 .unwrap_or(self.preferences.share_volume)
@@ -86,9 +62,9 @@ impl SionApp {
         )
     }
 
-    /// Applique le son d'un partage : préférence mémorisée puis commande au
-    /// moteur. Extrait de l'arm `SetShareMute` pour que l'incrustation
-    /// système bascule le même état que la tuile du panneau.
+    /// Applies the sound of a share: remembered preference then command to the
+    /// engine. Shared so that the system overlay toggles the same state as the
+    /// tile of the panel.
     pub(super) fn set_share_mute(&mut self, key: &str, muted: bool, cx: &mut Context<Self>) {
         self.preferences
             .share_volumes
@@ -96,7 +72,6 @@ impl SionApp {
             .or_default()
             .muted = muted;
         self.persist();
-        #[cfg(feature = "native-voice")]
         self.backend
             .voice
             .dispatch(crate::voice::VoiceCommand::ParticipantVolumes(
@@ -105,8 +80,8 @@ impl SionApp {
         cx.notify();
     }
 
-    /// Mémorise la géométrie de l'incrustation système, écrite à chaque
-    /// bascule, retour dans Sion ou fermeture du dernier flux.
+    /// Remembers the geometry of the system overlay, written at each toggle,
+    /// return to Sion or closing of the last stream.
     pub(super) fn remember_pip_geometry(&mut self, origin: [f32; 2], size: [f32; 2], large: bool) {
         self.preferences.layout.pip_origin = Some(origin);
         self.preferences.layout.pip_size = Some(size);
@@ -114,12 +89,10 @@ impl SionApp {
         self.persist();
     }
 
-    /// Bouton son + curseur de volume, comme le `<input type="range">` de
-    /// Tauri : un clic ou un glissé place le volume, le son se rétablit dès
-    /// qu'on remonte au-dessus de zéro. `scope` sépare les identifiants de la
-    /// barre d'onglets, des tuiles mosaïque et du plein écran (les trois
-    /// peuvent être montés en même temps).
-    #[cfg(feature = "native-voice")]
+    /// Sound button + volume slider: a click or a drag sets the volume, the
+    /// sound comes back as soon as it goes above zero. `scope` separates the
+    /// identifiers of the tab bar, of the mosaic tiles and of the full screen
+    /// (all three may be mounted at the same time).
     fn share_audio_controls(
         &self,
         key: &str,
@@ -251,10 +224,9 @@ impl SionApp {
             )
     }
 
-    /// Barre d'onglets type navigateur, reprise de Tauri : un onglet par
-    /// partage (l'actif porte son et volume), puis les commandes séparées
-    /// par des filets. En flottant, elle sert aussi de poignée.
-    #[cfg(feature = "native-voice")]
+    /// Browser-like tab bar: one tab per share (the active one carries sound
+    /// and volume), then the controls separated by thin rules. When floating,
+    /// it also serves as a handle.
     fn share_tab_bar(
         &self,
         cles: &[String],
@@ -297,8 +269,8 @@ impl SionApp {
                 }),
             );
         for (idx, key) in cles.iter().enumerate() {
-            // En mosaïque aucun onglet n'est « sélectionné » : chaque tuile
-            // porte ses propres réglages de son.
+            // In mosaic no tab is "selected": each tile carries its own sound
+            // settings.
             let selected = active.as_deref() == Some(key.as_str()) && !mosaic;
             let (muted, _) = self.share_audio(key);
             let mut tab = div()
@@ -315,8 +287,8 @@ impl SionApp {
                 .text_color(if selected { p.text } else { p.muted })
                 .when(selected, |d| d.bg(p.high).font_weight(FontWeight::SEMIBOLD))
                 .on_click(cx.listener(move |this, _, window, cx| {
-                    // Choisir un onglet = revenir en vue simple sur ce
-                    // partage, sauf en flottant où la mosaïque reste.
+                    // Choosing a tab = going back to the simple view on this
+                    // share, except when floating, where the mosaic stays.
                     this.share_index = idx;
                     if this.preferences.layout.share_mosaic && !floating {
                         this.act(
@@ -356,8 +328,8 @@ impl SionApp {
                         ),
                 );
             }
-            // Soulignement de l'onglet actif et filet de séparation : deux
-            // calques, GPUI n'ayant qu'une couleur de bordure par boîte.
+            // Underline of the active tab and separating rule: two layers,
+            // since GPUI only has one border colour per box.
             tab = tab
                 .child(
                     div()
@@ -406,14 +378,14 @@ impl SionApp {
                 cx,
             ));
         }
-        // Caméras et partages dans une seule diffusion, même sans caméra :
-        // le sélecteur de flux vit dans la carte de réunion.
+        // Cameras and shares in a single broadcast, even without a camera: the
+        // stream selector lives in the meeting card.
         let mut meeting_button = bouton(
             "share-meeting".into(),
             IconName::Float,
             UiAction::MeetingToggleMode,
             self.meeting.mode != meeting::MeetingMode::Closed,
-            "meeting.inApp",
+            "camera.floatPip",
             cx,
         );
         if self.preview_mode {
@@ -434,14 +406,14 @@ impl SionApp {
                 UiAction::HideShare(key.clone()),
                 hidden,
                 if hidden {
-                    "gpui.ui.show_video"
+                    "screenShare.showVideo"
                 } else {
                     "gpui.ui.hide_video"
                 },
                 cx,
             ));
         }
-        // Propre à GPUI : ma position de souris est-elle partagée ?
+        // Is the position of the user's mouse shared?
         let cursor = self.preferences.layout.share_cursor;
         let mut cursor_button = bouton(
             "share-cursor".into(),
@@ -455,7 +427,7 @@ impl SionApp {
             "gpui.ui.share_my_cursor",
             cx,
         );
-        // Le harnais coupe et réactive le réglage par un vrai clic.
+        // The harness turns the setting off and on again with a real click.
         if self.preview_mode {
             cursor_button = cursor_button
                 .relative()
@@ -482,8 +454,8 @@ impl SionApp {
             },
             cx,
         );
-        // Le harnais cible le bouton par son action, jamais par une distance
-        // au bord : les commandes de la barre ont bougé (curseur, PiP).
+        // The harness targets the button by its action, never by a distance to
+        // the edge: the controls of the bar move.
         if floating && self.preview_mode {
             dock = dock.relative().child(self.record_bounds("share-dock"));
         }
@@ -499,7 +471,7 @@ impl SionApp {
                     cx,
                 ));
             }
-            // En mosaïque, l'incrustation reprend toute la grille.
+            // In mosaic, the overlay takes the whole grid.
             let mut pip = bouton(
                 SharedString::from(format!("pip-{key}")),
                 IconName::NativePip,
@@ -520,10 +492,9 @@ impl SionApp {
         bar
     }
 
-    /// Surface d'un partage : image (ou repli « masquée ») et bouton plein
-    /// écran au survol. Les pointeurs des spectateurs n'y sont pas peints :
-    /// l'overlay du partageur les incruste déjà dans la vidéo.
-    #[cfg(feature = "native-voice")]
+    /// Surface of a share: picture (or "hidden" fallback) and full screen
+    /// button on hover. The pointers of the viewers are not painted there: the
+    /// overlay of the sharer already embeds them in the video.
     fn share_media(
         &self,
         key: &String,
@@ -534,8 +505,8 @@ impl SionApp {
         let hidden = self.hidden_shares.contains(key);
         let placeholder = self.stream_placeholder(key);
         div()
-            // Un identifiant rend la surface « stateful » : survol et départ
-            // du pointeur.
+            // An identifier makes the surface "stateful": hover and departure
+            // of the pointer.
             .id(SharedString::from(format!("share-tile-{key}")))
             .group(group.clone())
             .relative()
@@ -548,8 +519,8 @@ impl SionApp {
             .flex()
             .items_center()
             .justify_center()
-            // `absolute` + `inset_0` : un canvas sans taille mesure 0×0 et la
-            // souris n'aurait aucune surface à convertir.
+            // `absolute` + `inset_0`: a canvas without a size measures 0×0 and
+            // the mouse would have no surface to convert.
             .child(
                 canvas(
                     {
@@ -572,39 +543,7 @@ impl SionApp {
                     }
                 }
             })
-            .on_mouse_move(cx.listener({
-                let cle = key.clone();
-                move |this, event: &MouseMoveEvent, _, cx| {
-                    this.publish_share_cursor(&cle, event.position, cx);
-                }
-            }))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener({
-                    let cle = key.clone();
-                    move |this, event: &MouseDownEvent, _, cx| {
-                        this.publish_share_click(&cle, event.position, "left", cx);
-                    }
-                }),
-            )
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener({
-                    let cle = key.clone();
-                    move |this, event: &MouseDownEvent, _, cx| {
-                        this.publish_share_click(&cle, event.position, "right", cx);
-                    }
-                }),
-            )
-            .on_mouse_down(
-                MouseButton::Middle,
-                cx.listener({
-                    let cle = key.clone();
-                    move |this, event: &MouseDownEvent, _, cx| {
-                        this.publish_share_click(&cle, event.position, "middle", cx);
-                    }
-                }),
-            )
+            .map(|d| self.share_pointer(d, key, cx))
             .when(hidden, |d| {
                 d.child(
                     div()
@@ -619,8 +558,8 @@ impl SionApp {
             })
             .when(!hidden, |d| {
                 match frame {
-                    // `ScaleDown` : l'image rétrécit pour tenir mais ne
-                    // s'agrandit jamais au-delà de sa résolution.
+                    // `ScaleDown`: the picture shrinks to fit but never grows
+                    // beyond its resolution.
                     Some(frame) => d.child(
                         img(frame.clone())
                             .w_full()
@@ -648,8 +587,7 @@ impl SionApp {
             .when(self.preview_mode, |d| {
                 d.child(self.record_bounds(&format!("share-media-{key}")))
             })
-            // Plein écran posé sur la vidéo, visible au survol comme
-            // `.ss-expand` dans Tauri.
+            // Full screen button laid on the video, visible on hover.
             .when(!hidden, |d| {
                 d.child(
                     self.bare_control(
@@ -676,7 +614,6 @@ impl SionApp {
             })
     }
 
-    #[cfg(feature = "native-voice")]
     pub(super) fn render_shares(&self, floating: bool, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
         let cles = self.share_keys();
@@ -688,9 +625,8 @@ impl SionApp {
             .flex_col()
             .overflow_hidden()
             .child(self.share_tab_bar(&cles, floating, cx));
-        // Replié : tout est dans une fenêtre, ou l'image est masquée. Une
-        // bande sous les onglets le dit, comme dans Tauri, et le chat
-        // récupère le reste.
+        // Folded: everything is in a window, or the picture is hidden. A strip
+        // under the tabs says so, and the chat gets the rest.
         if self.share_panel_collapsed() {
             let hidden: Vec<String> = if mosaic {
                 cles.clone()
@@ -742,16 +678,15 @@ impl SionApp {
                                     this.act(UiAction::HideShare(key.clone()), window, cx);
                                 }
                             }))
-                            .child(t("gpui.ui.show_video")),
+                            .child(t("screenShare.showVideo")),
                     );
             }
             return root.child(strip).into_any_element();
         }
         if mosaic {
-            // Une tuile par partage : en-tête (nom, son) et image. Deux
-            // colonnes jusqu'à quatre flux, puis une grille quasi carrée :
-            // aucun plafond visible, toutes les lignes restent bornées par
-            // la hauteur du panneau.
+            // One tile per share: header (name, sound) and picture. Two columns
+            // up to four streams, then an almost square grid: no visible limit,
+            // all the lines stay bounded by the height of the panel.
             let columns = if cles.len() > 4 {
                 (cles.len() as f32).sqrt().ceil() as usize
             } else {
@@ -835,8 +770,8 @@ impl SionApp {
             }
             return root.child(grid).into_any_element();
         }
-        // Vue simple : l'image bord à bord, chevrons et compteur pour passer
-        // d'un partage à l'autre quand il y en a plusieurs.
+        // Simple view: the picture edge to edge, chevrons and counter to go
+        // from one share to another when there are several.
         let Some(key) = self.active_share_key() else {
             return root.into_any_element();
         };
@@ -869,7 +804,7 @@ impl SionApp {
                         "share-prev",
                         IconName::ChevronLeft,
                         -1,
-                        "gpui.ui.prev_share",
+                        "screenShare.prevShare",
                         cx,
                     )
                     .left(px(8.)),
@@ -879,7 +814,7 @@ impl SionApp {
                         "share-next",
                         IconName::ChevronRight,
                         1,
-                        "gpui.ui.next_share",
+                        "screenShare.nextShare",
                         cx,
                     )
                     .right(px(8.)),
@@ -907,7 +842,6 @@ impl SionApp {
         root.child(media).into_any_element()
     }
 
-    #[cfg(feature = "native-voice")]
     pub(super) fn floating_share(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let size = window.viewport_size();
         let rect = crate::layout::share_rect(
@@ -923,10 +857,9 @@ impl SionApp {
         self.preferences.layout.share_rect = rect;
         div()
             .id("share-floating-card")
-            // Le partage flottant recouvre le fil : sans `occlude`, un clic
-            // sur la vidéo atteindrait le lien du message dessous et la
-            // molette ferait défiler le chat (la fenêtre Tauri est un vrai
-            // élément au-dessus du DOM).
+            // The floating share covers the timeline: without `occlude`, a
+            // click on the video would reach the link of the message below and
+            // the wheel would scroll the chat.
             .occlude()
             .on_scroll(|_, _, cx| cx.stop_propagation())
             .absolute()
@@ -1004,8 +937,8 @@ impl SionApp {
         cx.notify();
     }
 
-    /// Termine le geste sur la position réelle du relâchement (mouvements de la
-    /// dernière frame perdus par `on_mouse_move`). Vrai si un geste existait.
+    /// Ends the gesture at the real position of the release (moves of the last
+    /// frame lost by `on_mouse_move`). True when there was a gesture.
     pub(super) fn release_share(
         &mut self,
         position: Point<Pixels>,
@@ -1030,19 +963,18 @@ impl SionApp {
 }
 
 impl SionApp {
-    /// Nom affiché d'un partage : le pseudo du salon quand on le connaît,
-    /// sinon la partie locale de l'identifiant Matrix (`@narkow:sion.fr` →
-    /// « narkow »). Jamais l'identifiant complet, illisible.
+    /// Displayed name of a share: the name in the room when it is known,
+    /// otherwise the local part of the Matrix identifier (`@lea:sion.fr` →
+    /// "lea"). Never the complete identifier, which is unreadable.
     pub(super) fn share_name(&self, key: &str) -> String {
         if key.starts_with("camera:") {
             return self.camera_display_name(key);
         }
         for details in self.details.values() {
-            if let Some(person) = details.membres.iter().find(|person| person.user_id == key) {
-                if !person.display_name.trim().is_empty() {
+            if let Some(person) = details.membres.iter().find(|person| person.user_id == key)
+                && !person.display_name.trim().is_empty() {
                     return person.display_name.clone();
                 }
-            }
         }
         key.trim_start_matches('@')
             .split(':')
@@ -1052,9 +984,10 @@ impl SionApp {
             .to_owned()
     }
 
-    /// Nom affiché d'une caméra : « Toi » pour la piste locale publiée, nom
-    /// du membre du salon sinon. La clé complète (avec suffixe d'appareil)
-    /// reste l'identité du flux ; seule la résolution est raccourcie.
+    /// Displayed name of a camera: "You" for the published local track,
+    /// otherwise the name of the member of the room. The complete key (with the
+    /// device suffix) stays the identity of the stream; only the resolution is
+    /// shortened.
     pub(super) fn camera_display_name(&self, key: &str) -> String {
         for details in self.details.values() {
             if let Some(name) = camera_member_name(key, &details.membres) {
@@ -1064,9 +997,8 @@ impl SionApp {
         camera_fallback_name(key, t("camera.you"))
     }
 
-    /// Partage en plein écran : l'image seule sur fond noir, fermeture par
-    /// Échap ou par le bouton. Aucun cadre, aucun panneau autour.
-    #[cfg(feature = "native-voice")]
+    /// Share in full screen: the picture alone on a black background, closed by
+    /// Escape or by the button. No frame, no panel around.
     pub(super) fn render_share_fullscreen(&self, cx: &mut Context<Self>) -> AnyElement {
         let Some(key) = self.fullscreen_share.as_ref() else {
             return div().into_any_element();
@@ -1082,39 +1014,7 @@ impl SionApp {
             .flex()
             .items_center()
             .justify_center()
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener({
-                    let cle = key.clone();
-                    move |this, event: &MouseDownEvent, _, cx| {
-                        this.publish_share_click(&cle, event.position, "left", cx);
-                    }
-                }),
-            )
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener({
-                    let cle = key.clone();
-                    move |this, event: &MouseDownEvent, _, cx| {
-                        this.publish_share_click(&cle, event.position, "right", cx);
-                    }
-                }),
-            )
-            .on_mouse_down(
-                MouseButton::Middle,
-                cx.listener({
-                    let cle = key.clone();
-                    move |this, event: &MouseDownEvent, _, cx| {
-                        this.publish_share_click(&cle, event.position, "middle", cx);
-                    }
-                }),
-            )
-            .on_mouse_move(cx.listener({
-                let cle = key.clone();
-                move |this, event: &MouseMoveEvent, _, cx| {
-                    this.publish_share_cursor(&cle, event.position, cx);
-                }
-            }))
+            .map(|d| self.share_pointer(d, key, cx))
             .child(
                 canvas(
                     {
@@ -1171,7 +1071,7 @@ impl SionApp {
                         self.icon_button(
                             ("fs-close", 0u32),
                             IconName::X,
-                            UiAction::ShareFullscreen(key.to_string()),
+                            UiAction::ShareFullscreen(key.clone()),
                             cx,
                         )
                         .small(),
@@ -1189,17 +1089,18 @@ impl SionApp {
                     .py_2()
                     .rounded(px(8.))
                     .bg(rgba(0x000000aa))
-                    // Même couple son + volume que la tuile : le curseur du
-                    // plein écran agit sur le gain réel, pas un simple dessin.
+                    // Same sound + volume pair as the tile: the slider of the
+                    // full screen acts on the real gain, it is not a mere
+                    // drawing.
                     .child(self.share_audio_controls(key, 120., "fs", cx)),
             )
             .into_any_element()
     }
 }
 
-/// Résout le nom d'une caméra depuis les membres d'un salon. Le suffixe
-/// d'appareil de l'identité LiveKit (`@user:serveur:APPAREIL`) est retiré
-/// uniquement pour la résolution ; la clé complète reste celle du flux.
+/// Resolves the name of a camera from the members of a room. The device suffix
+/// of the LiveKit identity (`@user:server:DEVICE`) is only removed for the
+/// resolution; the complete key stays that of the stream.
 pub(super) fn camera_member_name(
     key: &str,
     members: &[sion_matrix::MembreSalon],
@@ -1214,8 +1115,9 @@ pub(super) fn camera_member_name(
         .map(str::to_owned)
 }
 
-/// Repli sans membre connu : « Toi » pour la piste locale, sinon la partie
-/// locale de l'identifiant Matrix. Jamais `camera` ni l'identifiant complet.
+/// Fallback without a known member: "You" for the local track, otherwise the
+/// local part of the Matrix identifier. Never `camera` nor the complete
+/// identifier.
 pub(super) fn camera_fallback_name(key: &str, you: &str) -> String {
     if key == crate::camera::PREVIEW_KEY {
         return you.to_owned();
@@ -1230,10 +1132,10 @@ pub(super) fn camera_fallback_name(key: &str, you: &str) -> String {
         .to_owned()
 }
 
-/// Une émission de pointeur ou de clic n'a de sens que sur une image
-/// réellement affichée : réglage actif, tuile non remplacée par le PiP,
-/// vidéo non masquée et trame présente (une image suspendue n'a plus de
-/// pixels, donc plus de coordonnées à normaliser).
+/// Sending a pointer or a click only makes sense on a picture really displayed:
+/// setting enabled, tile not replaced by the PiP, video not hidden and frame
+/// present (a suspended picture has no pixels left, so no coordinates to
+/// normalise).
 fn pointer_surface_allows(
     cursor_shared: bool,
     pip_open: bool,
@@ -1244,9 +1146,9 @@ fn pointer_surface_allows(
 }
 
 impl SionApp {
-    /// Cellule où le rendu dépose le rectangle écran de la tuile. Une cellule
-    /// partagée par clé : le `canvas` la remplit à chaque passe, le mouvement
-    /// de souris la relit.
+    /// Cell where the render puts the screen rectangle of the tile. One cell
+    /// shared per key: the `canvas` fills it at each pass, the mouse move reads
+    /// it again.
     pub(super) fn share_bounds_cell(
         &self,
         key: &str,
@@ -1255,12 +1157,12 @@ impl SionApp {
         cellules.entry(key.to_owned()).or_default().clone()
     }
 
-    /// Convertit la souris en coordonnées normalisées sur la ZONE IMAGE (pas
-    /// sur la tuile entière). Avec `ObjectFit::ScaleDown` le flux est centré
-    /// et des barres noires l'entourent : publier les coordonnées par rapport
-    /// à la tuile pleine produit un décalage côté partageur. `None` quand
-    /// l'image n'est pas réellement affichée (réglage coupé, PiP, vidéo
-    /// masquée ou suspendue) ou quand le pointeur est dans les barres.
+    /// Converts the mouse into coordinates normalised on the PICTURE AREA (not
+    /// on the whole tile). With `ObjectFit::ScaleDown` the stream is centred
+    /// and black bars surround it: publishing coordinates relative to the whole
+    /// tile would produce an offset on the side of the sharer. `None` when the
+    /// picture is not really displayed (setting off, PiP, hidden or suspended
+    /// video) or when the pointer is in the bars.
     fn share_content_point(
         &self,
         key: &str,
@@ -1287,8 +1189,8 @@ impl SionApp {
         let sz = frame.size(0);
         let fw = sz.width.0 as f32;
         let fh = sz.height.0 as f32;
-        // Zone image (ScaleDown = contain sans agrandissement), pour
-        // normaliser par rapport au contenu, pas aux barres noires.
+        // Picture area (ScaleDown = contain without enlarging), to normalise
+        // relative to the content, not to the black bars.
         let (img_w, img_h, off_x, off_y) = if fw > 0. && fh > 0. {
             let scale = (tile_w / fw).min(tile_h / fh).min(1.);
             let iw = fw * scale;
@@ -1297,18 +1199,39 @@ impl SionApp {
         } else {
             (tile_w, tile_h, 0., 0.)
         };
-        // Coordonnées du pointeur dans la tuile (pixels).
+        // Coordinates of the pointer in the tile (pixels).
         let rel_x = f32::from(position.x) - f32::from(bounds.origin.x);
         let rel_y = f32::from(position.y) - f32::from(bounds.origin.y);
         let x = (rel_x - off_x) / img_w;
         let y = (rel_y - off_y) / img_h;
-        // En dehors de la zone image (barres noires) : ne pas publier.
+        // Outside the picture area (black bars): do not publish.
         ((0. ..=1.).contains(&x) && (0. ..=1.).contains(&y)).then_some((x, y))
     }
 
-    /// Publie un clic seulement si l'image est réellement affichée : la
-    /// garde commune couvre le panneau, la mosaïque, le flottant et le plein
-    /// écran, qui passent tous par ici.
+    /// Sends the pointer and the clicks made over a share to its owner. A click
+    /// is only published when the picture is really displayed: the shared guard
+    /// covers the panel, the mosaic, the floating card and the full screen,
+    /// which all go through here.
+    fn share_pointer(&self, surface: Stateful<Div>, key: &str, cx: &mut Context<Self>) -> Stateful<Div> {
+        let buttons = [
+            (MouseButton::Left, "left"),
+            (MouseButton::Right, "right"),
+            (MouseButton::Middle, "middle"),
+        ];
+        let share = key.to_owned();
+        let surface = surface.on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
+            this.publish_share_cursor(&share, event.position, cx);
+        }));
+        buttons.into_iter().fold(surface, |surface, (button, name)| {
+            let share = key.to_owned();
+            surface.on_mouse_down(
+                button,
+                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                    this.publish_share_click(&share, event.position, name, cx);
+                }),
+            )
+        })
+    }
     pub(super) fn publish_share_click(
         &self,
         key: &str,
@@ -1334,11 +1257,10 @@ impl SionApp {
             return;
         };
         let now = Instant::now();
-        if let Some(dernier) = self.cursor_sent.get() {
-            if now.duration_since(dernier) < std::time::Duration::from_millis(50) {
+        if let Some(dernier) = self.cursor_sent.get()
+            && now.duration_since(dernier) < std::time::Duration::from_millis(50) {
                 return;
             }
-        }
         self.cursor_sent.set(Some(now));
         let nom = self
             .profile_name
@@ -1349,17 +1271,16 @@ impl SionApp {
 }
 
 impl SionApp {
-    /// Vrai quand le panneau de partage n'a plus rien à montrer en grand :
-    /// tous les partages sont dans une fenêtre, ou toutes les images sont
-    /// masquées. La zone se réduit alors à une barre et le chat reprend la
-    /// place — c'est le comportement attendu du masquage et de l'incrustation.
+    /// True when the share panel has nothing left to show in large: all the
+    /// shares are in a window, or all the pictures are hidden. The area then
+    /// shrinks to a bar and the chat takes the room back.
     pub(super) fn share_panel_collapsed(&self) -> bool {
         let cles = self.share_keys();
         if cles.is_empty() {
             return true;
         }
-        // En vue simple, seul l'onglet actif compte : son image masquée
-        // replie le panneau comme la bande « Vidéo masquée » de Tauri.
+        // In simple view, only the active tab counts: its hidden picture folds
+        // the panel.
         if self.preferences.layout.share_mosaic && cles.len() > 1 {
             cles.iter().all(|key| self.hidden_shares.contains(key))
         } else {
@@ -1378,8 +1299,8 @@ mod tests {
     #[test]
     fn le_pointeur_ne_part_que_sur_une_image_affichee_et_activee() {
         assert!(pointer_surface_allows(true, false, false, true));
-        // Réglage OFF, image dans le PiP, vidéo masquée ou image suspendue :
-        // aucune position ni clic ne doit être émis.
+        // Setting OFF, picture in the PiP, hidden video or suspended picture:
+        // neither a position nor a click must be sent.
         assert!(!pointer_surface_allows(false, false, false, true));
         assert!(!pointer_surface_allows(true, true, false, true));
         assert!(!pointer_surface_allows(true, false, true, true));

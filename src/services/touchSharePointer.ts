@@ -7,9 +7,11 @@ interface Options {
   suppressClick?: boolean;
 }
 
-/** Pointage tactile : le doigt déplace le curseur, un appui court émet une
- * onde. Les coordonnées excluent les bandes noires. La souris conserve ses
- * propres événements ; les clics synthétiques du toucher sont absorbés. */
+/**
+ * Touch pointing: the finger moves the cursor, a short press sends a ripple.
+ * The coordinates leave out the black bands. The mouse keeps its own events;
+ * the synthetic clicks of the touch are absorbed.
+ */
 export function attachTouchSharePointer(element: HTMLCanvasElement, options: Options): () => void {
   let pointer: number | null = null;
   let startX = 0;

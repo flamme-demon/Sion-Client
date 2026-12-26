@@ -1,29 +1,27 @@
-//! Boucle GLib dédiée au portail xdg ScreenCast.
+//! GLib loop dedicated to the xdg ScreenCast portal.
 //!
-//! libwebrtc attache chaque appel et abonnement D-Bus au contexte GLib
-//! *thread-default* du fil qui le pose. Le proxy initial est créé sous un
-//! contexte privé (patch `glib-main-loop` de `vendor/libwebrtc`), mais les
-//! étapes suivantes — réponse `SelectSources`, abonnement `Request.Response`,
-//! `Start`, `OpenPipeWireRemote` — sont posées depuis un rappel de signal,
-//! où aucun thread-default n'est actif. GLib retombe alors sur le contexte
-//! **global par défaut**.
+//! libwebrtc attaches each D-Bus call and subscription to the *thread-default*
+//! GLib context of the thread that makes it. The initial proxy is created under
+//! a private context (`glib-main-loop` patch of `vendor/libwebrtc`), but the
+//! next steps (`SelectSources` answer, `Request.Response` subscription,
+//! `Start`, `OpenPipeWireRemote`) are made from a signal callback, where no
+//! thread default is active. GLib then falls back to the **global default**
+//! context.
 //!
-//! Tauri fonctionne parce que GTK itère ce contexte global. GPUI n'a aucune
-//! boucle GLib : la seconde moitié du portail n'est jamais dispatchée, le
-//! sélecteur d'écran reste sans réponse et aucune image n'arrive. On itère
-//! donc le contexte par défaut sur un fil dédié, démarré au premier partage
-//! et conservé pour la vie du processus (une boucle GLib inactive ne coûte
-//! rien). Aucun autre composant GPUI n'utilise GLib — ashpd/zbus couvrent les
-//! raccourcis globaux et le sélecteur de fichiers — donc aucune autre boucle
-//! ne se dispute ce contexte.
+//! GPUI has no GLib loop: without one, the second half of the portal is never
+//! dispatched, the screen picker gets no answer and no picture arrives. The
+//! default context is therefore iterated on a dedicated thread, started at the
+//! first share and kept for the life of the process (an idle GLib loop costs
+//! nothing). No other GPUI component uses GLib (ashpd/zbus cover the global
+//! shortcuts and the file picker), so no other loop competes for this context.
 
 use std::sync::OnceLock;
 
 static BOUCLE: OnceLock<glib::MainLoop> = OnceLock::new();
 
-/// Démarre la boucle du contexte GLib par défaut si ce n'est pas déjà fait.
-/// À appeler avant `DesktopCapturer::new` : si le bus de session est créé sur
-/// le contexte global, la boucle doit déjà l'itérer.
+/// Starts the loop of the default GLib context if it is not running yet. To
+/// call before `DesktopCapturer::new`: when the session bus is created on the
+/// global context, the loop must already iterate it.
 pub fn ensure() {
     BOUCLE.get_or_init(|| {
         let contexte = glib::MainContext::default();

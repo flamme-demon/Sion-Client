@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
-"""Lecteurs du fil : sons dans leur carte, même langage pour la vidéo.
+"""Players of the thread: sounds in their card, same language for the video.
 
-- Une voix Opus en `.ogx` (`application/ogg`, comme les synthèses vocales
-  reçues) et une tonalité AAC se lisent dans la carte du message : ▶ rond,
-  barre, temps, haut-parleur et jauge. Aucune fenêtre ne s'ouvre.
-- Un seul média à la fois : un son remplace l'autre, la vidéo du fil arrête
-  le son et inversement ; le volume est le même pour tous.
-- Fin du son : retour au début. Changer de salon coupe la lecture.
-- Fenêtre du lecteur (fichier ouvert hors du fil) : un son seul n'a que la
-  rangée de contrôles, sans cadre noir ; une vidéo garde son cadre avec la
-  bande du fil. Titre : le nom du fichier, pas celui du cache.
-Fichiers locaux uniquement : ni compte, ni réseau, son coupé.
+- An Opus voice in `.ogx` (`application/ogg`, like received synthetic voices)
+  and an AAC tone play in the card of the message: round ▶, bar, time, speaker
+  and gauge. No window opens.
+- One media at a time: a sound replaces the other, the video of the thread stops
+  the sound and vice versa; the volume is shared by all.
+- End of the sound: back to the start. Changing rooms stops the playback.
+- Player window (file opened outside the thread): a sound alone only has the row
+  of controls, without a black frame; a video keeps its frame with the band of
+  the thread. Title: the name of the file, not that of the cache. Local files
+  only: no account, no network, sound muted.
 """
 import argparse
 import importlib.util
@@ -46,13 +46,15 @@ def lecteurs(window, process, log, destination):
     popup = lambda: f.status()["popup"]
 
     def command(action, **fields):
-        """Une commande à la fois : la suivante écraserait celle-ci avant lecture."""
+        """One command at a time: the next one would overwrite this one before it is
+        read.
+        """
         path = f.profile / "preview-audio-command.json"
         path.write_text(json.dumps({"action": action, **fields}))
         f.wait(lambda: not path.exists(), f"commande {action} jamais lue")
 
     def at(name, fraction):
-        """Clic à une fraction de la largeur d'une barre ou d'une jauge."""
+        """Click at a fraction of the width of a bar or gauge."""
         f.wait(lambda: name in layout(), f"Contrôle absent : {name}")
         x, y, w, h = f.bounds(name)
         f.point(x + w * fraction, y + h / 2)
@@ -82,7 +84,7 @@ def lecteurs(window, process, log, destination):
     assert inline() is None and popup() is None
     f.capture("repos")
 
-    # La voix .ogx se lit dans sa carte, sans fenêtre.
+    # The .ogx voice plays in its card, without a window.
     f.click(f"audio-play-{VOIX}", parent=LISTE)
     f.wait(lambda: lit("$audio-6"), "la voix .ogx ne se lit pas dans sa carte")
     assert popup() is None, "un son ouvre encore la fenêtre du lecteur"
@@ -92,7 +94,7 @@ def lecteurs(window, process, log, destination):
     assert 3500 <= duree <= 4500, f"durée de la voix inattendue : {duree}"
     f.capture("lecture")
 
-    # Pause et reprise : bouton rond, puis Espace.
+    # Pause and resume: round button, then Space.
     f.click(f"audio-play-{VOIX}", parent=LISTE)
     f.wait(lambda: inline()["paused"], "le bouton rond ne met pas en pause")
     f.key("space")
@@ -100,13 +102,13 @@ def lecteurs(window, process, log, destination):
     f.key("space")
     f.wait(lambda: inline()["paused"], "Espace ne remet pas le son en pause")
 
-    # La barre déplace la lecture (le son reste en pause).
+    # The bar moves the playback (the sound stays paused).
     at(f"audio-seek-{VOIX}", .75)
     f.wait(lambda: inline()["request"] is None and abs(inline()["position"] - .75 * duree) < 600,
            "la barre ne déplace pas la lecture")
     assert inline()["paused"], "déplacer la lecture a relancé un son en pause"
 
-    # Haut-parleur et jauge : le volume partagé.
+    # Speaker and gauge: the shared volume.
     avant = inline()["gain"]
     f.click(f"audio-mute-{VOIX}", parent=LISTE)
     f.wait(lambda: inline()["gain"] == 0, "le haut-parleur ne coupe pas le son")
@@ -115,12 +117,12 @@ def lecteurs(window, process, log, destination):
     at(f"audio-volume-{VOIX}", .5)
     f.wait(lambda: abs(inline()["gain"] - .75) < .1, "la jauge ne règle pas le volume")
 
-    # Fin du son : retour au début, prêt à relancer.
+    # End of the sound: back to the start, ready to play again.
     f.key("space")
     f.wait(lambda: inline()["ended"], "le son n'arrive pas au bout")
     f.capture("fin")
 
-    # Un seul média à la fois.
+    # One media at a time.
     f.click(f"audio-play-{TON}", parent=LISTE)
     f.wait(lambda: lit("$audio-7"), "la tonalité ne remplace pas la voix")
     f.click(f"video-{VIDEO}", parent=LISTE)
@@ -130,13 +132,13 @@ def lecteurs(window, process, log, destination):
     f.click(f"audio-play-{VOIX}", parent=LISTE)
     f.wait(lambda: lit("$audio-6"), "le son n'arrête pas la vidéo")
 
-    # Changer de salon coupe la lecture.
+    # Changing rooms stops the playback.
     command("room", room=AUTRE)
     f.wait(lambda: inline() is None, "le son continue après un changement de salon")
     command("room", room=SALON)
     f.wait(lambda: f.status()["links"]["active_room"] == SALON, "retour au salon des sons impossible")
 
-    # Fenêtre du lecteur, son seul : une rangée, pas de cadre noir.
+    # Player window, sound alone: one row, no black frame.
     command("popup", file="audio-voix.ogx")
     f.wait(lambda: popup() and popup()["video"] is False and not popup()["paused"],
            "la fenêtre du lecteur ne lit pas le son")
@@ -151,7 +153,7 @@ def lecteurs(window, process, log, destination):
     f.key("Escape")
     f.wait(lambda: popup() is None, "la fenêtre du son ne se ferme pas")
 
-    # Fenêtre du lecteur, vidéo : le cadre et la bande du fil.
+    # Player window, video: the frame and the band of the thread.
     command("popup", file="inline-fixture.mkv")
     f.wait(lambda: popup() and popup()["video"] and not popup()["paused"],
            "la fenêtre ne lit pas la vidéo")
@@ -170,8 +172,8 @@ def lecteurs(window, process, log, destination):
     f.key("Escape")
     f.wait(lambda: popup() is None, "la fenêtre vidéo ne se ferme pas")
 
-    # Vidéo verticale : sa miniature portrait tient dans le cadre de l'aperçu
-    # (bandes noires sur les côtés), au lieu d'en montrer le haut agrandi.
+    # Vertical video: its portrait thumbnail fits in the frame of the preview
+    # (black bands on the sides) instead of showing its enlarged top.
     cle = "video-video-verticale"
     for _ in range(40):
         x, y, w, h = f.bounds(cle) if cle in layout() else (0, -1, 0, 0)
@@ -190,7 +192,7 @@ def lecteurs(window, process, log, destination):
     haut = image.getpixel((int(x + w / 2 - 40), int(y + 12)))
     bas = image.getpixel((int(x + w / 2 - 40), int(y + h - 12)))
     assert max(bord) < 30, f"miniature verticale étirée sur toute la largeur : bord {bord}"
-    # Haut rouge, bas bleu (BGRA côté fixture) : l'image entière est visible.
+    # Red top, blue bottom (BGRA in the fixture): the whole picture is visible.
     assert haut != bas and min(max(haut), max(bas)) > 120, f"miniature recadrée : haut {haut}, bas {bas}"
 
 
@@ -205,7 +207,7 @@ def main():
     args.destination.mkdir(parents=True, exist_ok=True)
     fixtures = ROOT / "build-scripts/fixtures/media"
     os.environ["SION_GPUI_PREVIEW_AUDIO"] = str(fixtures / "tone-4s.m4a")
-    # Puits de test du binaire : le PCM est vraiment consommé, sans périphérique.
+    # Test sink of the program: the PCM is really consumed, without a device.
     os.environ["SION_GPUI_TEST_AUDIO_SINK"] = "1"
     os.environ["SION_GPUI_PREVIEW_VIDEO"] = str(fixtures / "inline-320x180-40s.mkv")
     ui.run_scenario(args.binary.resolve(), args.destination, "parity-chat-audio", exercise=lecteurs)

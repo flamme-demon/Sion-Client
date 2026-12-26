@@ -22,7 +22,6 @@ const core = vi.hoisted(() => ({
 }));
 const admin = vi.hoisted(() => ({ checkUserSuspended: vi.fn(async () => ({ suspended: false })), suspendUser: vi.fn(async () => {}) }));
 vi.mock("../../i18n", () => import("../../test/traductions"));
-vi.mock("../../services/moteur", () => ({ moteurRust: () => true }));
 vi.mock("../../services/matrixCore", () => core);
 vi.mock("../../services/adminService", () => admin);
 vi.mock("../layout/panneaux", () => ({ fermerFeuilleMobile: () => false }));
@@ -30,7 +29,6 @@ vi.mock("../../services/matrixService", () => ({
   ...serveur,
   getUserPowerLevel: (s: string) => niveaux.moi[s] ?? 0,
   getMemberPowerLevel: (s: string) => niveaux.elle[s] ?? 0,
-  getMatrixClient: () => null,
   getRoomMembers: () => [],
   getRoomClientVersions: (salon: string) => { serveur.lire(salon); return serveur.versions; },
 }));

@@ -32,7 +32,8 @@
 .sion-transcript-pastille { flex-shrink: 0; padding: 3px 10px; border-radius: 12px; font-size: 12px; font-style: normal; font-weight: 600; background: var(--color-tertiary-container); color: var(--color-on-tertiary-container); }
 .sion-transcript-pastille[data-en-cours] { background: var(--color-error-container); color: var(--color-on-error-container); }
 
-/* Les épinglés suivent la bande ; leur clic ouvre toujours le message entier. */
+/* The pinned messages follow the band; clicking them still opens the whole
+   message. */
 :is(.sion-panneau--top, .sion-panneau--bottom) .sion-epingles-liste { display: grid; grid-auto-flow: column; grid-auto-columns: 250px; grid-template-rows: repeat(auto-fill, 78px); gap: 6px; padding: 0 10px 8px; overflow-y: hidden; scrollbar-width: thin; }
 :is(.sion-panneau--top, .sion-panneau--bottom) .sion-epingle { align-items: center; min-height: 0; background: var(--color-surface-container-high); }
 :is(.sion-panneau--top, .sion-panneau--bottom) .sion-epingle:is(:hover, :focus-visible) { background: var(--color-surface-container-highest); }

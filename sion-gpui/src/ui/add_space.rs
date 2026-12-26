@@ -1,20 +1,19 @@
-//! Modale « Ajouter un Espace » — port de `GestionEspaces.tsx` (vue `ajouter`).
+//! "Add a space" dialog.
 //!
-//! Tauri n'ouvre pas le formulaire générique de création : le bouton « + » du
-//! rail ouvre une modale de 520 px à deux onglets, « Rejoindre » (par défaut)
-//! et « Créer un Espace ». Les champs des deux onglets restent vivants pendant
-//! la bascule ; le logo est recadré dans le même éditeur que les avatars, mais
-//! le JPEG reste en brouillon jusqu'à la création.
+//! The "+" button of the rail opens a 520 px dialog with two tabs, "Join" (by
+//! default) and "Create a space". The fields of both tabs stay alive when
+//! switching; the logo is cropped in the same editor as the avatars, but the
+//! JPEG stays a draft until the creation.
 //!
-//! Le noyau ne connaît pas cet écran : rejoindre et créer passent par
-//! `Mutation::AddSpaceJoin` / `Mutation::CreateSpace`, les migrations par
-//! `Query::AddSpaceOptions`. En aperçu, tout est intercepté avant le réseau et
-//! journalisé dans `preview-add-space-actions.jsonl` pour le harnais.
+//! The core does not know this screen: joining and creating go through
+//! `Mutation::AddSpaceJoin` / `Mutation::CreateSpace`, the migrations through
+//! `Query::AddSpaceOptions`. In preview mode, everything is intercepted before
+//! the network and logged in `preview-add-space-actions.jsonl` for the harness.
 
 use super::*;
 use gpui_component::Disableable;
 
-/// Onglets de la modale, dans l'ordre du client Tauri.
+/// Tabs of the dialog, in order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum AddSpaceTab {
     Join,
@@ -31,12 +30,12 @@ impl AddSpaceTab {
     }
 }
 
-/// État de l'adresse pendant la saisie, sans réseau ni journal d'action.
+/// State of the address while typing, without a network nor an action log.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum AdresseSaisie {
     Vide,
-    /// Préfixe d'un format accepté : l'aide reste stable, pas d'erreur rouge
-    /// à chaque lettre tant que la saisie peut encore devenir valide.
+    /// Prefix of an accepted format: the help stays stable, no red error at
+    /// each letter as long as the input may still become valid.
     Partielle,
     Invalide,
     Valide(crate::backend::AdresseEspace),
@@ -62,9 +61,9 @@ impl AdresseSaisie {
     }
 }
 
-/// Classe la saisie avec le **même** décodeur que le backend : aucune regexp
-/// recopiée, aucun GET sur le lien. Un nom nu est invalide ; seuls les
-/// préfixes des formats acceptés restent partiels.
+/// Classifies the input with the **same** decoder as the backend: no regular
+/// expression copied, no GET on the link. A bare name is invalid; only the
+/// prefixes of the accepted formats stay partial.
 pub(super) fn adresse_saisie(entree: &str) -> AdresseSaisie {
     let texte = entree.trim();
     if texte.is_empty() {
@@ -82,13 +81,14 @@ fn adresse_partielle(texte: &str) -> bool {
         return true;
     }
     if let Some(reste) = texte.strip_prefix("https://matrix.to/") {
-        // Lien encore sans fragment, ou fragment vide : on attend la cible.
+        // Link still without a fragment, or empty fragment: the target is
+        // awaited.
         return !reste.contains('#') || reste.ends_with('#') || reste.ends_with("#/");
     }
     if let Some(reste) = texte.strip_prefix("matrix:") {
         let genre = reste.split('/').next().unwrap_or_default();
-        // Seulement « matrix: », « matrix:r » ou « matrix:r/ » : dès qu'une
-        // cible est présente, le décodeur du backend juge le format.
+        // Only "matrix:", "matrix:r" or "matrix:r/": as soon as a target is
+        // there, the decoder of the backend judges the format.
         return matches!(genre, "r" | "roomid") && reste.len() <= genre.len() + 1;
     }
     if texte == "!" {
@@ -98,8 +98,8 @@ fn adresse_partielle(texte: &str) -> bool {
         if alias.is_empty() {
             return true;
         }
-        // Un `:` final n'est partiel que si le nom local est seul et sain :
-        // `#a/b:` ou `#equipe avec espace:` sont déjà malformés.
+        // A final `:` is only partial when the local name is alone and sound:
+        // `#a/b:` or `#team with space:` are already malformed.
         if alias
             .chars()
             .any(|c| c.is_whitespace() || matches!(c, '/' | '?'))
@@ -114,17 +114,17 @@ fn adresse_partielle(texte: &str) -> bool {
     false
 }
 
-/// Logo recadré, conservé en brouillon tant que l'Espace n'est pas créé.
+/// Cropped logo, kept as a draft until the space is created.
 pub(super) struct AddSpaceLogo {
     pub name: String,
-    /// JPEG 256 px produit par `crop_confirm`, envoyé tel quel au backend.
+    /// 256 px JPEG made by `crop_confirm`, sent as it is to the backend.
     pub bytes: Vec<u8>,
-    /// Texture de l'aperçu (carré déjà recadré).
+    /// Texture of the preview (square already cropped).
     pub preview: Arc<RenderImage>,
 }
 
-/// État complet de la modale. Les entités d'entrée survivent aux bascules
-/// d'onglet : changer d'onglet ne perd jamais une saisie.
+/// Complete state of the dialog. The input entities outlive the tab switches:
+/// changing tab never loses an input.
 pub(super) struct AddSpaceDialog {
     pub tab: AddSpaceTab,
     pub address: Entity<InputState>,
@@ -132,20 +132,20 @@ pub(super) struct AddSpaceDialog {
     pub description: Entity<TextareaState>,
     pub public: bool,
     pub logo: Option<AddSpaceLogo>,
-    /// Migrations proposées uniquement à la première création d'Espace.
+    /// Migrations only offered at the first creation of a space.
     pub migrate_rooms: bool,
     pub selection: HashSet<String>,
     pub migrate_library: bool,
-    /// Soundboard/memeboard existante rendue par `Query::AddSpaceOptions`.
+    /// Existing soundboard/memeboard returned by `Query::AddSpaceOptions`.
     pub library: Option<String>,
     pub options_request: Option<u64>,
     pub request: Option<u64>,
     pub error: Option<String>,
-    /// Espace déjà créé lors d'un échec partiel : renvoyé en `created_space`
-    /// pour qu'un nouvel essai ne crée pas un second Espace.
+    /// Space already created during a partial failure: sent back as
+    /// `created_space` so that a new attempt does not create a second space.
     pub created: Option<String>,
     pub subscriptions: Vec<Subscription>,
-    /// Injections du harnais (aperçu uniquement).
+    /// Injections of the harness (preview only).
     #[cfg(debug_assertions)]
     pub next_error: Option<String>,
     #[cfg(debug_assertions)]
@@ -214,9 +214,8 @@ impl AddSpaceDialog {
     }
 }
 
-/// Candidats de « Rattacher des salons existants », dans l'ordre du rail.
-/// Exclusions du client Tauri : espaces, MP, soundboard/memeboard et salon
-/// d'administration (`GestionEspaces.tsx:88`).
+/// Candidates for "Attach existing rooms", in the order of the rail. Left out:
+/// spaces, direct messages, soundboard/memeboard and administration room.
 pub(super) fn migration_candidates<'a>(rooms: &'a [Salon], admin: Option<&str>) -> Vec<&'a Salon> {
     rooms
         .iter()
@@ -227,8 +226,8 @@ pub(super) fn migration_candidates<'a>(rooms: &'a [Salon], admin: Option<&str>) 
         .collect()
 }
 
-/// Champs de création : seules les migrations cochées et disponibles partent.
-/// `created_space` est joint dès qu'un premier essai a créé l'Espace.
+/// Creation fields: only the ticked and available migrations leave.
+/// `created_space` is attached as soon as a first attempt created the space.
 pub(super) fn create_fields(
     name: &str,
     topic: &str,
@@ -243,7 +242,7 @@ pub(super) fn create_fields(
     fields.insert("topic".into(), json!(topic));
     fields.insert("public".into(), json!(public));
     if let Some(jpeg) = logo {
-        // Contrat backend : tableau d'octets du JPEG recadré (256 px, petit).
+        // Backend contract: array of bytes of the cropped JPEG (256 px, small).
         fields.insert("logo_jpeg".into(), json!(jpeg));
     }
     if let Some(rooms) = migration_rooms {
@@ -259,9 +258,9 @@ pub(super) fn create_fields(
 }
 
 impl SionApp {
-    /// Ouvre la modale neuve : onglet « Rejoindre », champs vides, focus sur
-    /// l'adresse. Une réouverture ne reprend jamais l'état de la fois d'avant
-    /// (contrairement à « Gérer l'Espace »).
+    /// Opens a new dialog: "Join" tab, empty fields, focus on the address. A
+    /// reopening never takes the previous state back (unlike "Manage the
+    /// space").
     pub(super) fn open_add_space(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.close_add_space(window, cx);
         let premier = !self.rooms.iter().any(|room| room.is_space);
@@ -277,11 +276,11 @@ impl SionApp {
             |this, _, event: &InputEvent, window, cx| {
                 match event {
                     InputEvent::Change => {
-                        // Une erreur réseau/m.space ne survit pas à une vraie
-                        // modification de l'adresse ; une frappe partielle ne
-                        // la remplace jamais par une erreur de format.
-                        // La sonde de format est volatile : sans ce retrait,
-                        // `record_bounds` garderait la clé après correction.
+                        // A network or `m.space` error does not survive a real
+                        // change of the address; a partial keystroke never
+                        // replaces it with a format error. The format probe is
+                        // volatile: without this removal, `record_bounds` would
+                        // keep the key after a correction.
                         this.forget_preview_bounds("add-space-format-error");
                         let cleared = this.add_space.as_mut().is_some_and(|dialog| {
                             if dialog.tab == AddSpaceTab::Join {
@@ -292,10 +291,10 @@ impl SionApp {
                             }
                         });
                         if cleared {
-                            // La sonde d'erreur n'est plus peinte : sans ce
-                            // retrait, `record_bounds` garde sa dernière
-                            // borne et le harnais croit l'erreur encore
-                            // affichée après une vraie modification.
+                            // The error probe is no longer painted: without
+                            // this removal, `record_bounds` keeps its last
+                            // bounds and the harness believes the error is
+                            // still shown after a real change.
                             this.forget_preview_bounds("add-space-error");
                         }
                     }
@@ -338,30 +337,29 @@ impl SionApp {
         cx.notify();
     }
 
-    /// Ferme la modale et libère la texture d'aperçu du logo.
+    /// Closes the dialog and frees the preview texture of the logo.
     pub(super) fn close_add_space(&mut self, window: &mut Window, cx: &mut App) {
-        if let Some(dialog) = self.add_space.take() {
-            if let Some(logo) = dialog.logo {
+        if let Some(dialog) = self.add_space.take()
+            && let Some(logo) = dialog.logo {
                 let _ = window.drop_image(logo.preview);
             }
-        }
-        // Les sondes de la modale ne doivent pas survivre à sa fermeture :
-        // `record_bounds` ne les oublie jamais seul, et une clé fantôme fait
-        // croire au harnais que la carte est encore ouverte. Le bouton du
-        // rail s'appelle exactement `add-space` (sans suffixe) : il reste.
+        // The probes of the dialog must not survive its closing:
+        // `record_bounds` never forgets them by itself, and a ghost key makes
+        // the harness believe that the card is still open. The button of the
+        // rail is called exactly `add-space` (without a suffix): it stays.
         #[cfg(debug_assertions)]
         if self.preview_mode {
             self.module_bounds
                 .borrow_mut()
                 .retain(|key, _| !key.starts_with("add-space-"));
         }
-        // Sans cela, le champ d'adresse détruit garde le focus et Échap
-        // n'atteint plus la surface ouverte ensuite (parcours de l'Espace).
+        // Otherwise the destroyed address field keeps the focus and Escape no
+        // longer reaches the surface opened afterwards (browsing the space).
         self.focus.focus(window, cx);
     }
 
-    /// Demande la bibliothèque migrable. La réponse ne bloque jamais la
-    /// création : sans elle, la case « Récupérer la soundboard… » est absente.
+    /// Asks for the library that can be migrated. The answer never blocks the
+    /// creation: without it, the "Recover the soundboard…" box is missing.
     fn add_space_options(&mut self) {
         if self.add_space.is_none() {
             return;
@@ -388,8 +386,8 @@ impl SionApp {
         });
     }
 
-    /// Vrai pendant une mutation : Échap, le voile et les onglets ne doivent
-    /// pas abandonner une réponse en vol (Tauri désactive tout le fieldset).
+    /// True during a mutation: Escape, the veil and the tabs must not abandon
+    /// an answer in flight.
     pub(super) fn add_space_busy(&self) -> bool {
         self.add_space
             .as_ref()
@@ -417,19 +415,18 @@ impl SionApp {
             return;
         }
         dialog.tab = tab;
-        // Une réponse réseau de l'onglet quitté ne reste pas peinte sous
-        // l'autre formulaire ; les champs, eux, sont conservés.
+        // A network answer of the tab that was left does not stay painted under
+        // the other form; the fields are kept.
         dialog.error = None;
-        // Le clavier suit l'onglet : la première saisie visible reçoit le
-        // focus, sans vider l'autre onglet.
+        // The keyboard follows the tab: the first visible input receives the
+        // focus, without emptying the other tab.
         let input = match tab {
             AddSpaceTab::Join => dialog.address.clone(),
             AddSpaceTab::Create => dialog.name.clone(),
         };
         input.update(cx, |input, cx| input.focus(window, cx));
-        // Les sondes d'aide et d'erreur de format appartiennent à l'onglet
-        // Rejoindre : les retirer évite des clés fantômes quand l'autre
-        // formulaire est peint.
+        // The help and format error probes belong to the Join tab: removing
+        // them avoids ghost keys when the other form is painted.
         self.forget_preview_bounds("add-space-help");
         self.forget_preview_bounds("add-space-format-error");
         cx.notify();
@@ -462,8 +459,8 @@ impl SionApp {
         }
     }
 
-    /// Ouvre le sélecteur d'image puis l'éditeur partagé. L'annulation de
-    /// l'un comme de l'autre laisse le logo déjà choisi intact.
+    /// Opens the picture picker then the shared editor. Cancelling either
+    /// leaves the logo already chosen intact.
     pub(super) fn add_space_pick_logo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         #[cfg(not(debug_assertions))]
         let _ = (window, cx);
@@ -482,27 +479,24 @@ impl SionApp {
         }
         let events = self.backend.events.clone();
         self.backend.runtime.spawn(async move {
-            if let Some(file) = rfd::AsyncFileDialog::new()
-                .add_filter(t("gpui.ui.image_or_gif"), &["png", "jpg", "jpeg", "webp"])
-                .pick_file()
-                .await
-            {
-                let name = file.file_name();
-                let bytes = file.read().await;
-                let _ = events
-                    .send(Event::AvatarPicked {
-                        target: crate::image_crop::Target::SpaceDraft(name),
-                        bytes,
-                    })
-                    .await;
-            }
+            let Some((name, picked)) = crate::image_crop::pick().await else {
+                return;
+            };
+            let event = match picked {
+                Ok(bytes) => Event::AvatarPicked {
+                    target: crate::image_crop::Target::SpaceDraft(name),
+                    bytes,
+                },
+                Err(message) => Event::Failed { id: None, message },
+            };
+            let _ = events.send(event).await;
         });
     }
 
-    /// Installe le JPEG validé par l'éditeur de recadrage.
+    /// Installs the JPEG validated by the crop editor.
     pub(super) fn add_space_set_logo(&mut self, name: String, jpeg: Vec<u8>, window: &mut Window) {
-        // Même texture GPU que l'éditeur partagé ; le JPEG brut reste dans
-        // `bytes` et part tel quel au backend.
+        // Same GPU texture as the shared editor; the raw JPEG stays in `bytes`
+        // and goes as it is to the backend.
         let preview = image::load_from_memory(&jpeg)
             .ok()
             .map(|image| super::image_cropper::texture(image.to_rgba8()));
@@ -523,8 +517,8 @@ impl SionApp {
         dialog.error = None;
     }
 
-    /// Soumission unique : garde `request`, champs non vides et aucune double
-    /// création. L'aperçu journalise le payload exact avant de répondre.
+    /// Single submission: `request` guard, non-empty fields and no double
+    /// creation. The preview logs the exact payload before answering.
     pub(super) fn submit_add_space(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         #[cfg(not(debug_assertions))]
         let _ = window;
@@ -550,9 +544,9 @@ impl SionApp {
         let premier = !self.rooms.iter().any(|room| room.is_space);
 
         if tab == AddSpaceTab::Join {
-            // Garde commune souris + Entrée : une saisie vide, partielle ou
-            // invalide n'envoie rien et n'écrit rien au journal d'aperçu.
-            // L'erreur de format est déjà peinte sous le champ par le rendu.
+            // Guard shared by the mouse and Enter: an empty, partial or invalid
+            // input sends nothing and writes nothing to the preview log. The
+            // format error is already painted under the field by the render.
             if !adresse_saisie(&address).est_valide() {
                 return;
             }
@@ -681,21 +675,16 @@ impl SionApp {
         cx.notify();
     }
 
-    /// Réponses de la modale : options et mutation. Revendique l'événement
-    /// avant le formulaire générique pour ne pas fermer la carte au succès.
+    /// Answers of the dialog: options and mutation. Claims the event before the
+    /// generic form so as not to close the card on success.
     pub(super) fn add_space_event(
         &mut self,
         event: &Event,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let (id, data, error) = match event {
-            Event::Completed { id, data } => (*id, Some(data.clone()), None),
-            Event::Failed {
-                id: Some(id),
-                message,
-            } => (*id, None, Some(message.clone())),
-            _ => return false,
+        let Some((id, data, error)) = event.reply() else {
+            return false;
         };
         let Some(dialog) = &mut self.add_space else {
             return false;
@@ -703,7 +692,6 @@ impl SionApp {
         if dialog.options_request == Some(id) {
             dialog.options_request = None;
             if let Some(library) = data
-                .as_ref()
                 .and_then(|data| data.get("migration_library"))
                 .and_then(Value::as_str)
             {
@@ -717,10 +705,10 @@ impl SionApp {
         }
         dialog.request = None;
         match (data, error) {
-            (Some(data), _) => self.add_space_answer(data, window, cx),
+            (Some(data), _) => self.add_space_answer(data.clone(), window, cx),
             (None, Some(message)) => {
                 if let Some(dialog) = &mut self.add_space {
-                    dialog.error = Some(message);
+                    dialog.error = Some(message.to_owned());
                 }
                 cx.notify();
             }
@@ -742,8 +730,8 @@ impl SionApp {
         }
     }
 
-    /// Échec partiel : l'Espace existe. On garde la carte ouverte avec son
-    /// erreur, le logo et les champs, et `created_space` pour un nouvel essai.
+    /// Partial failure: the space exists. The card stays open with its error,
+    /// the logo and the fields, and `created_space` for a new attempt.
     fn add_space_partial(&mut self, data: Value, window: &mut Window, cx: &mut Context<Self>) {
         let Some(space) = data.get("space").and_then(Value::as_str).map(str::to_owned) else {
             if let Some(dialog) = &mut self.add_space {
@@ -783,12 +771,11 @@ impl SionApp {
         self.choose_space(&space, window, cx);
         self.close_add_space(window, cx);
         if create {
-            // Tauri enchaîne sur « Gérer l'Espace » après la création.
+            // Goes on to "Manage the space" after the creation.
             self.open_space_dialog(space, spaces::SpaceTab::General, window, cx);
         } else {
-            // Les salons communs sont rejoints d'office ; « Parcourir les
-            // salons » ne s'ouvre que s'il reste un salon sur demande ou un
-            // échec (Tauri l'ouvrait toujours, `GestionEspaces.tsx:123-127`).
+            // The common rooms are joined at once; "Browse the rooms" only
+            // opens when a room on request or a failure is left.
             self.start_space_entry(space, cx);
         }
     }
@@ -836,19 +823,19 @@ impl SionApp {
         let format_error = saisie.erreur().map(|cle| t(cle).to_owned());
         let empty_name = dialog.name.read(cx).value().trim().is_empty();
         let premier = !self.rooms.iter().any(|room| room.is_space);
-        // Noms et identifiants possédés : le rendu appelle ensuite `&mut self`
-        // pour les contrôles, sans garder d'emprunt sur `self.rooms`.
+        // Owned names and identifiers: the render then calls `&mut self` for
+        // the controls, without keeping a borrow on `self.rooms`.
         let candidates: Vec<(String, String)> =
             migration_candidates(&self.rooms, self.admin_salon())
                 .into_iter()
                 .map(|room| (room.id.clone(), room.name.clone()))
                 .collect();
 
-        // Un scroller par onglet : GPUI range l'offset dans l'état de
-        // l'élément, indexé par son id. Partagé, l'offset de Créer (liste de
-        // migrations) restait appliqué à Rejoindre, dont le formulaire court
-        // s'ouvrait décalé. Le corps garde son overflow pour les hauteurs
-        // exceptionnellement petites.
+        // One scroller per tab: GPUI keeps the offset in the state of the
+        // element, indexed by its id. When shared, the offset of Create (list
+        // of migrations) would stay applied to Join, whose short form would
+        // open shifted. The body keeps its overflow for the exceptionally small
+        // heights.
         let mut body = div()
             .id(if tab == AddSpaceTab::Join {
                 "add-space-body-join"
@@ -863,7 +850,7 @@ impl SionApp {
             .overflow_y_scroll()
             .pr(px(2.));
 
-        // Onglets : segment unique, l'actif sur `accent_container`.
+        // Tabs: a single segment, the active one on `accent_container`.
         let mut tabs = div()
             .id("add-space-tabs")
             .flex()
@@ -895,7 +882,7 @@ impl SionApp {
                     .child(t(if create {
                         "spaces.create"
                     } else {
-                        "spaces.join"
+                        "common.join"
                     }))
                     .child(self.record_bounds(key)),
             );
@@ -913,13 +900,13 @@ impl SionApp {
                         .child(t("spaces.joinHelp"))
                         .child(self.record_bounds("add-space-help")),
                 )
-                // L'agencement Tauri s'arrête à l'aide : l'exemple vit dans le
-                // placeholder du champ, aucun paragraphe ne rallonge la carte.
+                // The layout stops at the help: the example lives in the
+                // placeholder of the field, no paragraph lengthens the card.
                 .child(self.add_space_field("address", t("spaces.address"), &address, false, busy));
             if let Some(message) = format_error {
-                // Sous le champ, avant toute action : la saisie invalide ne
-                // devient jamais un envoi. Les préfixes valides n'affichent
-                // rien, seulement l'aide au-dessus.
+                // Under the field, before any action: an invalid input never
+                // becomes a sending. The valid prefixes show nothing, only the
+                // help above.
                 body = body.child(
                     div()
                         .relative()
@@ -940,7 +927,7 @@ impl SionApp {
                     true,
                     busy,
                 ))
-                .child(self.add_space_logo_row(logo.clone(), busy, cx))
+                .child(self.add_space_logo_row(logo, busy, cx))
                 .child(self.add_space_switch_row(
                     "add-space-public",
                     t("spaces.public"),
@@ -1016,9 +1003,9 @@ impl SionApp {
                 AddSpaceTab::Join => join_ready,
                 AddSpaceTab::Create => !empty_name,
             };
-        // `Stateful<Div>` n'a pas de disabled natif : le bouton inerte garde
-        // son identifiant et sa sonde, sans survol, et `submit_add_space`
-        // refuse la même saisie pour la souris comme pour Entrée.
+        // `Stateful<Div>` has no native disabled state: the inert button keeps
+        // its identifier and its probe, without a hover, and `submit_add_space`
+        // refuses the same input for the mouse as for Enter.
         let mut submit = if can_submit {
             self.filled_control("add-space-submit", UiAction::AddSpaceSubmit, cx)
         } else {
@@ -1041,7 +1028,7 @@ impl SionApp {
             .child(t(if tab == AddSpaceTab::Create {
                 "spaces.create"
             } else {
-                "spaces.join"
+                "common.join"
             }))
             .child(self.record_bounds("add-space-submit"));
 
@@ -1072,7 +1059,7 @@ impl SionApp {
                     .text_size(px(13.))
                     .text_color(p.muted)
                     .when(busy, |d| d.opacity(0.5))
-                    .child(t("auth.cancel"))
+                    .child(t("common.cancel"))
                     .child(self.record_bounds("add-space-cancel")),
             )
             .child(submit);
@@ -1114,9 +1101,9 @@ impl SionApp {
                                 c.a = 0.12;
                                 c
                             })
-                            // Tauri : la modale d'ajout garde l'icône Users,
-                            // même après le choix d'un logo (celui-ci vit dans
-                            // le champ Logo, pas dans l'en-tête).
+                            // The dialog keeps the Users icon, even once a logo
+                            // is chosen (it lives in the Logo field, not in the
+                            // header).
                             .child(
                                 Icon::new(IconName::Users)
                                     .size(px(20.))
@@ -1152,10 +1139,10 @@ impl SionApp {
             );
         }
         dialog_card = dialog_card
-            // Le corps défile ; la sonde du harnais doit décrire le viewport,
-            // pas le contenu translaté par le défilement (GPUI translate les
-            // enfants absolus d'un scroller). Un wrapper neutre porte la
-            // sonde, le corps garde son `flex_1` et son overflow.
+            // The body scrolls; the probe of the harness must describe the
+            // viewport, not the content moved by the scroll (GPUI moves the
+            // absolute children of a scroller). A neutral wrapper carries the
+            // probe, the body keeps its `flex_1` and its overflow.
             .child(
                 div()
                     .relative()
@@ -1166,11 +1153,11 @@ impl SionApp {
                     .child(body)
                     .child(self.record_bounds("add-space-body")),
             )
-            // La rangée d'actions vit hors du corps défilant : avec la liste
-            // de migrations, un pied placé dans le contenu sortait du clip et
-            // son rectangle enregistré devenait inatteignable (ni Annuler ni
-            // Créer cliquables). Le pied reste peint sous le viewport, le
-            // corps prend la hauteur restante et défile seul.
+            // The row of actions lives outside the scrolling body: with the
+            // list of migrations, a footer placed in the content would leave
+            // the clip and could not be reached (neither Cancel nor Create
+            // clickable). The footer stays painted under the viewport, the body
+            // takes the remaining height and scrolls alone.
             .child(footer)
             .child(self.record_bounds("add-space-dialog"));
 
@@ -1278,7 +1265,7 @@ impl SionApp {
                             .child(t(if logo.is_some() {
                                 "spaces.changeLogo"
                             } else {
-                                "spaces.chooseLogo"
+                                "admin.chooseImage"
                             })),
                     )
                     .child(
@@ -1410,7 +1397,8 @@ impl SionApp {
 
 #[cfg(debug_assertions)]
 impl SionApp {
-    /// Journal du harnais : payload exact reçu par le backend, jamais réseau.
+    /// Log of the harness: exact payload received by the backend, never the
+    /// network.
     fn append_add_space_action(&self, payload: Value) {
         use std::io::Write as _;
         if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(
@@ -1433,25 +1421,8 @@ mod tests {
         Salon {
             id: id.into(),
             name: name.into(),
-            topic: None,
-            icon: None,
-            has_voice: false,
-            voice_users: vec![],
-            created_at: 0,
-            last_activity: 0,
-            is_dm: false,
-            dm_user_id: None,
-            dm_avatar_url: None,
-            is_soundboard: false,
-            is_space: false,
-            space_children: vec![],
-            common_room_ids: vec![],
             membership: "join".into(),
-            board_room_id: None,
-            is_transcript: false,
-            transcript_parent: None,
-            knock_requests: 0,
-            invited_by: None,
+            ..Salon::default()
         }
     }
 

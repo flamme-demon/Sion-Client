@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Assemble la page d'invitation join.sionchat.fr (web/join) dans un dossier :
-# ses sources, le logo et les polices partagés avec le client.
+# Assembles the invitation page join.sionchat.fr (web/join) in a folder: its
+# sources, the logo and the fonts shared with the client.
 #
-#   build-scripts/build-join-page.sh <dossier> [--preview]
+# build-scripts/build-join-page.sh <dossier> [--preview]
 #
-# --preview ajoute web/join/preview/sample.js (données d'exemple, sans
-# réseau) : relecture locale uniquement, jamais déployé.
+# --preview adds web/join/preview/sample.js (sample data, no network): local
+# review only, never deployed.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -19,8 +19,8 @@ for font in outfit-latin outfit-latin-ext roboto-latin roboto-latin-ext; do
   cp "$root/public/fonts/$font.woff2" "$out/fonts/"
 done
 cp "$root"/public/fonts/{Outfit,Roboto}-OFL.txt "$out/fonts/"
-# App Links Android : le certificat des APK publiés (verifier-cle-android.sh)
-# autorise Sion à ouvrir directement les liens de la page.
+# Android App Links: the certificate of the published APKs
+# (verifier-cle-android.sh) lets Sion open the links of the page directly.
 mkdir -p "$out/.well-known"
 cp "$root/web/join/.well-known/assetlinks.json" "$out/.well-known/"
 
@@ -34,6 +34,6 @@ else
   rm -f "$out/sample.js"
 fi
 
-# /inscription : invitations à créer un compte (App Links Android). GitHub
-# Pages sert inscription.html à cette adresse.
+# /inscription: invitations to create an account (Android App Links). GitHub
+# Pages serves inscription.html at this address.
 cp "$out/index.html" "$out/inscription.html"

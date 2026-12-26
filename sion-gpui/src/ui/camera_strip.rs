@@ -1,23 +1,23 @@
-//! Bande des caméras au-dessus du chat — parité `CameraStrip.tsx`.
+//! Strip of the cameras above the chat.
 //!
-//! Une caméra n'est pas un partage : elle a ses propres tuiles de 200 px, son
-//! nom (`camera.you` pour la piste locale publiée), son icône, et aucun
-//! contrôle de son ni de pointeur de partage. L'agrandissement est une surface
-//! dédiée refermée par Échap ; le PiP système réutilise le lecteur existant,
-//! qui masque déjà son et souris pour une clé `camera:`.
+//! A camera is not a share: it has its own 200 px tiles, its name (`camera.you`
+//! for the published local track), its icon, and no sound nor share pointer
+//! control. The enlargement is a dedicated surface closed by Escape; the system
+//! PiP reuses the existing player, which already hides sound and mouse for a
+//! `camera:` key.
 //!
-//! L'aperçu privé L2 n'apparaît jamais ici : la clé locale n'est admise que
-//! lorsque la tentative courante est réellement `Published`, et une frame
-//! distante seulement si son SID courant est actif. Une image tardive restée
-//! dans la mailbox est rejetée à l'insertion (voir `receive_voice`).
+//! The private preview never appears here: the local key is only admitted when
+//! the current attempt is really `Published`, and a remote frame only when its
+//! current SID is active. A late picture left in the mailbox is rejected at the
+//! insertion (see `receive_voice`).
 use super::*;
 
 impl SionApp {
-    /// Caméras visibles dans la bande, piste locale d'abord puis les pairs en
-    /// ordre stable. Une caméra ouverte en PiP/détachée quitte la bande comme
-    /// un partage, pour ne pas afficher deux fois le même flux. Le catalogue
-    /// vient du moteur : une caméra sans première image (ou suspendue) garde
-    /// sa tuile et reste sélectionnable.
+    /// Cameras visible in the strip, local track first then the peers in a
+    /// stable order. A camera opened in a PiP or detached leaves the strip like
+    /// a share, so as not to show the same stream twice. The catalogue comes
+    /// from the engine: a camera without a first picture (or suspended) keeps
+    /// its tile and can still be selected.
     pub(super) fn camera_keys(&self) -> Vec<String> {
         self.video_catalog()
             .into_iter()
@@ -28,8 +28,8 @@ impl SionApp {
             .collect()
     }
 
-    /// Garde de présentation, indépendante du moteur : l'aperçu non publié
-    /// reste privé même si une frame locale traînait dans `videos`.
+    /// Presentation guard, independent of the engine: the unpublished preview
+    /// stays private even if a local frame lingered in `videos`.
     pub(super) fn camera_key_admitted(&self, key: &str) -> bool {
         if key == crate::camera::PREVIEW_KEY {
             self.voice.camera_state.published()
@@ -62,11 +62,11 @@ impl SionApp {
             let placeholder = self.stream_placeholder(&key);
             let name = self.camera_display_name(&key);
         let group = SharedString::from(format!("camera-card-{key}"));
-        // Glyphe teinté directement sur l'`Icon` : `Icon::new` résout sa
-        // couleur à la construction et n'hérite pas du `text_color` ni du
-        // `group_hover` du parent. Fond sombre translucide + glyphe blanc de
-        // 16 px (référence `CameraPipIcons`), conteneur entier masqué au repos
-        // et révélé au survol de la tuile.
+        // Glyph tinted directly on the `Icon`: `Icon::new` resolves its colour
+        // when it is built and inherits neither the `text_color` nor the
+        // `group_hover` of the parent. Translucent dark background + white 16
+        // px glyph, whole container hidden at rest and revealed when the tile
+        // is hovered.
         let meeting = div()
             .id(SharedString::from(format!("camera-meeting-{key}")))
             .flex()
@@ -82,8 +82,8 @@ impl SionApp {
             .on_click(cx.listener({
                 move |this, _, window, cx| {
                     cx.stop_propagation();
-                    // Comme `CameraStrip.tsx` : détacher n'impose pas un
-                    // focus, l'automatique préfère un partage d'écran.
+                    // Detaching imposes no focus, the automatic choice prefers
+                    // a screen share.
                     this.act(UiAction::MeetingShow(None), window, cx);
                 }
             }))
@@ -111,8 +111,8 @@ impl SionApp {
             .on_click(cx.listener({
                 let key = key.clone();
                 move |this, _, window, cx| {
-                    // Le clic ne doit pas ouvrir en même temps
-                    // l'agrandissement posé sur le média parent.
+                    // The click must not open the enlargement set on the parent
+                    // media at the same time.
                     cx.stop_propagation();
                     this.act(UiAction::Pip(key.clone()), window, cx);
                 }
@@ -213,8 +213,8 @@ impl SionApp {
                                 .text_ellipsis()
                                 .child(name),
                         )
-                        // ✦ de la tuile locale publiée : ouvre les effets sans
-                        // redémarrer la capture ni la piste (`CameraStrip.tsx`).
+                        // ✦ of the published local tile: opens the effects
+                        // without restarting the capture nor the track.
                         .when(key == crate::camera::PREVIEW_KEY, |row| {
                             row.child(
                                 self.bare_control(
@@ -244,8 +244,8 @@ impl SionApp {
         strip.into_any_element()
     }
 
-    /// Agrandissement dédié d'une caméra : même nom, un PiP et une croix,
-    /// aucun contrôle de partage. Échap le referme (géré par `CloseOverlay`).
+    /// Dedicated enlargement of a camera: same name, a PiP and a cross, no
+    /// share control. Escape closes it (handled by `CloseOverlay`).
     pub(super) fn render_camera_expanded(&self, cx: &mut Context<Self>) -> AnyElement {
         let Some(key) = self.camera_expanded.as_ref() else {
             return div().into_any_element();
@@ -387,7 +387,7 @@ impl SionApp {
                                         .relative()
                                         .child(self.record_bounds("camera-expanded-close"))
                                         .tooltip(|window, cx| {
-                                            gpui_component::tooltip::Tooltip::new(t("chat.close"))
+                                            gpui_component::tooltip::Tooltip::new(t("common.close"))
                                                 .build(window, cx)
                                         }),
                                     ),

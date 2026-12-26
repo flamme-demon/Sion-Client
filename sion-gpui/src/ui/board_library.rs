@@ -1,5 +1,5 @@
-//! La bibliothèque occupe le seul rectangle du chat. La bande du haut garde
-//! ses outils : une seule recherche, une seule catégorie et un seul TOP.
+//! The library takes the rectangle of the chat only. The strip at the top keeps
+//! its tools: a single search, a single category and a single TOP.
 use super::*;
 
 const OPEN: Duration = Duration::from_millis(900);
@@ -18,7 +18,8 @@ fn panel(meme: bool) -> &'static str {
     if meme { "memeboard" } else { "soundboard" }
 }
 
-// Courbes de la maquette : le temps est l'abscisse de la Bézier, pas son paramètre.
+// Curves of the design: the time is the abscissa of the Bézier curve, not its
+// parameter.
 fn ease(time: f32, opening: bool) -> f32 {
     if time <= 0. || time >= 1. {
         return time.clamp(0., 1.);
@@ -69,8 +70,8 @@ impl Library {
     }
 }
 
-/// Intervalle visible dans les coordonnées locales du chat. Les colonnes
-/// latérales peuvent placer le centre de la board hors de ce rectangle.
+/// Visible interval in the local coordinates of the chat. The side columns may
+/// place the centre of the board outside this rectangle.
 fn aperture(width: f32, center: f32, source_width: f32, progress: f32) -> (f32, f32) {
     let half = (source_width * 0.32).min(62.).min(width / 2.);
     let center = center.clamp(half, width - half);
@@ -160,9 +161,9 @@ impl SionApp {
         }
         let (target, source) = {
             let bounds = self.module_bounds.borrow();
-            // La sonde du chat est à l'intérieur de sa bordure d'un pixel.
-            // Corriger cet écart dès la première frame évite de réinitialiser
-            // la liste (et sa position) à chaque réouverture.
+            // The probe of the chat is inside its one pixel border. Correcting
+            // this gap from the first frame avoids resetting the list (and its
+            // position) at each reopening.
             let target = bounds.get("library-stage").copied().or_else(|| {
                 bounds.get("chat").map(|b| Bounds {
                     origin: point(b.origin.x - px(1.), b.origin.y - px(1.)),
@@ -218,8 +219,8 @@ impl SionApp {
                     .child(t("gpui.boardLibrary.back"))
                     .child(self.record_bounds("library-return")),
             );
-        // Largeur interne fixe pendant l'animation : le masque seul bouge.
-        // Sinon ListState changerait de nombre de colonnes à chaque frame.
+        // Fixed inner width during the animation: only the mask moves.
+        // Otherwise ListState would change its number of columns at each frame.
         let content = div()
             .id("board-library")
             .absolute()

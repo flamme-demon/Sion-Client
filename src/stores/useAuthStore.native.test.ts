@@ -4,8 +4,6 @@ import type { AuthCredentials } from "../types/auth";
 const mocks = vi.hoisted(() => ({
   connecter: vi.fn(), reprendre: vi.fn(), etatConnexion: vi.fn(),
 }));
-vi.mock("../services/moteur", () => ({ moteurRust: () => true }));
-vi.mock("../i18n", () => ({ default: { t: (key: string) => key } }));
 vi.mock("./useAdminStore", () => ({ useAdminStore: { getState: () => ({ reset: vi.fn() }) } }));
 vi.mock("../services/sessionPersist", () => ({ mirrorSessionToAppData: vi.fn() }));
 vi.mock("@tauri-apps/plugin-log", () => ({ info: vi.fn(async () => {}) }));

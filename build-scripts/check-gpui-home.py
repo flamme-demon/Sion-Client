@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Bouton Accueil : les salons rangés dans aucun Espace rejoint.
+"""Home button: the rooms that belong to no joined space.
 
-- Sans salon hors Espace (`parity-rail`), la barre des Espaces reste celle
-  d'avant : pas de maison.
-- Avec deux salons hors Espace (`parity-home`), la maison apparaît avant le
-  bouton MP, porte la somme de leurs non-lus, et son clic liste ces deux
-  salons-là seulement. Son « + » ouvre Découvrir (annuaire public).
-Aucun compte ni serveur réel : scénarios du binaire de développement.
+- Without a room outside the spaces (`parity-rail`), the bar of the spaces has
+  no house.
+- With two of them (`parity-home`), the house appears before the direct messages
+  button, carries the sum of their unread messages, and its click lists only
+  these two rooms. Its "+" opens Discover (public directory). No real account or
+  server: scenarios of the development build.
 """
 import argparse
 import importlib.util

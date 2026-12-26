@@ -5,9 +5,9 @@ import android.content.Intent
 import android.net.Uri
 import android.webkit.JavascriptInterface
 
-/** Le sélecteur Android laisse l'utilisateur choisir son application et son destinataire. */
+/** The Android picker lets the person choose the application and the recipient. */
 class PartageBridge(private val activity: MainActivity, private val recu: PartageRecu) {
-  /** Morceau suivant d'un fichier reçu par « Partager » ; vide à la fin. */
+  /** Next piece of a file received through "Share"; empty at the end. */
   @JavascriptInterface
   fun lireRecu(id: Int): String = recu.lire(id)
 
@@ -29,7 +29,7 @@ class PartageBridge(private val activity: MainActivity, private val recu: Partag
         putExtra(Intent.EXTRA_TITLE, titre)
         putExtra(Intent.EXTRA_SUBJECT, titre)
       }
-      // Sion reçoit aussi les partages : inutile de se proposer lui-même.
+      // Sion also receives shares: no need to offer itself.
       val choix = Intent.createChooser(envoi, null)
         .putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, arrayOf(ComponentName(activity, MainActivity::class.java)))
       activity.startActivity(choix)

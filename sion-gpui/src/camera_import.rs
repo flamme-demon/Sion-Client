@@ -1,19 +1,19 @@
-//! Import des fonds caméra : images, GIF et vidéos natives (parité L6).
+//! Import of the camera backgrounds: pictures, GIFs and native videos.
 //!
-//! La référence Tauri accepte `png/jpg/jpeg/webp/gif` et `mp4/webm/mov`
-//! (40 Mio), convertit les vidéos en GIF 320×320 au plus, 10 im/s, 6 s, puis
-//! valide le GIF obtenu avec le crate d'effets. GPUI fait la même chose sans
-//! processus : `sion-video` décode les trames, `image` encode le GIF en flux.
+//! Accepts `png/jpg/jpeg/webp/gif` and `mp4/webm/mov` (40 MiB), converts the
+//! videos to a GIF of 320×320 at most, 10 fps, 6 s, then validates the
+//! resulting GIF with the effects crate. No process is needed: `sion-video`
+//! decodes the frames, `image` encodes the GIF as a stream.
 //!
-//! Ce module est volontairement pur (aucune dépendance GPUI/UI) pour que les
-//! règles de sûreté soient testables seules :
-//! - lecture bornée (jamais de stat suivie d'une lecture non bornée) ;
-//! - travail dans un dossier temporaire privé, supprimé sur toute erreur ;
-//! - validation réelle avant promotion et avant ACK ;
-//! - promotion sans écrasement (un GIF original et une vidéo ne partagent
-//!   jamais le même nom final) ;
-//! - les anciens fonds valides restent en place : on ne nettoie que les
-//!   artefacts temporaires ou invalides appartenant à la requête.
+//! This module is pure on purpose (no GPUI/UI dependency) so that the safety
+//! rules can be tested alone:
+//! - bounded reading (never a stat followed by an unbounded reading);
+//! - work in a private temporary folder, deleted on any error;
+//! - real validation before the promotion and before the ACK;
+//! - promotion without overwriting (an original GIF and a video never share the
+//!   same final name);
+//! - the old valid backgrounds stay in place: only the temporary or invalid
+//!   artefacts that belong to the request are cleaned.
 
 use image::{
     Delay, Frame, RgbaImage,
@@ -28,13 +28,13 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// Même limite que `voice_native_camera_background_import` chez Tauri.
+/// Same limit as `voice_native_camera_background_import` on the phone.
 pub const MAX_BYTES: u64 = 40 * 1024 * 1024;
 pub const MAX_FRAMES: usize = 60;
 pub const FRAME_DELAY_MS: u64 = 100;
 pub const MAX_DURATION_MS: u64 = MAX_FRAMES as u64 * FRAME_DELAY_MS;
 pub const MAX_DIMENSION: u32 = 320;
-/// Tauri borne la conversion à 30 s puis tue ffmpeg.
+/// Longest conversion allowed.
 pub const CONVERSION_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,10 +57,10 @@ impl Kind {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Failure {
-    /// L'utilisateur a fermé la modale ou une demande plus récente a pris la
-    /// main : rien n'est promu.
+    /// The user closed the dialog or a more recent request took over: nothing
+    /// is promoted.
     Cancelled,
-    /// Clé de traduction : le backend la résout dans la langue courante.
+    /// Translation key: the backend resolves it in the current language.
     Message(&'static str),
 }
 
@@ -79,8 +79,8 @@ pub struct Imported {
     pub name: String,
 }
 
-/// Requêtes d'import corrélées de l'UI : l'identifiant croît même après une
-/// annulation, et seul le dernier peut appliquer son résultat.
+/// Matched import requests of the UI: the identifier grows even after a
+/// cancellation, and only the last one can apply its result.
 #[derive(Default)]
 pub struct Requests {
     next: u64,
@@ -102,7 +102,7 @@ impl Requests {
         self.pending
     }
 
-    /// Consomme le résultat s'il appartient à la demande courante.
+    /// Consumes the result when it belongs to the current request.
     pub fn accept(&mut self, request: u64) -> bool {
         if self.pending == Some(request) {
             self.pending = None;
@@ -151,12 +151,12 @@ pub fn import(root: &Path, source: &Path, stopped: &AtomicBool) -> Result<Import
     if stopped.load(Ordering::Acquire) {
         return Err(Failure::Cancelled);
     }
-    // Valider le temporaire avant toute promotion et avant l'ACK.
+    // Validate the temporary file before any promotion and before the ACK.
     sion_camera_effects::validate_background(&temporary)
         .map_err(|_| Failure::Message(invalid_key))?;
 
-    // Un GIF d'origine et une vidéo de même empreinte ne partagent jamais le
-    // même nom : le suffixe `-video` évite d'écraser l'original.
+    // An original GIF and a video with the same hash never share the same name:
+    // the `-video` suffix avoids overwriting the original.
     let final_name = match kind {
         Kind::Video => format!("{}-video.gif", &hash[..24]),
         Kind::Image | Kind::Gif => format!("{}.{}", &hash[..24], extension),
@@ -185,7 +185,7 @@ struct WorkDir {
 impl WorkDir {
     fn create(folder: &Path) -> Result<Self, Failure> {
         let path = folder.join(format!(".camera-import-{}", uuid::Uuid::new_v4()));
-        // `mode` (0700) n'existe que sous Unix.
+        // `mode` (0700) only exists on Unix.
         #[cfg_attr(not(unix), allow(unused_mut))]
         let mut builder = fs::DirBuilder::new();
         #[cfg(unix)]
@@ -286,7 +286,7 @@ fn import_video(
             if cancel.load(Ordering::Acquire) {
                 return false;
             }
-            // Tauri coupe à 6 s : la 61e trame (timestamp 6000 ms) est refusée.
+            // Cut at 6 s: the 61st frame (timestamp 6000 ms) is refused.
             if count >= MAX_FRAMES || frame.timestamp_ms >= MAX_DURATION_MS {
                 return false;
             }
@@ -305,7 +305,8 @@ fn import_video(
             let mut rgba = Vec::with_capacity(width * height * 4);
             for row in frame.bytes.chunks_exact(frame.stride).take(height) {
                 for pixel in row[..width * 4].chunks_exact(4) {
-                    // sion-video livre du BGRA (format=bgra) ; le GIF attend RGBA.
+                    // sion-video delivers BGRA (format=bgra); the GIF expects
+                    // RGBA.
                     rgba.extend_from_slice(&[pixel[2], pixel[1], pixel[0], 255]);
                 }
             }
@@ -355,10 +356,9 @@ fn import_video(
     Ok(hash)
 }
 
-/// Pas d'écrasement : `hard_link` échoue si le nom existe. Un fichier
-/// existant n'est réutilisé qu'après validation ; invalide, il appartient à
-/// la requête (même empreinte) et peut être remplacé. Un lien symbolique n'est
-/// jamais suivi.
+/// No overwriting: `hard_link` fails when the name exists. An existing file is
+/// only reused after validation; when invalid, it belongs to the request (same
+/// hash) and can be replaced. A symbolic link is never followed.
 fn promote(temporary: &Path, final_path: &Path, stopped: &AtomicBool) -> Result<(), Failure> {
     for _ in 0..2 {
         if stopped.load(Ordering::Acquire) {
@@ -382,8 +382,8 @@ fn promote(temporary: &Path, final_path: &Path, stopped: &AtomicBool) -> Result<
             Ok(()) => return Ok(()),
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(_) => {
-                // Certains systèmes de fichiers refusent les liens durs :
-                // renommer reste sûr ici, la cible vient d'être vérifiée absente.
+                // Some file systems refuse hard links: renaming stays safe here,
+                // the target has just been checked as missing.
                 if fs::symlink_metadata(final_path).is_err() {
                     fs::rename(temporary, final_path)
                         .map_err(|_| Failure::Message(SAVE_FAILED))?;
@@ -422,8 +422,8 @@ fn hash_stream(file: &mut File) -> Result<String, Failure> {
             break;
         }
         total += read as u64;
-        // La taille du descripteur peut mentir (fichier qui grandit) : la
-        // limite est appliquée aux octets réellement lus.
+        // The size of the descriptor may lie (growing file): the limit is
+        // applied to the bytes really read.
         if total > MAX_BYTES {
             return Err(Failure::Message(TOO_LARGE));
         }
@@ -526,8 +526,9 @@ mod tests {
             "durée totale du GIF"
         );
 
-        // Rouge à gauche, bleu à droite : une trame lue sans respecter le
-        // stride décale la moitié droite et fait échouer une de ces assertions.
+        // Red on the left, blue on the right: a frame read without respecting
+        // the stride shifts the right half and makes one of these assertions
+        // fail.
         let left = image.get_pixel(20, 40);
         let right = image.get_pixel(140, 40);
         assert!(left[0] > 180 && left[1] < 90 && left[2] < 90, "gauche = {left:?}");

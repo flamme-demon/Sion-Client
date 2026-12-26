@@ -1,20 +1,20 @@
-//! Connexion de cet ordinateur avec un téléphone : il scanne notre QR code,
-//! montre un code à recopier ici, puis autorise l'ordinateur sur la page du
-//! serveur. L'échange est dans `sion_matrix::connexion_qr`.
+//! Sign-in of this computer with a phone: it scans the QR code displayed here,
+//! shows a code to copy here, then allows the computer on the page of the
+//! server. The exchange is in `sion_matrix::connexion_qr`.
 use super::*;
 use gpui::RenderImage;
 use gpui_component::input::OtpInput;
 
-/// Le QR code est toujours noir sur blanc, quel que soit le thème.
+/// The QR code is always black on white, whatever the theme.
 const QR_SIZE: f32 = 264.;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Phase {
     Preparing,
     Scan,
-    /// Code à recopier ; `sent` : envoyé, le téléphone répond.
+    /// Code to copy; `sent`: sent, the phone is answering.
     Code { sent: bool },
-    /// La page ouverte sur le téléphone peut montrer ce code.
+    /// The page open on the phone may show this code.
     Allow(String),
     Keys,
     Arrived,
@@ -44,7 +44,7 @@ impl QrEntry {
     }
 }
 
-/// Points de rencontre : le serveur saisi d'abord, puis celui de Sion.
+/// Meeting points: the typed server first, then that of Sion.
 fn rendezvous_servers(typed: &str) -> Vec<String> {
     let sion = crate::config::Preferences::default().server;
     let mut servers = vec![typed.trim().to_owned(), sion.clone()];
@@ -76,7 +76,7 @@ impl SionApp {
         self.backend.dispatch(Action::EnterByQr { servers });
     }
 
-    /// Aperçu : les étapes du téléphone, chacune après son délai (ms).
+    /// Preview: the steps of the phone, each after its delay (ms).
     #[cfg(debug_assertions)]
     fn preview_qr(&mut self, steps: Vec<(u64, SuiviEntree)>, cx: &mut Context<Self>) {
         cx.spawn(async move |view, cx| {
@@ -92,8 +92,8 @@ impl SionApp {
         .detach();
     }
 
-    /// Le moteur avance. Son retour au repos ne ramène pas l'ancien QR code à
-    /// l'écran : l'arrivée ou l'échec suit aussitôt.
+    /// The engine moves on. Its return to rest does not bring the old QR code
+    /// back to the screen: the arrival or the failure follows at once.
     pub(super) fn qr_progress(&mut self, progress: &SuiviEntree, window: &mut Window, cx: &mut Context<Self>) {
         let Some(entry) = &mut self.login.qr else { return };
         entry.phase = match progress {
@@ -115,7 +115,8 @@ impl SionApp {
                     code.set_value("", window, cx);
                     code.focus(window, cx);
                 });
-                // La personne regarde son téléphone : Sion l'attend au premier plan.
+                // The person is looking at their phone: Sion waits for them in the
+                // foreground.
                 window.activate_window();
                 Phase::Code { sent: false }
             }
@@ -163,7 +164,7 @@ impl SionApp {
         self.backend.send_qr_code(code);
     }
 
-    /// Session ouverte : l'écran d'arrivée remplace le QR code.
+    /// Open session: the arrival screen replaces the QR code.
     pub(super) fn qr_arrived(&mut self, window: &mut Window) {
         if let Some(entry) = &mut self.login.qr {
             entry.phase = Phase::Arrived;
@@ -173,7 +174,7 @@ impl SionApp {
         }
     }
 
-    /// Fin sans connexion ; `true` si un QR code était en route.
+    /// End without a sign-in; `true` when a QR code was on its way.
     pub(super) fn qr_closed(&mut self, window: &mut Window) -> bool {
         let Some(entry) = self.login.qr.take() else { return false };
         if let Some(image) = entry.image {
@@ -190,12 +191,12 @@ impl SionApp {
         if new_key {
             self.act(UiAction::Form(FormKind::RecoveryKey, String::new()), window, cx);
         } else {
-            // Lien d'invitation reçu pendant la connexion.
+            // Invitation link received during the sign-in.
             self.open_pending_link(window, cx);
         }
     }
 
-    /// Bouton « Se connecter avec ton téléphone », en tête du formulaire.
+    /// "Sign in with your phone" button, at the top of the form.
     pub(super) fn qr_button(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
         let enabled = !self.login_working();
@@ -292,7 +293,7 @@ impl SionApp {
     fn qr_code_rows(&self, sent: bool, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let p = self.palette;
         let filled = self.login.code.read(cx).value().chars().count() == 2;
-        let label = if sent { t("entry.qr.codeChecking") } else { t("entry.continue") };
+        let label = if sent { t("common.checking") } else { t("common.continue") };
         let button = self.entry_button("login-qr-send", label, UiAction::Entry(EntryAction::QrCode), filled && !sent, cx);
         vec![
             self.entry_title(t("entry.qr.codeTitle"), Some(t("entry.qr.codeText"))),
@@ -317,7 +318,7 @@ impl SionApp {
                 .into_any_element(),
             div()
                 .flex()
-                .child(self.entry_link("login-cancel", t("entry.cancel"), UiAction::Entry(EntryAction::Cancel), cx))
+                .child(self.entry_link("login-cancel", t("common.cancel"), UiAction::Entry(EntryAction::Cancel), cx))
                 .into_any_element(),
         ]
     }
@@ -334,7 +335,7 @@ impl SionApp {
         let mut rows = vec![self.waiting_head(icon, t(title), t(text))];
         rows.extend(note.map(|note| div().text_size(px(15.)).child(note).into_any_element()));
         if cancel {
-            let link = self.entry_link("login-cancel", t("entry.cancel"), UiAction::Entry(EntryAction::Cancel), cx);
+            let link = self.entry_link("login-cancel", t("common.cancel"), UiAction::Entry(EntryAction::Cancel), cx);
             rows.push(div().flex().child(link).into_any_element());
         }
         rows

@@ -25,7 +25,8 @@ describe("contraste WCAG des thèmes", () => {
     expect(rapportContraste([120, 120, 120], [120, 120, 120])).toBe(1);
   });
 
-  // Garde-fou : un thème livré qui perd sa lisibilité fait échouer la suite.
+  // Safeguard: a built-in theme that loses its readability makes the suite
+  // fail.
   it.each(BUILTIN_THEMES.map((t) => [t.name, t] as const))("%s respecte les seuils", (_, theme) => {
     expect(defautsDeContraste(resolveThemeTokens(theme))).toEqual([]);
   });

@@ -7,8 +7,10 @@ export function peutSupprimerMessage(salon: string, message: ChatMessage, utilis
   return !!utilisateur && (message.senderId === utilisateur || getUserPowerLevel(salon) >= getRedactPowerLevel(salon));
 }
 
-/** Une suppression serveur par événement ; seuls les succès quittent le fil.
- * La session est vérifiée entre les requêtes et après chaque réponse. */
+/**
+ * One server deletion per event; only the successes leave the thread. The
+ * session is checked between the requests and after each answer.
+ */
 export async function supprimerMessages(salon: string, selection: readonly string[]) {
   const utilisateur = useMatrixStore.getState().currentUserId;
   const scope = sessionSuppressions();

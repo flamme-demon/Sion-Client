@@ -100,11 +100,10 @@ def exercise(window, process, log, destination):
 
     def verify():
         data = geometry()
-        # `message-` est aussi le préfixe de sondes enfants
-        # (`message-body-*`, `message-actions-row-*`) : ne retenir que les clés
-        # `message-<id>` dont l'id est un événement réel du manifeste, et
-        # exiger dans la même disposition une sonde de ce message (bulle,
-        # mosaïque, pièce jointe). Une clé enfant n'a pas un id du manifeste.
+        # `message-` is also the prefix of child probes (`message-body-*`,
+        # `message-actions-row-*`): only keep the keys `message-<id>` whose id
+        # is a real event of the manifest, and require in the same layout a
+        # probe of this message (bubble, mosaic, attachment).
         manifest = read("preview-albums.json")["rows"]
         ids = {event.removeprefix("$") for group in manifest for event in group}
         containers = {
@@ -149,8 +148,8 @@ def exercise(window, process, log, destination):
         return seen
 
     xdo("windowactivate", "--sync", window)
-    # Aucune limite de nombre d'images (albums.rs, 30 novembre) : les onze
-    # images de Camille restent une seule mosaïque.
+    # No limit on the number of pictures (albums.rs): the eleven pictures of one
+    # author stay a single mosaic.
     try:
         wait(lambda: lengths() == [2,1,3,1,11], "Regroupement initial incorrect")
     except AssertionError:
@@ -160,8 +159,8 @@ def exercise(window, process, log, destination):
         wait(lambda:"album-cell-album-0" in read("preview-layout.json"),"Album initial absent")
         click("album-cell-album-0")
         wait(lambda:"/album-0.png" in REQUESTS,"Le média original n'est pas demandé")
-        # Pendant le décodage : X et flèches disponibles, actions de fichier
-        # (Enregistrer / Répondre / Ajusté) absentes, composeur bloqué.
+        # While decoding: X and arrows available, file actions (Save / Reply /
+        # Fit) missing, composer blocked.
         wait(
             lambda: "viewer-close" in read("preview-layout.json")
             and "viewer-previous" in read("preview-layout.json")
@@ -218,7 +217,7 @@ def exercise(window, process, log, destination):
             seen |= verify()
             if step in (0,4,8): capture(f"albums-{width}-{step}")
             xdo("click", "--repeat", 3, "--delay", 30, 5)
-        # 2 + 3 + 11 images dans des albums (l'image 17 n'est plus seule).
+        # 2 + 3 + 11 pictures in albums.
         assert len(seen)==16, f"Images groupées non parcourues : {seen}"
         results.append({"window":[width,height],"album_images":len(seen),"overlap":False})
 
@@ -243,9 +242,10 @@ def exercise(window, process, log, destination):
         )
 
     def viewer_layout(*keys):
-        """Une même frame complète et stable : `preview-layout.json` est réécrit
-        clé par clé pendant la peinture, deux lectures identiques évitent de
-        mélanger le rect d'une frame et celui de la suivante."""
+        """One complete and stable frame: `preview-layout.json` is rewritten key by
+        key during the paint, and two identical readings avoid mixing the
+        rectangles of two frames.
+        """
         previous = None
         for _ in range(50):
             data = read("preview-layout.json")
@@ -258,8 +258,9 @@ def exercise(window, process, log, destination):
         raise AssertionError("Sondes de visionneuse incomplètes : " + ", ".join(keys))
 
     def check_lightbox(index, count, label):
-        """Rects de la lightbox Tauri : flèches 48 px à 18 px des bords,
-        centrées verticalement, pied à 16 px, image centrée et sans carte."""
+        """Rectangles of the lightbox: 48 px arrows at 18 px from the edges,
+        vertically centred, footer at 16 px, picture centred without a card.
+        """
         keys = ["viewer-backdrop", "viewer-frame", "viewer-footer", "viewer-picture",
                 "viewer-fit", "viewer-save", "viewer-copy", "viewer-close", "viewer-reply"]
         if count > 1:
@@ -290,7 +291,7 @@ def exercise(window, process, log, destination):
         assert abs(save[3] - 36) <= 1, (label, "bouton Enregistrer", save)
         assert abs(save[0] + save[2] + 8 - close[0]) <= 1, (label, "espace Enregistrer/croix", save, close)
         copy = data["viewer-copy"]
-        # Même rangée, à gauche d'Enregistrer, séparés de 8 px (`image_viewer.rs`).
+        # Same row, left of Save, 8 px apart (`image_viewer.rs`).
         assert abs(copy[3] - save[3]) <= 1, (label, "hauteur Copier/Enregistrer", copy, save)
         assert abs(copy[1] + copy[3] / 2 - (save[1] + save[3] / 2)) <= 1, (
             label, "Copier pas sur la rangée d'Enregistrer", copy, save)
@@ -337,8 +338,8 @@ def exercise(window, process, log, destination):
 
     open_album("album-cell-album-1", 1, 2)
     capture("gallery-second")
-    # Copier l'image : clic réel sur le bouton, cible consignée au dispatch et
-    # libellé « Image copiée ✓ » relâché après 1,5 s (Tauri `Message.tsx`).
+    # Copy the picture: real click on the button, target recorded when sent and
+    # "Picture copied ✓" label released after 1.5 s.
     data = viewer_layout("viewer-copy", "viewer-save")
     copy = data["viewer-copy"]
     target = viewer()["image_viewer"]["target"]
@@ -371,8 +372,8 @@ def exercise(window, process, log, destination):
     assert confirmed_state is not None, (
         "Copie non confirmée", viewer().get("image_copy"), viewer().get("error"))
     confirmed_at = time.monotonic()
-    # Un frame logiciel peut peindre plus lentement que la trace : laisser le
-    # swap se produire avant de lire les pixels du libellé.
+    # A software frame may paint more slowly than the trace: let the swap happen
+    # before reading the pixels of the label.
     time.sleep(.8)
     capture("copy-confirmed")
     confirmed = crop(destination / "copy-confirmed.png", region)
@@ -404,14 +405,15 @@ def exercise(window, process, log, destination):
         "copy_total_seconds": round(restored_at - clicked_at, 2),
         "copy_label_pixels": label_pixels,
     })
-    # Boucle aux deux extrémités, par les vrais boutons et le clavier.
+    # Loops at both ends, with the real buttons and the keyboard.
     click("viewer-previous"); wait_image(0, "Bouton précédent non raccordé")
     key("Left"); wait_image(1, "Précédent au début ne boucle pas")
     key("Right"); wait_image(0, "Suivant à la fin ne boucle pas")
     click("viewer-next"); wait_image(1, "Bouton suivant non raccordé")
     click("viewer-next"); wait_image(0, "Suivant à la fin ne boucle pas (bouton)")
     click("viewer-previous"); wait_image(1, "Précédent au début ne boucle pas (bouton)")
-    # Le zoom fige la cible : les flèches clavier défilent l'image, pas la galerie.
+    # Zooming freezes the target: the arrow keys scroll the picture, not the
+    # gallery.
     data = viewer_layout("viewer-picture")
     picture = data["viewer-picture"]
     xdo("mousemove", "--window", window, round(picture[0] + picture[2] / 2), round(picture[1] + picture[3] / 2))
@@ -419,7 +421,7 @@ def exercise(window, process, log, destination):
     wait(lambda: viewer()["gallery"] and viewer()["gallery"]["zoomed"] is True, "Zoom non appliqué")
     key("Left"); time.sleep(.2)
     assert current()["index"] == 1, "La galerie change d'image pendant le zoom"
-    # Pan réel dans le viewport dédié.
+    # Real pan in its own viewport.
     data = viewer_layout("viewer-picture"); picture = data["viewer-picture"]
     before_pan = viewer()["scroll"]["viewer"]
     xdo("mousemove", "--window", window, round(picture[0] + picture[2] / 2), round(picture[1] + picture[3] / 3))
@@ -429,19 +431,19 @@ def exercise(window, process, log, destination):
     time.sleep(.3)
     assert viewer()["scroll"]["viewer"] != before_pan, "Le glissement de l'image ne déplace pas la vue"
     capture("gallery-zoom-pan")
-    # Un clic hors de l'image ferme la lightbox et rend le fil.
+    # A click outside the picture closes the lightbox and gives the thread back.
     xdo("mousemove", "--window", window, 8, 8)
     xdo("click", 1)
     wait(lambda: viewer()["gallery"] is None, "Le clic hors image ne ferme pas la galerie")
 
-    # Le compteur et les flèches tiennent aux trois tailles de fenêtre.
+    # The counter and the arrows fit in the three window sizes.
     for width, height in [(1440, 900), (950, 650), (800, 650)]:
         xdo("windowsize", "--sync", window, width, height)
         time.sleep(.3)
         open_album("album-cell-album-0", 0, 2)
         capture(f"gallery-two-{width}")
         if width == 1440:
-            # En ajusté aussi, un clic sur le voile ferme.
+            # When fitted too, a click on the veil closes.
             xdo("mousemove", "--window", window, 8, 8)
             xdo("click", 1)
         else:
@@ -449,7 +451,8 @@ def exercise(window, process, log, destination):
         wait(lambda: viewer()["gallery"] is None, "La lightbox ne se ferme pas")
     xdo("windowsize", "--sync", window, 1440, 900)
 
-    # Répondre vise l'événement de l'image affichée, pas celui du voisin.
+    # Reply targets the event of the displayed picture, not that of its
+    # neighbour.
     open_album("album-cell-album-1", 1, 2)
     click("viewer-reply")
     wait(lambda: viewer()["gallery"] is None, "Répondre ne ferme pas la galerie")
@@ -457,7 +460,7 @@ def exercise(window, process, log, destination):
     capture("gallery-reply")
     click("cancel-reply")
     wait(lambda: viewer()["reply"] is None, "La réponse de test n'est pas annulée")
-    # Enregistrer transmet la cible courante sans ouvrir de sélecteur réel.
+    # Save sends the current target without opening a real picker.
     open_album("album-cell-album-1", 1, 2)
     save_target = viewer()["image_viewer"]["target"]
     click("viewer-save")
@@ -506,8 +509,8 @@ if __name__=="__main__":
     server=ThreadingHTTPServer(("127.0.0.1",0),Originals)
     threading.Thread(target=server.serve_forever,daemon=True).start()
     os.environ["SION_GPUI_TEST_IMAGE_ORIGIN"]=f"http://127.0.0.1:{server.server_port}"
-    # Les originaux viennent de 127.0.0.1 : sans cette autorisation de
-    # fixture, les médias partagés refusent le réseau local (backend.rs).
+    # The originals come from 127.0.0.1: without this fixture permission, shared
+    # media refuse the local network (backend.rs).
     os.environ["SION_GPUI_PREVIEW_LINK_FIXTURE"]="1"
     try:
         ui.run_scenario(ROOT/"src-tauri/target/debug/sion-gpui",destination,"parity-chat-albums-async",exercise=exercise)

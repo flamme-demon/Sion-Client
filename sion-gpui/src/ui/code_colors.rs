@@ -1,16 +1,17 @@
-//! Couleurs des blocs de code.
+//! Colours of the code blocks.
 //!
-//! Analyse reprise de `gpui-component` 0.12 (`highlighter/syntect_backend.rs`,
-//! Apache-2.0) : mêmes grammaires (celles de bat), mêmes noms, mêmes couleurs.
-//! La bibliothèque garde ses grammaires et leurs expressions régulières
-//! compilées jusqu'à la fermeture, soit une quinzaine de Mo dès le premier bloc
-//! de code affiché. Ici elles sont rendues après un moment sans nouveau bloc ;
-//! les blocs déjà vus gardent leurs couleurs, qui tiennent en quelques octets.
+//! Analysis taken from `gpui-component` 0.12 (`highlighter/syntect_backend.rs`,
+//! Apache-2.0): same grammars (those of bat), same names, same colours. The
+//! library keeps its grammars and their compiled regular expressions until the
+//! closing, that is about 15 MB from the first displayed code block. Here they
+//! are given back after a while without a new block; the blocks already seen
+//! keep their colours, which take a few bytes.
 
+use crate::sync_ext::LockExt;
 use std::{
     collections::{HashMap, VecDeque},
     ops::Range,
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{Arc, Mutex, MutexGuard},
     time::{Duration, Instant},
 };
 
@@ -22,14 +23,14 @@ use syntect::{
     util::LinesWithEndings,
 };
 
-/// Passages nommés d'un bloc, dans l'ordre et sans chevauchement.
+/// Named passages of a block, in order and without overlap.
 type Spans = Arc<[(Range<usize>, &'static str)]>;
 
-/// Sans nouveau bloc pendant ce temps, les grammaires quittent la mémoire. Les
-/// relire prend une centaine de millisecondes : assez long pour ne pas le
-/// refaire au fil d'une conversation où l'on échange du code.
+/// Without a new block during this time, the grammars leave the memory. Reading
+/// them again takes about a hundred milliseconds: long enough not to do it all
+/// along a conversation where code is exchanged.
 const IDLE: Duration = Duration::from_secs(300);
-/// Blocs dont les couleurs restent prêtes, les plus anciens partent d'abord.
+/// Blocks whose colours stay ready, the oldest leave first.
 const KEPT_BLOCKS: usize = 128;
 
 #[derive(Default)]
@@ -44,11 +45,11 @@ static GRAMMARS: Mutex<Grammars> = Mutex::new(Grammars {
 });
 
 fn grammars() -> MutexGuard<'static, Grammars> {
-    GRAMMARS.lock().unwrap_or_else(PoisonError::into_inner)
+    GRAMMARS.lock_or_recover()
 }
 
-/// Branche ces couleurs sur tous les textes riches. À rappeler après chaque
-/// `Theme::sync_base`, qui réinstalle les réglages de la bibliothèque.
+/// Plugs these colours into all the rich texts. To call again after each
+/// `Theme::sync_base`, which installs the settings of the library again.
 pub(super) fn install(theme: Arc<HighlightTheme>, cx: &mut App) {
     TextViewDefaults::global(cx)
         .with_code_block_highlighter(move |block| match block.lang() {
@@ -96,7 +97,7 @@ fn spans(language: &SharedString, code: &SharedString) -> Spans {
     spans
 }
 
-/// Rend les grammaires une fois le calme revenu, puis s'arrête.
+/// Gives the grammars back once things are quiet, then stops.
 fn release_when_idle() {
     let watch = || {
         let mut wait = IDLE;
@@ -113,7 +114,7 @@ fn release_when_idle() {
     }
 }
 
-/// Temps qu'il reste à attendre avant de les rendre ; zéro quand c'est fait.
+/// Time left to wait before giving them back; zero when it is done.
 fn release(now: Instant) -> Duration {
     let mut grammars = grammars();
     if let Some((_, used)) = &grammars.set {
@@ -123,13 +124,13 @@ fn release(now: Instant) -> Duration {
         }
     }
     let set = grammars.set.take();
-    // La libération se fait hors du verrou : l'affichage peut l'attendre.
+    // The release happens outside the lock: the display may be waiting for it.
     drop(grammars);
     drop(set);
     Duration::ZERO
 }
 
-/// Noms sous lesquels chercher la grammaire d'un bloc ; rien pour du texte.
+/// Names under which to look for the grammar of a block; nothing for text.
 fn tokens(language: &str) -> Option<[String; 3]> {
     let lower = language.to_lowercase();
     let canonical = match lower.as_str() {
@@ -165,7 +166,7 @@ fn tokens(language: &str) -> Option<[String; 3]> {
     Some([language.to_owned(), canonical.to_owned(), alias.to_owned()])
 }
 
-/// Passe `text` dans syntect et garde les passages qui portent un nom.
+/// Runs `text` through syntect and keeps the passages that have a name.
 fn parse(
     syntaxes: &SyntaxSet,
     syntax: &SyntaxReference,
@@ -183,8 +184,8 @@ fn parse(
         if range.is_empty() {
             return;
         }
-        // Le nom le plus proche l'emporte : les guillemets d'une chaîne
-        // prennent la couleur de la chaîne, pas celle de la ponctuation.
+        // The closest name wins: the quotes of a string take the colour of the
+        // string, not that of the punctuation.
         let name = scopes
             .scopes
             .iter()
@@ -201,8 +202,8 @@ fn parse(
     };
 
     for line in LinesWithEndings::from(text) {
-        // Une ligne que syntect ne comprend pas garde le contexte d'avant : la
-        // suivante repart de là.
+        // A line that syntect does not understand keeps the earlier context:
+        // the next one starts from there.
         if let Ok(operations) = parser.parse_line(line, syntaxes) {
             let mut cursor = 0;
             for (index, operation) in operations {
@@ -237,8 +238,8 @@ fn semantic_name(scope: Scope) -> Option<&'static str> {
         || is("source")
         || is("text")
     {
-        // Les délimiteurs suivent ce qu'ils délimitent ; le reste contient
-        // sans couleur propre.
+        // The delimiters follow what they delimit; the rest contains without a
+        // colour of its own.
         return None;
     } else if is("comment.block.documentation") || is("comment.line.documentation") {
         "comment.doc"
@@ -263,7 +264,7 @@ fn semantic_name(scope: Scope) -> Option<&'static str> {
     } else if is("keyword") || is("storage.modifier") {
         "keyword"
     } else if is("storage.type") {
-        // `fn`, `class` et `let` déclarent, `int` et `bool` sont des types.
+        // `fn`, `class` and `let` declare, `int` and `bool` are types.
         if [
             "class",
             "enum",
@@ -343,7 +344,7 @@ fn semantic_name(scope: Scope) -> Option<&'static str> {
     Some(name)
 }
 
-/// Couleurs du bloc entier, sans trou entre les passages.
+/// Colours of the whole block, without a hole between the passages.
 fn styles(
     spans: &[(Range<usize>, &'static str)],
     length: usize,
@@ -375,7 +376,7 @@ mod tests {
             .collect()
     }
 
-    /// Un seul test : l'état est commun à tout le programme.
+    /// A single test: the state is common to the whole program.
     #[test]
     fn colors_survive_the_release_of_the_grammars() {
         let code = "fn main() {\n    println!(\"Bienvenue\"); // salut\n}\n";
@@ -400,14 +401,14 @@ mod tests {
         assert!(release(Instant::now() + IDLE).is_zero());
         assert!(grammars().set.is_none());
 
-        // Bloc connu : mêmes couleurs, sans recharger les grammaires.
+        // Known block: same colours, without loading the grammars again.
         assert_eq!(named("rust", code), before);
         assert!(grammars().set.is_none());
-        // Du texte simple ne les recharge pas non plus.
+        // Plain text does not load them again either.
         assert!(named("text", "bonjour").is_empty());
         assert!(grammars().set.is_none());
 
-        // Nouveau bloc : elles reviennent d'elles-mêmes.
+        // New block: they come back by themselves.
         assert!(named("py", "def f(): return 1").contains(&("1", "number")));
         assert!(named("yml", "a: true").contains(&("true", "boolean")));
         assert!(named("langue-inconnue", "x = 1").is_empty());

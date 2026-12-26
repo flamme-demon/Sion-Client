@@ -1,100 +1,72 @@
-//! Modale d'aperçu privé de la caméra — parité `CameraPreviewModal.tsx`.
+//! Private preview dialog of the camera.
 //!
-//! Le bouton caméra n'active rien : il ouvre cette modale, le moteur démarre
-//! une capture **privée** (`VoiceCommand::CameraPreview`) et seule l'action
-//! « Activer » publie la tentative affichée. Fermer, Échap, le voile ou un
-//! changement de salon envoient `CameraStop` avec le jeton de la tentative
-//! vue : aucune piste tardive ne survit à l'annulation.
+//! The camera button turns nothing on: it opens this dialog, the engine starts
+//! a **private** capture (`VoiceCommand::CameraPreview`) and only the "Enable"
+//! action publishes the displayed attempt. Closing, Escape, the veil or a
+//! change of room send `CameraStop` with the token of the attempt seen: no late
+//! track survives the cancellation.
 //!
-//! L'image ne passe jamais par `videos`/`FrameMailbox` : elle est lue depuis
-//! `VoiceService::camera_preview_frame()` et convertie hors du fil GPUI, une
-//! seule conversion à la fois, dédupliquée par `PreviewFrame::seq`.
+//! The picture never goes through `videos`/`FrameMailbox`: it is read from
+//! `VoiceService::camera_preview_frame()` and converted outside the GPUI
+//! thread, a single conversion at a time, deduplicated by `PreviewFrame::seq`.
 
 use super::*;
 use gpui_component::menu::{DropdownMenu, PopupMenuItem};
 
-/// État local de la modale. La phase, la tentative et l'erreur viennent du
-/// moteur (`VoiceSnapshot::camera_state`) ; rien n'est dupliqué ici.
+/// Local state of the dialog. The phase, the attempt and the error come from
+/// the engine (`VoiceSnapshot::camera_state`); nothing is duplicated here.
+#[derive(Default)]
 pub(super) struct CameraModal {
     pub selected: Option<String>,
     pub awaiting_publish: bool,
-    /// Tentative et session demandées par le clic « Activer » courant : seul
-    /// un ACK `Published` portant ces deux jetons ferme l'aperçu.
+    /// Attempt and session requested by the current "Enable" click: only a
+    /// `Published` ACK that carries both tokens closes the preview.
     pub publish: Option<(u64, u64)>,
     pub seq_seen: u64,
-    /// Tentative dont l'image est affichée : un changement de tentative vide
-    /// l'image précédente.
+    /// Attempt whose picture is displayed: a change of attempt empties the
+    /// previous picture.
     pub attempt_seen: u64,
-    /// Révision d'effets de l'image affichée : une préparation ou un commit
-    /// différent retire la copie privée sans attendre la prochaine frame.
+    /// Effect revision of the displayed picture: a different preparation or
+    /// commit removes the private copy without waiting for the next frame.
     pub revision_seen: u64,
     pub local_error: Option<String>,
-    /// Panneau d'effets ouvert dans l'aperçu (défaut Tauri : ouvert quand la
-    /// caméra est déjà publiée, fermé en aperçu privé).
+    /// Effects panel open in the preview (by default: open when the camera is
+    /// already published, closed in a private preview).
     pub effects_open: bool,
-    /// Onglet actif : 0 fond, 1 filtre, 2 réglages, 3 accessoire.
+    /// Active tab: 0 background, 1 filter, 2 settings, 3 accessory.
     pub effects_tab: u8,
-    /// Réveil d'annulation du pump d'aperçu. Le canal se ferme quand la
-    /// modale disparaît (fermeture, départ, changement de salon), ce qui
-    /// réveille la tâche même si le moteur n'envoie plus d'image.
+    /// Wake-up that cancels the preview pump. The channel closes when the
+    /// dialog disappears (closing, departure, change of room), which wakes the
+    /// task even when the engine sends no more picture.
     pub pump_cancel: tokio::sync::watch::Sender<u64>,
-    /// Champs de la fixture uniquement (compteurs de preuve).
-    #[cfg(debug_assertions)]
-    pub _unused: (),
-}
-
-impl Default for CameraModal {
-    fn default() -> Self {
-        let (pump_cancel, _) = tokio::sync::watch::channel(0u64);
-        Self {
-            selected: None,
-            awaiting_publish: false,
-            publish: None,
-            seq_seen: 0,
-            attempt_seen: 0,
-            revision_seen: 0,
-            local_error: None,
-            effects_open: false,
-            effects_tab: 0,
-            pump_cancel,
-            #[cfg(debug_assertions)]
-            _unused: (),
-        }
-    }
 }
 
 impl SionApp {
-    /// Point d'entrée du bouton caméra : publier ne s'y produit jamais.
-    /// Une caméra déjà publiée se coupe au second clic.
+    /// Entry point of the camera button: nothing is ever published there. A
+    /// camera already published is cut at the second click.
     pub(super) fn camera_button_action(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        #[cfg(feature = "native-voice")]
-        {
-            let status = self.voice.camera_state.clone();
-            if status.published() {
-                #[cfg(debug_assertions)]
-                if self.preview_mode {
-                    self.preview_camera_counts[1] += 1;
-                    self.voice.camera = false;
-                    self.voice.camera_state = Default::default();
-                    self.preview_camera_write();
-                    cx.notify();
-                    return;
-                }
-                self.backend
-                    .voice
-                    .dispatch(crate::voice::VoiceCommand::CameraStop {
-                        attempt: status.attempt,
-                    });
+        let status = self.voice.camera_state.clone();
+        if status.published() {
+            #[cfg(debug_assertions)]
+            if self.preview_mode {
+                self.preview_camera_counts[1] += 1;
+                self.voice.camera = false;
+                self.voice.camera_state = Default::default();
+                self.preview_camera_write();
+                cx.notify();
                 return;
             }
+            self.backend
+                .voice
+                .dispatch(crate::voice::VoiceCommand::CameraStop {
+                    attempt: status.attempt,
+                });
+            return;
         }
         self.open_camera_modal(window, cx);
     }
 
     pub(super) fn open_camera_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !cfg!(feature = "native-voice") {
-            return;
-        }
         if self.camera_modal.is_some() {
             return;
         }
@@ -112,8 +84,8 @@ impl SionApp {
         self.camera_effects_status_error = None;
         self.camera_effects_apply_error = None;
         self.drop_camera_image(window);
-        // Pas d'activation par défaut : le focus reste sur la racine, où le
-        // piège à Tab et Échap de la fenêtre fonctionne.
+        // No default activation: the focus stays on the root, where the Tab
+        // trap and the Escape of the window work.
         self.focus.focus(window, cx);
         #[cfg(debug_assertions)]
         if self.preview_mode {
@@ -121,7 +93,6 @@ impl SionApp {
             cx.notify();
             return;
         }
-        #[cfg(feature = "native-voice")]
         {
             self.backend
                 .voice
@@ -140,8 +111,8 @@ impl SionApp {
         cx.notify();
     }
 
-    /// Entrée ✦ de la tuile locale publiée : même modale, panneau ouvert, sans
-    /// redémarrer capture ni piste.
+    /// ✦ entry of the published local tile: same dialog, panel open, without
+    /// restarting the capture nor the track.
     pub(super) fn open_camera_effects(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.camera_modal.is_none() {
             self.open_camera_modal(window, cx);
@@ -153,10 +124,10 @@ impl SionApp {
         cx.notify();
     }
 
-    /// Libère la surface d'aperçu sans toucher à la caméra : publication
-    /// confirmée, fin d'appel ou changement de salon. Aucun `CameraStop`,
-    /// aucun rollback d'effets (un réglage demandé juste avant l'ACK reste en
-    /// place) et aucune entrée de `videos` retirée.
+    /// Releases the preview surface without touching the camera: confirmed
+    /// publication, end of the call or change of room. No `CameraStop`, no
+    /// rollback of the effects (a setting requested right before the ACK stays)
+    /// and no entry removed from `videos`.
     pub(super) fn release_camera_modal(&mut self, window: &mut Window, cx: &mut App) {
         if self.camera_modal.take().is_none() {
             return;
@@ -168,24 +139,25 @@ impl SionApp {
         self.focus.focus(window, cx);
     }
 
-    /// Ferme la modale sans envoyer d'arrêt : le moteur a déjà invalidé la
-    /// tentative (changement de salon, fin d'appel, état non actif).
+    /// Closes the dialog without sending a stop: the engine has already
+    /// invalidated the attempt (change of room, end of the call, inactive
+    /// state).
     pub(super) fn abandon_camera_modal(&mut self, window: &mut Window, cx: &mut App) {
         self.release_camera_modal(window, cx);
     }
 
-    /// Ferme la modale. Une caméra publiée (éditeur en direct) reste publiée ;
-    /// une tentative encore privée est annulée avec son jeton.
+    /// Closes the dialog. A published camera (live editor) stays published; an
+    /// attempt that is still private is cancelled with its token.
     pub(super) fn close_camera_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(_modal) = self.camera_modal.take() else {
             return;
         };
-        // Un import encore en cours devient tardif : son résultat ne doit plus
-        // s'appliquer à la prochaine ouverture.
+        // An import still in progress becomes late: its result must no longer
+        // apply to the next opening.
         self.camera_background_requests.cancel();
         self.camera_pump_running = false;
         self.camera_effects_polling = false;
-        // Une édition non confirmée n'est pas conservée à la fermeture.
+        // An unconfirmed edit is not kept at the closing.
         self.camera_effects.rollback();
         self.drop_camera_image(window);
         #[cfg(debug_assertions)]
@@ -210,9 +182,9 @@ impl SionApp {
         cx.notify();
     }
 
-    /// « Activer » : uniquement la tentative prête que l'UI affiche. Le même
-    /// prédicat que le bouton peint (`can_activate`) : un échec réseau
-    /// réessayable laisse la phase `Ready` et doit rester cliquable.
+    /// "Enable": only the ready attempt that the UI shows. The same predicate
+    /// as the painted button (`can_activate`): a network failure that can be
+    /// retried leaves the `Ready` phase and must stay clickable.
     pub(super) fn activate_camera(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(modal) = self.camera_modal.as_mut() else {
             return;
@@ -243,8 +215,8 @@ impl SionApp {
         cx.notify();
     }
 
-    /// Sélecteur : le périphérique choisi est mémorisé puis la nouvelle
-    /// tentative remplace l'ancienne (jeton neuf, ancienne capture coupée).
+    /// Selector: the chosen device is remembered then the new attempt replaces
+    /// the old one (new token, old capture cut).
     pub(super) fn select_camera_device(
         &mut self,
         id: String,
@@ -292,7 +264,8 @@ impl SionApp {
         cx.notify();
     }
 
-    /// Réaction à `VoiceEvent::State`. Rend vrai si la modale a été fermée.
+    /// Reaction to `VoiceEvent::State`. Returns true when the dialog was
+    /// closed.
     pub(super) fn sync_camera_state(
         &mut self,
         state: &crate::voice::VoiceSnapshot,
@@ -303,8 +276,9 @@ impl SionApp {
             return false;
         }
         if state.room.is_none() {
-            // Changement de salon / fin d'appel : le moteur a déjà invalidé la
-            // tentative, on ne renvoie pas d'arrêt et on libère l'image.
+            // Change of room / end of the call: the engine has already
+            // invalidated the attempt, no stop is sent again and the picture is
+            // released.
             self.release_camera_modal(window, cx);
             return true;
         }
@@ -322,18 +296,18 @@ impl SionApp {
                 modal.seq_seen = 0;
                 modal.revision_seen = 0;
                 clear_image = true;
-                // Une première trame a pu arriver avant cet événement : sans
-                // réveil, le pump attendrait une deuxième image qui peut ne
-                // jamais venir (caméra lente ou arrêtée après la première).
+                // A first frame may have arrived before this event: without a
+                // wake-up, the pump would wait for a second one that may never
+                // come (slow camera, or stopped after the first one).
                 wake_preview = true;
             }
             if !status.phase.active() {
                 clear_image = true;
             }
-            // Seul l'ACK de la tentative ET de la session demandées par le
-            // clic « Activer » ferme l'aperçu. Un état publié rejoué après
-            // réouverture (éditeur en direct) ou une piste tardive d'une
-            // autre tentative ne referme pas une autre modale.
+            // Only the ACK of the attempt AND the session requested by the
+            // "Enable" click closes the preview. A published state replayed
+            // after a reopening (live editor) or a late track of another
+            // attempt does not close another dialog.
             if let Some((attempt, session)) = modal.publish {
                 if status.attempt == attempt
                     && status.session == session
@@ -346,10 +320,11 @@ impl SionApp {
                         && status.error.is_some())
                         || status.phase == crate::camera_state::CameraPhase::Error)
                 {
-                    // Échec réseau réessayable (Ready + erreur) : la capture
-                    // reste prête, la modale reste ouverte avec l'erreur et
-                    // « Activer » repart sur la même tentative. Un échec
-                    // définitif garde aussi la surface pour lire l'erreur.
+                    // Network failure that can be retried (Ready + error): the
+                    // capture stays ready, the dialog stays open with the error
+                    // and "Enable" starts again on the same attempt. A
+                    // permanent failure also keeps the surface so that the
+                    // error can be read.
                     retryable = true;
                     modal.awaiting_publish = false;
                     modal.publish = None;
@@ -366,9 +341,10 @@ impl SionApp {
             cx.notify();
         }
         if published {
-            // Publication confirmée : l'aperçu privé a rempli son rôle. On
-            // libère la surface sans `CameraStop` et sans rollback : la piste
-            // publiée, la tuile et le réglage demandé restent en place.
+            // Confirmed publication: the private preview has done its job. The
+            // surface is released without `CameraStop` and without a rollback:
+            // the published track, the tile and the requested setting stay in
+            // place.
             self.release_camera_modal(window, cx);
             cx.notify();
             return true;
@@ -382,12 +358,11 @@ impl SionApp {
         }
     }
 
-    /// Une seule tâche bornée : lecture de la dernière image moteur,
-    /// conversion I420 → RGBA hors du fil GPUI, remplacement de `RenderImage`
-    /// (l'ancienne est libérée). Le moteur réveille par un canal `watch`
-    /// coalescé (dernière version seulement) : aucune file de frames, la
-    /// première lecture se fait sans attendre, puis `seq` déduplique.
-    #[cfg(feature = "native-voice")]
+    /// A single bounded task: reads the last engine frame, converts I420 → RGBA
+    /// outside the GPUI thread, replaces the `RenderImage` (the old one is
+    /// freed). The engine wakes it through a coalesced `watch` channel (last
+    /// version only): no frame queue, the first reading is done without
+    /// waiting, then `seq` deduplicates.
     fn spawn_camera_preview_pump(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.camera_pump_running {
             return;
@@ -414,17 +389,18 @@ impl SionApp {
                 if !open {
                     break;
                 }
-                // Première lecture immédiate : le canal étant « dernière
-                // version », une trame déjà présente n'attend pas un tick.
+                // Immediate first reading: since the channel only holds the
+                // last version, a frame already there does not wait for a tick.
                 if let Some((attempt, frame)) = voice.camera_preview_frame() {
                     let stamp = crate::camera::PreviewStamp {
                         attempt,
                         seq: frame.seq,
                         revision: frame.revision,
                     };
-                    // Amorçage immédiat : le moteur fait foi même si l'UI n'a
-                    // pas encore reçu l'événement State de cette tentative.
-                    // On rebase la modale et on jette l'image de l'ancienne.
+                    // Immediate bootstrap: the engine decides even when the UI
+                    // has not received the State event of this attempt yet. The
+                    // dialog is rebased and the picture of the old attempt
+                    // thrown away.
                     let (last_seq, rebased) = view
                         .update_in(cx, |this, _, _| {
                             this.camera_modal.as_ref().map_or((0, false), |modal| {
@@ -459,19 +435,19 @@ impl SionApp {
                             .spawn(async move { camera_render_image(frame) })
                             .await;
                         let _ = view.update_in(cx, |this, window, cx| {
-                            // La modale a pu être fermée, rouverte, ou la
-                            // capture remplacée pendant la conversion : cette
-                            // frame appartient à l'ancienne surface et ne doit
-                            // pas être adoptée.
+                            // The dialog may have been closed, reopened, or the
+                            // capture replaced during the conversion: this
+                            // frame belongs to the old surface and must not be
+                            // adopted.
                             if this.camera_modal_token != token {
                                 return;
                             }
                             let Some(modal) = this.camera_modal.as_mut() else {
                                 return;
                             };
-                            // Fin : même règle bon marché que le moteur ; le
-                            // slot, la tentative ou la révision ont pu changer
-                            // pendant la conversion.
+                            // End: same cheap rule as the engine; the slot, the
+                            // attempt or the revision may have changed during
+                            // the conversion.
                             let last_seq = modal.seq_seen;
                             if !this
                                 .backend
@@ -482,19 +458,17 @@ impl SionApp {
                             }
                             modal.seq_seen = seq;
                             modal.revision_seen = revision;
-                            if let Some(image) = image {
-                                if let Some(old) = this.camera_image.replace(image) {
+                            if let Some(image) = image
+                                && let Some(old) = this.camera_image.replace(image) {
                                     let _ = window.drop_image(old);
                                 }
-                            }
                             cx.notify();
                         });
                     }
                 } else {
-                    // Slot vide ou révision d'effets remplacée : la copie
-                    // affichée n'est plus celle demandée. On la retire une
-                    // seule fois ; une rafale de la même révision ne clignote
-                    // pas.
+                    // Empty slot or effect revision replaced: the displayed
+                    // copy is no longer the requested one. It is removed only
+                    // once; a burst of the same revision does not flicker.
                     let _ = view.update_in(cx, |this, window, _| {
                         if this.camera_modal_token != token {
                             return;
@@ -512,10 +486,10 @@ impl SionApp {
                         }
                     });
                 }
-                // Aucune image nouvelle : attendre le réveil du moteur, ou
-                // la fermeture de la modale (le canal d'annulation se ferme
-                // quand `CameraModal` est libérée). `changed()` est
-                // cancel-safe : aucune trame n'est perdue entre deux tours.
+                // No new picture: wait for the wake-up of the engine, or for
+                // the closing of the dialog (the cancellation channel closes
+                // when `CameraModal` is freed). `changed()` is cancel-safe: no
+                // frame is lost between two turns.
                 let closed = tokio::select! {
                     changed = updates.changed() => changed.is_err(),
                     _ = cancel.changed() => true,
@@ -525,9 +499,9 @@ impl SionApp {
                 }
             }
             let _ = view.update_in(cx, |this, _, _| {
-                // Seul le pump de la modale courante rend le drapeau : un
-                // ancien pump qui s'arrête après une réouverture ne doit pas
-                // autoriser une seconde tâche en parallèle.
+                // Only the pump of the current dialog gives the flag back: an
+                // old pump that stops after a reopening must not allow a second
+                // task in parallel.
                 if this.camera_modal_token == token {
                     this.camera_pump_running = false;
                 }
@@ -536,16 +510,14 @@ impl SionApp {
         .detach();
     }
 
-    #[cfg(not(feature = "native-voice"))]
-    fn spawn_camera_preview_pump(&mut self, _window: &mut Window, _cx: &mut Context<Self>) {}
 
-    /// Panneau d'effets — implémentation partagée avec Paramètres → Caméra
-    /// dans `camera_effects_ui.rs` (mêmes tuiles, mêmes actions).
+    /// Effects panel: implementation shared with Settings → Camera in
+    /// `camera_effects_ui.rs` (same tiles, same actions).
     fn camera_effects_slot(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         self.camera_effects_panel(cx)
     }
 
-    /// Pas de flou Tauri : 4–24, pas de 2, bornes incluses.
+    /// Blur step: 4–24, step of 2, bounds included.
     pub(super) fn adjust_camera_blur(&mut self, steps: i8, cx: &mut Context<Self>) {
         let current = self.camera_effects.editing["blur"]
             .as_u64()
@@ -561,9 +533,9 @@ impl SionApp {
         self.apply_camera_effect_patch("blur", json!(next), cx);
     }
 
-    /// Une seule logique d'effets : édition immédiate, version croissante,
-    /// succès seul persisté, échec = retour à la dernière configuration
-    /// confirmée par le moteur.
+    /// A single logic for the effects: immediate edit, growing version, only a
+    /// success is persisted, failure = back to the last configuration confirmed
+    /// by the engine.
     pub(super) fn apply_camera_effect_patch(
         &mut self,
         key: &str,
@@ -575,8 +547,8 @@ impl SionApp {
         self.apply_camera_effects_value(next, cx);
     }
 
-    /// Applique un objet complet (import d'un fond : chemin + nom + mode en
-    /// une seule version, pour ne jamais persister un état intermédiaire).
+    /// Applies a complete object (import of a background: path + name + mode in
+    /// a single version, so as never to persist an intermediate state).
     pub(super) fn apply_camera_effects_value(&mut self, next: Value, cx: &mut Context<Self>) {
         let next =
             crate::camera_effects_service::with_accent(next, &theme::tokens(&self.preferences));
@@ -588,7 +560,6 @@ impl SionApp {
             self.preview_camera_effects_apply(version, next, cx);
             return;
         }
-        #[cfg(feature = "native-voice")]
         {
             let settings =
                 serde_json::from_value::<sion_camera_effects::Settings>(next).unwrap_or_default();
@@ -613,7 +584,6 @@ impl SionApp {
             self.preview_camera_effects_apply(version, next, cx);
             return;
         }
-        #[cfg(feature = "native-voice")]
         {
             let settings =
                 serde_json::from_value::<sion_camera_effects::Settings>(next).unwrap_or_default();
@@ -624,8 +594,8 @@ impl SionApp {
         cx.notify();
     }
 
-    /// Sonde l'état du processeur toutes les 800 ms, une seule tâche, arrêtée
-    /// avec le panneau (Tauri : `getCameraEffectsStatus` en boucle).
+    /// Probes the state of the processor every 800 ms, a single task, stopped
+    /// with the panel.
     pub(super) fn start_camera_effects_poll(
         &mut self,
         window: &mut Window,
@@ -640,34 +610,29 @@ impl SionApp {
             self.camera_effects_ready = self.voice.camera_state.attempt != 0;
             return;
         }
-        #[cfg(feature = "native-voice")]
-        {
-            let voice = self.backend.voice.clone();
-            cx.spawn_in(window, async move |view, cx| {
-                loop {
-                    let open = view
-                        .update_in(cx, |this, _, _| {
-                            this.camera_modal
-                                .as_ref()
-                                .is_some_and(|modal| modal.effects_open)
-                        })
-                        .unwrap_or(false);
-                    if !open {
-                        break;
-                    }
-                    voice.dispatch(crate::voice::VoiceCommand::CameraEffectsStatus);
-                    cx.background_executor()
-                        .timer(Duration::from_millis(800))
-                        .await;
+        let voice = self.backend.voice.clone();
+        cx.spawn_in(window, async move |view, cx| {
+            loop {
+                let open = view
+                    .update_in(cx, |this, _, _| {
+                        this.camera_modal
+                            .as_ref()
+                            .is_some_and(|modal| modal.effects_open)
+                    })
+                    .unwrap_or(false);
+                if !open {
+                    break;
                 }
-                let _ = view.update_in(cx, |this, _, _| {
-                    this.camera_effects_polling = false;
-                });
-            })
-            .detach();
-        }
-        #[cfg(not(feature = "native-voice"))]
-        let _ = window;
+                voice.dispatch(crate::voice::VoiceCommand::CameraEffectsStatus);
+                cx.background_executor()
+                    .timer(Duration::from_millis(800))
+                    .await;
+            }
+            let _ = view.update_in(cx, |this, _, _| {
+                this.camera_effects_polling = false;
+            });
+        })
+        .detach();
     }
 
     pub(super) fn render_camera_preview(
@@ -706,8 +671,8 @@ impl SionApp {
             .clone()
             .or_else(|| self.camera_effects_apply_error.clone())
             .or_else(|| status.error.clone());
-        // Erreur de publication : Tauri garde la capture prête et permet de
-        // réessayer. Seule une erreur locale (périphérique, import) bloque.
+        // Publication error: the capture stays ready and can be tried again.
+        // Only a local error (device, import) blocks.
         let can_activate = crate::camera_effects_service::can_activate(
             status.phase,
             modal.awaiting_publish,
@@ -732,7 +697,7 @@ impl SionApp {
             );
         } else {
             let waiting = if self.camera_devices_loading {
-                t("chat.loading").to_owned()
+                t("common.loading").to_owned()
             } else if self.camera_devices.is_empty() {
                 t("camera.noDevice").to_owned()
             } else {
@@ -811,7 +776,7 @@ impl SionApp {
                         .min_w_0()
                         .overflow_hidden()
                         .text_ellipsis()
-                        .child(selected_label.clone()),
+                        .child(selected_label),
                 )
                 .dropdown_caret(true)
                 .dropdown_menu(move |mut menu, _, _| {
@@ -902,7 +867,7 @@ impl SionApp {
                     .relative()
                     .text_size(px(12.))
                     .text_color(p.error)
-                    .child(error.clone().unwrap_or_default())
+                    .child(error.unwrap_or_default())
                     .child(self.record_bounds("camera-error")),
             );
         }
@@ -917,8 +882,8 @@ impl SionApp {
             .pt(px(16.))
             .border_t_1()
             .border_color(p.border);
-        // Éditeur en direct (caméra publiée) : aucun pied « Terminer ». On le
-        // referme par ×, Échap ou le voile, sans arrêter la caméra.
+        // Live editor (published camera): no "Done" footer. It is closed with
+        // ×, Escape or the veil, without stopping the camera.
         if !published {
             footer = footer
                 .child(
@@ -930,7 +895,7 @@ impl SionApp {
                         .bg(p.high)
                         .text_size(px(12.))
                         .text_color(p.text)
-                        .child(t("camera.cancel"))
+                        .child(t("common.cancel"))
                         .child(self.record_bounds("camera-cancel")),
                 )
                 .child(if can_activate {
@@ -999,7 +964,7 @@ impl SionApp {
                     .h(px(32.))
                     .rounded(px(10.))
                     .tooltip(|window, cx| {
-                        gpui_component::tooltip::Tooltip::new(t("chat.close")).build(window, cx)
+                        gpui_component::tooltip::Tooltip::new(t("common.close")).build(window, cx)
                     })
                     .relative()
                     .child(self.record_bounds("camera-close")),
@@ -1015,7 +980,7 @@ impl SionApp {
                 "camera.previewHint"
             }));
         let status_line = if busy {
-            Some(t("chat.loading").to_owned())
+            Some(t("common.loading").to_owned())
         } else {
             None
         };
@@ -1120,8 +1085,8 @@ impl SionApp {
         self.camera_devices_loading = false;
         self.preview_camera_command(window, cx);
         if live {
-            // Éditeur en direct depuis ✦ : la tentative publiée et la capture
-            // restent intactes, aucune nouvelle préparation.
+            // Live editor from ✦: the published attempt and the capture stay
+            // intact, no new preparation.
             if let Some(modal) = self.camera_modal.as_mut() {
                 modal.selected = self
                     .voice
@@ -1152,9 +1117,8 @@ impl SionApp {
         cx.notify();
     }
 
-    /// Canal de contrôle de la fixture : rejoue un ACK de publication déjà
-    /// constaté après réouverture de l'éditeur en direct. Il ne doit fermer
-    /// aucune surface.
+    /// Control channel of the fixture: replays a publication ACK already seen
+    /// after the live editor was reopened. It must close no surface.
     fn preview_camera_command(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         use std::sync::atomic::{AtomicBool, Ordering};
         static STARTED: AtomicBool = AtomicBool::new(false);
@@ -1182,8 +1146,8 @@ impl SionApp {
                         let mut state = this.voice.clone();
                         state.camera_state.phase = crate::camera_state::CameraPhase::Published;
                         state.camera_state.error = None;
-                        // Même chemin que le moteur : l'état passe par
-                        // `sync_camera_state` avant son affectation.
+                        // Same path as the engine: the state goes through
+                        // `sync_camera_state` before it is assigned.
                         let _ = this.sync_camera_state(&state, window, cx);
                         this.voice = state;
                         this.preview_camera_write();
@@ -1234,8 +1198,9 @@ impl SionApp {
         };
         modal.awaiting_publish = true;
         self.preview_camera_counts[0] += 1;
-        // Première activation sous ce drapeau : échec réseau réessayable, comme
-        // `CameraMachine::publish_failed` (phase prête, jeton inchangé).
+        // First activation under this flag: network failure that can be
+        // retried, like `CameraMachine::publish_failed` (ready phase, unchanged
+        // token).
         let fail = std::env::var_os("SION_GPUI_PREVIEW_CAMERA_FAIL_FIRST").is_some()
             && self.preview_camera_counts[0] == 1;
         self.voice.camera_state.phase = crate::camera_state::CameraPhase::Publishing;
@@ -1263,8 +1228,9 @@ impl SionApp {
                     state.camera_state.error = None;
                     state.camera = true;
                 }
-                // Même chemin que le moteur : `sync_camera_state` reçoit
-                // l'état AVANT son affectation et décide seul de fermer.
+                // Same path as the engine: `sync_camera_state` receives the
+                // state BEFORE it is assigned and decides alone whether to
+                // close.
                 let _ = this.sync_camera_state(&state, window, cx);
                 this.voice = state;
                 this.preview_camera_write();
@@ -1275,8 +1241,8 @@ impl SionApp {
         cx.notify();
     }
 
-    /// Fixture : applique un réglage après un court délai, comme le moteur
-    /// (préparation puis prêt). Aucun appareil, aucun appel.
+    /// Fixture: applies a setting after a short delay, like the engine
+    /// (preparation then ready). No device, no call.
     pub(super) fn preview_camera_effects_apply(
         &mut self,
         version: u64,
@@ -1340,7 +1306,7 @@ impl SionApp {
 
 #[cfg(debug_assertions)]
 fn preview_camera_fixture_image(seed: u64) -> Arc<RenderImage> {
-    // Image de preuve : dégradé coloré, jamais une webcam réelle.
+    // Proof picture: coloured gradient, never a real webcam.
     let (width, height) = (320u32, 180u32);
     let mut rgba = image::RgbaImage::new(width, height);
     for (x, y, pixel) in rgba.enumerate_pixels_mut() {
@@ -1352,9 +1318,8 @@ fn preview_camera_fixture_image(seed: u64) -> Arc<RenderImage> {
     Arc::new(RenderImage::new(vec![image::Frame::new(rgba)]))
 }
 
-/// Conversion I420 → RGBA hors du fil GPUI. La même API que `video_pump`
-/// (`to_argb`, tampon RGBA) évite une seconde convention de canaux.
-#[cfg(feature = "native-voice")]
+/// I420 → RGBA conversion outside the GPUI thread. The same API as `video_pump`
+/// (`to_argb`, RGBA buffer) avoids a second channel convention.
 fn camera_render_image(frame: crate::camera::PreviewFrame) -> Option<Arc<RenderImage>> {
     crate::camera::preview_render_image(frame)
 }

@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Vérifie le menu contextuel des salons et la fenêtre « Paramètres du salon ».
+"""Checks the context menu of the rooms and the "Room settings" window.
 
-Aucun compte, serveur ni périphérique réel : le scénario `parity-room-settings`
-fournit un salon administré, un salon sans droits, deux conversations privées
-vides et l'Espace parent. Les mutations sont écrites par le hook d'aperçu
-(`preview-room-actions.jsonl`) et assertées ; les captures sont prises au même
-instant que la trace de rectangles.
+No real account, server or device: the scenario `parity-room-settings` provides
+an administered room, a room without rights, two empty direct conversations and
+the parent space. The preview hook writes the changes
+(`preview-room-actions.jsonl`), which are asserted; the captures are taken at
+the same time as the trace of rectangles.
 """
 import importlib.util
 import json
@@ -41,9 +41,10 @@ def exercise(window, process, log, destination, suffixe="", english=False):
         return name in layout()
 
     def absent(name, message, lectures=8):
-        """Une absence ne se prouve pas sur une seule lecture : la trace de
-        rectangles est republiée à chaque redessin. On exige plusieurs lectures
-        sans le contrôle, après une attente positive du conteneur."""
+        """An absence is not proved by a single reading: the trace of rectangles is
+        published again at each redraw. Several readings without the control are
+        required, after a positive wait for the container.
+        """
         for _ in range(lectures):
             assert not has(name), (message, name)
             time.sleep(0.1)
@@ -58,8 +59,9 @@ def exercise(window, process, log, destination, suffixe="", english=False):
         return f.load("preview-room-dialog.json")
 
     def clipboard_x11():
-        """Lecture réelle du presse-papiers par un client X (Tk) : la seule
-        preuve que l'écriture a atteint le serveur X, pas seulement l'app."""
+        """Real reading of the clipboard by an X client (Tk): the only proof that
+        the write reached the X server, not only the application.
+        """
         try:
             import tkinter
         except Exception:
@@ -103,10 +105,11 @@ def exercise(window, process, log, destination, suffixe="", english=False):
         return lignes()[-1]
 
     def viser(name, parent=None):
-        """Clique le centre du contrôle, en faisant défiler son conteneur si
-        besoin. Les bornes sont republiées à chaque frame : on les relit et on
-        tolère une purge momentanée au lieu d'exiger deux lectures identiques
-        (le contenu d'un onglet qui vient de s'ouvrir bouge encore)."""
+        """Clicks the centre of the control, scrolling its container when needed.
+        The bounds are published again at each frame: they are read again and a
+        momentary purge is tolerated instead of requiring two identical readings
+        (the content of a tab that has just opened still moves).
+        """
         for _ in range(80):
             try:
                 borne = f.bounds(name)
@@ -117,7 +120,7 @@ def exercise(window, process, log, destination, suffixe="", english=False):
                         and borne[1] + borne[3] <= cadre[1] + cadre[3] - 2
                     ):
                         f.point(cadre[0] + cadre[2] / 2, cadre[1] + cadre[3] - 35)
-                        # Au-dessus du cadre : on remonte ; en dessous : on descend.
+                        # Above the frame: scroll up; below: scroll down.
                         f.xdo("click", 4 if borne[1] < cadre[1] + 12 else 5)
                         time.sleep(0.06)
                         continue
@@ -131,23 +134,25 @@ def exercise(window, process, log, destination, suffixe="", english=False):
     def type_into(name, texte, parent=None):
         time.sleep(0.6)
         viser(name, parent)
-        # Le focus GPUI change au frame suivant le clic : taper trop tôt
-        # laissait le texte dans le champ précédent.
+        # The GPUI focus changes on the frame after the click: typing too early
+        # left the text in the previous field.
         time.sleep(0.35)
         f.key("ctrl+a")
         f.xdo("type", "--delay", "20", "--window", window, "--clearmodifiers", texte)
         time.sleep(0.3)
 
     def clic_stable(name, parent=None):
-        """Le temps qu'une mise en page qui vient de changer se stabilise
-        (le champ Sujet grandit pendant la frappe) avant de viser."""
+        """Time for a layout that has just changed to settle (the Topic field grows
+        while typing) before aiming.
+        """
         time.sleep(0.5)
         f.click(name, parent)
 
     def rendre_visible(name, parent="roomdlg-content-general"):
-        """Le champ Sujet grandit pendant la frappe et pousse Enregistrer hors
-        du contenu défilant : on refait défiler jusqu'à le voir entier. La
-        trace est purgée puis republiée à chaque frame : toute lecture rate."""
+        """The Topic field grows while typing and pushes Save out of the scrolling
+        content: scroll again until it is seen whole. The trace is purged then
+        published again at each frame: any reading may miss.
+        """
         for direction in (5, 4):
             for _ in range(60):
                 try:
@@ -165,8 +170,9 @@ def exercise(window, process, log, destination, suffixe="", english=False):
         raise AssertionError(f"Contrôle inaccessible : {name}")
 
     def cliquer_et_attendre(name, attendu, message, parent=None, essais=4):
-        """Clique un contrôle qui vient d'apparaître ou dont la section se
-        réagence, puis vérifie l'effet avant de retenter une fois."""
+        """Clicks a control that has just appeared or whose section is being laid
+        out again, then checks the effect before one more attempt.
+        """
         for _ in range(essais):
             viser(name, parent)
             deadline = time.monotonic() + 2
@@ -177,9 +183,10 @@ def exercise(window, process, log, destination, suffixe="", english=False):
         raise AssertionError(message)
 
     def cliquer_jusqua(name, condition, message, essais=5, parent="roomdlg-content-general"):
-        """Un contrôle qui bouge pendant la frappe (le bouton Enregistrer sous
-        un champ multiligne) se clique à sa position du moment, puis on
-        vérifie l'effet ; on retente si le clic est passé à côté."""
+        """A control that moves while typing (the Save button under a multi-line
+        field) is clicked at its position of the moment, then the effect is
+        checked; try again if the click missed.
+        """
         for _ in range(essais):
             time.sleep(0.25)
             rendre_visible(name, parent)
@@ -216,8 +223,9 @@ def exercise(window, process, log, destination, suffixe="", english=False):
             f.wait(lambda: not has("room-menu"), "menu non refermé")
 
     def ouvrir_menu(salon):
-        """Vrai clic droit sur la ligne, retenté une fois ; le hook ne prend le
-        relais que si le geste X n'atteint réellement pas la ligne."""
+        """Real right click on the line, tried twice; the hook only takes over when
+        the X action really does not reach the line.
+        """
         fermer_menu()
         cle = f"channel-row-{salon}"
         if not has(cle):
@@ -242,8 +250,8 @@ def exercise(window, process, log, destination, suffixe="", english=False):
             f"fenêtre absente pour {salon}",
         )
 
-    # 0. Demande d'accès en attente : pastille sur la ligne du salon, qui
-    #    ouvre l'onglet Accès sur la demande.
+    # 0. Pending request to join: badge on the line of the room, which opens the
+    #    Access tab on the request.
     pastille = f"knock-badge-{ADMIN}"
     f.wait(lambda: has(pastille), "pastille des demandes d'accès absente de la ligne")
     assert not has("knock-badge-!preview-room-member:sion.test"), "pastille sans demande"
@@ -257,7 +265,7 @@ def exercise(window, process, log, destination, suffixe="", english=False):
     command("close")
     f.wait(lambda: not has("roomdlg-dialog"), "fenêtre du salon non refermée après la pastille")
 
-    # 1. Menu du clic droit, rail large : les entrées et leur ancrage.
+    # 1. Right-click menu, wide rail: the entries and their anchor.
     geste = ouvrir_menu(ADMIN)
     print(f"menu du salon ouvert par {geste}", flush=True)
     for entree in ("read", "settings", "invite", "copy", "conservation", "leave"):
@@ -269,9 +277,8 @@ def exercise(window, process, log, destination, suffixe="", english=False):
     assert menu[1] >= 0 and menu[1] + menu[3] <= workspace[3], (menu, workspace)
     capture("menu-large")
 
-    # 2. « Copier le lien » : le lien matrix.to du client Tauri, réellement
-    # écrit dans le presse-papiers (relu par l'application puis par un client
-    # X indépendant).
+    # 2. "Copy the link": the matrix.to link, really written to the clipboard
+    #    (read again by the application, then by an independent X client).
     (f.profile / "preview-room-action.json").unlink(missing_ok=True)
     f.click("room-menu-copy")
     f.wait(
@@ -287,7 +294,7 @@ def exercise(window, process, log, destination, suffixe="", english=False):
         assert externe == lien, ("presse-papiers X11", externe)
     fermer_menu()
 
-    # 3. « Marquer comme lu » : l'action passe par le repère de lecture.
+    # 3. "Mark as read": the action goes through the read marker.
     ouvrir_menu(ADMIN)
     f.click("room-menu-read")
     f.wait(
@@ -296,7 +303,7 @@ def exercise(window, process, log, destination, suffixe="", english=False):
     )
     f.wait(lambda: not has("room-menu"), "le menu reste après « Marquer comme lu »")
 
-    # 4. « Paramètres du salon » : six onglets, générale éditable.
+    # 4. "Room settings": six tabs, General can be edited.
     ouvrir_menu(ADMIN)
     f.click("room-menu-settings")
     f.wait(lambda: has("roomdlg-tab-general"), "fenêtre Général absente")
@@ -305,8 +312,8 @@ def exercise(window, process, log, destination, suffixe="", english=False):
         dedans(f"roomdlg-tab-{onglet}")
     for cle in ("roomdlg-field-name", "roomdlg-field-topic", "room-avatar", "roomdlg-save"):
         dedans(cle)
-    # Le logo vit dans l'en-tête, pas dans l'onglet Général : cliquable avec
-    # droits, badge crayon, et aucune ligne « Changer l'image » dans le corps.
+    # The logo lives in the header, not in the General tab: clickable with the
+    # rights, pencil badge, and no "Change the picture" line in the body.
     f.wait(lambda: has("room-avatar-badge"), "badge du logo d'en-tête absent")
     entete, avatar, badge = f.bounds("roomdlg-header"), f.bounds("room-avatar"), f.bounds("room-avatar-badge")
     assert entete[1] <= avatar[1] and avatar[1] + avatar[3] <= entete[1] + entete[3], (
@@ -324,7 +331,7 @@ def exercise(window, process, log, destination, suffixe="", english=False):
         "badge non ancré au coin bas du logo", avatar, badge,
     )
     f.wait(lambda: has("roomdlg-type-help"), "aide du type absente")
-    # Enregistrer reste gris tant que rien n'a changé.
+    # Save stays grey as long as nothing has changed.
     f.wait(lambda: save_enabled() is False, "Enregistrer actif sans changement")
     avant_copie = len(lignes())
     (f.profile / "preview-room-action.json").unlink(missing_ok=True)
@@ -340,7 +347,7 @@ def exercise(window, process, log, destination, suffixe="", english=False):
     capture("general")
     f.wait(lambda: has("roomdlg-status-line"), "ligne de statut absente")
 
-    # 5. Général : renommer et changer le sujet en une mutation.
+    # 5. General: rename and change the topic in one mutation.
     type_into("roomdlg-field-name", "General renove", parent="roomdlg-content-general")
     type_into(
         "roomdlg-field-topic",
@@ -363,15 +370,15 @@ def exercise(window, process, log, destination, suffixe="", english=False):
     )
     f.wait(lambda: save_enabled() is False, "Enregistrer reste actif après succès")
 
-    # 6. Accès : règle d'accès, historique, adresse, lien.
+    # 6. Access: join rule, history, address, link.
     viser("roomdlg-tab-access")
     f.wait(lambda: has("roomdlg-join-public"), "onglet Accès vide")
     f.wait(
         lambda: has("roomdlg-join-restricted") and has("roomdlg-copy-link"),
         "choix d'accès ou copie du lien absents",
     )
-    # L'onglet défile (règles sur demande, annuaire, demandes) : le lien est
-    # amené dans la vue, puis doit tenir entier dans la fenêtre.
+    # The tab scrolls (rules on request, directory, requests): the link is
+    # brought into view, then must fit whole in the window.
     rendre_visible("roomdlg-copy-link", "roomdlg-content-access")
     dedans("roomdlg-copy-link")
     capture("access")
@@ -388,8 +395,8 @@ def exercise(window, process, log, destination, suffixe="", english=False):
     viser("roomdlg-history-invited", "roomdlg-content-access")
     action = attendre_action("history", "visibilité de l'historique non enregistrée")
     assert action["fields"]["value"] == "invited", action
-    # La fixture continue de renvoyer « shared » : la sélection doit rester
-    # sur « invited » malgré la relecture qui suit l'envoi.
+    # The fixture keeps answering "shared": the selection must stay on "invited"
+    # despite the reading that follows the sending.
     f.wait(
         lambda: dialog_state()["overview_reads"] > lectures,
         "la fenêtre n'a pas relu l'aperçu après la mutation",
@@ -405,7 +412,7 @@ def exercise(window, process, log, destination, suffixe="", english=False):
         "copie depuis l'onglet Accès non enregistrée",
     )
 
-    # 6bis. Adresse publiée : champ, publication, retrait.
+    # 6 bis. Published address: field, publication, removal.
     f.wait(lambda: has("roomdlg-alias-field"), "champ d'adresse absent")
     f.wait(lambda: has("roomdlg-alias-publish"), "bouton Publier absent")
     type_into("roomdlg-alias-field", "renove", parent="roomdlg-content-access")
@@ -434,8 +441,8 @@ def exercise(window, process, log, destination, suffixe="", english=False):
     assert action["fields"] == {"alias": ""}, action
     f.wait(lambda: dialog_state()["alias"] == "", "l'adresse retirée reste affichée")
 
-    # 6quater. Sur demande : règles, annuaire et demandes d'accès. La
-    # fixture contient une demande de Paul, visible même en « invitation ».
+    # 6 quater. On request: rules, directory and requests to join. The fixture
+    # holds a request from Paul, visible even with "invite".
     f.wait(
         lambda: has("roomdlg-join-knock") and has("roomdlg-join-knock_restricted"),
         "choix « sur demande » absents",
@@ -472,8 +479,8 @@ def exercise(window, process, log, destination, suffixe="", english=False):
     action = attendre_action("join-rule", "retour à l'invitation non enregistré")
     assert action["fields"]["rule"] == "invite", action
 
-    # 6ter. Pendant une opération : voile, contenu inerte, onglets et croix
-    # utilisables.
+    # 6 ter. During an operation: veil, inert content, usable tabs and close
+    # button.
     avant = len(lignes())
     command("busy", control="roomdlg-history-invited")
     f.wait(lambda: has("roomdlg-busy-shield"), "voile d'occupation absent")
@@ -492,7 +499,7 @@ def exercise(window, process, log, destination, suffixe="", english=False):
     viser("roomdlg-tab-access")
     f.wait(lambda: dialog_state()["tab"] == "access", "retour à l'onglet Accès impossible")
 
-    # 7. Rôles : seuils et niveaux par membre, avec garde-fous.
+    # 7. Roles: thresholds and level of each member, with safeguards.
     viser("roomdlg-tab-roles")
     f.wait(lambda: has("roomdlg-threshold-invite-0"), "onglet Rôles vide")
     capture("roles")
@@ -502,7 +509,8 @@ def exercise(window, process, log, destination, suffixe="", english=False):
     viser("roomdlg-threshold-events.m.room.pinned_events-100", "roomdlg-content-roles")
     action = attendre_action("power", "seuil d'épinglage non enregistré")
     assert action["fields"] == {"key": "events.m.room.pinned_events", "level": 100}, action
-    # Alex est modérateur (50) : 50 est accepté, 100 dépasserait mon niveau.
+    # Alex is a moderator (50): 50 is accepted, 100 would exceed one's own
+    # level.
     viser("roomdlg-role-1-50", "roomdlg-content-roles")
     action = attendre_action("power", "niveau de membre non enregistré")
     assert action["target"] == "@alex:sion.test" and action["fields"]["level"] == 50, action
@@ -514,10 +522,10 @@ def exercise(window, process, log, destination, suffixe="", english=False):
     )
     assert len(lignes()) == avant, "un niveau au-dessus du mien a été envoyé"
     capture("roles-garde-fou")
-    # Ma propre ligne n'offre aucun sélecteur.
+    # One's own line offers no selector.
     absent_prefix("roomdlg-role-2-", "des niveaux sont proposés pour ma propre ligne")
 
-    # 8. Membres et bannis : débannir, puis inviter par recherche.
+    # 8. Members and bans: unban, then invite through the search.
     viser("roomdlg-tab-members")
     f.wait(lambda: has("roomdlg-ban-0"), "liste des bannis absente")
     f.wait(lambda: has("roomdlg-unban-0"), "débannissement absent")
@@ -549,7 +557,7 @@ def exercise(window, process, log, destination, suffixe="", english=False):
     action = attendre_action("invite", "invitation non enregistrée")
     assert action["target"] == "@nouveau:sion.test", action
 
-    # 9. Conservation : le panneau existant, dans l'onglet.
+    # 9. Retention: the existing panel, in the tab.
     viser("roomdlg-tab-conservation")
     f.wait(lambda: has("roomdlg-conservation-preview"), "panneau de conservation absent")
     f.wait(lambda: has("roomdlg-conservation-unlimited"), "case illimité absente")
@@ -565,7 +573,7 @@ def exercise(window, process, log, destination, suffixe="", english=False):
     assert action["fields"]["changes"][0]["roomId"] == ADMIN, action
     assert action["fields"]["changes"][0]["policy"] == {"mode": "days", "days": 14}, action
 
-    # 10. Avancé : chiffrement avec confirmation, versions, départ.
+    # 10. Advanced: encryption with confirmation, versions, leaving.
     viser("roomdlg-tab-advanced")
     f.wait(lambda: has("roomdlg-encryption-enable"), "chiffrement absent")
     f.wait(lambda: has("roomdlg-version-0"), "versions des clients absentes")
@@ -599,7 +607,7 @@ def exercise(window, process, log, destination, suffixe="", english=False):
         "le salon quitté reste dans la liste",
     )
 
-    # 11. Salon sans droits : lecture seule, contrôles absents.
+    # 11. Room without rights: read only, no controls.
     ouvrir_menu(SANS_DROITS)
     absent("room-menu-invite", "invitation proposée sans droits")
     absent("room-menu-conservation", "conservation proposée comme gestion")
@@ -645,7 +653,7 @@ def exercise(window, process, log, destination, suffixe="", english=False):
     command("close")
     f.wait(lambda: not has("roomdlg-tab-general"), "la fenêtre ne se referme pas")
 
-    # 12. Rail compact : le même menu, ouvert par un vrai clic droit.
+    # 12. Compact rail: the same menu, opened by a real right click.
     f.key("ctrl+b")
     f.wait(
         lambda: f.load("preferences.json")["layout"]["sidebar_mode"] == "rail",
@@ -674,7 +682,7 @@ def exercise(window, process, log, destination, suffixe="", english=False):
     capture("compact-dialog")
     command("close")
     f.wait(lambda: not has("roomdlg-tab-access"), "la fenêtre du rail ne se referme pas")
-    # Full → rail → masqué → full : deux pressions depuis le rail.
+    # Full → rail → hidden → full: two presses from the rail.
     f.key("ctrl+b")
     f.wait(
         lambda: f.load("preferences.json")["layout"]["sidebar_mode"] == "hidden",
@@ -686,7 +694,8 @@ def exercise(window, process, log, destination, suffixe="", english=False):
         "retour au menu déployé absent",
     )
 
-    # 13. Conversations privées : menu du MP et nettoyage des MP vides.
+    # 13. Direct messages: menu of a direct message and cleaning of the empty
+    #    ones.
     f.click("direct-messages")
     f.wait(lambda: has(f"channel-row-{DM}"), "MP absent de la liste")
     ouvrir_menu(DM)
@@ -708,7 +717,7 @@ def exercise(window, process, log, destination, suffixe="", english=False):
     command("close")
     f.wait(lambda: not has("roomdlg-content-dm"), "la fenêtre du MP ne se referme pas")
 
-    # Menu de l'onglet MP : nettoyer les conversations vides.
+    # Menu of the direct messages tab: clean the empty conversations.
     fermer_menu()
     geste = "hook"
     for _ in range(2):
@@ -750,7 +759,7 @@ def exercise(window, process, log, destination, suffixe="", english=False):
 
 
 def english(window, process, log, destination):
-    """Passe anglaise : chaque onglet capturé après ouverture par le hook."""
+    """English run: each tab captured after being opened by the hook."""
     f = feedback.Fixture(window, process, log, destination)
     commande = f.profile / "preview-room-command.json"
 
@@ -768,8 +777,8 @@ def english(window, process, log, destination):
     f.capture("en-sans-droits-general")
     for onglet in ("access", "roles", "members", "conservation", "advanced"):
         command("tab", tab=onglet)
-        # L'onglet existe toujours dans la colonne : l'état publié par la
-        # fenêtre puis son contenu prouvent le changement avant la capture.
+        # The tab always exists in the column: the state published by the
+        # window, then its content, prove the change before the capture.
         f.wait(lambda o=onglet: dialog_state().get("tab") == o, f"{onglet} tab not selected")
         f.wait(lambda o=onglet: has(f"roomdlg-content-{o}"), f"{onglet} content missing")
         time.sleep(0.2)
@@ -795,7 +804,7 @@ def english(window, process, log, destination):
             f.wait(lambda: has("roomdlg-alias-publish"), "English alias controls missing")
         time.sleep(0.2)
         f.capture(f"en-{onglet}")
-    # Le menu, en anglais, garde ses entrées.
+    # The menu, in English, keeps its entries.
     command("close")
     command("menu", room=ADMIN)
     f.wait(lambda: has("room-menu-settings"), "English menu missing")

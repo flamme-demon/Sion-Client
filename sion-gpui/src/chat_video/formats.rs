@@ -1,12 +1,12 @@
-//! Analyse et téléchargement partagent le classement de yt-dlp. Ses formats
-//! sont ordonnés du moins au plus préféré : prendre le dernier de chaque
-//! résolution évite d'afficher la taille d'un HLS puis de télécharger un DASH.
+//! Analysis and download share the ranking of yt-dlp. Its formats go from the
+//! least to the most preferred: taking the last one of each resolution avoids
+//! showing the size of an HLS stream then downloading a DASH one.
 
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
-/// Garder la résolution demandée, puis préférer l'AV1 déjà encodé par la
-/// source. yt-dlp conserve ses replis VP9/H.264 quand l'AV1 est absent.
+/// Keep the requested resolution, then prefer the AV1 already encoded by the
+/// source. yt-dlp keeps its VP9/H.264 fallbacks when AV1 is missing.
 pub const TRI_FORMATS: &str = "res,vcodec:av1,acodec:opus";
 
 fn codec(v: &str) -> &'static str {
@@ -39,7 +39,7 @@ fn taille(format: &Value, duree: u64, debits: &[&str]) -> u64 {
     0
 }
 
-/// Métadonnées de `yt-dlp --dump-json -S TRI_FORMATS`, sans téléchargement.
+/// Metadata of `yt-dlp --dump-json -S TRI_FORMATS`, without a download.
 pub fn resume(metadata: &Value) -> Value {
     let duree = metadata
         .get("duration")
@@ -52,8 +52,8 @@ pub fn resume(metadata: &Value) -> Value {
         .map(Vec::as_slice)
         .unwrap_or(&[]);
 
-    // Le même `ba` que celui du téléchargement : ne pas estimer une petite
-    // piste Opus si yt-dlp va prendre une piste plus lourde/mieux classée.
+    // The same `ba` as that of the download: do not estimate a small Opus track
+    // when yt-dlp will take a heavier/better ranked one.
     let audio = formats
         .iter()
         .rev()
@@ -78,8 +78,8 @@ pub fn resume(metadata: &Value) -> Value {
         meilleures.entry(hauteur).or_insert_with(|| {
             let taille_video = taille(format, duree, &["tbr", "vbr"]);
             let separe = piste(format, "acodec") == "none" && audio.is_some();
-            // Une piste inconnue ne doit pas être présentée comme une vidéo
-            // qui tient dans la limite en comptant seulement l'autre piste.
+            // An unknown track must not be presented as a video that fits under
+            // the limit by only counting the other one.
             let total = if taille_video == 0 || (separe && taille_audio == 0) {
                 0
             } else {
@@ -95,9 +95,9 @@ pub fn resume(metadata: &Value) -> Value {
     }
     let mut options: Vec<Value> = meilleures.into_values().collect();
 
-    // Certains GIF X/Twitter n'ont ni hauteur ni codec renseigné.
-    if options.is_empty() {
-        if let Some(format) = formats
+    // Some X/Twitter GIFs have neither a height nor a codec.
+    if options.is_empty()
+        && let Some(format) = formats
             .iter()
             .rev()
             .find(|f| f.get("url").and_then(Value::as_str).is_some())
@@ -109,7 +109,6 @@ pub fn resume(metadata: &Value) -> Value {
                 "size": taille(format, duree, &["tbr", "vbr"]),
             }));
         }
-    }
     json!({ "duration": duree, "title": titre, "options": options, "audio_size": taille_audio })
 }
 
@@ -119,9 +118,9 @@ mod tests {
 
     #[test]
     fn youtube_av1_1080p_tient_sans_conversion() {
-        // Tailles annoncées pour BrNtULqIUgE (100 s, 1080p60), dans l'ordre
-        // retourné par yt-dlp avec TRI_FORMATS. Le HLS VP9 arrivait en premier
-        // et l'ancienne analyse conservait son estimation de plus de 60 Mo.
+        // Sizes announced for a real video (100 s, 1080p60), in the order
+        // returned by yt-dlp with TRI_FORMATS. The VP9 HLS came first, and
+        // keeping its estimate would announce more than 60 MB.
         let info = resume(
             &json!({"duration": 100, "title": "Bande-annonce", "formats": [
                 {"vcodec": "none", "acodec": "opus", "filesize": 1690422},
@@ -190,8 +189,8 @@ mod tests {
 
     #[test]
     fn l_estimation_audio_suit_la_piste_que_ba_telechargera() {
-        // La dernière piste audio-only est celle que `ba/b` prend ; la garde
-        // 40 Mo du son lit ce chiffre, jamais la taille vidéo.
+        // The last audio-only track is the one `ba/b` takes; the 40 MB guard of
+        // the sound reads this number, never the size of the video.
         let info = resume(&json!({"duration": 100, "formats": [
             {"vcodec": "none", "acodec": "opus", "filesize": 1000},
             {"vcodec": "none", "acodec": "opus", "filesize": 2500},

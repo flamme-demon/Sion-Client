@@ -1,32 +1,29 @@
 #!/usr/bin/env bash
-# Sion GPUI - compilation du module video natif (crates/sion-video).
+# Sion GPUI - build of the native video module (crates/sion-video).
 #
-# Le module est lie au FFmpeg 9.0.2 **statique** de build-ffmpeg-static.sh :
-# `libsion_video.so` (linux64) ou `sion_video.dll` (win64, cross MinGW depuis
-# Linux) embarque FFmpeg et ses tiers, donc `sion-gpui-libs/` ne contient plus
-# que le module (plus les DLL ASR sous Linux, posees par le build GPUI).
+# The module is linked to the **static** FFmpeg 9.0.2 of build-ffmpeg-static.sh:
+# `libsion_video.so` (linux64) or `sion_video.dll` (win64, MinGW cross build from
+# Linux) embeds FFmpeg and its third parties, so `sion-gpui-libs/` only holds the
+# module (plus the ASR libraries on Linux, put there by the GPUI build).
 #
-# Modes :
-#   --static (defaut) : prefixe statique ~/.cache/sion-gpui/ffmpeg-static/
-#     <linux64|win64>/prefix, construit a la demande par
-#     build-ffmpeg-static.sh. C'est le mode des paquets.
-#   --system : developpement uniquement, lie le FFmpeg 9 du systeme via
-#     pkg-config (aucun telechargement, aucun prefixe). Le module depend alors
-#     des .so du systeme, comme avant le lot B.
-#   --lite / --btbn : anciens modes partages, acceptes comme alias de --static
-#     avec un avertissement (les .so BtbN/lite ne sont plus livres).
+# Modes:
+# --static (default): static prefix ~/.cache/sion-gpui/ffmpeg-static/
+# <linux64|win64>/prefix, built on demand by build-ffmpeg-static.sh. This is the
+# mode of the packages.
+# --system: development only, links the FFmpeg 9 of the system through pkg-config
+# (no download, no prefix). The module then depends on the .so of the system.
 #
-# Usage :
+# Usage:
 #   build-scripts/build-gpui-video.sh [linux64|win64] [target-dir] [profil] [jobs]
-#   build-scripts/build-gpui-video.sh win64            # sion_video.dll, release
-#   build-scripts/build-gpui-video.sh --system         # dev Linux, FFmpeg systeme
+#   build-scripts/build-gpui-video.sh win64      # sion_video.dll, release
+#   build-scripts/build-gpui-video.sh --system   # Linux development, system FFmpeg
 #
-# Variables documentees :
-#   SION_VIDEO_FFMPEG            static | system (equivalent des options)
-#   SION_FFMPEG_STATIC_CACHE     cache du build statique
-#   FFMPEG_DIR                   prefixe deja construit (saute la construction)
-#   CARGO_TARGET_DIR             dossier de build
-#   SION_WIN_TARGET              triple Rust Windows (defaut x86_64-pc-windows-gnu)
+# Variables:
+#   SION_VIDEO_FFMPEG         static | system (same as the options)
+#   SION_FFMPEG_STATIC_CACHE  cache of the static build
+#   FFMPEG_DIR                prefix already built (skips its build)
+#   CARGO_TARGET_DIR          build folder
+#   SION_WIN_TARGET           Windows Rust triple (default x86_64-pc-windows-gnu)
 set -euo pipefail
 
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -38,14 +35,8 @@ video_positional=()
 for video_argument in "$@"; do
   case "$video_argument" in
     linux64 | win64) video_kind="$video_argument" ;;
-    --alpha) video_kind=linux64 ;; # ancien nom du mode natif
     --system) video_mode=system ;;
     --static) video_mode=static ;;
-    --lite | --btbn)
-      printf '[gpui-video] %s : mode partage supprime, utilisation du FFmpeg statique.\n' \
-        "$video_argument" >&2
-      video_mode=static
-      ;;
     *) video_positional+=("$video_argument") ;;
   esac
 done
@@ -92,8 +83,8 @@ if [[ "$video_mode" == system ]]; then
     printf 'Le mode --system ne vaut que pour Linux (cross Windows : --static).\n' >&2
     exit 2
   fi
-  # Un FFMPEG_DIR herite d'un autre lot (statique, Windows) ferait lier les
-  # mauvais en-tetes : en mode systeme, pkg-config decide seul.
+  # An inherited FFMPEG_DIR (static, Windows) would link the wrong headers: in
+  # system mode, pkg-config decides alone.
   if [[ -n "${FFMPEG_DIR:-}" ]]; then
     printf '[gpui-video] FFMPEG_DIR ignore en mode systeme : %s\n' "$FFMPEG_DIR" >&2
     unset FFMPEG_DIR
@@ -123,12 +114,12 @@ else
       exit 1
     }
   done
-  # ffmpeg-sys-next 9.0.1 + `static` + FFMPEG_DIR n'emet que les sept
-  # -lav*/-lsw* ; crates/sion-video/build.rs lit lib/sion-ffmpeg-static.libs
-  # pour les tiers et les bibliotheques systeme (voir son en-tete).
+  # ffmpeg-sys-next 9.0.1 + `static` + FFMPEG_DIR only emits the seven
+  # -lav*/-lsw*; crates/sion-video/build.rs reads lib/sion-ffmpeg-static.libs
+  # for the third parties and the system libraries (see its header).
   export FFMPEG_DIR="$video_prefix"
   export SION_FFMPEG_STATIC_PREFIX="$video_prefix"
-  # pkg-config isole : aucun .pc du systeme ne doit detourner la detection.
+  # Isolated pkg-config: no .pc of the system may divert the detection.
   export PKG_CONFIG_LIBDIR="$video_prefix/lib/pkgconfig"
   export PKG_CONFIG_PATH=
   [[ "$video_kind" == win64 ]] && export PKG_CONFIG_ALLOW_CROSS=1
@@ -136,11 +127,11 @@ else
   printf '[gpui-video] FFmpeg = %s (statique, %s)\n' "$video_prefix" "$video_kind"
 fi
 
-# En-tetes factices d3d11/d3d12 pour bindgen mingw : les d3d*.h de mingw
-# incluent windows.h *avant* leur garde, donc les definir ne suffit pas (le
-# wrapper de ffmpeg-sys-next le suppose) ; bindgen genere alors __tile1024i_str
-# que rustc refuse (packed + align). Des stubs vides laissent le wrapper
-# declarer ses types opaques, comme prevu pour les SDK absents.
+# Fake d3d11/d3d12 headers for the MinGW bindgen: the d3d*.h of MinGW include
+# windows.h *before* their guard, so defining them is not enough (the wrapper of
+# ffmpeg-sys-next assumes it is); bindgen then generates __tile1024i_str, which
+# rustc refuses (packed + align). Empty stubs let the wrapper declare its opaque
+# types, as intended for missing SDKs.
 if [[ "$rust_target" == x86_64-pc-windows-gnu ]]; then
   video_stubs="$video_target/d3d-stubs"
   mkdir -p "$video_stubs"
@@ -166,8 +157,8 @@ nice -n 15 cargo build "${video_args[@]}"
 [[ -f "$video_module" ]] || { printf 'module non produit : %s\n' "$video_module" >&2; exit 1; }
 
 if [[ "$video_kind" == linux64 ]]; then
-  # `$ORIGIN` reste utile en mode systeme (DLL ASR voisines) et ne coute rien
-  # en statique.
+  # `$ORIGIN` stays useful in system mode (neighbouring ASR libraries) and costs
+  # nothing in static mode.
   if command -v patchelf >/dev/null 2>&1; then
     patchelf --set-rpath '$ORIGIN' "$video_module"
   elif ! readelf -d "$video_module" | grep -q '\$ORIGIN'; then
@@ -181,9 +172,9 @@ video_temporary="$(mktemp "$video_libdir/.sion-video-XXXXXX")"
 trap 'rm -f -- "$video_temporary"' EXIT
 cp "$video_module" "$video_temporary"
 chmod 755 "$video_temporary"
-# L'artefact de build garde ses symboles (diagnostic) ; la copie livree est
-# strippee : -3,6 Mo mesures sur le module statique linux64, pour rester sous
-# le critere de 40 Mo sans perdre les exports sion_*.
+# The build output keeps its symbols (diagnostics); the shipped copy is
+# stripped: -3.6 MB on the static linux64 module, without losing the sion_*
+# exports.
 video_strip="strip"
 if [[ "$rust_target" == x86_64-pc-windows-gnu ]] && command -v x86_64-w64-mingw32-strip >/dev/null 2>&1; then
   video_strip=x86_64-w64-mingw32-strip
@@ -195,8 +186,8 @@ fi
 mv -f "$video_temporary" "$video_libdir/$(basename -- "$video_module")"
 
 if [[ "$video_mode" == static ]]; then
-  # Plus aucune bibliotheque FFmpeg a copier : le module les contient. La
-  # licence et la trace du build statique voyagent avec lui.
+  # No FFmpeg library to copy: the module contains them. The licence and the
+  # trace of the static build travel with it.
   if [[ -f "$video_prefix/FFMPEG-LICENSE.txt" ]]; then
     cp -f "$video_prefix/FFMPEG-LICENSE.txt" "$video_libdir/FFMPEG-LICENSE.txt"
   elif [[ -f "$repo_dir/COPYING.LGPLv3" ]]; then
@@ -205,9 +196,9 @@ if [[ "$video_mode" == static ]]; then
   if [[ -f "$video_prefix/FFMPEG-STATIC.txt" ]]; then
     cp -f "$video_prefix/FFMPEG-STATIC.txt" "$video_libdir/FFMPEG-STATIC.txt"
   fi
-  # Un dossier de sortie herite du mode lite contient encore les sept .so
-  # FFmpeg, leurs tiers et FFMPEG-BUILD.txt : artefacts perimes, jamais livres
-  # avec le module statique. Les DLL ASR (libtranscribe/libggml) sont conservees.
+  # An output folder left by a shared build still holds the seven FFmpeg .so,
+  # their third parties and FFMPEG-BUILD.txt: stale, never shipped with the
+  # static module. The ASR libraries (libtranscribe/libggml) are kept.
   for video_stale in "$video_libdir"/libav*.so* "$video_libdir"/libsw*.so* \
       "$video_libdir"/libdav1d.so* "$video_libdir"/libvpx.so* \
       "$video_libdir"/libaom.so* "$video_libdir"/libopus.so* \
@@ -219,9 +210,9 @@ if [[ "$video_mode" == static ]]; then
     rm -f -- "$video_stale"
   done
   rm -f -- "$video_libdir/FFMPEG-BUILD.txt"
-  # Ce qui reste a livrer a cote du module : uniquement des DLL hors FFmpeg
-  # (transcription posee par le build GPUI). Un .so/.dll av* ou sw* signale un
-  # module partage qui n'aurait pas du etre produit.
+  # What remains to ship next to the module: only non-FFmpeg libraries
+  # (transcription, put there by the GPUI build). An av* or sw* .so/.dll reveals
+  # a shared module that should not have been produced.
   video_shared="$(find "$video_libdir" -maxdepth 1 \
     \( -name 'libav*' -o -name 'libsw*' -o -name 'av*-*.dll' -o -name 'sw*-*.dll' \) -print -quit)"
   if [[ -n "$video_shared" ]]; then

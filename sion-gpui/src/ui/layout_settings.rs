@@ -3,8 +3,8 @@ use super::settings_kit::{KitButton, Segment};
 use crate::layout::SidebarMode;
 
 impl SionApp {
-    /// Carte d'un affichage des fils : titre, badge éventuel, explication.
-    /// La carte choisie prend la couleur d'accent.
+    /// Card of a display of the threads: title, badge if any, explanation. The
+    /// chosen card takes the accent colour.
     fn threads_view_card(
         &self,
         value: &'static str,
@@ -77,8 +77,8 @@ impl SionApp {
         )
     }
 
-    /// « Zone droite », « Zone basse »… : le bord d'un module ou d'un
-    /// panneau, dans les lignes de la rubrique.
+    /// "Right zone", "Bottom zone"…: the edge of a module or of a panel, in the
+    /// lines of the section.
     fn zone_area(zone: &str) -> &'static str {
         match zone {
             "left" => t("gpui.settingsWindow.zones.left"),
@@ -88,9 +88,8 @@ impl SionApp {
         }
     }
 
-    /// Disposition : menu des salons, modules, tailles et reset global.
-    /// Tauri n'a pas cette page ; ses poignées de glisser restent la
-    /// référence pour les gestes, ces contrôles-ci les doublent.
+    /// Layout: menu of the rooms, modules, sizes and global reset. The dragging
+    /// handles stay the way to do it by hand, these controls double them.
     pub(super) fn layout_controls(&self, cx: &mut Context<Self>) -> Div {
         let layout = &self.preferences.layout;
         let mut body = div()
@@ -100,7 +99,7 @@ impl SionApp {
             .gap(px(16.))
             .child(self.record_bounds("page-disposition"));
 
-        // ── Menu des salons ────────────────────────────────────────────────
+        // --- Menu of the rooms ---
         let modes = [
             ("full", t("gpui.sidebarFull"), SidebarMode::Full),
             ("rail", t("gpui.sidebarRail"), SidebarMode::Rail),
@@ -188,7 +187,7 @@ impl SionApp {
             ),
         );
 
-        // ── Fils de discussion : affichage choisi par chacun ───────────────
+        // --- Threads: display chosen by each user ---
         body = body.child(
             self.kit_section(Some(t("gpui.threads.settingsTitle")))
                 .child(self.kit_note(t("gpui.threads.settingsHint")).mb(px(4.)))
@@ -200,8 +199,8 @@ impl SionApp {
                         .w_full()
                         .child(self.threads_view_card(
                             "conversation",
-                            t("gpui.threads.conversationTitle"),
-                            Some(t("gpui.threads.defaultBadge")),
+                            t("layout.chat"),
+                            Some(t("common.default")),
                             t("gpui.threads.conversationHint"),
                             cx,
                         ))
@@ -260,9 +259,9 @@ impl SionApp {
                     .rounded_full()
                     .tooltip(move |window, cx| {
                         gpui_component::tooltip::Tooltip::new(t(if open {
-                            "gpui.dispositionHide"
+                            "common.hide"
                         } else {
-                            "gpui.dispositionShow"
+                            "common.show"
                         }))
                         .build(window, cx)
                     })
@@ -286,7 +285,7 @@ impl SionApp {
                 .child(self.kit_note(t("gpui.dispositionModuleHint"))),
         );
 
-        // ── Tailles des panneaux ───────────────────────────────────────────
+        // --- Sizes of the panels ---
         let mut sizes = Vec::new();
         let width = layout.sidebar_width;
         sizes.push(
@@ -417,7 +416,7 @@ mod disposition_tests {
         assert_eq!(default_size("right"), 360.);
         assert_eq!(default_size("top"), 280.);
         assert_eq!(default_size("bottom"), 280.);
-        // La même règle que le double-clic de la poignée.
+        // The same rule as the double click on the handle.
         let mut layout = crate::layout::DesktopLayout::default();
         layout.set_size("left", 500.);
         layout.set_size("left", default_size("left"));
@@ -426,13 +425,13 @@ mod disposition_tests {
 
     #[test]
     fn the_preview_slot_is_the_module_not_the_zone() {
-        // Colonne de 358 px de large et 800 px de haut : deux cartes de 394 px.
-        // L'aperçu prend la largeur du module (358), pas celle de la zone ni
-        // celle de la conversation.
+        // Column 358 px wide and 800 px high: two cards of 394 px. The preview
+        // takes the width of the module (358), not that of the zone nor that of
+        // the conversation.
         let slot = placement_rect([1060., 24., 358., 800.], false, 2, 0);
         assert_eq!(slot, [1060., 24., 358., 394.]);
-        // Cinq cartes dans 800 px : la part calculée (150 px) tombe sous le
-        // plancher de 180 px, exactement comme la colonne qui défile.
+        // Five cards in 800 px: the computed share (150 px) falls under the 180
+        // px floor, exactly like the column that scrolls.
         assert_eq!(
             placement_rect([1060., 24., 358., 800.], false, 5, 4)[3],
             180.

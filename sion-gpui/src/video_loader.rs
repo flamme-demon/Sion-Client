@@ -144,14 +144,6 @@ struct RemuxCallback<'a> {
 /// other. The callback borrows the buffer only until it returns.
 pub struct Camera<'a> {
     pub bytes: &'a [u8],
-    /// Size and timestamp describe the frame for callers that need them; the
-    /// GPUI capture only consumes the I420 bytes.
-    #[allow(dead_code)]
-    pub width: u32,
-    #[allow(dead_code)]
-    pub height: u32,
-    #[allow(dead_code)]
-    pub timestamp_ms: u64,
 }
 struct CameraCallbackCtx<'a, F> {
     stopped: &'a AtomicBool,
@@ -185,12 +177,7 @@ unsafe extern "C" fn camera_callback<F: FnMut(Camera<'_>) -> bool>(
     }
     let bytes = unsafe { std::slice::from_raw_parts(frame.data, frame.length) };
     match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        (context.function)(Camera {
-            bytes,
-            width: frame.width,
-            height: frame.height,
-            timestamp_ms: frame.timestamp_ms,
-        })
+        (context.function)(Camera { bytes })
     })) {
         Ok(value) => i32::from(value),
         Err(_) => {
@@ -963,26 +950,6 @@ fn module_status() -> serde_json::Value {
     })
 }
 
-#[cfg(all(debug_assertions, feature = "video-integration-probe"))]
-pub fn probe(library_path: &Path, fixture: &Path) -> Result<serde_json::Value> {
-    use std::ffi::c_char;
-    let library_path = library_path.canonicalize()?;
-    let library = open(&library_path)?;
-    let path = local_path(fixture)?;
-    type Probe = unsafe extern "C" fn(*const c_char, *mut u8, usize) -> isize;
-    let function: libloading::Symbol<Probe> = unsafe { library.get(b"sion_video_probe_v1\0")? };
-    let mut output = vec![0u8; 65536];
-    let size = unsafe { function(path.as_ptr(), output.as_mut_ptr(), output.len()) };
-    anyhow::ensure!(
-        size > 0 && size as usize <= output.len(),
-        "Invalid video module response: {size}"
-    );
-    let mut result: serde_json::Value = serde_json::from_slice(&output[..size as usize])?;
-    result["native_voice_linked"] = cfg!(feature = "native-voice").into();
-    result["gpui"] = "0.2.2".into();
-    result["isolated_library"] = library_path.display().to_string().into();
-    Ok(result)
-}
 
 /// Decode fixtures without a window/profile/device. The host still links the
 /// actual native voice engine, so this exercises the symbol-isolation boundary.
@@ -1035,7 +1002,7 @@ pub fn inspect(library: &Path, fixture: &Path) -> Result<serde_json::Value> {
         })?;
     }
     Ok(
-        serde_json::json!({"native_voice_linked":cfg!(feature="native-voice"),"gpui":"0.2.2","info":{"width":info.width,"height":info.height,"audio":info.audio!=0,"duration_ms":info.duration_ms},"frames":frames,"video_ms":video_ms,"audio_samples":audio_samples,"audio_hash":format!("{audio_hash:016x}")}),
+        serde_json::json!({"info":{"width":info.width,"height":info.height,"audio":info.audio!=0,"duration_ms":info.duration_ms},"frames":frames,"video_ms":video_ms,"audio_samples":audio_samples,"audio_hash":format!("{audio_hash:016x}")}),
     )
 }
 
@@ -1045,29 +1012,8 @@ mod audio_tests {
     use std::sync::atomic::AtomicBool;
 
     fn wav(path: &Path, rate: u32, channels: u16, seconds: f64) {
-        let frames = (f64::from(rate) * seconds).round() as usize;
-        let data = (frames * usize::from(channels) * 2) as u32;
-        let mut bytes = Vec::with_capacity(44 + data as usize);
-        bytes.extend_from_slice(b"RIFF");
-        bytes.extend_from_slice(&(36 + data).to_le_bytes());
-        bytes.extend_from_slice(b"WAVEfmt ");
-        bytes.extend_from_slice(&16u32.to_le_bytes());
-        bytes.extend_from_slice(&1u16.to_le_bytes());
-        bytes.extend_from_slice(&channels.to_le_bytes());
-        bytes.extend_from_slice(&rate.to_le_bytes());
-        bytes.extend_from_slice(&(rate * u32::from(channels) * 2).to_le_bytes());
-        bytes.extend_from_slice(&(channels * 2).to_le_bytes());
-        bytes.extend_from_slice(&16u16.to_le_bytes());
-        bytes.extend_from_slice(b"data");
-        bytes.extend_from_slice(&data.to_le_bytes());
-        for index in 0..frames {
-            let time = index as f64 / f64::from(rate);
-            for amplitude in [0.5f64, 0.25].into_iter().take(usize::from(channels)) {
-                let value =
-                    (amplitude * (2. * std::f64::consts::PI * 440. * time).sin() * 32767.) as i16;
-                bytes.extend_from_slice(&value.to_le_bytes());
-            }
-        }
+        use crate::test_support::{tone, wav};
+        let bytes = wav(rate, channels, seconds, |time, channel| tone(440., [0.5, 0.25][usize::from(channel)], time));
         std::fs::write(path, bytes).unwrap();
     }
 

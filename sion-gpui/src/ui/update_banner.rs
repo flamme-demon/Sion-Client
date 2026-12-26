@@ -1,29 +1,28 @@
-//! Mise à jour du client (`updater.rs`) : bulle d'annonce ancrée au bouton
-//! Téléchargements, carte épinglée en haut du centre de téléchargements
-//! (downloads.rs), dont la pastille porte un point tant qu'une version
-//! attend, et carte « Mises à jour » des Paramètres.
+//! Update of the client (`updater.rs`): announcement bubble anchored to the
+//! Downloads button, card pinned at the top of the download centre
+//! (downloads.rs), whose badge carries a dot as long as a version is waiting,
+//! and "Updates" card of the Settings.
 //!
-//! La recherche part 20 s après le démarrage puis toutes les heures ; elle ne
-//! se montre que si une version est proposée. Une version nouvelle ouvre la
-//! bulle d'elle-même : sans elle, le point de la pastille passait inaperçu.
-//! La bulle reste jusqu'à ce qu'on agisse (installer, la fermer, ouvrir le
-//! panneau) et revient au lancement suivant. « Plus tard » éteint le point
-//! pour cette version seulement ; la carte reste dans le panneau et dans les
-//! Paramètres.
+//! The search starts 20 s after the startup then every hour; it only shows when
+//! a version is offered. A new version opens the bubble by itself: without it,
+//! the dot of the badge would go unnoticed. The bubble stays until something is
+//! done (install, close it, open the panel) and comes back at the next launch.
+//! "Later" turns the dot off for this version only; the card stays in the panel
+//! and in the Settings.
 //!
-//! « Voir les nouveautés » ouvre les notes de la release dans une modale,
-//! comme Tauri (Markdown GitHub) ; la page de la release reste à un clic.
+//! "See what is new" opens the notes of the release in a dialog (GitHub
+//! Markdown); the page of the release stays one click away.
 use super::*;
 use crate::updater::UpdateInfo;
 
 const CHECK_DELAY: Duration = Duration::from_secs(20);
 const CHECK_INTERVAL: Duration = Duration::from_secs(60 * 60);
-/// Largeur de lecture des notes, comme la modale Tauri (650 px de contenu).
+/// Reading width of the notes (650 px of content).
 const NOTES_WIDTH: f32 = 700.;
-/// Hauteur réellement allouée (son défilement en dépend), bornée par la fenêtre.
+/// Height really allocated (its scroll depends on it), limited by the window.
 const NOTES_MAX_HEIGHT: f32 = 760.;
-/// Bulle d'annonce : largeur et écart avec la barre des espaces, comme le
-/// panneau des téléchargements qu'elle annonce.
+/// Announcement bubble: width and distance from the bar of the spaces, like the
+/// download panel that it announces.
 const BUBBLE_WIDTH: f32 = 330.;
 const BUBBLE_GAP: f32 = 8.;
 
@@ -45,15 +44,15 @@ pub(super) enum UpdatePhase {
 pub(super) struct UpdateState {
     pub(super) info: Option<UpdateInfo>,
     pub(super) phase: UpdatePhase,
-    /// Version dont la bannière a été écartée (« Plus tard »).
+    /// Version whose banner was set aside ("Later").
     pub(super) dismissed: Option<String>,
-    /// Version dont la bulle d'annonce a été refermée ou vue dans le panneau
-    /// des téléchargements : elle ne se rouvre plus pendant cette session.
+    /// Version whose announcement bubble was closed or seen in the download
+    /// panel: it no longer opens during this session.
     pub(super) announced: Option<String>,
-    /// Lancé depuis son AppImage ou son installation Windows : mise à jour en
-    /// place possible. Sinon, « Télécharger » ouvre la release.
+    /// Started from its AppImage or its Windows installation: in-place update
+    /// possible. Otherwise, "Download" opens the release.
     pub(super) installable: bool,
-    /// Modale « Voir les nouveautés » ouverte.
+    /// "See what is new" dialog open.
     pub(super) notes_open: bool,
 }
 
@@ -76,14 +75,14 @@ impl UpdateState {
         matches!(self.phase, UpdatePhase::Downloading { .. } | UpdatePhase::Installing)
     }
 
-    /// La version proposée a été annoncée : la bulle ne revient plus.
+    /// The offered version was announced: the bubble does not come back.
     pub(super) fn mark_announced(&mut self) {
         self.announced = self.info.as_ref().map(|info| info.version.clone());
     }
 }
 
-/// Surface qui porte les boutons de la mise à jour : chacune garde ses
-/// identifiants (repères du harnais).
+/// Surface that carries the buttons of the update: each one keeps its
+/// identifiers (references of the harness).
 #[derive(Clone, Copy, PartialEq)]
 enum UpdateSurface {
     Panel,
@@ -109,9 +108,9 @@ impl UpdateSurface {
     }
 }
 
-/// Bulle visible : une version proposée, ni écartée ni déjà annoncée, ou
-/// son installation lancée depuis la bulle (progression, échec). Jamais
-/// par-dessus le panneau qui montre la même carte, ni sur une modale.
+/// Visible bubble: an offered version, neither set aside nor already announced,
+/// or its installation started from the bubble (progress, failure). Never over
+/// the panel that shows the same card, nor over a dialog.
 fn bubble_visible(state: &UpdateState, pending: bool, covered: bool) -> bool {
     let Some(info) = &state.info else {
         return false;
@@ -127,8 +126,8 @@ fn megabytes(bytes: u64) -> String {
 }
 
 impl SionApp {
-    /// Recherche automatique : au démarrage puis toutes les heures. Les
-    /// contrôles isolés (Xvfb) ne touchent pas au réseau.
+    /// Automatic search: at startup then every hour. The isolated checks (Xvfb)
+    /// do not touch the network.
     pub(super) fn start_update_checks(cx: &mut Context<Self>) {
         let testing = crate::updater::testing();
         if std::env::var_os("SION_GPUI_HEADLESS").is_some() && !testing {
@@ -168,7 +167,7 @@ impl SionApp {
             return;
         }
         if !self.update.installable {
-            // La suite se passe dans le navigateur : la bulle a servi.
+            // What follows happens in the browser: the bubble has done its job.
             self.update.mark_announced();
             let _ = open::that_detached(&info.release_url);
             return;
@@ -187,8 +186,8 @@ impl SionApp {
         }
     }
 
-    /// Version proposée que l'utilisateur n'a pas écartée, ou installation
-    /// en cours ou en échec : la pastille des téléchargements porte un point.
+    /// Offered version that the user did not set aside, or installation in
+    /// progress or failed: the badge of the downloads carries a dot.
     pub(super) fn update_pending(&self) -> bool {
         let Some(info) = &self.update.info else {
             return false;
@@ -210,8 +209,8 @@ impl SionApp {
         self.update.notes_open = false;
     }
 
-    /// Page GitHub de la release : depuis les notes, ou pour télécharger à la
-    /// main après un échec.
+    /// GitHub page of the release: from the notes, or to download by hand after
+    /// a failure.
     pub(super) fn open_update_release_page(&self) {
         if let Some(info) = &self.update.info {
             let _ = open::that_detached(&info.release_url);
@@ -221,18 +220,18 @@ impl SionApp {
     pub(super) fn set_beta_updates(&mut self, enabled: bool) {
         self.preferences.beta_updates = enabled;
         self.persist();
-        // Désactiver n'impose pas de rétrograder : seule la proposition change.
+        // Turning it off does not force a downgrade: only the offer changes.
         if !enabled && self.update.info.as_ref().is_some_and(|i| i.channel != "stable") {
             self.update.info = None;
         }
         self.check_updates(true);
     }
 
-    /// Événements de mise à jour ; `true` s'ils sont traités ici.
+    /// Update events; `true` when they are handled here.
     pub(super) fn receive_update(&mut self, event: &Event, cx: &mut Context<Self>) -> bool {
         match event {
             Event::UpdateChecked { manual, result } => {
-                // Une recherche ne remplace jamais une installation en cours.
+                // A search never replaces an installation in progress.
                 if self.update.installing() {
                     return true;
                 }
@@ -259,10 +258,10 @@ impl SionApp {
                 };
             }
             Event::UpdateInstalled(Ok(())) => {
-                // La nouvelle version est lancée et attend notre sortie.
+                // The new version is started and waits for this one to exit.
                 self.update.phase = UpdatePhase::Installing;
                 cx.spawn(async move |_, cx| {
-                    let _ = cx.update(|cx| cx.quit());
+                    cx.update(|cx| cx.quit());
                 })
                 .detach();
             }
@@ -285,7 +284,7 @@ impl SionApp {
                 .unwrap_or_default()
         };
         Some(match &self.update.phase {
-            UpdatePhase::Checking => t("update.checking").into(),
+            UpdatePhase::Checking => t("common.checking").into(),
             UpdatePhase::UpToDate => t("update.upToDate").into(),
             UpdatePhase::Downloading { .. } => t_args("update.downloading", &[("version", version())]),
             UpdatePhase::Installing => t("update.installing").into(),
@@ -318,7 +317,7 @@ impl SionApp {
             .child(self.record_bounds(id))
     }
 
-    /// Ligne de progression : « 12,3 Mo / 140,0 Mo » et barre.
+    /// Progress line: "12.3 MB / 140.0 MB" and bar.
     fn update_progress(&self) -> Option<Div> {
         let UpdatePhase::Downloading { downloaded, total } = self.update.phase else {
             return None;
@@ -352,7 +351,7 @@ impl SionApp {
         )
     }
 
-    /// Boutons communs au panneau, à la bulle et à la carte des Paramètres.
+    /// Buttons shared by the panel, the bubble and the card of the Settings.
     fn update_buttons(&self, surface: UpdateSurface, cx: &mut Context<Self>) -> Div {
         let mut row = div().flex().flex_wrap().items_center().gap(px(8.));
         let Some(_) = &self.update.info else {
@@ -364,7 +363,7 @@ impl SionApp {
         let primary = if self.update.installable {
             t("update.installRelaunch")
         } else {
-            t("update.download")
+            t("common.download")
         };
         let id = surface.install_id();
         row = row.child(
@@ -377,8 +376,8 @@ impl SionApp {
             UiAction::UpdateNotes,
             cx,
         ));
-        // « Plus tard » une seule fois, dans le panneau : écartée, la version
-        // y reste sans point sur la pastille. La bulle a sa croix.
+        // "Later" only once, in the panel: set aside, the version stays there
+        // without a dot on the badge. The bubble has its cross.
         if surface == UpdateSurface::Panel && self.update_pending() {
             row = row.child(self.update_secondary(
                 "downloads-update-later",
@@ -390,9 +389,9 @@ impl SionApp {
         row
     }
 
-    /// Carte de la version proposée, en tête du centre de téléchargements :
-    /// canal, état, progression et actions (`Plus tard` éteint le point de
-    /// la pastille sans retirer la carte).
+    /// Card of the offered version, at the top of the download centre: channel,
+    /// state, progress and actions ("Later" turns the dot of the badge off
+    /// without removing the card).
     pub(super) fn render_update_card(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let info = self.update.info.clone()?;
         let message = self.update_message()?;
@@ -447,15 +446,15 @@ impl SionApp {
         Some(card.child(self.record_bounds("downloads-update")).into_any_element())
     }
 
-    /// Bulle d'annonce affichée : rien ne la couvre (panneau ouvert, modale,
-    /// visionneuse) et la version n'a pas encore été annoncée.
+    /// Announcement bubble displayed: nothing covers it (open panel, dialog,
+    /// viewer) and the version was not announced yet.
     pub(super) fn update_bubble_visible(&self) -> bool {
         let covered = self.downloads.open || self.overlay.is_some() || self.image_gallery.is_some();
         bubble_visible(&self.update, self.update_pending(), covered)
     }
 
-    /// Croix de la bulle : elle ne revient plus pour cette version pendant la
-    /// session ; le point de la pastille et la carte du panneau restent.
+    /// Cross of the bubble: it no longer comes back for this version during the
+    /// session; the dot of the badge and the card of the panel stay.
     pub(super) fn close_update_bubble(&mut self) {
         self.update.mark_announced();
         if matches!(self.update.phase, UpdatePhase::Failed(_)) {
@@ -463,10 +462,10 @@ impl SionApp {
         }
     }
 
-    /// Place de la bulle : à côté de la barre des espaces, alignée sur le
-    /// bouton Téléchargements, du côté de la fenêtre où la barre laisse de la
-    /// place. Ancrée par son bord le plus proche du bouton : sa hauteur suit
-    /// son contenu (progression, échec) sans la décoller du bouton.
+    /// Place of the bubble: next to the bar of the spaces, aligned with the
+    /// Downloads button, on the side of the window where the bar leaves room.
+    /// Anchored by its edge closest to the button: its height follows its
+    /// content (progress, failure) without taking it away from the button.
     fn place_update_bubble(&self, bubble: Stateful<Div>, width: f32, window: &Window) -> Stateful<Div> {
         let viewport = window.viewport_size();
         let (view_width, view_height) = (f32::from(viewport.width), f32::from(viewport.height));
@@ -495,10 +494,10 @@ impl SionApp {
         }
     }
 
-    /// Bulle d'annonce d'une nouvelle version, à côté du bouton
-    /// Téléchargements : logo, version et canal, puis l'installation et les
-    /// nouveautés. Elle ne bloque rien d'autre et suit l'installation lancée
-    /// depuis elle (progression, échec) ; sa croix la referme.
+    /// Announcement bubble of a new version, next to the Downloads button:
+    /// logo, version and channel, then the installation and what is new. It
+    /// blocks nothing else and follows the installation started from it
+    /// (progress, failure); its cross closes it.
     pub(super) fn render_update_bubble(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let content = self
             .update
@@ -513,7 +512,7 @@ impl SionApp {
         let p = self.palette;
         let failed = matches!(self.update.phase, UpdatePhase::Failed(_));
         let width = BUBBLE_WIDTH.min((f32::from(window.viewport_size().width) - 16.).max(220.));
-        let close_tip = t("update.close");
+        let close_tip = t("common.close");
         let mut details = div()
             .flex_1()
             .min_w_0()
@@ -624,7 +623,8 @@ impl SionApp {
         let bubble = self
             .place_update_bubble(bubble, width, window)
             .child(self.record_bounds("update-bubble"));
-        // Fondu à l'apparition : la bulle arrive sans prévenir, en plein usage.
+        // Fade when it appears: the bubble arrives without a warning, in the
+        // middle of the use.
         bubble
             .with_animation(
                 SharedString::from(format!("update-bubble-{}", info.version)),
@@ -634,9 +634,9 @@ impl SionApp {
             .into_any_element()
     }
 
-    /// Notes de la version proposée, au-dessus de tout le reste : titre,
-    /// Markdown défilant, « Ouvrir la release » et « Fermer ». Échap, la
-    /// croix et un clic sur le voile la referment.
+    /// Notes of the offered version, above everything else: title, scrolling
+    /// Markdown, "Open the release" and "Close". Escape, the cross and a click
+    /// on the veil close it.
     pub(super) fn render_update_notes(
         &mut self,
         window: &mut Window,
@@ -691,7 +691,6 @@ impl SionApp {
                     .child(t(&format!("update.channel.{}", info.channel)).to_owned()),
             );
         }
-        let close_tip = t("update.close");
         let header = div()
             .w_full()
             .min_w_0()
@@ -704,24 +703,11 @@ impl SionApp {
             .border_color(p.outline_variant)
             .child(title)
             .child(
-                self.bare_control("update-notes-close", UiAction::UpdateNotesClose, cx)
-                    .w(px(28.))
-                    .h(px(28.))
-                    .rounded(px(7.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_color(p.muted)
-                    .hover(|style| style.bg(p.highest))
-                    .tooltip(move |window, cx| {
-                        gpui_component::tooltip::Tooltip::new(close_tip).build(window, cx)
-                    })
-                    .child(Icon::new(IconName::X).size(px(15.)))
-                    .child(self.record_bounds("update-notes-close")),
+                self.card_close("update-notes-close", UiAction::UpdateNotesClose, t("common.close"), cx),
             );
 
-        // `flex_1` + `min_h_0` : la zone reçoit la hauteur de la carte et
-        // défile ; les notes GitHub sont du Markdown (titres, listes, liens).
+        // `flex_1` + `min_h_0`: the area receives the height of the card and
+        // scrolls; the GitHub notes are Markdown (titles, lists, links).
         let content = if info.notes.is_empty() {
             div()
                 .text_size(px(14.))
@@ -729,7 +715,7 @@ impl SionApp {
                 .child(t("update.noNotes").to_owned())
                 .into_any_element()
         } else {
-            TextView::markdown("update-notes-markdown", info.notes.clone())
+            TextView::markdown("update-notes-markdown", info.notes)
                 .selectable(true)
                 .into_any_element()
         };
@@ -789,13 +775,13 @@ impl SionApp {
             ))
             .child(footer_button(
                 "update-notes-dismiss",
-                t("update.close"),
+                t("common.close"),
                 UiAction::UpdateNotesClose,
                 cx,
             ));
 
-        // Position absolue calculée plutôt qu'un centrage flex, comme le
-        // compte-rendu : centrées en flex, les puces Markdown restaient vides.
+        // Computed absolute position rather than a flex centring, like the
+        // summary: centred with flex, the Markdown bullets would stay empty.
         let left = ((view_width - width) / 2.).max(8.);
         let top = ((view_height - height) / 2.).max(8.);
         self.modal_backdrop(
@@ -821,7 +807,7 @@ impl SionApp {
                 .text_color(p.text)
                 .shadow_lg()
                 .overflow_hidden()
-                // Un clic dans la modale ne doit pas atteindre le voile qui ferme.
+                // A click in the dialog must not reach the veil that closes it.
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(self.record_bounds("update-notes-card"))
                 .child(header)
@@ -831,10 +817,8 @@ impl SionApp {
         .into_any_element()
     }
 
-    /// Contenu de la carte « Mises à jour » de Paramètres → Avancé.
-    /// Rubrique « Mises à jour » de la fenêtre Paramètres : la version, son
-    /// état et la vérification sur une carte, puis les versions
-    /// expérimentales.
+    /// "Updates" section of the Settings window: the version, its state and the
+    /// check on a card, then the experimental versions.
     pub(super) fn render_update_card_body(&self, cx: &mut Context<Self>) -> Div {
         let p = self.palette;
         let beta = self.preferences.beta_updates;

@@ -59,11 +59,11 @@ pub fn remove(
     let paths = asset_paths(status, kind, id);
     anyhow::ensure!(
         !paths.is_empty(),
-        "Cet élément n'est plus installé. Actualise son état."
+        crate::i18n::t("gpui.errors.assetGone")
     );
     anyhow::ensure!(
         confirmed_external || paths.iter().all(|p| owned(&directory, p)),
-        "La suppression d'un actif partagé doit être confirmée."
+        crate::i18n::t("gpui.errors.assetShared")
     );
     for path in paths {
         let metadata = std::fs::symlink_metadata(&path)?;
@@ -239,10 +239,10 @@ mod tests {
         assert_eq!(std::fs::read(&asr).unwrap(), b"fixture");
     }
 
-    /// Le runtime doit résoudre le modèle comme `inference_status` : un
-    /// chemin explicite périmé (fichier supprimé depuis l'enregistrement) ne
-    /// doit pas être passé au moteur, sinon Paramètres montre un modèle
-    /// installé que la transcription refuse d'utiliser.
+    /// The runtime must resolve the model like `inference_status`: a stale
+    /// explicit path (file deleted since it was saved) must not be given to the
+    /// engine, otherwise Settings shows an installed model that the
+    /// transcription refuses to use.
     #[test]
     fn an_explicit_asr_path_is_ignored_when_its_file_disappeared() {
         let native = tempfile::tempdir().unwrap();
@@ -267,8 +267,9 @@ mod tests {
         assert!(!shared.path().join("deleted.gguf").exists());
     }
 
-    /// Sans modèle installé, la résolution renvoie `None` : le moteur doit
-    /// afficher le message de choix, jamais télécharger en arrière-plan.
+    /// Without an installed model, the resolution returns `None`: the engine
+    /// must show the message that asks to choose one, never download in the
+    /// background.
     #[test]
     fn no_asr_path_is_invented_when_no_model_is_installed() {
         let native = tempfile::tempdir().unwrap();

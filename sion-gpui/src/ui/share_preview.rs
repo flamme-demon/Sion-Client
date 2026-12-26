@@ -6,15 +6,15 @@ const KEY: &str = "Partage fictif";
 impl SionApp {
     pub(super) fn preview_share_stream(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.voice.room = Some("!preview-3:sion.test".into());
-        // Catalogue explicite : comme un vrai appel, un flux suspendu par le
-        // budget reste dans la sélection et garde sa tuile (sans pixels).
+        // Explicit catalogue: as in a real call, a stream suspended by the
+        // budget stays in the selection and keeps its tile (without pixels).
         self.voice.video_streams = vec![crate::video_budget::StreamInfo {
             key: KEY.into(),
             camera: false,
             receiving: true,
         }];
-        // Journal des émissions de pointeur à la frontière du service, après
-        // la garde : le harnais distingue une tentative réelle d'un refus.
+        // Log of the pointer sendings at the border of the service, after the
+        // guard: the harness tells a real attempt from a refusal.
         self.backend.voice.preview_cursor_enable();
         self.preview_share_frame(1280, 720, false, window, cx);
         let command = self.backend.directory.join("preview-share-command.json");
@@ -35,8 +35,8 @@ impl SionApp {
                         }
                         "detach" => this.act(UiAction::Popout(KEY.into()), window, cx),
                         "pip" => this.act(UiAction::Pip(KEY.into()), window, cx),
-                        // Commandes de l'incrustation : mêmes méthodes que les
-                        // clics de la pastille et les gestes sur la tuile.
+                        // Commands of the overlay: same methods as the clicks
+                        // on the badge and the gestures on the tile.
                         "pip-mute" => {
                             if let Some(handle) = this.pips.get(KEY) {
                                 let _ = handle.update(cx, |view, _, cx| view.preview_toggle_mute(cx));
@@ -71,15 +71,15 @@ impl SionApp {
                             }
                         }
                         "remove" => this.receive_voice(crate::voice::VoiceEvent::RemoveVideo(KEY.into()), window, cx),
-                        // Budget vidéo : les pixels partent, la tuile reste.
-                        // Aucun pointeur ne doit plus être normalisé dessus.
+                        // Video budget: the pixels go, the tile stays. No
+                        // pointer must be normalised on it any more.
                         "suspend" => this.receive_voice(
                             crate::voice::VoiceEvent::VideoSuspended(KEY.into()),
                             window,
                             cx,
                         ),
-                        // Plein écran de la vue simple : même action que le
-                        // bouton de la tuile et le double-clic.
+                        // Full screen of the simple view: same action as the
+                        // button of the tile and the double click.
                         "fullscreen" => this.act(UiAction::ShareFullscreen(KEY.into()), window, cx),
                         "leave" => this.receive_voice(crate::voice::VoiceEvent::State(Default::default()), window, cx),
                         "join" => this.voice.room = Some("!preview-3:sion.test".into()),
@@ -97,9 +97,9 @@ impl SionApp {
                     };
                     let popout = secondary(this.popouts.get(KEY), cx);
                     let pip = secondary(this.pips.get(KEY), cx);
-                    // État des commandes du PiP, fusionné dans le rapport de
-                    // la fenêtre secondaire pour que le scénario vérifie ce
-                    // que la pastille affiche réellement.
+                    // State of the controls of the PiP, merged into the report
+                    // of the secondary window so that the scenario checks what
+                    // the badge really shows.
                     let pip_extra = this
                         .pips
                         .get(KEY)

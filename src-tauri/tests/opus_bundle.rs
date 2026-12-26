@@ -1,4 +1,3 @@
-#![cfg(feature = "native-voice")]
 
 use livekit::webrtc::{prelude::*, session_description::SdpType, MediaType};
 use std::time::Duration;

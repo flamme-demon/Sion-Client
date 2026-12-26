@@ -6,10 +6,10 @@ index 422a352..e386420 100644
  // limitations under the License.
  
  #![doc = include_str!("../README.md")]
-+// Sion : ce crate est recompilé depuis un chemin local pour un correctif
-+// (vendor-patches/sion-gpui/livekit). Cargo coupe les avertissements des
-+// crates du registre, pas ceux d'un chemin : sans cette ligne, le code amont
-+// (API dépréciées, code mort) remplissait chaque build de Sion.
++// Sion: this crate is compiled again from a local path for a fix
++// (vendor-patches/sion-gpui/livekit). Cargo silences the warnings of the
++// crates of the registry, not those of a path: without this line, the
++// upstream code (deprecated APIs, dead code) would fill each build of Sion.
 +#![allow(warnings)]
  
  mod plugin;

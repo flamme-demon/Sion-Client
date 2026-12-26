@@ -8,15 +8,11 @@ import type { ChatMessage } from "../../types/matrix";
 import { SelectionMessagesContext } from "./selectionMessages";
 
 const serveur = vi.hoisted(() => ({
-  pouvoir: 0, redact: 50, natif: true, epingles: [] as string[],
+  pouvoir: 0, redact: 50, epingles: [] as string[],
   supprimer: vi.fn(), epingler: vi.fn(), reagir: vi.fn(), retirerReaction: vi.fn(),
-  dechiffrer: vi.fn(),
 }));
-vi.mock("../../utils/decryptMedia", () => ({ createDecryptedObjectUrl: serveur.dechiffrer }));
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
-vi.mock("../../i18n", () => ({ default: { t: (key: string) => key, changeLanguage: vi.fn() } }));
 vi.mock("../../hooks/useIsMobile", () => ({ useIsMobile: () => false }));
-vi.mock("../../services/moteur", () => ({ moteurRust: () => serveur.natif }));
 vi.mock("../../services/matrixService", () => ({
   getUserPowerLevel: () => serveur.pouvoir, getStatePowerLevel: () => 50, getMemberPowerLevel: () => 0,
   getRedactPowerLevel: () => serveur.redact,
@@ -32,11 +28,10 @@ const message: ChatMessage = { id: "$message", eventId: "$message", senderId: "@
 let instant = 1000;
 beforeEach(() => {
   vi.clearAllMocks();
-  // Les clics droits ne sont pas les clics synthétiques d'un appui long.
+  // The right clicks are not the synthetic clicks of a long press.
   vi.spyOn(performance, "now").mockReturnValue(instant += 1000);
   serveur.pouvoir = 0;
   serveur.redact = 50;
-  serveur.natif = true;
   serveur.epingles = [];
   serveur.supprimer.mockReset().mockResolvedValue(undefined);
   useMatrixStore.setState({ currentUserId: "@moi:sion.test", deleteMessage: serveur.supprimer, pinnedVersion: 0 });
@@ -186,7 +181,7 @@ it("le menu de ses propres messages permet de modifier et demande confirmation a
   await ouvrir();
   await choisir("chat.deleteMessage");
   expect(serveur.supprimer).not.toHaveBeenCalled();
-  await choisir("auth.cancel");
+  await choisir("common.cancel");
   expect(serveur.supprimer).not.toHaveBeenCalled();
   await choisir("chat.deleteMessage");
   await choisir("chat.deleteMessageConfirm");
@@ -290,7 +285,7 @@ it.each(["", "Regarde ce logo"])("la visionneuse affiche le fichier et prépare 
   const visionneuse = document.querySelector('.sion-image-lightbox')!;
   expect(visionneuse.querySelector('.sion-image-lightbox-nom')?.textContent).toBe("Capture d’écran — logo final.png");
   expect(visionneuse.querySelector('.sion-image-lightbox-nom')?.getAttribute("title")).toBe("Capture d’écran — logo final.png");
-  expect(visionneuse.querySelector('[aria-label="chat.close"]')).not.toBeNull();
+  expect(visionneuse.querySelector('[aria-label="common.close"]')).not.toBeNull();
   if (!texte) await act(async () => visionneuse.querySelector<HTMLImageElement>('img')!.click());
   await act(async () => visionneuse.querySelector<HTMLButtonElement>('.sion-image-lightbox-repondre')!.click());
   expect(document.querySelector('.sion-image-lightbox')).toBeNull();
@@ -360,19 +355,6 @@ it("le clavier ouvre l'original d'une vignette et la suppression cible seulement
   expect(libelles()).toEqual(["chat.reply", "chat.react", "chat.deleteMessage"]);
   await choisir("chat.deleteMessage"); await choisir("chat.deleteMessageConfirm");
   expect(serveur.supprimer).toHaveBeenCalledExactlyOnceWith("!salon", "$image2");
-});
-
-it("libère aussi une image déchiffrée après le démontage de sa mosaïque", async () => {
-  let terminer!: (url: string) => void;
-  serveur.dechiffrer.mockReturnValue(new Promise<string>((resolve) => { terminer = resolve; }));
-  const revoquer = vi.fn(); const UrlOriginale = URL;
-  vi.stubGlobal("URL", class extends UrlOriginale { static revokeObjectURL = revoquer; });
-  const m = image("$chiffree");
-  m.attachments![0].encryptedFile = { url: "mxc://hs/image", key: { alg: "A256CTR", key_ops: ["decrypt"], kty: "oct", k: "fictif", ext: true }, iv: "iv", hashes: {}, v: "v2" };
-  await vue.render(<Message message={m} enMosaique showHeader={false} isFirst={false} />);
-  await vue.render(<div />);
-  await act(async () => { terminer("blob:image-dechiffree"); });
-  expect(revoquer).toHaveBeenCalledExactlyOnceWith("blob:image-dechiffree");
 });
 
 it("le menu de l'image propose la sélection individuelle et celle du groupe, en gardant enregistrer", async () => {

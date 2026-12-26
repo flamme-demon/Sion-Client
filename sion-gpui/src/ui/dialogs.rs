@@ -1,31 +1,30 @@
 use super::*;
 use super::components::DialogButton;
 
-/// Libellé et rôle du bouton principal d'un formulaire : il dit ce qu'il
-/// fait, et une action destructive (suppression, expulsion, bannissement,
-/// retrait d'un appareil, désactivation d'un compte) est en rouge.
+/// Label and role of the main button of a form: it says what it does, and a
+/// destructive action (deletion, kick, ban, removal of a device, deactivation
+/// of an account) is red.
 fn submit_presentation(form: &FormKind) -> (&'static str, DialogButton) {
     match form {
-        FormKind::DeleteBoardEntry => (t("boardDelete.confirm"), DialogButton::Danger),
-        FormKind::Kick => (t("gpui.roomThresholdKick"), DialogButton::Danger),
-        // Même mot que l'entrée du menu (Tauri) : ce n'est pas une expulsion
-        // du salon.
+        FormKind::DeleteBoardEntry => (t("common.delete"), DialogButton::Danger),
+        FormKind::Kick => (t("contextMenu.kickRoomShort"), DialogButton::Danger),
+        // Same word as the menu entry: it is not a kick from the room.
         FormKind::VoiceKick => (t("contextMenu.kickVoice"), DialogButton::Danger),
-        FormKind::Ban => (t("gpui.roomThresholdBan"), DialogButton::Danger),
+        FormKind::Ban => (t("contextMenu.banShort"), DialogButton::Danger),
         FormKind::RemoveDevice | FormKind::DeleteAccount => {
-            (t("admin.actions.confirmYes"), DialogButton::Danger)
+            (t("common.confirm"), DialogButton::Danger)
         }
         FormKind::AdminAccount(action)
             if matches!(*action, "deactivate" | "suspend" | "demote") =>
         {
-            (t("admin.actions.confirmYes"), DialogButton::Danger)
+            (t("common.confirm"), DialogButton::Danger)
         }
         FormKind::LogoutConfirm => (t("auth.logout"), DialogButton::Primary),
         FormKind::Conservation => (t("gpui.ui.see_preview"), DialogButton::Primary),
         FormKind::ImportSound | FormKind::ImportMeme => {
             (t("gpui.ui.prepare_the_clip"), DialogButton::Primary)
         }
-        _ => (t("admin.actions.confirmYes"), DialogButton::Primary),
+        _ => (t("common.confirm"), DialogButton::Primary),
     }
 }
 
@@ -58,9 +57,8 @@ impl SionApp {
             FormKind::LoginQr => t("gpui.loginQr.title"),
             FormKind::LogoutConfirm => t("auth.logoutConfirmTitle"),
             FormKind::ImportSound => t("soundboard.uploadTitle"),
-            FormKind::ImportMeme => t("memeboard.importTitle"),
+            FormKind::ImportMeme => t("memeboard.add"),
             FormKind::CreateRoom => t("gpui.ui.new_channel"),
-            FormKind::CreateSpace => t("gpui.ui.new_space"),
             FormKind::JoinRoom => t("gpui.ui.join_a_channel"),
             FormKind::DirectMessage => t("gpui.ui.new_conversation"),
             FormKind::Password => t("gpui.ui.change_password"),
@@ -146,7 +144,7 @@ impl SionApp {
             FormKind::DeleteAccount => {
                 add(
                     "password",
-                    t("account.deletePassword"),
+                    t("common.password"),
                     String::new(),
                     true,
                     true,
@@ -181,11 +179,11 @@ impl SionApp {
                     false,
                     false,
                 );
-                // Profil du navigateur, sous « Avancé » quand Instagram
-                // demande une connexion.
+                // Profile of the browser, under "Advanced" when Instagram asks
+                // for a sign-in.
                 add(
                     "browser_profile",
-                    t("extVideo.browserProfilePlaceholder"),
+                    t("common.default"),
                     String::new(),
                     false,
                     false,
@@ -237,9 +235,8 @@ impl SionApp {
                     false,
                     false,
                 );
-                // Plage de téléchargement, distincte de la découpe locale :
-                // visible seulement dans la carte lien, obligatoire au-delà de
-                // cinq minutes.
+                // Download range, distinct from the local cut: only visible in
+                // the link card, mandatory beyond five minutes.
                 add(
                     "download_start",
                     t("extAudio.start"),
@@ -268,7 +265,7 @@ impl SionApp {
                     );
                 }
             }
-            FormKind::CreateRoom | FormKind::CreateSpace => {
+            FormKind::CreateRoom => {
                 add(
                     "name",
                     t("channels.editName"),
@@ -277,15 +274,10 @@ impl SionApp {
                     false,
                     false,
                 );
-                // Le sujet manquait à la création d'un salon : Tauri l'envoie
-                // avec le salon (`topic` de `createRoom`).
+                // The topic is sent with the room.
                 add(
                     "topic",
-                    t(if matches!(kind, FormKind::CreateSpace) {
-                        "spaces.description"
-                    } else {
-                        "channels.editTopic"
-                    }),
+                    t("channels.editTopic"),
                     String::new(),
                     false,
                     false,
@@ -360,10 +352,10 @@ impl SionApp {
                     false,
                 );
                 placeholders.push(("question", t("poll.questionPlaceholder").to_owned()));
-                // Deux réponses au départ, comme `PollCreateModal` ; les lignes
-                // suivantes sont créées par `UiAction::PollAnswerAdd`.
+                // Two answers at first; the next lines are created by
+                // `UiAction::PollAnswerAdd`.
                 for (rank, key) in poll::POLL_ANSWER_KEYS.iter().take(2).enumerate() {
-                    add(*key, t("poll.option"), String::new(), false, false, false);
+                    add(key, t("poll.option"), String::new(), false, false, false);
                     placeholders.push((key, format!("{} {}", t("poll.option"), rank + 1)));
                 }
                 add(
@@ -442,16 +434,15 @@ impl SionApp {
                 }
             }
             FormKind::Kick | FormKind::VoiceKick | FormKind::Ban => {
-                // Une ligne, sans libellé : la raison est facultative et la
-                // phrase de confirmation dit déjà à qui elle s'applique
-                // (fenêtre Tauri du kick).
+                // One line, without a label: the reason is optional and the
+                // confirmation sentence already says who it applies to.
                 add("reason", "", String::new(), false, false, false);
                 placeholders.push((
                     "reason",
                     if matches!(kind, FormKind::VoiceKick) {
                         t("contextMenu.kickReason")
                     } else {
-                        t("gpui.moderationReason")
+                        t("contextMenu.reason")
                     }
                     .to_owned(),
                 ));
@@ -522,15 +513,16 @@ impl SionApp {
                     cx,
                     move |this, event, window, cx| {
                         if import_form {
-                            // Limite de nom Tauri : la saisie s'arrête à 60
-                            // (son) / 40 (mème), sans troncature silencieuse à
-                            // l'envoi.
+                            // Name limit: the input stops at 60 (sound) / 40
+                            // (meme) characters, without a silent truncation at
+                            // the sending.
                             if matches!(event, InputEvent::Change) {
                                 if is_url
                                     && this.import_draft().mode == crate::imports::SourceMode::Url
                                 {
-                                    // Changer l'URL invalide l'analyse et
-                                    // annule la sonde/téléchargement en cours.
+                                    // Changing the URL invalidates the analysis
+                                    // and cancels the probe/download in
+                                    // progress.
                                     this.import_url_changed(window, cx);
                                 }
                                 if is_range {
@@ -555,9 +547,9 @@ impl SionApp {
                         }
                         if matches!(event, InputEvent::PressEnter { secondary: false, .. }) {
                             if import_form {
-                                // Entrée dans le champ URL déclenche le même
-                                // geste que le bouton Télécharger (sonde et
-                                // gardes internes) ; ailleurs elle prépare.
+                                // Enter in the URL field triggers the same
+                                // gesture as the Download button (probe and
+                                // inner guards); elsewhere it prepares.
                                 if is_url
                                     && this.import_draft().mode == crate::imports::SourceMode::Url
                                 {
@@ -585,9 +577,6 @@ impl SionApp {
             flags.insert("encrypted", true);
             flags.insert("library", false);
         }
-        if matches!(kind, FormKind::CreateSpace) {
-            flags.insert("public", false);
-        }
         if matches!(kind, FormKind::Poll) {
             flags.insert("multiple", false);
             flags.insert("secret", false);
@@ -595,9 +584,8 @@ impl SionApp {
         if matches!(kind, FormKind::Conservation) {
             flags.insert("unlimited", false);
         }
-        // Textes d'invite : la référence les porte dans le champ quand il n'y a
-        // pas de libellé au-dessus (sondage), et le minimum de deux réponses
-        // n'a pas de libellé du tout.
+        // Prompt texts: carried by the field when there is no label above
+        // (poll), and the minimum of two answers has no label at all.
         for (key, text) in placeholders {
             if let Some(field) = fields.iter().find(|field| field.key == key) {
                 field
@@ -605,9 +593,9 @@ impl SionApp {
             }
         }
         let initial = if matches!(kind, FormKind::ImportSound | FormKind::ImportMeme) {
-            // Aucun champ n'est peint tant qu'aucune source n'est choisie :
-            // focaliser le nom invisible avalerait la frappe. La modale garde
-            // donc le focus racine jusqu'à la sélection.
+            // No field is painted as long as no source is chosen: focusing the
+            // invisible name would swallow the typing. The dialog therefore
+            // keeps the root focus until the selection.
             None
         } else {
             fields.first()
@@ -652,13 +640,12 @@ impl SionApp {
             success: None,
         });
         if matches!(kind, FormKind::ImportSound | FormKind::ImportMeme) {
-            // Le formulaire ne porte que les métadonnées ; la source, les
-            // plages et le job vivent dans le brouillon, lié à ce compte et à
-            // ce salon.
+            // The form only carries the metadata; the source, the ranges and
+            // the job live in the draft, tied to this account and this room.
             let draft = crate::imports::ImportDraft::new(self.user_id().to_owned(), room);
             self.store_import_draft(&draft);
-            // Comme la détection Tauri au montage : le mode lien sait s'il
-            // doit proposer « Installer yt-dlp » avant toute analyse.
+            // Detection at the opening: the link mode knows whether to offer
+            // "Install yt-dlp" before any analysis.
             self.start_import_url_detect();
         }
         if board_edit {
@@ -673,14 +660,13 @@ impl SionApp {
     }
 
     pub(super) fn open_page(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
-        // Une page de réglages ouverte de l'extérieur (roue dentée, menu du
-        // micro…) montre sa rubrique ; une rubrique déjà choisie qui affiche
-        // cette page reste en place.
+        // A settings page opened from outside (cog, microphone menu…) shows its
+        // section; a section already chosen that shows this page stays.
         if page.settings_panel() && !self.settings_section.shows(&page) {
             self.settings_section = settings_window::SettingsSection::from_page(&page);
         }
-        // La page « Gérer l'Espace » est remplacée par la fenêtre à onglets ;
-        // tous ses points d'entrée passent par ici.
+        // The "Manage the space" page is replaced by the window with tabs; all
+        // its entry points go through here.
         if page == Page::Space {
             let space = self
                 .preferences
@@ -798,8 +784,8 @@ impl SionApp {
             self.account_notice = None;
         }
         if page == Page::Discover {
-            // Liste relue à chaque ouverture ; saisies et demandes en cours
-            // sont conservées.
+            // List read again at each opening; the inputs and requests in
+            // progress are kept.
             if self.directory.is_some() {
                 self.directory_browse(cx);
             } else {
@@ -834,9 +820,9 @@ impl SionApp {
                 }
             } else if self.preview_mode && page.account_panel() {
                 if let Some(o) = &mut self.overlay {
-                    // Fixtures réalistes : l'appareil courant « APERCU » est
-                    // celui de`EtatConnexion` en aperçu, les autres permettent
-                    // de voir le badge et le bouton de suppression.
+                    // Realistic fixtures: the current device "APERCU" is that
+                    // of `EtatConnexion` in preview mode, the others show the
+                    // badge and the delete button.
                     let now = chrono::Utc::now().timestamp_millis();
                     o.data = match page {
                         Page::Profile => json!({"ignored_count":2,"server_admin":false}),
@@ -869,7 +855,6 @@ impl SionApp {
                 self.overlay_query(query, String::new());
             }
         }
-        #[cfg(feature = "native-voice")]
         if !self.preview_mode && matches!(page, Page::Audio | Page::Camera) {
             self.backend
                 .voice
@@ -908,10 +893,10 @@ impl SionApp {
         } else {
             None
         };
-        // Cloné avant l'emprunt mutable de l'overlay : l'icône du salon en
-        // création part dans les champs du formulaire.
+        // Cloned before the mutable borrow of the overlay: the icon of the room
+        // being created goes into the fields of the form.
         let new_room_avatar = self.admin.form_avatar.clone();
-        // Espaces et salons cochés dans le formulaire de validation.
+        // Spaces and rooms ticked in the approval form.
         let admission = self.admission_fields();
         let Some(overlay) = &mut self.overlay else {
             return;
@@ -924,7 +909,7 @@ impl SionApp {
         }
         let kind = kind.clone();
         if matches!(kind, FormKind::LogoutConfirm) {
-            // Tauri : la confirmation ferme la session, sans autre mutation.
+            // The confirmation closes the session, without another mutation.
             if self.preview_mode {
                 self.preview_settings_action("account-logout", "");
                 self.overlay = self.previous_overlay.take();
@@ -939,9 +924,9 @@ impl SionApp {
             return;
         }
         if matches!(kind, FormKind::ImportSound | FormKind::ImportMeme) {
-            // Clavier = souris : Entrée sur la carte fichier déclenche le même
-            // envoi en un clic ; sur la carte lien, le même geste que
-            // Télécharger (sonde et gardes internes, jamais une publication).
+            // Keyboard = mouse: Enter on the file card triggers the same
+            // one-click sending; on the link card, the same gesture as Download
+            // (probe and inner guards, never a publication).
             let url_mode = crate::imports::ImportDraft::from_value(&overlay.data["draft"]).mode
                 == crate::imports::SourceMode::Url;
             let action = if url_mode {
@@ -984,11 +969,10 @@ impl SionApp {
         for (key, value) in &overlay.flags {
             fields.insert((*key).into(), Value::Bool(*value));
         }
-        // Icône choisie dans « Créer un canal » : elle part avec la création
-        // et le backend l'applique après coup (`changer_avatar_salon`), comme
-        // Tauri où le fichier est téléversé hors du formulaire.
-        if matches!(kind, FormKind::CreateRoom) {
-            if let Some(avatar) = &new_room_avatar {
+        // Icon chosen in "Create a room": it leaves with the creation and the
+        // backend applies it afterwards (`changer_avatar_salon`).
+        if matches!(kind, FormKind::CreateRoom)
+            && let Some(avatar) = &new_room_avatar {
                 use base64::Engine;
                 fields.insert(
                     "avatar".into(),
@@ -996,7 +980,6 @@ impl SionApp {
                 );
                 fields.insert("avatar_mime".into(), json!(avatar.mime));
             }
-        }
         if matches!(kind, FormKind::Poll) {
             let answers: Vec<String> = poll::POLL_ANSWER_KEYS
                 .iter()
@@ -1046,7 +1029,7 @@ impl SionApp {
             };
             fields.insert("answers".into(), json!(answers));
             fields.insert("ends_ts".into(), json!(ends));
-            // Contrôle privé : la soumission est journalisée sans session.
+            // Private check: the submission is logged without a session.
             #[cfg(debug_assertions)]
             if let Some(directory) = &preview_directory {
                 let _ = std::fs::write(
@@ -1081,8 +1064,8 @@ impl SionApp {
         }
         if matches!(kind, FormKind::LoginQr) {
             let password = fields["password"].as_str().unwrap_or_default().to_owned();
-            // Gardé hors affichage : « Créer un nouveau code » ne le redemande
-            // pas (ConnexionTelephoneModal.tsx, `motDePasseRef`).
+            // Kept off the screen: "Create a new code" does not ask for it
+            // again.
             self.login_qr_password = Some(password.clone());
             self.login_qr_connected = None;
             if self.preview_mode {
@@ -1098,8 +1081,8 @@ impl SionApp {
             return;
         }
         if matches!(kind, FormKind::RemoveDevice) && self.preview_mode {
-            // Aperçu : l'intention (identifiant visé) est consignée, la ligne
-            // disparaît comme après un rechargement, aucun serveur n'est joint.
+            // Preview: the intent (target identifier) is recorded, the line
+            // disappears as after a reload, no server is contacted.
             let target = self
                 .overlay
                 .as_ref()
@@ -1154,11 +1137,10 @@ impl SionApp {
             && room.is_empty()
             && self.rooms.iter().any(|room| room.is_space)
         {
-            // Comme Tauri (`matrixService.createChannel`) : des Espaces
-            // existent mais aucun n'est actif, on refuse plutôt que de créer
-            // un salon détaché.
+            // Spaces exist but none is active: refuse rather than create a
+            // detached room.
             if let Some(overlay) = &mut self.overlay {
-                overlay.error = Some(t("gpui.adminCreateNeedsSpace").into());
+                overlay.error = Some(t("admin.actions.createNeedsSpace").into());
             }
             cx.notify();
             return;
@@ -1188,15 +1170,14 @@ impl SionApp {
             FormKind::DeleteAccount => Mutation::DeleteAccount,
             FormKind::CreateRoom => {
                 if self.admin.open && !room.is_empty() {
-                    // Création dans l'Espace actif : le salon y est lié et ses
-                    // membres invités (`SpaceCreateRoom`), comme Tauri.
+                    // Creation in the active space: the room is linked to it
+                    // and its members invited (`SpaceCreateRoom`).
                     Mutation::SpaceCreateRoom
                 } else {
                     Mutation::CreateRoom
                 }
             }
-            FormKind::CreateSpace => Mutation::CreateSpace,
-            // Lien, alias ou ID ; salon ou Espace ; entre ou demande l'accès.
+            // Link, alias or ID; room or space; enters or asks for access.
             FormKind::JoinRoom => Mutation::JoinAny,
             FormKind::DirectMessage => Mutation::DirectMessage,
             FormKind::Password => Mutation::Password,
@@ -1217,8 +1198,8 @@ impl SionApp {
             _ => return,
         };
         if matches!(kind, FormKind::DeleteBoardEntry) {
-            // Son raccourci part quand la board relue ne contient plus
-            // l'entrée (board_shortcuts.rs, `refresh_board_shortcuts`).
+            // Its shortcut goes when the board read again no longer contains
+            // the entry (board_shortcuts.rs, `refresh_board_shortcuts`).
             self.board_delete_pending = Some((self.board.clone(), target.clone()));
         }
         let id = self.next_request();
@@ -1266,10 +1247,10 @@ impl SionApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        // La visionneuse d'images est une lightbox plein espace, peinte en
-        // dernier : elle ne passe pas par la carte modale générique. Elle
-        // reste affichée pendant le décodage intra-galerie (`image_gallery`
-        // survit à la requête), pour que le fil derrière reste inerte.
+        // The picture viewer is a full-space lightbox, painted last: it does
+        // not go through the generic modal card. It stays displayed during the
+        // decoding within the gallery (`image_gallery` outlives the request),
+        // so that the timeline behind stays inert.
         if self.image_gallery.is_some()
             || self
                 .overlay
@@ -1332,27 +1313,21 @@ impl SionApp {
             return div().into_any_element();
         };
         let title = overlay.title.clone();
-        // Confirmation sans champ : la fenêtre prend la hauteur de son texte
-        // et de ses boutons, sans zone défilante ni hauteur minimale.
+        // Confirmation without a field: the window takes the height of its text
+        // and buttons, without a scrolling area nor a minimum height.
         let confirm_only = matches!(
             overlay.kind,
             OverlayKind::Form(FormKind::DeleteBoardEntry | FormKind::LogoutConfirm)
         ) && overlay.fields.is_empty()
             && overlay.flags.is_empty();
-        // Kick, expulsion, bannissement : une phrase et une ligne de raison.
-        // Étroite et à la hauteur de son contenu, comme la fenêtre Tauri.
+        // Kick, ban: a sentence and a reason line. Narrow and at the height of
+        // its content.
         let moderation = matches!(
             overlay.kind,
             OverlayKind::Form(FormKind::Kick | FormKind::VoiceKick | FormKind::Ban)
         );
-        // Mot de passe avant le QR : une explication de deux lignes au-dessus
-        // du champ, que l'estimation par champ ne compte pas (les boutons
-        // sortaient de la fenêtre). À la hauteur de son contenu, erreur de
-        // mot de passe comprise.
-        // Le QR téléphone aussi : code et étapes côte à côte, sans le vide
-        // d'une hauteur fixe.
-        // Fenêtre du lecteur : à la hauteur de son contenu (la vidéo et sa
-        // bande, ou la seule rangée d'un son, étroite).
+        // Player window: at the height of its content (the video and its strip,
+        // or the single row of a sound, narrow).
         let audio_player = matches!(
             &overlay.kind,
             OverlayKind::Player(player) if !super::inline_player::popup_has_video(player)
@@ -1374,8 +1349,8 @@ impl SionApp {
             if matches!(overlay.kind, OverlayKind::Form(FormKind::LoginQr))
                 && overlay.data["qr"] == true
             {
-                // Étapes + QR 240 + décompte + avertissement : la fenêtre du
-                // téléphone est plus haute qu'un formulaire d'une ligne.
+                // Steps + 240 QR + countdown + warning: the window of the phone
+                // is higher than a one-line form.
                 640.
             } else {
                 (overlay.fields.len() as f32 * 70. + overlay.flags.len() as f32 * 42. + 170.)
@@ -1388,8 +1363,8 @@ impl SionApp {
             OverlayKind::ChatVideo | OverlayKind::MessagePreview(_) => div().into_any_element(),
             OverlayKind::Form(_) => self.render_form(cx),
             OverlayKind::Page(page) => self.render_page(page.clone(), window, cx),
-            // Rendue par l'early return ci-dessus : la branche ne peut être
-            // atteinte que si la lightbox a cédé la place entre-temps.
+            // Rendered by the early return above: this branch can only be
+            // reached when the lightbox gave way in the meantime.
             OverlayKind::Image { .. } => div().into_any_element(),
             OverlayKind::Player(player) => {
                 let height =
@@ -1444,8 +1419,8 @@ impl SionApp {
             .flex()
             .flex_col()
             .gap_5()
-            // Le voile ferme sur `on_mouse_down` : un clic dans le panneau
-            // (dont la visionneuse d'images) ne doit pas le refermer.
+            // The veil closes on `on_mouse_down`: a click in the panel (picture
+            // viewer included) must not close it.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(|_, _, cx| cx.stop_propagation())
             .child(
@@ -1482,7 +1457,7 @@ impl SionApp {
                 );
             }
             if overlay.request.is_some() {
-                dialog = dialog.child(self.caption(t("gpui.ui.loading")));
+                dialog = dialog.child(self.caption(t("common.loading")));
             }
             if let Some(progress) = &overlay.success {
                 dialog = dialog.child(self.caption(progress.clone()));
@@ -1509,7 +1484,7 @@ impl SionApp {
             overlay.kind,
             OverlayKind::Form(FormKind::Kick | FormKind::VoiceKick | FormKind::Ban)
         );
-        // Kick, expulsion, bannissement : espacement serré de la fenêtre Tauri.
+        // Kick, ban: tight spacing.
         let mut body = div()
             .flex()
             .flex_col()
@@ -1551,7 +1526,7 @@ impl SionApp {
                 .to_owned();
             let key = match kind {
                 FormKind::VoiceKick => "contextMenu.kickConfirm",
-                FormKind::Kick => "gpui.kickConfirm",
+                FormKind::Kick => "contextMenu.kickRoomConfirm",
                 _ => "gpui.banConfirm",
             };
             body = body.child(
@@ -1662,8 +1637,8 @@ impl SionApp {
             let p = self.palette;
             let connected = self.login_qr_connected.clone();
             if let Some(name) = connected {
-                // Le QR a servi : pastille verte, nom du téléphone, et la
-                // vérification à accepter ici.
+                // The QR code was used: green badge, name of the phone, and the
+                // verification to accept here.
                 body = body
                     .child(
                         div()
@@ -1708,7 +1683,7 @@ impl SionApp {
                     )
                     .child(div().flex().justify_end().child(self.dialog_button(
                         "cancel-form",
-                        t("qr.close"),
+                        t("common.close"),
                         UiAction::Close,
                         DialogButton::Primary,
                         true,
@@ -1723,8 +1698,8 @@ impl SionApp {
                 let progress = account_devices::qr_progress(issued_at, expires_at, now);
                 const CODE: f32 = 196.;
 
-                // Le code sur sa carte blanche (l'image porte sa marge
-                // claire), une barre de validité et le temps restant.
+                // The code on its white card (the picture carries its light
+                // margin), a validity bar and the time left.
                 let mut code = div()
                     .relative()
                     .size(px(CODE))
@@ -1793,7 +1768,7 @@ impl SionApp {
                             .child(self.record_bounds("login-qr-countdown")),
                     );
 
-                // Les trois étapes, numérotées sur des pastilles.
+                // The three steps, numbered on badges.
                 let mut steps = div()
                     .relative()
                     .flex()
@@ -1863,7 +1838,7 @@ impl SionApp {
                     .child(div().flex().gap(px(28.)).child(left).child(right))
                     .child(div().flex().justify_end().child(self.dialog_button(
                         "cancel-form",
-                        t("auth.cancel"),
+                        t("common.cancel"),
                         UiAction::Close,
                         DialogButton::Secondary,
                         true,
@@ -1936,7 +1911,7 @@ impl SionApp {
                     .gap_2()
                     .child(self.dialog_button(
                         "cancel-form",
-                        t("camera.cancel"),
+                        t("common.cancel"),
                         UiAction::Close,
                         DialogButton::Secondary,
                         true,
@@ -1980,10 +1955,10 @@ impl SionApp {
             | Page::About => self.render_settings(page, window, cx),
             #[cfg(debug_assertions)]
             Page::Notifications => self.render_settings(page, window, cx),
-            // La page d'espace n'existe plus : `open_page` ouvre la fenêtre.
+            // There is no space page: `open_page` opens the window.
             Page::Space => div().into_any_element(),
             Page::Discover | Page::People => self.render_directory(page == Page::People, window, cx),
-            // L'administration est une fenêtre à part (`render_admin_window`).
+            // The administration is a separate window (`render_admin_window`).
             Page::Admin => div().into_any_element(),
         }
     }
@@ -2031,8 +2006,8 @@ impl SionApp {
                 cx,
             ));
         } else {
-            // Découvrir : champ unique, annuaire (le sien ou un autre
-            // serveur) et demandes d'accès, partagés avec l'assistant.
+            // Discover: single field, directory (one's own or another server)
+            // and requests to join, shared with the assistant.
             return body
                 .child(self.render_directory_block(window, cx))
                 .child(
@@ -2091,7 +2066,7 @@ impl SionApp {
                             if people {
                                 t("gpui.ui.message")
                             } else {
-                                t("transcript.joinShort")
+                                t("common.join")
                             },
                             UiAction::Mutate(
                                 if people {
@@ -2111,7 +2086,7 @@ impl SionApp {
     }
 }
 
-/// Titre de la surface ouverte par `UiAction::Page`.
+/// Title of the surface opened by `UiAction::Page`.
 pub(super) fn page_title(page: &Page) -> &'static str {
     match page {
         Page::Discover => t("gpui.ui.discover_channels"),

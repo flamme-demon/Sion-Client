@@ -4,11 +4,11 @@ use gpui_component::menu::{ContextMenuExt, PopupMenuItem};
 use std::hash::{Hash, Hasher};
 use std::sync::{LazyLock, Mutex};
 
-/// Boards dont les détails ont déjà été demandés, avec l'instant de la
-/// demande. `Event::Details` ne rend pas de marqueur réutilisable (un échec
-/// ferait repartir la requête à chaque frame) et `selecting_rooms` est retiré
-/// par ce même événement : ce cache borne les demandes à une par minute et par
-/// salon. Intérim tant que `Event::Boards` ne porte pas le niveau du board.
+/// Boards whose details were already requested, with the time of the request.
+/// `Event::Details` returns no reusable marker (a failure would send the
+/// request again at each frame) and `selecting_rooms` is removed by this same
+/// event: this cache limits the requests to one per minute and per room, since
+/// `Event::Boards` does not carry the level of the board.
 static BOARD_DETAILS_REQUESTS: LazyLock<Mutex<HashMap<String, Instant>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
@@ -24,19 +24,17 @@ fn board_details_due(board: &str) -> bool {
     }
 }
 
-/// Niveau de modération des mèmes (`MemeboardPanel.tsx`, `NIVEAU_MODERATION`) :
-/// la suppression du mème d'un autre est réservée à ce niveau **dans le salon
-/// des boards**.
+/// Moderation level of the memes: deleting someone else's meme is reserved to
+/// this level **in the board room**.
 const BOARD_MODERATION_LEVEL: i64 = 50;
 
-/// Galerie Voix : `minmax(150px, 1fr)` et `gap: 10` de
-/// `VoicePanel.tsx:658`. La largeur des cellules se déduit de ces deux
-/// valeurs ; aucune constante de colonnes arbitraire.
+/// Voice gallery: like `minmax(150px, 1fr)` with a gap of 10. The width of the
+/// cells is deduced from these two values; no arbitrary column constant.
 const VOICE_CARD_MIN_WIDTH: f32 = 150.;
 const VOICE_CARD_GAP: f32 = 10.;
 
-/// Libellés de `TTS_MODEL_LABELS` (`src/services/ttsService.ts`) : le cœur ne
-/// renvoie que l'identifiant du modèle.
+/// The core only returns the identifier of the model. Same labels as
+/// `TTS_MODEL_LABELS` (`src/services/ttsService.ts`).
 pub(super) fn tts_model_label(model: &str) -> &str {
     match model {
         "chatterbox" => "Chatterbox",
@@ -46,26 +44,23 @@ pub(super) fn tts_model_label(model: &str) -> &str {
     }
 }
 
-/// Droits d'une carte de board, calculés depuis le salon qui possède les
-/// entrées uniquement.
+/// Rights of a board card, computed only from the room that owns the entries.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct BoardRights {
     pub edit: bool,
     pub delete: bool,
 }
 
-/// Reproduit les règles Tauri des cartes :
+/// Rules of the cards:
 ///
-/// - son (`SoundboardPanel.tsx:503-508`) : tout rédacteur du salon des boards
-///   voit éditer **et** supprimer, même sur le son d'un autre auteur ;
-/// - mème (`MemeboardPanel.tsx:329-334`, `:476`, `:510-512`) : même droit
-///   d'écriture pour éditer, mais supprimer le mème d'un autre exige le niveau
-///   de modération du salon des boards (`getMemberPowerLevel(roomId, moi) >=
-///   50`).
+/// - sound: anyone who can write in the board room can edit **and** delete,
+///   even someone else's sound;
+/// - meme: same writing right to edit, but deleting someone else's meme
+///   requires the moderation level of the board room.
 ///
-/// `level` est le niveau de puissance dans le salon des boards, jamais celui
-/// du salon actif : un opérateur du salon actif n'a aucun droit ici s'il n'est
-/// pas rédacteur/modérateur du board.
+/// `level` is the power level in the board room, never that of the active room:
+/// an operator of the active room has no right here unless they can write in or
+/// moderate the board.
 pub(super) fn board_entry_rights(
     meme: bool,
     can_write: bool,
@@ -105,8 +100,8 @@ enum Grid {
     Library,
 }
 
-/// La rangée d'outils se dédouble quand les onglets et le volume ne tiennent
-/// plus à côté du champ de recherche et du sélecteur de catégories.
+/// The row of tools splits in two when the tabs and the volume no longer fit
+/// next to the search field and the category selector.
 pub(super) const NARROW_STRIP: f32 = 530.;
 
 fn strip_size(width: f32, height: f32) -> (usize, f32, f32) {
@@ -129,9 +124,9 @@ mod tests_board_strip {
     }
 }
 
-/// Niveau de puissance dans le salon propriétaire des boards (`board`), jamais
-/// celui du salon actif. `None` quand le salon est inconnu : la modération
-/// reste alors masquée plutôt que d'emprunter les droits du salon actif.
+/// Power level in the room that owns the boards (`board`), never that of the
+/// active room. `None` when the room is unknown: the moderation then stays
+/// hidden rather than borrowing the rights of the active room.
 pub(super) fn board_power_level_for(
     board: Option<&str>,
     details: &HashMap<String, Arc<DetailsSalon>>,
@@ -142,10 +137,8 @@ pub(super) fn board_power_level_for(
 }
 
 impl SionApp {
-    /// Niveau de puissance dans le salon propriétaire des boards (`self.board`),
-    /// jamais celui du salon actif. `None` quand le salon est inconnu : la
-    /// modération reste alors masquée plutôt que d'emprunter les droits du
-    /// salon actif.
+    /// Power level in the room that owns the boards (`self.board`), see
+    /// [`board_power_level_for`].
     fn board_power_level(&self) -> Option<i64> {
         board_power_level_for(self.board.as_deref(), &self.details)
     }
@@ -189,17 +182,14 @@ impl SionApp {
         } else {
             &self.preferences.sound_counts
         };
-        // Les droits de modération sont ceux du salon qui possède les boards,
-        // pas du salon actif : Tauri lit `getMemberPowerLevel(roomId, moi)` sur
-        // le salon de la soundboard. La sélection d'un salon ne charge pas ses
-        // détails ; on les demande une fois, borné par `board_details_due`.
-        if !self.preview_mode {
-            if let Some(board) = self.board.clone() {
-                if !self.details.contains_key(&board) && board_details_due(&board) {
+        // The moderation rights are those of the room that owns the boards, not
+        // of the active room. Selecting a room does not load its details; they
+        // are requested once, limited by `board_details_due`.
+        if !self.preview_mode
+            && let Some(board) = self.board.clone()
+                && !self.details.contains_key(&board) && board_details_due(&board) {
                     self.backend.dispatch(Action::MemberDetails(board));
                 }
-            }
-        }
         let board_level = self.board_power_level();
         let mut entries: Vec<BoardCard> = if meme {
             self.memes
@@ -335,7 +325,7 @@ impl SionApp {
                 self.board_pill(
                     format!("{panel}-all"),
                     if meme {
-                        t("memeboard.all")
+                        t("common.all")
                     } else {
                         t("soundboard.allCategories")
                     }
@@ -486,7 +476,7 @@ impl SionApp {
                 ("🔥 Top".into(), UiAction::BoardTop(meme)),
                 (
                     if meme {
-                        t("memeboard.all")
+                        t("common.all")
                     } else {
                         t("soundboard.allCategories")
                     }
@@ -514,7 +504,7 @@ impl SionApp {
                         "🔥 Top".into()
                     } else if selected.is_empty() {
                         if meme {
-                            t("memeboard.all")
+                            t("common.all")
                         } else {
                             t("soundboard.allCategories")
                         }
@@ -537,7 +527,7 @@ impl SionApp {
             body = body.child(self.board_tabs(false, cx));
         }
         if !meme && self.board_voice_tab && self.board_can_upload {
-            // Voix garde ses onglets, sans les outils réservés aux sons.
+            // Voice keeps its tabs, without the tools reserved to the sounds.
             if horizontal {
                 body = body.child(
                     div()
@@ -688,11 +678,11 @@ impl SionApp {
                 .pt(px(4.))
                 .pb(px(if meme { 16. } else { 12. }))
                 .into_any_element();
-            // La liste virtualisée ne peint aucune barre : on la pose en
-            // superposition, au survol, comme les autres zones défilantes.
-            // `size_full` forçait la hauteur totale et cassait le flex :
-            // la liste recevait zéro pixel. Un conteneur flex banal laisse
-            // la grille prendre la place restante, la barre se pose dessus.
+            // The virtualised list paints no bar: it is laid over it, on hover,
+            // as for the other scrolling areas. `size_full` would force the
+            // total height and break the flex: the list would get zero pixels.
+            // A plain flex container lets the grid take the remaining room, the
+            // bar is laid on top.
             div()
                 .relative()
                 .flex()
@@ -718,8 +708,8 @@ impl SionApp {
         }
     }
 
-    /// La bande reste utilisable pendant l'animation, sans construire des
-    /// centaines de vignettes et de menus contextuels à chaque frame.
+    /// The strip stays usable during the animation, without building hundreds
+    /// of thumbnails and context menus at each frame.
     fn top_board_strip(
         &self,
         meme: bool,
@@ -860,8 +850,8 @@ impl SionApp {
         if shortcut.is_none() {
             self.forget_preview_bounds(&format!("board-keycap-{id}"));
         }
-        // Mème : la touche coiffe la vignette, en haut à gauche (les actions
-        // occupent la droite au survol).
+        // Meme: the key tops the thumbnail, at the top left (the actions take
+        // the right side on hover).
         if meme && let Some(key) = &shortcut {
             visual = visual.child(
                 self.keycap(key, true)
@@ -895,8 +885,7 @@ impl SionApp {
                     .text_ellipsis()
                     .child(entry.category.replace('/', " · ").to_uppercase()),
             );
-        // Son généré (TTS) : même pastille et même modèle que la carte Tauri
-        // (`tts.badge` + `tts.generatedWith`). Le cœur ne stocke que l'id.
+        // Generated sound (TTS): badge and model. The core only stores the id.
         if let Some(model) = entry.tts_model.as_deref() {
             description = description.child(
                 div()
@@ -965,7 +954,7 @@ impl SionApp {
             .on_click(cx.listener(move |this, _, window, cx| this.act(play.clone(), window, cx)))
             .child(visual)
             .child(description);
-        // Son : la touche en bas à droite de la carte.
+        // Sound: the key at the bottom right of the card.
         if !meme && let Some(key) = &shortcut {
             card = card.child(
                 self.keycap(key, true)
@@ -986,8 +975,8 @@ impl SionApp {
                 .invisible()
                 .group_hover("board-card", |d| d.visible())
                 .on_click(|_, _, cx| cx.stop_propagation());
-            // Tauri : le crayon suit le droit d'écriture du board ; la corbeille
-            // du mème suit l'auteur ou le niveau de modération du board.
+            // The pencil follows the writing right on the board; the bin of a
+            // meme follows the author or the moderation level of the board.
             if entry.can_edit {
                 actions = actions.child(
                     self.bare_control(
@@ -1031,7 +1020,7 @@ impl SionApp {
             }
             card = card.child(actions);
         }
-        // Clic droit : raccourci, puis favoris et Modifier, puis Supprimer.
+        // Right click: shortcut, then favourites and Edit, then Delete.
         let mut items: Vec<Option<CardMenuItem>> = vec![Some(CardMenuItem {
             probe: "shortcut",
             label: match &shortcut {
@@ -1048,7 +1037,7 @@ impl SionApp {
         if shortcut.is_some() {
             items.push(Some(CardMenuItem {
                 probe: "remove-shortcut",
-                label: t("gpui.boardShortcuts.menuRemove").to_owned(),
+                label: t("gpui.boardShortcuts.remove").to_owned(),
                 icon: IconName::X,
                 action: UiAction::BoardShortcutClear(meme, id.clone()),
                 danger: false,
@@ -1087,7 +1076,7 @@ impl SionApp {
             items.push(None);
             items.push(Some(CardMenuItem {
                 probe: "delete",
-                label: t("memeboard.delete").into(),
+                label: t("common.delete").into(),
                 icon: IconName::Trash,
                 action: UiAction::Form(FormKind::DeleteBoardEntry, id.clone()),
                 danger: true,
@@ -1184,7 +1173,7 @@ impl SionApp {
                 .p(px(4.))
                 .text_color(if enabled { p.text } else { p.error })
                 .tooltip({
-                    // Interrupteur : dire ce qu'il coupe, et sa touche.
+                    // Switch: say what it cuts, and its key.
                     let mut text = t(match (meme, enabled) {
                         (false, true) => "gpui.boardShortcuts.disableSoundboard",
                         (false, false) => "gpui.boardShortcuts.enableSoundboard",
@@ -1265,8 +1254,8 @@ impl SionApp {
     }
 
     fn render_voice_library(&mut self, width: f32, cx: &mut Context<Self>) -> AnyElement {
-        // Une voix ouverte occupe le module : le formulaire inline remplace la
-        // galerie (parcours `VoicePanel.tsx`), aucune modale n'est ouverte.
+        // An open voice takes the module: the inline form replaces the gallery,
+        // no dialog is opened.
         if self.voice_panel.ouverte.is_some() {
             return self.render_voice_form(cx);
         }
@@ -1277,10 +1266,10 @@ impl SionApp {
             .filter(|s| s.kind == "voice")
             .cloned()
             .collect();
-        // `VoicePanel.tsx:658` : `repeat(auto-fill, minmax(150px, 1fr))`, 10 px
-        // d'écart, 16 px de marge. La largeur vient du module réel passé par
-        // `render_board` : à 280 px une seule colonne occupe toute la largeur,
-        // à 475 px deux colonnes de 216,5 px se la partagent sans vide à droite.
+        // Like `repeat(auto-fill, minmax(150px, 1fr))`, 10 px gap, 16 px margin.
+        // The width comes from the real module passed by `render_board`: at 280
+        // px a single column takes the whole width, at 475 px two columns of
+        // 216.5 px share it without an empty space on the right.
         let width = width.max(1.);
         let pad = if width >= 220. { 16. } else { 8. };
         let available = (width - pad * 2.).max(1.);
@@ -1315,12 +1304,11 @@ impl SionApp {
             .iter()
             .map(|voice| self.render_voice_card(voice, card_width, cx))
             .collect();
-        // L'extrait local est un membre de la même grille, pas un bloc à part
-        // (`VoicePanel.tsx:727-737`).
+        // The local excerpt is a member of the same grid, not a separate block.
         cards.push(self.render_local_voice_card(card_width, cx));
-        // Rangées manuelles : chaque cellule garde la largeur d'une colonne
-        // pleine, y compris la dernière rangée partielle ; contrairement à un
-        // `flex_wrap` de cartes fixes, les pleines rangées occupent la largeur.
+        // Manual rows: each cell keeps the width of a full column, including
+        // the last partial row; unlike a `flex_wrap` of fixed cards, the full
+        // rows take the whole width.
         let mut grid = div()
             .relative()
             .w_full()
@@ -1342,8 +1330,8 @@ impl SionApp {
         }
         grid = grid.child(self.record_bounds("voice-gallery"));
         let zone = self.with_scrollbar("voice-library", ScrollbarAxis::Vertical, body.child(grid));
-        // Le cadre est enregistré hors de la zone défilante : un enfant absolu
-        // d'une zone défilante est translaté avec le contenu.
+        // The frame is recorded outside the scrolling area: an absolute child
+        // of a scrolling area moves with the content.
         div()
             .relative()
             .flex()
@@ -1356,9 +1344,9 @@ impl SionApp {
             .into_any_element()
     }
 
-    /// Portrait d'une voix : pastille ronde de 44 px, emoji de repli à 24 px
-    /// comme `VoicePanel.tsx:676` (l'avatar générique à initiales utilise
-    /// 14 px). L'image passe par le cache et le décodeur partagés.
+    /// Portrait of a voice: round 44 px badge, fallback emoji at 24 px (the
+    /// generic avatar with initials uses 14 px). The picture goes through the
+    /// shared cache and decoder.
     fn render_voice_portrait(&mut self, url: Option<&str>, emoji: &str) -> AnyElement {
         let p = self.palette;
         let mut tile = div()
@@ -1398,9 +1386,9 @@ impl SionApp {
         let card_key = format!("voice-card-{}", voice.event_id);
         let portrait_key = format!("voice-portrait-{}", voice.event_id);
         let badge_key = format!("voice-badge-{}", voice.event_id);
-        // `Son::avatar_url` vient de `com.sion.soundboard.avatar`
-        // (`sion.rs:164,204`) : c'est le portrait enregistré avec la voix,
-        // jamais l'avatar Matrix de l'auteur. Le repli emoji reste entier.
+        // `Son::avatar_url` comes from `com.sion.soundboard.avatar`: it is the
+        // portrait saved with the voice, never the Matrix avatar of the author.
+        // The emoji fallback stays whole.
         let portrait = self.render_voice_portrait(
             voice.avatar_url.as_deref(),
             voice.emoji.as_deref().unwrap_or("🗣️"),
@@ -1559,17 +1547,17 @@ impl SionApp {
             div()
                 .text_size(px(11.))
                 .text_color(p.muted)
-                .child(t("tts.useLocalHint")),
+                .child(t("soundboard.modeFile")),
         )
         .child(self.record_bounds("voice-local-card"))
         .into_any_element()
     }
 }
 
-/// Largeur utile d'une rangée de la galerie Voix → nombre de colonnes et
-/// largeur d'une cellule. Reproduit `repeat(auto-fill, minmax(150px, 1fr))` :
-/// `n` colonnes tiennent si `n * 150 + (n - 1) * 10 <= largeur`; la dernière
-/// rangée partielle garde la largeur des colonnes pleines.
+/// Useful width of a row of the Voice gallery → number of columns and width of
+/// a cell. Like `repeat(auto-fill, minmax(150px, 1fr))`: `n` columns fit when
+/// `n * 150 + (n - 1) * 10 <= width`; the last partial row keeps the width of
+/// the full columns.
 fn voice_gallery_layout(available: f32) -> (usize, f32) {
     let available = available.max(1.);
     let columns = ((available + VOICE_CARD_GAP) / (VOICE_CARD_MIN_WIDTH + VOICE_CARD_GAP))
@@ -1589,7 +1577,7 @@ mod tests_galerie_voix {
 
     #[test]
     fn panneau_280_une_colonne_pleine_largeur() {
-        // 280 - 2 * 16 = 248 px utiles : une seule carte, toute la largeur.
+        // 280 - 2 * 16 = 248 useful px: a single card, the whole width.
         let (columns, width) = voice_gallery_layout(248.);
         assert_eq!(columns, 1);
         assert!(proche(width, 248.), "{width}");
@@ -1597,7 +1585,7 @@ mod tests_galerie_voix {
 
     #[test]
     fn panneau_475_deux_colonnes_egales_sans_vide() {
-        // 475 - 32 = 443 px utiles : deux cartes de 216,5 px, 10 px d'écart.
+        // 475 - 32 = 443 useful px: two cards of 216.5 px, 10 px gap.
         let (columns, width) = voice_gallery_layout(443.);
         assert_eq!(columns, 2);
         assert!(proche(width, 216.5), "{width}");
@@ -1646,8 +1634,8 @@ mod tests_droits_boards {
 
     #[test]
     fn son_editable_et_supprimable_par_tout_redacteur() {
-        // SoundboardPanel.tsx:503-508 : `canUpload` seul décide des deux
-        // actions, sans regarder l'auteur.
+        // The writing right alone decides both actions, without looking at the
+        // author.
         assert_eq!(
             board_entry_rights(false, true, false, None),
             droits(true, true)
@@ -1660,8 +1648,7 @@ mod tests_droits_boards {
 
     #[test]
     fn son_sans_droit_ecriture_ne_montre_aucune_action() {
-        // Même l'auteur du son : Tauri enveloppe les deux boutons dans
-        // `canUpload`.
+        // Even the author of the sound: both buttons require the writing right.
         assert_eq!(
             board_entry_rights(false, false, true, Some(100)),
             droits(false, false)
@@ -1691,9 +1678,9 @@ mod tests_droits_boards {
 
     #[test]
     fn moderateur_du_salon_actif_sans_droit_sur_le_board() {
-        // Le niveau passé est celui du salon des boards ; `None` représente un
-        // board dont les détails manquent. Un opérateur du salon actif (niveau
-        // 100 ailleurs) ne doit ni éditer ni supprimer le mème d'un autre.
+        // The given level is that of the board room; `None` stands for a board
+        // whose details are missing. An operator of the active room (level 100
+        // elsewhere) must neither edit nor delete someone else's meme.
         assert_eq!(
             board_entry_rights(true, false, false, None),
             droits(false, false)
@@ -1702,21 +1689,21 @@ mod tests_droits_boards {
             ("!actif:serveur".to_owned(), details(100)),
             ("!board:serveur".to_owned(), details(10)),
         ]);
-        // Le salon actif est modérateur (100), pas le board (10) : c'est le
-        // board qui décide, et les entrées chargées viennent de lui.
+        // The active room has a moderator (100), the board does not (10): the
+        // board decides, and the loaded entries come from it.
         assert_eq!(
             board_power_level_for(Some("!board:serveur"), &details),
             Some(10)
         );
-        // Board legacy non résolu : les détails du salon actif ne sont jamais
-        // empruntés.
+        // Legacy board not resolved: the details of the active room are never
+        // borrowed.
         assert_eq!(board_power_level_for(None, &details), None);
     }
 
     #[test]
     fn seuil_de_moderation_du_board_a_50() {
-        assert_eq!(board_entry_rights(true, true, false, Some(49)).delete, false);
-        assert_eq!(board_entry_rights(true, true, false, Some(50)).delete, true);
+        assert!(!board_entry_rights(true, true, false, Some(49)).delete);
+        assert!(board_entry_rights(true, true, false, Some(50)).delete);
     }
 
     #[test]
@@ -1728,10 +1715,10 @@ mod tests_droits_boards {
     }
 }
 
-/// Entrée du menu du clic droit d'une carte de son ou de mème.
+/// Entry of the right click menu of a sound or meme card.
 #[derive(Clone)]
 struct CardMenuItem {
-    /// Sonde `board-menu-{probe}` (géométrie d'aperçu).
+    /// `board-menu-{probe}` probe (preview geometry).
     probe: &'static str,
     label: String,
     icon: IconName,

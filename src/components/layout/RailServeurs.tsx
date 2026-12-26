@@ -75,7 +75,7 @@ export function RailServeurs({ zone = "bottom" }: { zone?: ZonePanneau }) {
       <AccountPopover compact />
     </div>
   );
-  // Les côtés occupent le bord de l'application, avant ou après le menu des salons.
-  // Le portail conserve le chat et les panneaux montés pendant le déplacement.
+  // The sides take the edge of the application, before or after the menu of the
+  // rooms. The portal keeps the chat and the panels mounted during the move.
   return <><span ref={ancrer} hidden />{!horizontal && cadre ? createPortal(navigation, cadre) : navigation}</>;
 }

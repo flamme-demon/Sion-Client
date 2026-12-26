@@ -27,7 +27,8 @@ export function VerificationBanner({ compact = false }: { compact?: boolean }) {
   const verificationQr = useMatrixStore((s) => s.verificationQr);
   const verificationScanner = useMatrixStore((s) => s.verificationScanner);
   const [scan, setScan] = useState(false);
-  // Le scanner ne survit pas à l'étape `pret` (vérification annulée, emojis…).
+  // The scanner does not outlive the `pret` step (verification cancelled,
+  // emojis…).
   const [etapeVue, setEtapeVue] = useState(verificationStep);
   if (etapeVue !== verificationStep) {
     setEtapeVue(verificationStep);
@@ -44,8 +45,8 @@ export function VerificationBanner({ compact = false }: { compact?: boolean }) {
     verificationStep !== "idle" && verificationStep !== "done";
   const isVisible = needsVerification || hasActiveIncomingVerification;
 
-  // Une vérification qui démarre — reçue d'un autre appareil, ou lancée
-  // d'elle-même après une connexion par QR code — déploie la bannière.
+  // A verification that starts, received from another device or started by
+  // itself after a QR code sign-in, unfolds the banner.
   const prevStepRef = useRef(verificationStep);
   useEffect(() => {
     const avant = prevStepRef.current;
@@ -59,9 +60,9 @@ export function VerificationBanner({ compact = false }: { compact?: boolean }) {
 
   if (!isVisible) return null;
 
-  // Rail : la bannière (flux de vérification, saisie de clé) ne tient pas
-  // dans 72px. Une pastille la signale — la masquer tout à fait rendait une
-  // demande de vérification invisible (29/09) ; un clic déploie le menu.
+  // Rail: the banner (verification flow, key entry) does not fit in 72 px. A
+  // dot signals it, since hiding it altogether made a verification request
+  // invisible; a click unfolds the menu.
   if (compact) {
     const libelle = hasActiveIncomingVerification
       ? t("auth.incomingVerification")
@@ -111,7 +112,9 @@ export function VerificationBanner({ compact = false }: { compact?: boolean }) {
     setMode("choose");
   };
 
-  /** QR lu par la caméra : un QR de vérification Matrix commence par « MATRIX ». */
+  /**
+   * QR code read by the camera: a Matrix verification QR code starts with "MATRIX".
+   */
   const lireQrVerification = async ({ octets }: QrLu): Promise<string | null> => {
     const entete = String.fromCharCode(...octets.slice(0, 6));
     if (entete !== "MATRIX") return t("qr.notVerificationCode");
@@ -129,6 +132,18 @@ export function VerificationBanner({ compact = false }: { compact?: boolean }) {
     dot: "var(--color-warning)",
   };
 
+  const attente = (
+    <div style={{ display: "flex", justifyContent: "center", padding: "8px 0" }}>
+      <div style={{
+        width: 24, height: 24,
+        border: `2px solid ${colors.text}`,
+        borderTopColor: "transparent",
+        borderRadius: "50%",
+        animation: "spin 0.8s linear infinite",
+      }} />
+    </div>
+  );
+
   const renderCrossDeviceContent = (step: VerificationStep, emojis: EmojiData[], error: string | null) => {
     if (step === "requesting" || step === "waiting") {
       return (
@@ -136,17 +151,9 @@ export function VerificationBanner({ compact = false }: { compact?: boolean }) {
           <div style={{ fontSize: 11, color: colors.text, opacity: 0.75, marginBottom: 10, lineHeight: 1.4 }}>
             {t("auth.crossDeviceWaiting")}
           </div>
-          <div style={{ display: "flex", justifyContent: "center", padding: "8px 0" }}>
-            <div style={{
-              width: 24, height: 24,
-              border: `2px solid ${colors.text}`,
-              borderTopColor: "transparent",
-              borderRadius: "50%",
-              animation: "spin 0.8s linear infinite",
-            }} />
-          </div>
+          {attente}
           <button onClick={handleBack} style={smallBtnStyle(false)}>
-            {t("auth.cancel")}
+            {t("common.cancel")}
           </button>
         </div>
       );
@@ -178,7 +185,7 @@ export function VerificationBanner({ compact = false }: { compact?: boolean }) {
             {t("qr.verifyEmojis")}
           </button>
           <button onClick={handleBack} style={{ ...smallBtnStyle(false), background: "transparent" }}>
-            {t("auth.cancel")}
+            {t("common.cancel")}
           </button>
           {scan && (
             <ScannerQr
@@ -280,15 +287,7 @@ export function VerificationBanner({ compact = false }: { compact?: boolean }) {
           <div style={{ fontSize: 11, color: colors.text, opacity: 0.75, lineHeight: 1.4 }}>
             {step === "qr-attente" ? t("qr.verifyWaitingOther") : t("auth.crossDeviceConfirmed")}
           </div>
-          <div style={{ display: "flex", justifyContent: "center", padding: "8px 0" }}>
-            <div style={{
-              width: 24, height: 24,
-              border: `2px solid ${colors.text}`,
-              borderTopColor: "transparent",
-              borderRadius: "50%",
-              animation: "spin 0.8s linear infinite",
-            }} />
-          </div>
+          {attente}
         </div>
       );
     }
@@ -324,7 +323,7 @@ export function VerificationBanner({ compact = false }: { compact?: boolean }) {
             {step === "cancelled" ? t("auth.crossDeviceCancelled") : t("auth.crossDeviceError")}
           </div>
           <button onClick={handleBack} style={smallBtnStyle(false)}>
-            {t("auth.crossDeviceRetry")}
+            {t("common.retry")}
           </button>
         </div>
       );
@@ -420,7 +419,7 @@ export function VerificationBanner({ compact = false }: { compact?: boolean }) {
                   padding: "0 0 8px 0", fontFamily: "inherit",
                 }}
               >
-                ← {t("auth.back")}
+                ← {t("common.back")}
               </button>
 
               {recoveryError && (

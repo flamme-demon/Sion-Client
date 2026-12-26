@@ -63,7 +63,7 @@ fn scan(directory: &Path, failures: &mut Vec<String>) {
             continue;
         }
         if path.file_name().and_then(|value| value.to_str()) == Some("no_external_ffmpeg.rs") {
-            continue; // le scanner contient les motifs par construction
+            continue; // the scanner contains the patterns by construction
         }
         let source = std::fs::read_to_string(&path).expect("lire un fichier source");
         let compact = source_without_comments(&source)

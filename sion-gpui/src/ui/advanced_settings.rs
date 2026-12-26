@@ -1,7 +1,7 @@
 use super::*;
 use super::settings_kit::KitButton;
 
-/// Morceaux de l'ancien onglet Avancé, répartis entre cinq rubriques.
+/// Parts of the former Advanced tab, spread over five sections.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum AdvancedPart {
     Updates,
@@ -114,7 +114,8 @@ impl SionApp {
                     failure = !*retried;
                     *retried = true;
                     data["settings_message"] = t("gpui.advanced.toolInstalled").into();
-                    // Copie gérée à jour : la carte doit passer à « À jour ».
+                    // Managed copy up to date: the card must switch to "Up to
+                    // date".
                     data["tools"] = overlay.data["tools"].clone();
                     data["tools"]["yt-dlp"]["version"] = "2026.02.01".into();
                     data["tools"]["yt-dlp"]["latest"] = "2026.02.01".into();
@@ -174,7 +175,7 @@ impl SionApp {
         #[cfg(not(debug_assertions))]
         let _ = (command, fields);
     }
-    /// Une rubrique tirée de l'ancien onglet Avancé.
+    /// A section taken from the former Advanced tab.
     pub(super) fn render_advanced_settings(&self, part: AdvancedPart, cx: &mut Context<Self>) -> AnyElement {
         let data = self
             .overlay
@@ -200,8 +201,8 @@ impl SionApp {
         }
     }
 
-    /// Modèles locaux, voix générées, yt-dlp, et le module vidéo s'il est en
-    /// panne (quand tout marche, ses versions n'apprennent rien à personne).
+    /// Local models, generated voices, yt-dlp, and the video module when it is
+    /// broken (when everything works, its versions teach nobody anything).
     fn render_tools(&self, body: Div, data: &Value, busy: bool, cx: &mut Context<Self>) -> Div {
         let models = self
             .kit_section(Some(t("gpui.advanced.modelsTitle")))
@@ -215,7 +216,7 @@ impl SionApp {
                         Some(
                             self.kit_button(
                                 "advanced-models",
-                                t("gpui.settingsWindow.open"),
+                                t("common.open"),
                                 UiAction::Page(Page::Models),
                                 KitButton::Ghost,
                                 true,
@@ -282,7 +283,7 @@ impl SionApp {
             .child(self.kit_group("advanced-tts-card", tts))
             .child(self.kit_note(t("tts.settings.hint")))
             .child(self.advanced_feedback_for("tts"));
-        // Ordre de Tauri : voix générées, yt-dlp, modèles locaux.
+        // Order: generated voices, yt-dlp, local models.
         let mut body = body
             .child(voices)
             .child(self.render_tool_card("yt-dlp", data, busy, cx))
@@ -293,7 +294,7 @@ impl SionApp {
         body.child(models)
     }
 
-    /// Purge du cache, avec sa confirmation sur la même ligne.
+    /// Purge of the cache, with its confirmation on the same line.
     fn render_purge(&self, busy: bool, cx: &mut Context<Self>) -> Div {
         let confirm = self
             .overlay
@@ -306,7 +307,7 @@ impl SionApp {
                 .flex_shrink_0()
                 .child(self.kit_button(
                     "advanced-purge-cancel",
-                    t("camera.cancel"),
+                    t("common.cancel"),
                     UiAction::Check("purge-confirm"),
                     KitButton::Ghost,
                     !busy,
@@ -374,7 +375,7 @@ impl SionApp {
                         overlay
                             .success
                             .clone()
-                            .unwrap_or_else(|| t("gpui.ui.loading").into()),
+                            .unwrap_or_else(|| t("common.loading").into()),
                     ),
                 );
             } else if let Some(message) = overlay.data["settings_message"].as_str() {
@@ -397,7 +398,7 @@ impl SionApp {
         let ready = status.is_object();
         let blocked = busy || !ready;
         let state = if !ready {
-            t("gpui.ui.loading").to_owned()
+            t("common.loading").to_owned()
         } else if active {
             let time = chrono::DateTime::from_timestamp(expires as i64, 0)
                 .map(|t| t.with_timezone(&chrono::Local).format("%H:%M").to_string())
@@ -484,7 +485,7 @@ impl SionApp {
                 Some(
                     self.kit_button(
                         "advanced-diagnostic-folder",
-                        t("gpui.settingsWindow.open"),
+                        t("common.open"),
                         UiAction::Native("settings-diagnostic-folder", Value::Null),
                         KitButton::Ghost,
                         !blocked,
@@ -633,9 +634,9 @@ impl SionApp {
         section.child(self.advanced_feedback_for("tauri-import"))
     }
 
-    /// yt-dlp en un coup d'œil : un état (installé, à jour, à mettre à jour,
-    /// absent), d'où vient l'exécutable, et une seule action selon l'état.
-    /// Le chemin personnalisé, rarement utile, se déplie sous son interrupteur.
+    /// yt-dlp at a glance: a state (installed, up to date, to update, missing),
+    /// where the executable comes from, and a single action following the
+    /// state. The custom path, rarely useful, unfolds under its switch.
     fn render_tool_card(
         &self,
         tool: &'static str,
@@ -651,7 +652,7 @@ impl SionApp {
         let version = status["version"].as_str().unwrap_or_default().to_owned();
         let latest = status["latest"].as_str().map(str::to_owned);
         let (color, headline) = match state {
-            YtdlpState::Checking => (p.outline, t("gpui.advanced.ytdlpChecking").to_owned()),
+            YtdlpState::Checking => (p.outline, t("common.checking").to_owned()),
             YtdlpState::Missing => (p.error, t("gpui.advanced.ytdlpMissing").to_owned()),
             YtdlpState::Outdated => (p.orange, t("gpui.advanced.ytdlpOutdated").to_owned()),
             YtdlpState::Current => (
@@ -663,7 +664,7 @@ impl SionApp {
                 t_args("gpui.advanced.ytdlpInstalled", &[("version", version.clone())]),
             ),
         };
-        // Détail de l'état, puis l'origine de l'exécutable utilisé.
+        // Detail of the state, then origin of the executable in use.
         let mut details: Vec<String> = Vec::new();
         match state {
             YtdlpState::Missing => details.push(
@@ -677,8 +678,8 @@ impl SionApp {
             YtdlpState::Outdated => details.push(t_args(
                 "gpui.advanced.ytdlpOutdatedDetail",
                 &[
-                    ("installed", version.clone()),
-                    ("latest", latest.clone().unwrap_or_default()),
+                    ("installed", version),
+                    ("latest", latest.unwrap_or_default()),
                 ],
             )),
             YtdlpState::Installed if status["checked"] == true => {
@@ -697,14 +698,14 @@ impl SionApp {
             }
         };
         details.extend(origin);
-        // Une seule action, celle que l'état demande. Avec un chemin
-        // personnalisé, Sion n'utiliserait pas sa copie : pas d'installation.
+        // A single action, the one that the state calls for. With a custom
+        // path, Sion would not use its copy: no installation.
         let action = match (state, custom) {
             (YtdlpState::Missing | YtdlpState::Outdated, false) => Some(
                 self.kit_button(
                     "advanced-ytdlp-install",
                     t(if state == YtdlpState::Missing {
-                        "gpui.advanced.ytdlpInstall"
+                        "extAudio.install"
                     } else {
                         "gpui.advanced.ytdlpUpdate"
                     }),
@@ -772,7 +773,7 @@ impl SionApp {
             )
             .child(label)
             .when_some(action, |d, action| d.child(action));
-        // Chemin personnalisé : déplié quand il est réglé ou demandé.
+        // Custom path: unfolded when it is set or asked for.
         let open = custom
             || self
                 .overlay
@@ -818,7 +819,7 @@ impl SionApp {
             if value != *path {
                 actions = actions.child(self.kit_button(
                     format!("settings-apply-{tool}"),
-                    t("channels.save"),
+                    t("common.save"),
                     UiAction::Native("settings-tool-set", json!({"tool":tool,"path":value})),
                     KitButton::Accent,
                     !busy,
@@ -844,10 +845,10 @@ impl SionApp {
                     .pr(px(12.))
                     .py(px(8.))
                     .child(
-                        // Largeur explicite : dans cette ligne, la largeur à
-                        // 100 % du champ se résolvait à 0 px et rien ne s'y
-                        // peignait. Elle suit la largeur mesurée de son cadre
-                        // à la trame précédente.
+                        // Explicit width: in this line, the 100 % width of the
+                        // field would resolve to 0 px and nothing would be
+                        // painted. It follows the width of its frame measured
+                        // at the previous one.
                         div()
                             .relative()
                             .flex_1()
@@ -913,7 +914,7 @@ fn usable_encoders(module: &Value) -> Vec<String> {
 
 #[cfg(test)]
 mod module_card_tests {
-    // Pas de `use super::*` : le prélude de GPUI exporte un attribut `test`.
+    // No `use super::*`: the GPUI prelude exports a `test` attribute.
     use super::usable_encoders;
     use serde_json::json;
 
@@ -946,18 +947,18 @@ mod module_card_tests {
     }
 }
 
-/// État de yt-dlp tel que la carte l'annonce.
+/// State of yt-dlp as the card announces it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum YtdlpState {
-    /// Données de la page pas encore reçues.
+    /// Data of the page not received yet.
     Checking,
-    /// Aucun exécutable ne répond.
+    /// No executable answers.
     Missing,
-    /// Plus ancien que la dernière version publiée.
+    /// Older than the last published version.
     Outdated,
-    /// Égal à la dernière version publiée.
+    /// Equal to the last published version.
     Current,
-    /// Installé, dernière version inconnue (hors ligne ou pas encore vérifiée).
+    /// Installed, last version unknown (offline or not checked yet).
     Installed,
 }
 

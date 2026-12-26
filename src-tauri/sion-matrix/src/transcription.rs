@@ -1,9 +1,8 @@
-//! Salons de session de transcription (plan 3.4 / 5.1) : invitations lues
-//! dans l'état dépouillé, vérifications après `join`, sortie propre et
-//! invitation idempotente d'un retardataire.
+//! Transcript session rooms: invitations read from the stripped state, checks
+//! after `join`, proper exit and idempotent invitation of a latecomer.
 //!
-//! Aucune règle d'acceptation ici : le cœur expose les faits, `sion-gpui`
-//! décide (le critère 5 dépend de l'état vocal, qui vit dans l'interface).
+//! No acceptance rule here: the core exposes the facts, `sion-gpui` decides
+//! (one criterion depends on the voice state, which lives in the interface).
 use std::future::IntoFuture;
 use matrix_sdk::deserialized_responses::RawAnySyncOrStrippedState;
 use matrix_sdk::ruma::api::client::uiaa::UiaaResponse;
@@ -18,37 +17,37 @@ use crate::coeur::CoeurMatrix;
 use crate::fonctions_sion::messages_filtres;
 use crate::{salons, Erreur, Resultat};
 
-/// Type d'état qui porte le lien dans le salon de session.
+/// State type that carries the link in the session room.
 const TYPE_PARENT: &str = "com.sion.transcript.parent";
-/// Tombstone de suppression (plan 3.3.9) : état, jamais un message.
+/// Deletion tombstone: a state, never a message.
 pub const TYPE_SUPPRIME: &str = "com.sion.transcript.deleted";
-/// Types de contenu qu'une suppression peut redacter. `m.room.create`
-/// n'y figure jamais : il n'est pas redactable (plan 4.9).
+/// Content types a deletion may redact. `m.room.create` is never one of them:
+/// it cannot be redacted.
 pub const TYPES_CONTENU: [&str; 4] = [
     "com.sion.transcript",
     "com.sion.transcript.summary",
     "com.sion.transcript.session",
     "m.room.message",
 ];
-/// Algorithme Megolm exigé par le plan 3.4 (critère 4).
+/// Required Megolm algorithm.
 pub const ALGORITHME_MEGOLM: &str = "m.megolm.v1.aes-sha2";
 
-/// Invitation à un salon de session de transcription, telle que l'état
-/// dépouillé la donne **avant** toute adhésion.
+/// Invitation to a transcript session room, as given by the stripped state
+/// **before** any membership.
 #[derive(Clone, Debug, PartialEq)]
 pub struct InvitationTranscription {
     pub salon: String,
-    /// Auteur de l'invitation (`invite_details().inviter`).
+    /// Author of the invitation (`invite_details().inviter`).
     pub invitant: Option<String>,
-    /// Contenu complet de `m.room.create` (clé non standard comprise).
+    /// Full content of `m.room.create` (non-standard key included).
     pub creation: Value,
-    /// Algorithme de `m.room.encryption`, absent si l'état manque.
+    /// Algorithm of `m.room.encryption`, missing when the state is.
     pub chiffrement: Option<String>,
-    /// `join_rule` de `m.room.join_rules` s'il est présent.
+    /// `join_rule` of `m.room.join_rules` when present.
     pub regle_acces: Option<String>,
 }
 
-/// État relu **après** `join` pour les vérifications 7 du plan 3.4.
+/// State read again **after** `join`, for the checks.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct EtatTranscription {
     pub parent: Option<String>,
@@ -57,12 +56,12 @@ pub struct EtatTranscription {
     pub visibilite: Option<String>,
     /// `join_rule` (doit valoir `invite`).
     pub regle_acces: Option<String>,
-    /// `latest_encryption_state().is_encrypted()` ou l'état Megolm.
+    /// `latest_encryption_state().is_encrypted()` or the Megolm state.
     pub chiffre: bool,
 }
 
-/// Un événement de contenu d'un salon de session, avec l'état de redaction
-/// déjà connu (`unsigned.redacted_because`).
+/// A content event of a session room, with its known redaction state
+/// (`unsigned.redacted_because`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EvenementSuppression {
     pub id: String,
@@ -71,21 +70,22 @@ pub struct EvenementSuppression {
     pub supprime: bool,
 }
 
-/// Résultat classifié d'une redaction (plan 4.9, algorithme de reprise).
+/// Classified result of a redaction.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum IssueRedaction {
     Reussi,
-    /// 404 : événement déjà absent ou déjà redacted — compté comme fait.
+    /// 404: event already missing or redacted, counted as done.
     DejaAbsent,
-    /// 403 (ou 4xx définitif) : arrêt, la file reste intacte.
+    /// 403 (or final 4xx): stop, the queue stays intact.
     Interdit,
-    /// 429 : attente demandée par le serveur (0 = backoff local).
+    /// 429: wait asked by the server (0 = local backoff).
     Limite(u64),
-    /// 5xx ou réseau : nouvelle tentative avec backoff.
+    /// 5xx or network: new attempt with a backoff.
     Temporaire(String),
 }
 
-/// Classe un statut HTTP et son `retry_after_ms`. Pure, testée sans serveur.
+/// Classifies an HTTP status and its `retry_after_ms`. Pure, tested without a
+/// server.
 pub fn classer_redaction(status: u16, retry_after_ms: Option<u64>) -> IssueRedaction {
     match status {
         200..=299 => IssueRedaction::Reussi,
@@ -97,7 +97,7 @@ pub fn classer_redaction(status: u16, retry_after_ms: Option<u64>) -> IssueRedac
     }
 }
 
-/// Contenu du tombstone (plan 3.3.9) : `{deleted_at, by, v}`.
+/// Content of the tombstone: `{deleted_at, by, v}`.
 pub fn marqueur_suppression(by: &str, deleted_at: i64) -> Value {
     json!({ "deleted_at": deleted_at, "by": by, "v": 1 })
 }
@@ -112,7 +112,7 @@ fn duree_ms(retry: &RetryAfter) -> u64 {
     }
 }
 
-/// Statut et `retry_after_ms` d'un `ResponseError` Matrix, si c'en est un.
+/// Status and `retry_after_ms` of a Matrix `ResponseError`, when it is one.
 fn statut_erreur(error: &matrix_sdk::Error) -> Option<(u16, Option<u64>)> {
     let matrix_sdk::Error::Http(http) = error else {
         return None;
@@ -130,8 +130,8 @@ fn statut_erreur(error: &matrix_sdk::Error) -> Option<(u16, Option<u64>)> {
     Some((api.status_code.as_u16(), retry))
 }
 
-/// Classe une erreur de redaction : réseau = temporaire, 429 = limite
-/// (retry_after), le reste par statut. Pure, testée sans serveur.
+/// Classifies a redaction error: network = temporary, 429 = limit
+/// (retry_after), the rest by status. Pure, tested without a server.
 pub fn classer_erreur_redaction(error: &matrix_sdk::Error) -> IssueRedaction {
     match statut_erreur(error) {
         Some((status, retry)) => classer_redaction(status, retry),
@@ -158,9 +158,8 @@ fn texte(contenu: Option<&Value>, cle: &str) -> Option<String> {
 }
 
 impl CoeurMatrix {
-    /// Invitations en attente vers un salon de session de transcription.
-    /// Les salons ordinaires et les Espaces ne sont pas exposés : le cœur
-    /// continue de les accepter tout seul.
+    /// Pending invitations to a transcript session room. Ordinary rooms and
+    /// spaces are not exposed: the core keeps accepting them by itself.
     pub async fn invitations_transcription(&self) -> Resultat<Vec<InvitationTranscription>> {
         let client = self.client().await.ok_or(Erreur::PasDeSession)?;
         let mut liste = Vec::new();
@@ -195,9 +194,8 @@ impl CoeurMatrix {
         Ok(liste)
     }
 
-    /// État du salon de session après `join` : lien, visibilité, règle
-    /// d'accès et chiffrement. Chaque champ absent est un échec pour
-    /// l'appelant (plan 3.4.7).
+    /// State of the session room after `join`: link, visibility, join rule and
+    /// encryption. Each missing field is a failure for the caller.
     pub async fn etat_transcription(&self, salon: &str) -> Resultat<EtatTranscription> {
         let salon = self.salon(salon).await?;
         let lien = contenu_etat(&salon, StateEventType::from(TYPE_PARENT)).await;
@@ -224,9 +222,9 @@ impl CoeurMatrix {
         })
     }
 
-    /// Adhésion connue d'un utilisateur dans un salon rejoint
-    /// (`join`, `invite`, `leave`, `ban`…). `None` si l'utilisateur ou le
-    /// salon est inconnu — jamais une erreur bloquante pour l'appelant.
+    /// Known membership of an account in a joined room (`join`, `invite`,
+    /// `leave`, `ban`…). `None` when the account or the room is unknown, never
+    /// a blocking error for the caller.
     pub async fn adhesion_dans(&self, salon: &str, id: &str) -> Resultat<Option<String>> {
         let Ok(id) = UserId::parse(id) else {
             return Ok(None);
@@ -240,8 +238,8 @@ impl CoeurMatrix {
             .map(|membre| membre.membership().as_str().to_owned()))
     }
 
-    /// Quitte puis oublie le salon (plan 5.1 `oublier_salon`). Un `leave`
-    /// déjà effectué (ou refusé) n'empêche pas l'oubli local.
+    /// Leaves, then forgets the room. A `leave` already done (or refused) does
+    /// not prevent forgetting it locally.
     pub async fn oublier_salon(&self, salon: &str) -> Resultat<()> {
         let room = self.salon(salon).await?;
         if matches!(room.state(), RoomState::Joined | RoomState::Invited) {
@@ -255,8 +253,8 @@ impl CoeurMatrix {
         Ok(())
     }
 
-    /// Invitation idempotente d'un retardataire : déjà membre ou déjà invité
-    /// rend `false` sans erreur (plan 4.2.3). Un refus serveur remonte.
+    /// Idempotent invitation of a latecomer: already a member or already
+    /// invited returns `false` without an error. A server refusal is returned.
     pub async fn inviter_si_absent(&self, salon: &str, id: &str) -> Resultat<bool> {
         let cible = UserId::parse(id).map_err(|e| Erreur::Autre(e.to_string()))?;
         let room = self.salon(salon).await?;
@@ -272,8 +270,8 @@ impl CoeurMatrix {
         match Box::pin(room.invite_user_by_id(&cible)).await {
             Ok(()) => Ok(true),
             Err(error) => {
-                // Course entre deux répondants : « déjà dans le salon » ou
-                // « déjà invité » est un succès idempotent.
+                // Race between two answerers: "already in the room" or "already
+                // invited" is an idempotent success.
                 let texte = error.to_string().to_lowercase();
                 if texte.contains("already") {
                     Ok(false)
@@ -284,9 +282,9 @@ impl CoeurMatrix {
         }
     }
 
-    /// Événements de contenu d'un salon de session, dans l'ordre du fil,
-    /// redacted compris (`supprime`), pour construire la file de suppression.
-    /// `m.room.create` n'est jamais listé (plan 4.9).
+    /// Content events of a session room, in the order of the thread, redacted
+    /// ones included (`supprime`), to build the deletion queue. `m.room.create`
+    /// is never listed.
     pub async fn evenements_suppression(&self, salon: &str) -> Resultat<Vec<EvenementSuppression>> {
         let room = self.salon(salon).await?;
         let bruts = messages_filtres(&room, &TYPES_CONTENU).await?;
@@ -302,8 +300,8 @@ impl CoeurMatrix {
             .collect())
     }
 
-    /// Niveau du compte courant dans le salon (`power_levels.for_user`).
-    /// `i64::MAX` pour un pouvoir infini, comme `gestion::en_nombre`.
+    /// Level of the current account in the room (`power_levels.for_user`).
+    /// `i64::MAX` for an infinite power, like `gestion::en_nombre`.
     pub async fn mon_pouvoir(&self, salon: &str) -> Resultat<i64> {
         let client = self.client().await.ok_or(Erreur::PasDeSession)?;
         let moi = client.user_id().ok_or(Erreur::PasDeSession)?.to_owned();
@@ -315,8 +313,8 @@ impl CoeurMatrix {
         })
     }
 
-    /// Membres encore joints du salon, moi exclu : cibles du kick après une
-    /// suppression complète (plan 4.9.4).
+    /// Members still joined to the room, except this account: to be kicked
+    /// after a complete deletion.
     pub async fn membres_a_expulser(&self, salon: &str) -> Resultat<Vec<String>> {
         let client = self.client().await.ok_or(Erreur::PasDeSession)?;
         let moi = client.user_id().ok_or(Erreur::PasDeSession)?.to_string();
@@ -333,8 +331,8 @@ impl CoeurMatrix {
         Ok(membres)
     }
 
-    /// Redacte un événement et classe l'issue au lieu de la propager : la
-    /// reprise doit distinguer 404, 403, 429 et le transitoire.
+    /// Redacts an event and classifies the outcome instead of propagating it:
+    /// the resumption must tell 404, 403, 429 and passing failures apart.
     pub async fn rediger_un(&self, salon: &str, cible: &str) -> Resultat<IssueRedaction> {
         let cible = EventId::parse(cible)
             .map_err(|e| Erreur::Autre(format!("identifiant d'événement invalide {cible} : {e}")))?;
@@ -345,15 +343,15 @@ impl CoeurMatrix {
         }
     }
 
-    /// Pose le tombstone `com.sion.transcript.deleted` (état, clé vide).
+    /// Sets the tombstone `com.sion.transcript.deleted` (state, empty key).
     pub async fn marquer_session_supprimee(&self, salon: &str, contenu: Value) -> Resultat<()> {
         let room = self.salon(salon).await?;
         Box::pin(room.send_state_event_raw(TYPE_SUPPRIME, "", contenu).into_future()).await?;
         Ok(())
     }
 
-    /// Expulse un membre (kick) ; le starter reste intouchable par un
-    /// modérateur à 50 côté serveur, l'erreur remonte à l'appelant.
+    /// Kicks a member; a moderator at 50 cannot touch whoever started the
+    /// session, and the error of the server is returned to the caller.
     pub async fn expulser_de(&self, salon: &str, id: &str, raison: &str) -> Resultat<()> {
         let cible = UserId::parse(id).map_err(|e| Erreur::Autre(e.to_string()))?;
         let room = self.salon(salon).await?;

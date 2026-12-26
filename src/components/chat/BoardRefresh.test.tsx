@@ -5,10 +5,8 @@ import { SoundboardPanel } from "./SoundboardPanel";
 import { MemeboardPanel } from "./MemeboardPanel";
 
 const services = vi.hoisted(() => ({ trouver: vi.fn(), sons: vi.fn(), memes: vi.fn() }));
-vi.mock("../../i18n", () => ({ default: { t: (key: string) => key } }));
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
-vi.mock("../../services/moteur", () => ({ moteurRust: () => false }));
-vi.mock("../../services/matrixService", () => ({ getMatrixClient: () => null, findSoundboardRoom: services.trouver, canSendMessage: () => false }));
+vi.mock("../../services/matrixService", () => ({ findSoundboardRoom: services.trouver, canSendMessage: () => false }));
 vi.mock("../../services/soundboardService", () => ({ getSoundboardRoomId: services.trouver, listSounds: services.sons, setPlaybackVolume: vi.fn() }));
 vi.mock("../../services/memeboardService", () => ({ listMemes: services.memes }));
 vi.mock("./SoundboardUploadModal", () => ({ SoundboardUploadModal: () => null }));

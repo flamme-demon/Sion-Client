@@ -55,8 +55,7 @@ export function PollMessage({ poll, pollEventId, roomId, currentUserId, canEnd }
   const [nowTs, setNowTs] = useState(() => Date.now());
   useEffect(() => {
     if (!poll.endsTs) return;
-    const remaining = poll.endsTs - Date.now();
-    if (remaining <= 0) { setNowTs(Date.now()); return; }
+    const remaining = Math.max(0, poll.endsTs - Date.now());
     const id = setTimeout(() => setNowTs(Date.now()), remaining + 250);
     return () => clearTimeout(id);
   }, [poll.endsTs]);

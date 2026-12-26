@@ -1,20 +1,21 @@
 /**
- * Reconnexion vocale après une coupure longue.
+ * Voice reconnection after a long cut.
  *
- * Le SDK LiveKit reprend seul une session coupée, mais renonce après dix
- * essais (~1 min 40). Au-delà — serveur redémarré : mise à jour de la
- * machine Debian le 01/10 —, Sion sortait de l'appel sans rien retenter, et
- * chacun devait revenir à la main. Ici, Sion rejoint le même salon, de plus
- * en plus espacé, pendant 30 minutes au plus, tant qu'on n'abandonne pas
- * (bouton), ne raccroche pas, ou ne rejoint pas un autre salon.
+ * The LiveKit SDK resumes a cut session by itself, but gives up after ten
+ * attempts (~1 min 40). Beyond that (restarted server), Sion would leave the
+ * call without trying anything. Here, Sion joins the same room again, at
+ * growing intervals, for 30 minutes at most, unless the user gives up (button),
+ * hangs up, or joins another room.
  */
 import { useAppStore } from "../stores/useAppStore";
 
 const PAUSES_S = [3, 5, 10, 20, 30];
 const DUREE_MAX_MS = 30 * 60_000;
 
-/** Rejoindre un salon vocal : la fonction des boutons de l'interface,
- *  enregistrée par App (même chemin qu'un clic). */
+/**
+ * Joining a voice room: the function of the buttons of the interface,
+ * registered by App (same path as a click).
+ */
 let rejoindre: ((salon: string) => Promise<void>) | null = null;
 export function enregistrerRejoindre(fn: (salon: string) => Promise<void>): void {
   rejoindre = fn;
@@ -24,7 +25,7 @@ interface Reprise {
   salon: string;
   essai: number;
   debut: number;
-  /** État du micro et de la sourdine au moment de la perte. */
+  /** Microphone and deafened state at the time of the loss. */
   muet: boolean;
   sourd: boolean;
   minuteur?: ReturnType<typeof setTimeout>;
@@ -36,8 +37,10 @@ function journal(message: string): void {
   void import("@tauri-apps/plugin-log").then(({ info }) => info(`[Sion][voix] reconnexion : ${message}`)).catch(() => {});
 }
 
-/** Session subie perdue : à appeler AVANT que l'état du micro et de la
- *  sourdine ne soit remis à zéro. */
+/**
+ * Session lost against the user's will: to call BEFORE the microphone and
+ * deafened states are reset.
+ */
 export function demarrerReconnexion(salon: string, muet: boolean, sourd: boolean): void {
   arreterReconnexion();
   enCours = { salon, essai: 0, debut: Date.now(), muet, sourd };
@@ -46,7 +49,7 @@ export function demarrerReconnexion(salon: string, muet: boolean, sourd: boolean
   planifier(enCours);
 }
 
-/** Abandon (bouton), raccrochage, autre salon, déconnexion du compte. */
+/** Giving up (button), hanging up, another room, signing out. */
 export function arreterReconnexion(): void {
   if (!enCours) return;
   clearTimeout(enCours.minuteur);
@@ -54,7 +57,7 @@ export function arreterReconnexion(): void {
   useAppStore.getState().setReconnexionVocale(null);
 }
 
-/** Un salon rejoint à la main : la reprise d'un AUTRE salon s'arrête. */
+/** A room joined by hand: the resumption of ANOTHER room stops. */
 export function salonRejointALaMain(salon: string): void {
   if (enCours && enCours.salon !== salon) arreterReconnexion();
 }
@@ -68,14 +71,16 @@ async function essayer(r: Reprise): Promise<void> {
   if (enCours !== r || !rejoindre) return;
   const app = useAppStore.getState();
   if (app.connectedVoiceChannel || app.connectingVoiceChannel) {
-    // Rejoint entre-temps (à la main, ou ailleurs) : plus rien à reprendre.
+    // Joined in the meantime (by hand, or elsewhere): nothing to resume any
+    // more.
     if (app.connectedVoiceChannel) arreterReconnexion();
     else planifier(r);
     return;
   }
   r.essai += 1;
   app.setReconnexionVocale({ salon: r.salon, essai: r.essai });
-  // Micro coupé AVANT de rejoindre : on ne revient pas micro ouvert.
+  // Microphone off BEFORE joining: the user does not come back with an open
+  // microphone.
   if (useAppStore.getState().isMuted !== r.muet) await useAppStore.getState().toggleMute(true);
   try {
     await rejoindre(r.salon);

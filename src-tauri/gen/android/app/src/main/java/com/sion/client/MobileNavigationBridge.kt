@@ -6,7 +6,9 @@ import androidx.activity.BackEventCompat
 import androidx.activity.OnBackPressedCallback
 import org.json.JSONObject
 
-/** Transmet le geste système sans déconnecter le vocal ni recharger le WebView. */
+/**
+ * Forwards the system gesture without leaving the call or reloading the WebView.
+ */
 class MobileNavigationBridge(
   private val activity: MainActivity,
   private val webView: WebView,
@@ -34,7 +36,7 @@ class MobileNavigationBridge(
         return
       }
       transmettre("commit") { traite ->
-        // Chargement, page absente ou pont pas encore prêt : laisser Tauri gérer Retour.
+        // Loading, missing page or bridge not ready yet: let Tauri handle Back.
         if (!traite) {
           isEnabled = false
           activity.onBackPressedDispatcher.onBackPressed()
@@ -57,7 +59,7 @@ class MobileNavigationBridge(
   private fun transmettre(phase: String, event: BackEventCompat? = null, fin: ((Boolean) -> Unit)? = null) {
     val detail = JSONObject().put("phase", phase)
     if (event != null) {
-      // Android mesure en pixels physiques ; le viewport du chat utilise les pixels CSS.
+      // Android measures in physical pixels; the viewport of the chat uses CSS pixels.
       detail.put("touchX", (event.touchX / activity.resources.displayMetrics.density).toDouble())
       detail.put("progress", event.progress.toDouble())
     }

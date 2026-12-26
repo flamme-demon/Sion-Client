@@ -1,14 +1,14 @@
-//! Assistant d'accueil, ouvert une fois juste après l'inscription.
+//! Welcome assistant, opened once right after the sign-up.
 //!
-//! 1. Sécurité : la clé de récupération est créée tout de suite avec le mot
-//!    de passe de l'inscription (aucune nouvelle saisie), à copier ou
-//!    enregistrer ; le téléphone peut se connecter par QR code.
-//! 2. Profil : nom affiché et photo (éditeur de recadrage existant).
-//! 3. Rejoindre : lien d'invitation, annuaire (avec demande d'accès) ou
-//!    création d'un Espace.
+//! 1. Security: the recovery key is created at once with the password of the
+//!    sign-up (nothing to type again), to copy or save; the phone can be
+//!    connected through a QR code.
+//! 2. Profile: displayed name and picture (existing cropping editor).
+//! 3. Join: invitation link, directory (with a request to join) or creation of
+//!    a space.
 //!
-//! Le mot de passe n'est gardé en mémoire que pendant l'étape Sécurité, puis
-//! effacé. En aperçu, rien ne part au réseau : chaque geste est consigné dans
+//! The password is only kept in memory during the Security step, then erased.
+//! In preview mode, nothing goes to the network: each gesture is recorded in
 //! `preview-onboarding-actions.jsonl`.
 use super::*;
 
@@ -37,8 +37,8 @@ impl OnboardingStep {
     }
 }
 
-/// Vue de l'étape Rejoindre : trois choix d'abord, puis le seul chemin
-/// choisi (« Créer mon espace » ouvre directement sa fenêtre).
+/// View of the Join step: three choices first, then only the chosen path
+/// ("Create my space" directly opens its window).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum JoinView {
     Menu,
@@ -57,7 +57,7 @@ impl JoinView {
     }
 }
 
-/// Mot de passe de l'inscription, écrasé dès qu'il ne sert plus.
+/// Password of the sign-up, overwritten as soon as it is no longer needed.
 pub(super) struct HeldPassword(String);
 
 impl HeldPassword {
@@ -72,8 +72,8 @@ impl HeldPassword {
 
 impl Drop for HeldPassword {
     fn drop(&mut self) {
-        // Au mieux : les copies déjà envoyées au backend ne sont pas
-        // concernées, mais celle-ci ne traîne pas dans la mémoire libérée.
+        // Best effort: the copies already sent to the backend are not
+        // concerned, but this one does not linger in the freed memory.
         zeroize::Zeroize::zeroize(&mut self.0);
     }
 }
@@ -81,21 +81,21 @@ impl Drop for HeldPassword {
 pub(super) struct Onboarding {
     pub step: OnboardingStep,
     password: Option<HeldPassword>,
-    /// Compte créé dans le navigateur : aucun mot de passe dans Sion, le
-    /// téléphone se connecte aussi par le navigateur.
+    /// Account created in the browser: no password in Sion, the phone also
+    /// connects through the browser.
     by_browser: bool,
     pub key: Option<String>,
     pub key_request: Option<u64>,
     pub key_error: Option<String>,
-    /// « J'ai mis ma clé en lieu sûr ».
+    /// "I put my key in a safe place".
     pub key_confirmed: bool,
-    /// « Copier » a servi : le bouton le dit jusqu'à la fin de l'étape.
+    /// "Copy" was used: the button says so until the end of the step.
     pub key_copied: bool,
-    /// Fichier de clé : chemin écrit, ou l'échec à afficher.
+    /// Key file: written path, or the failure to show.
     pub key_saved: Option<Result<String, String>>,
-    /// Téléphone connecté pendant l'assistant.
+    /// Phone connected during the assistant.
     pub phone: Option<String>,
-    /// Bannière posée pendant l'assistant (adresse mxc), pour l'aperçu.
+    /// Banner set during the assistant (mxc address), for the preview.
     pub banner: Option<String>,
     pub name: Entity<InputState>,
     pub name_request: Option<u64>,
@@ -104,7 +104,7 @@ pub(super) struct Onboarding {
     _subscriptions: Vec<Subscription>,
 }
 
-/// La clé se lit par groupes de quatre, comme l'affichent les autres clients.
+/// The key is read in groups of four, as the other clients show it.
 pub(super) fn grouped_key(key: &str) -> String {
     let compact: String = key.chars().filter(|c| !c.is_whitespace()).collect();
     compact
@@ -116,8 +116,7 @@ pub(super) fn grouped_key(key: &str) -> String {
         .join(" ")
 }
 
-/// Le dossier où la clé a été écrite, pour le bouton : « Enregistrée dans
-/// Téléchargements ».
+/// The folder where the key was written, for the button: "Saved in Downloads".
 pub(super) fn saved_folder(path: &str) -> Option<String> {
     std::path::Path::new(path)
         .parent()?
@@ -125,11 +124,11 @@ pub(super) fn saved_folder(path: &str) -> Option<String> {
         .map(|name| name.to_string_lossy().into_owned())
 }
 
-/// Contenu du fichier de clé : la clé, et ce qu'elle permet.
+/// Content of the key file: the key, and what it allows.
 pub(super) fn key_file(key: &str, user: &str) -> String {
     format!(
         "{}\n\n{}\n{}\n\n{}\n",
-        t("gpui.onboarding.keyFileTitle"),
+        t("bienvenue.keyShareTitle"),
         t_args(
             "gpui.onboarding.keyFileAccount",
             &[("user", user.to_owned())]
@@ -139,8 +138,8 @@ pub(super) fn key_file(key: &str, user: &str) -> String {
     )
 }
 
-/// Le nom proposé : le nom affiché connu, sinon la partie locale de
-/// l'identifiant (`@lea:serveur` → `lea`).
+/// The suggested name: the known displayed name, otherwise the local part of
+/// the identifier (`@lea:server` → `lea`).
 pub(super) fn suggested_name(profile: Option<&str>, user: &str) -> String {
     profile
         .map(str::trim)
@@ -150,7 +149,7 @@ pub(super) fn suggested_name(profile: Option<&str>, user: &str) -> String {
 }
 
 impl SionApp {
-    /// Ouvre l'assistant juste après une inscription réussie.
+    /// Opens the assistant right after a successful sign-up.
     pub(super) fn open_onboarding(
         &mut self,
         password: Option<HeldPassword>,
@@ -196,8 +195,8 @@ impl SionApp {
         cx.notify();
     }
 
-    /// Crée la signature croisée et la sauvegarde chiffrée, qui rendent la
-    /// clé de récupération.
+    /// Creates the cross-signing and the encrypted backup, which return the
+    /// recovery key.
     pub(super) fn onboarding_create_key(
         &mut self,
         #[cfg_attr(not(debug_assertions), allow(unused_variables))] cx: &mut Context<Self>,
@@ -237,7 +236,7 @@ impl SionApp {
         });
     }
 
-    /// Réponses destinées à l'assistant ; `true` si l'événement lui revenait.
+    /// Answers meant for the assistant; `true` when the event was for it.
     pub(super) fn onboarding_event(&mut self, event: &Event, cx: &mut Context<Self>) -> bool {
         let (id, result) = match event {
             Event::Completed { id, data } => (*id, Ok(data.clone())),
@@ -295,7 +294,7 @@ impl SionApp {
                 if !ready || onboarding.key_request.is_some() {
                     return;
                 }
-                // Le mot de passe ne sert plus : clé faite, téléphone proposé.
+                // The password is no longer needed: key made, phone offered.
                 onboarding.password = None;
                 onboarding.step = OnboardingStep::Profile;
                 #[cfg(debug_assertions)]
@@ -346,9 +345,9 @@ impl SionApp {
 
     pub(super) fn onboarding_back(&mut self, cx: &mut Context<Self>) {
         if let Some(onboarding) = &mut self.onboarding {
-            // D'un chemin de Rejoindre, on revient d'abord aux trois choix.
-            // La sécurité est faite (le mot de passe est effacé) : on ne
-            // revient pas en arrière au-delà du profil.
+            // From a path of Join, first go back to the three choices. The
+            // security is done (the password is erased): no going back beyond
+            // the profile.
             if onboarding.step == OnboardingStep::Join && onboarding.join_view != JoinView::Menu {
                 onboarding.join_view = JoinView::Menu;
             } else if onboarding.step == OnboardingStep::Join && onboarding.name_request.is_none() {
@@ -358,7 +357,7 @@ impl SionApp {
         cx.notify();
     }
 
-    /// Ouvre un chemin de Rejoindre ; le champ d'invitation prend le focus.
+    /// Opens a path of Join; the invitation field takes the focus.
     fn onboarding_join_view(&mut self, view: JoinView, window: &mut Window, cx: &mut Context<Self>) {
         #[cfg(debug_assertions)]
         self.preview_onboarding_action(json!({ "action": "join-view", "view": view.id() }));
@@ -366,11 +365,10 @@ impl SionApp {
             onboarding.join_view = view;
         }
         self.directory_ensure(window, cx);
-        if view == JoinView::Invite {
-            if let Some(address) = self.directory.as_ref().map(|d| d.address.clone()) {
+        if view == JoinView::Invite
+            && let Some(address) = self.directory.as_ref().map(|d| d.address.clone()) {
                 address.update(cx, |input, cx| input.focus(window, cx));
             }
-        }
         cx.notify();
     }
 
@@ -379,14 +377,14 @@ impl SionApp {
         self.preview_onboarding_action(json!({ "action": "finish" }));
         self.onboarding = None;
         self.notice = Some((t("gpui.onboarding.welcomeNotice").into(), Instant::now()));
-        // Un lien d'invitation reçu avant l'inscription attendait la fin de
-        // l'assistant.
+        // An invitation link received before the sign-up was waiting for the
+        // end of the assistant.
         self.open_pending_link(window, cx);
         cx.notify();
     }
 
-    /// QR du téléphone avec le mot de passe de l'inscription : la fenêtre du
-    /// code s'ouvre directement, l'assistant revient quand elle se ferme.
+    /// QR code of the phone with the password of the sign-up: the window of the
+    /// code opens directly, the assistant comes back when it closes.
     fn onboarding_phone(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(password) = self
             .onboarding
@@ -400,8 +398,8 @@ impl SionApp {
         if let Some(overlay) = &mut self.overlay {
             overlay.fields.clear();
         }
-        // Sans champ de mot de passe, rien ne prend le focus : Échap doit
-        // pourtant refermer la fenêtre du code.
+        // Without a password field, nothing takes the focus: Escape must still
+        // close the window of the code.
         self.focus.focus(window, cx);
         self.login_qr_password = Some(password.clone());
         self.login_qr_connected = None;
@@ -419,8 +417,8 @@ impl SionApp {
         self.backend.dispatch(Action::LoginQr { id, password });
     }
 
-    /// « Enregistrer dans un fichier » : dialogue natif sur le runtime du
-    /// backend (comme l'export des transcriptions), issue par canal.
+    /// "Save to a file": native dialog on the runtime of the backend (like the
+    /// transcription export), outcome through a channel.
     fn onboarding_save_key(&mut self, cx: &mut Context<Self>) {
         let Some(key) = self.onboarding.as_ref().and_then(|o| o.key.clone()) else {
             return;
@@ -461,8 +459,7 @@ impl SionApp {
                 if let Some(onboarding) = &mut this.onboarding {
                     onboarding.key_saved = Some(
                         result
-                            .map(|path| path.display().to_string())
-                            .map_err(|error| error),
+                            .map(|path| path.display().to_string()),
                     );
                 }
                 cx.notify();
@@ -515,7 +512,7 @@ impl SionApp {
         })
     }
 
-    /// Masqué tant que la fenêtre du QR téléphone est ouverte par-dessus.
+    /// Hidden as long as the window of the phone QR code is open over it.
     pub(super) fn onboarding_hidden(&self) -> bool {
         self.overlay
             .as_ref()
@@ -571,9 +568,9 @@ impl SionApp {
         let step = onboarding.step;
         let viewport = window.viewport_size();
         let titles = [
-            t("gpui.onboarding.stepSecurity"),
-            t("gpui.onboarding.stepProfile"),
-            t("gpui.onboarding.stepJoin"),
+            t("bienvenue.stepSecurity"),
+            t("account.profileSection"),
+            t("common.join"),
         ];
         let mut steps = div().flex().items_center().gap(px(8.));
         for (index, title) in titles.iter().enumerate() {
@@ -653,13 +650,13 @@ impl SionApp {
                             .font_family("Sion Heading")
                             .text_size(px(18.))
                             .font_weight(FontWeight::BOLD)
-                            .child(t("gpui.onboarding.title")),
+                            .child(t("gpui.ui.welcome_to_sion")),
                     )
                     .child(steps),
             )
             .child(
-                // La sonde de la zone défilante est posée à côté d'elle, pas
-                // dedans : elle ne rallonge pas ce qui défile.
+                // The probe of the scrolling area is placed next to it, not
+                // inside: it does not lengthen what scrolls.
                 div()
                     .relative()
                     .flex_1()
@@ -705,7 +702,7 @@ impl SionApp {
             .into_any_element()
     }
 
-    /// Titre d'une étape, comme la question de Rejoindre.
+    /// Title of a step, like the question of Join.
     fn onboarding_title(&self, text: impl Into<SharedString>) -> Div {
         div()
             .font_family("Sion Heading")
@@ -715,8 +712,8 @@ impl SionApp {
             .child(text.into())
     }
 
-    /// Petit bouton cerclé (Copier, Enregistrer, photo, bannière) : l'icône
-    /// devient une coche verte une fois le geste fait.
+    /// Small outlined button (Copy, Save, picture, banner): the icon becomes a
+    /// green tick once the gesture is done.
     fn onboarding_outlined(
         &self,
         id: &'static str,
@@ -770,7 +767,7 @@ impl SionApp {
                 .flex()
                 .flex_col()
                 .gap(px(8.))
-                .child(self.onboarding_title(t("gpui.onboarding.securityTitle")))
+                .child(self.onboarding_title(t("bienvenue.securityTitle")))
                 .child(
                     div()
                         .text_size(px(13.))
@@ -779,7 +776,7 @@ impl SionApp {
                         .child(t("gpui.onboarding.securityHelp")),
                 ),
         );
-        // Un seul bloc : la clé, puis ce qu'on en fait.
+        // A single block: the key, then what to do with it.
         let mut key_box = div()
             .relative()
             .p(px(16.))
@@ -791,7 +788,7 @@ impl SionApp {
             .child(self.record_bounds("onboarding-key-box"));
         let key_shown = !busy && error.is_none() && key.is_some();
         if busy {
-            key_box = key_box.child(self.caption(t("gpui.onboarding.keyCreating")));
+            key_box = key_box.child(self.caption(t("bienvenue.keyCreating")));
         } else if let Some(error) = &error {
             key_box = key_box
                 .child(
@@ -809,7 +806,7 @@ impl SionApp {
                     div().flex().gap(px(8.)).child(
                         self.onboarding_button(
                             "onboarding-key-retry",
-                            t("gpui.onboarding.retry"),
+                            t("common.retry"),
                             false,
                             true,
                             cx,
@@ -820,7 +817,7 @@ impl SionApp {
                 .child(self.caption(t("gpui.onboarding.keyLater")));
         } else if let Some(key) = &key {
             let copy = key.clone();
-            // Deux lignes de six groupes : la clé se lit d'un coup d'œil.
+            // Two lines of six groups: the key is read at a glance.
             let grouped = grouped_key(key);
             let groups: Vec<&str> = grouped.split(' ').collect();
             let mut lines = div()
@@ -860,9 +857,9 @@ impl SionApp {
                             IconName::Copy,
                             copied,
                             if copied {
-                                t("gpui.onboarding.keyCopied")
+                                t("bienvenue.keyCopied")
                             } else {
-                                t("gpui.onboarding.keyCopy")
+                                t("common.copy")
                             }
                             .to_owned(),
                             cx,
@@ -933,7 +930,7 @@ impl SionApp {
                     })),
             );
         }
-        // Téléphone : facultatif, une ligne sous un filet plutôt qu'une carte.
+        // Phone: optional, a line under a thin rule rather than a card.
         let mut phone_text = div()
             .flex_1()
             .min_w_0()
@@ -1021,9 +1018,9 @@ impl SionApp {
                 self.onboarding_button(
                     "onboarding-next",
                     if key.is_none() && error.is_some() {
-                        t("gpui.onboarding.continueWithoutKey")
+                        t("bienvenue.continueWithoutKey")
                     } else {
-                        t("gpui.onboarding.continue")
+                        t("common.continue")
                     },
                     true,
                     ready,
@@ -1034,9 +1031,9 @@ impl SionApp {
         (body.into_any_element(), footer.into_any_element())
     }
 
-    /// Profil : photo, bannière et nom à gauche ; à droite, l'aperçu de ce
-    /// que les autres verront (la carte qui s'ouvre sur ton nom, puis un
-    /// message), qui suit chaque changement.
+    /// Profile: picture, banner and name on the left; on the right, the preview
+    /// of what the others will see (the card that opens on the name, then a
+    /// message), which follows each change.
     fn render_onboarding_profile(&mut self, cx: &mut Context<Self>) -> (AnyElement, AnyElement) {
         let p = self.palette;
         let onboarding = self.onboarding.as_ref().expect("assistant ouvert");
@@ -1054,7 +1051,7 @@ impl SionApp {
         let avatar_busy = self.avatar_uploading;
         let banner_busy = self.banner_uploading;
 
-        // Colonne de gauche : ce qu'on règle.
+        // Left column: the settings.
         let photo = div()
             .flex()
             .items_center()
@@ -1155,8 +1152,8 @@ impl SionApp {
             );
         }
 
-        // Colonne de droite : l'aperçu. Le bandeau garde le 3:1 exact de la
-        // carte membre ; vide, c'est un emplacement qui ouvre le sélecteur.
+        // Right column: the preview. The banner keeps the exact 3:1 of the
+        // member card; when empty, it is a slot that opens the picker.
         let mut slot = self
             .bare_control("onboarding-banner-slot", UiAction::ProfileBanner(false), cx)
             .relative()
@@ -1269,7 +1266,7 @@ impl SionApp {
                                 div()
                                     .text_size(px(13.))
                                     .text_color(p.muted)
-                                    .child(t("gpui.onboarding.previewMessage")),
+                                    .child(t("bienvenue.previewMessage")),
                             ),
                     ),
             );
@@ -1283,7 +1280,7 @@ impl SionApp {
                     .flex()
                     .flex_col()
                     .gap(px(8.))
-                    .child(self.onboarding_title(t("gpui.onboarding.profileTitle")))
+                    .child(self.onboarding_title(t("bienvenue.profileTitle")))
                     .child(
                         div()
                             .text_size(px(13.))
@@ -1304,9 +1301,9 @@ impl SionApp {
             self.onboarding_button(
                 "onboarding-next",
                 if busy {
-                    t("gpui.onboarding.saving")
+                    t("common.saving")
                 } else {
-                    t("gpui.onboarding.continue")
+                    t("common.continue")
                 },
                 true,
                 !busy,
@@ -1317,8 +1314,8 @@ impl SionApp {
         (body.into_any_element(), footer.into_any_element())
     }
 
-    /// Une tuile des trois choix : pastille d'icône teintée, titre, phrase
-    /// d'aide et chevron.
+    /// A tile of the three choices: tinted icon badge, title, help sentence and
+    /// chevron.
     fn onboarding_choice(
         &self,
         id: &str,
@@ -1415,7 +1412,7 @@ impl SionApp {
                         "onboarding-choice-discover",
                         IconName::Search,
                         p.green,
-                        t("gpui.onboarding.choiceDiscoverTitle").to_owned(),
+                        t("bienvenue.discoverTitle").to_owned(),
                         t_args(
                             "gpui.onboarding.choiceDiscoverHelp",
                             &[("server", if own.is_empty() { "Matrix".into() } else { own })],
@@ -1430,7 +1427,7 @@ impl SionApp {
                         "onboarding-choice-create",
                         IconName::Plus,
                         p.orange,
-                        t("gpui.onboarding.createTitle").to_owned(),
+                        t("bienvenue.createTitle").to_owned(),
                         t("gpui.onboarding.choiceCreateHelp").to_owned(),
                     )
                     .on_click(cx.listener(|this, _, window, cx| {
@@ -1463,7 +1460,7 @@ impl SionApp {
                 .cursor_pointer()
                 .hover(move |style| style.text_color(p.text))
                 .child(Icon::new(IconName::ChevronLeft).size(px(16.)))
-                .child(t("gpui.onboarding.allOptions"))
+                .child(t("bienvenue.allOptions"))
                 .child(self.record_bounds("onboarding-join-menu"))
                 .on_click(cx.listener(|this, _, _, cx| this.onboarding_back(cx)));
             let content = if view == JoinView::Invite {
@@ -1479,7 +1476,7 @@ impl SionApp {
                     .flex()
                     .flex_col()
                     .gap(px(12.))
-                    .child(title(t("gpui.onboarding.choiceDiscoverTitle")))
+                    .child(title(t("bienvenue.discoverTitle")))
                     .child(self.render_directory_browser(
                         directory::DirectoryHost::Onboarding,
                         window,
@@ -1500,7 +1497,7 @@ impl SionApp {
             .child(
                 self.onboarding_button(
                     "onboarding-back",
-                    t("gpui.onboarding.back"),
+                    t("common.back"),
                     false,
                     true,
                     cx,
@@ -1510,7 +1507,7 @@ impl SionApp {
             .child(
                 self.onboarding_button(
                     "onboarding-finish",
-                    t("gpui.onboarding.finish"),
+                    t("bienvenue.finish"),
                     true,
                     true,
                     cx,

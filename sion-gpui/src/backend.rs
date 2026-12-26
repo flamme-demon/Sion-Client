@@ -13,17 +13,17 @@ use sion_matrix::{
 
 use crate::config::{self, Preferences, SystemVault};
 mod espaces;
-/// Même décodeur que `Mutation::AddSpaceJoin` : l'UI valide pendant la
-/// saisie sans recopier les règles ni contacter le lien.
+/// Same decoder as `Mutation::AddSpaceJoin`: the UI validates while typing
+/// without copying the rules or contacting the link.
 pub(crate) use espaces::{adresse_espace, AdresseEspace, LIEN_SION};
 
-/// Nom de cet appareil dans la liste des sessions du compte, au format du
-/// client 2.0 (`deviceDisplayName`) : « Sion Client 2.1.0 — Desktop (Linux) ».
+/// Name of this device in the list of the sessions of the account: "Sion Client
+/// 2.1.0 — Desktop (Linux)".
 fn device_name() -> String {
     format!("Sion Client {} — Desktop ({})", env!("CARGO_PKG_VERSION"), operating_system())
 }
 
-/// Système au format du client 2.0 (`deviceOperatingSystem`).
+/// System, in the same format as the other Sion clients.
 fn operating_system() -> &'static str {
     match std::env::consts::OS {
         "windows" => "Windows",
@@ -36,13 +36,8 @@ fn operating_system() -> &'static str {
 #[cfg(test)]
 mod tests;
 
-/// Tauri recadre l'avatar en carré 256 px avant de le téléverser : on refuse
-/// d'abord les fichiers déraisonnables, puis l'éditeur produit exactement ce
-/// carré (`crate::image_crop`).
-const AVATAR_MAX_BYTES: u64 = 20 * 1024 * 1024;
-
-/// Sélecteur réel, remplaçable **uniquement** sous fixture graphique : le
-/// reste du chemin (conversion, validation, promotion) reste le backend réel.
+/// Real picker, replaceable **only** under a graphical fixture: the rest of the
+/// path (conversion, validation, promotion) stays the real backend.
 async fn pick_camera_background_source() -> Option<PathBuf> {
     #[cfg(debug_assertions)]
     if let Some(path) = std::env::var_os("SION_GPUI_PREVIEW_CAMERA_BACKGROUND") {
@@ -72,40 +67,40 @@ pub enum Query {
     AdminHealth,
     AdminRooms,
     AdminAccounts,
-    /// Espaces où valider un compte, avec les salons que la validation
-    /// peut ouvrir dans chacun.
+    /// Spaces where an account can be approved, with the rooms the approval can
+    /// open in each.
     AdminAdmission,
     SpaceHierarchy,
-    /// Détails d'un espace : droits, membres, invitations, bibliothèque.
+    /// Details of a space: rights, members, invitations, library.
     SpaceOverview,
-    /// État de la bibliothèque de sons et de mèmes d'un espace.
+    /// State of the sound and meme library of a space.
     SpaceLibrary,
-    /// Candidats du premier Espace : bibliothèque historique, sans création.
+    /// Candidates for the first space: historical library, without a creation.
     AddSpaceOptions,
     Ignored,
     Participant,
     Models,
     Conservation,
-    /// Re-vérification légère du statut de suspension des comptes connus.
+    /// Light check of the suspension status of the known accounts.
     AdminRecheck,
-    /// Statut de suspension d'un compte, pour le menu d'un membre.
+    /// Suspension status of an account, for the menu of a member.
     AdminSuspension,
-    /// Tout ce que lit la fenêtre « Paramètres du salon » : droits, niveaux,
-    /// membres, bannis, invitations, règle d'accès, historique, chiffrement,
-    /// version du salon et versions des clients.
+    /// Everything the "Room settings" window reads: rights, levels, members,
+    /// bans, invitations, join rule, history, encryption, version of the room
+    /// and versions of the clients.
     RoomSettings,
-    /// Conversations privées vides (règle du client Tauri) : seules les
-    /// conversations dont je suis le dernier membre, sans participant vocal.
+    /// Empty direct messages: only the conversations where the user is the last
+    /// member, without a voice participant.
     CleanDms,
-    /// Personnes déjà côtoyées (MP, salons, Espaces), à proposer avant toute
-    /// recherche d'annuaire.
+    /// People already met (direct messages, rooms, spaces), offered before any
+    /// directory search.
     KnownPeople,
-    /// Où mène un lien d'invitation (`term`) : salon, espace et adhésion,
-    /// sans le rejoindre. Un alias ne se résout qu'auprès du serveur.
+    /// Where an invitation link (`term`) leads: room, space and membership,
+    /// without joining it. An alias can only be resolved by the server.
     LinkTarget,
-    /// Demandes d'invitation des salons de demandes rejoints (les miennes
-    /// et, pour un admin, celles des membres), et les contacts admin que
-    /// publie mon serveur.
+    /// Invitation requests of the joined request rooms (one's own and, for an
+    /// admin, those of the members), and the admin contacts that the user's
+    /// server publishes.
     InviteRequests,
 }
 
@@ -113,15 +108,15 @@ pub enum Query {
 pub enum Mutation {
     DeleteAccount,
     Join,
-    /// Rejoindre « tout-en-un » : lien matrix.to, URI `matrix:`, alias ou
-    /// ID ; salon ou Espace ; entre directement ou demande l'accès selon la
-    /// règle du salon.
+    /// "All in one" join: matrix.to link, `matrix:` URI, alias or ID; room or
+    /// space; enters directly or asks for access, following the rule of the
+    /// room.
     JoinAny,
-    /// Demander à rejoindre (`knock`) un salon ou un Espace.
+    /// Ask to join (`knock`) a room or a space.
     Knock,
-    /// Lister le salon (ou l'Espace) dans l'annuaire public du serveur.
+    /// List the room (or the space) in the public directory of the server.
     DirectoryVisibility,
-    /// Rejoint plusieurs salons d'espace, un par un, avec leurs `via`.
+    /// Joins several rooms of a space, one by one, with their `via`.
     JoinSelection,
     Leave,
     CreateRoom,
@@ -158,61 +153,61 @@ pub enum Mutation {
     EditSound,
     EditMeme,
     DeleteBoardEntry,
-    /// Rejoindre un salon d'espace en conservant ses serveurs de routage.
+    /// Joins a room of a space, keeping its routing servers.
     SpaceJoin,
-    /// Rejoindre un Espace lui-même (lien matrix.to, alias ou ID opaque).
+    /// Joins a space itself (matrix.to link, alias or opaque ID).
     AddSpaceJoin,
-    /// Retirer un salon de l'espace (m.space.child, m.space.parent, accès).
+    /// Removes a room from the space (m.space.child, m.space.parent, access).
     SpaceUnlink,
-    /// Rattacher un salon existant à l'espace.
+    /// Attaches an existing room to the space.
     SpaceLink,
-    /// Créer un salon dans l'espace puis l'y rattacher.
+    /// Creates a room in the space then attaches it.
     SpaceCreateRoom,
-    /// Changer le rôle d'un membre dans l'espace et ses salons communs.
+    /// Changes the role of a member in the space and its common rooms.
     SpaceRole,
-    /// Inviter une personne dans l'espace.
+    /// Invites a person into the space.
     SpaceInvite,
-    /// Renommer l'espace et changer sa description.
+    /// Renames the space and changes its description.
     SpaceEdit,
-    /// Créer la bibliothèque de l'espace, ou inviter ses membres manquants.
+    /// Creates the library of the space, or invites its missing members.
     SpaceLibraryCreate,
     SpaceLibraryInvite,
-    /// Expulser, bannir ou rétablir un membre de la bibliothèque.
+    /// Kicks, bans or restores a member of the library.
     SpaceLibraryModerate,
-    /// Quitter des salons de l'espace puis l'espace lui-même.
+    /// Leaves rooms of the space then the space itself.
     SpaceLeave,
     ConservationPreview,
     ConservationSave,
-    /// Renommer le salon et changer son sujet en une seule requête.
+    /// Renames the room and changes its topic in a single request.
     RoomEdit,
-    /// Règle d'accès au salon : public, restreint à un espace, ou invitation.
+    /// Join rule of the room: public, restricted to a space, or invitation.
     RoomJoinRule,
-    /// Visibilité de l'historique (`shared`, `invited`, `joined`).
+    /// Visibility of the history (`shared`, `invited`, `joined`).
     RoomHistory,
-    /// Seuils et niveaux de puissance du salon (`m.room.power_levels`).
+    /// Thresholds and power levels of the room (`m.room.power_levels`).
     RoomPowerLevels,
-    /// Activer le chiffrement de bout en bout : irréversible.
+    /// Turns end-to-end encryption on: irreversible.
     RoomEncryption,
-    /// Publier (alias non vide) ou retirer l'adresse du salon :
-    /// `PUT`/`DELETE /directory/room/{alias}` puis `m.room.canonical_alias`.
+    /// Publishes (non-empty alias) or removes the address of the room:
+    /// `PUT`/`DELETE /directory/room/{alias}` then `m.room.canonical_alias`.
     RoomAlias,
-    /// Demande d'invitation d'un membre aux admins de son serveur.
+    /// Invitation request of a member to the admins of their server.
     InviteRequest,
-    /// Réponse d'un admin à une demande : le lien créé, ou un refus.
+    /// Answer of an admin to a request: the created link, or a refusal.
     InviteReply,
 }
 
 pub enum Action {
     ChatVideo { id: u64, owner: String, step: crate::chat_video::Step },
-    /// Recherche d'une version plus récente (updater.rs). `manual` : demandée
-    /// depuis Paramètres → Avancé, qui affiche aussi « à jour » et les erreurs.
+    /// Search for a newer version (updater.rs). `manual`: asked from Settings,
+    /// which also shows "up to date" and the errors.
     UpdateCheck { beta: bool, manual: bool },
-    /// Téléchargement signé, remplacement en place puis relance.
+    /// Signed download, replacement in place then restart.
     UpdateInstall(crate::updater::UpdateInfo),
     CancelChatVideo(u64),
-    /// Import d'un son ou d'un mème depuis une URL : mêmes étapes que le chat
-    /// (détection, installation, analyse), puis téléchargement borné et copie
-    /// stagée pour la board.
+    /// Import of a sound or a meme from a URL: same steps as the chat
+    /// (detection, installation, analysis), then a bounded download and a
+    /// staged copy for the board.
     BoardUrl {
         id: u64,
         owner: String,
@@ -228,13 +223,13 @@ pub enum Action {
         clipboard: Option<gpui::Image>,
     },
     DiscardAttachment(crate::composer::DraftFile),
-    /// Compression locale d'une pièce jointe trop lourde, sous la limite.
+    /// Local compression of an attachment that is too large, under the limit.
     CompressAttachment {
         room: String,
         file: crate::composer::DraftFile,
         compression: crate::composer::Compression,
     },
-    /// Arrête la compression en cours d'une pièce jointe (identifiant).
+    /// Stops the running compression of an attachment (identifier).
     CancelAttachmentCompression(String),
     SendDraft(crate::composer_backend::DraftBatch),
     CancelMessage(u64),
@@ -273,9 +268,8 @@ pub enum Action {
         id: u64,
         password: String,
     },
-    /// Sonde les appareils pendant qu'un QR de connexion est affiché : signale
-    /// le premier appareil absent de `baseline` (le téléphone qui vient de se
-    /// connecter).
+    /// Probes the devices while a sign-in QR code is shown: signals the first
+    /// device missing from `baseline` (the phone that has just signed in).
     ProbePhone {
         baseline: Vec<String>,
     },
@@ -284,45 +278,45 @@ pub enum Action {
         payload: String,
     },
     Restore,
-    /// Sonde un serveur pour l'écran de connexion (sans compte).
+    /// Probes a server for the sign-in screen (without an account).
     ProbeServer(String),
-    /// Cet identifiant est-il libre ? (pendant la saisie, sans compte)
+    /// Is this identifier free? (while typing, without an account)
     CheckUsername {
         server: String,
         name: String,
     },
-    /// Validité d'un token d'inscription, avant de créer le compte.
+    /// Validity of a registration token, before the account is created.
     CheckRegistrationToken {
         server: String,
         token: String,
     },
-    /// Le compte connecté attend-il la validation d'un admin ?
+    /// Is the connected account waiting for the approval of an admin?
     CheckSuspended,
     Login {
         server: String,
         username: String,
         password: String,
     },
-    /// Crée un compte avec ce que la personne a rempli dans Sion.
+    /// Creates an account with what the person filled in Sion.
     Register {
         server: String,
         request: sion_matrix::DemandeInscription,
     },
-    /// Connexion ou inscription sur la page du serveur, ou d'un fournisseur.
+    /// Sign-in or sign-up on the page of the server, or of a provider.
     EnterByBrowser {
         server: String,
         entry: sion_matrix::EntreeNavigateur,
     },
-    /// Connexion autorisée par un téléphone qui scanne notre QR code. Les
-    /// serveurs ne servent que de point de rencontre, essayés dans l'ordre.
+    /// Sign-in authorised by a phone that scans the QR code of this computer.
+    /// The servers only serve as a meeting point, tried in order.
     EnterByQr {
         servers: Vec<String>,
     },
-    /// Compte créé dans le navigateur : a-t-il déjà sa clé de récupération ?
+    /// Account created in the browser: does it already have its recovery key?
     CheckNewAccount,
-    /// Règles de mot de passe du serveur de la session.
+    /// Password rules of the server of the session.
     PasswordPolicy,
-    /// Ouvre la page du serveur où gérer ce compte.
+    /// Opens the page of the server where to manage this account.
     AccountPage {
         id: u64,
         action: sion_matrix::ActionCompte,
@@ -336,27 +330,28 @@ pub enum Action {
         request: u64,
         room: String,
     },
-    /// Publie un résumé déjà calculé dans son salon de session. Aucun
-    /// `m.room.message` n'est jamais émis : type dédié uniquement.
+    /// Publishes an already computed summary in its session room. No
+    /// `m.room.message` is ever sent: dedicated type only.
     PublishTranscriptSummary {
         request: u64,
         room: String,
         session: String,
         payload: Value,
     },
-    /// Faits de suppression : mon pouvoir, les événements de contenu (redacted
-    /// compris) et les membres encore joints. Aucun état n'est modifié.
+    /// Facts for a deletion: the user's power, the content events (redacted
+    /// ones included) and the members still joined. No state is changed.
     TranscriptDeleteFacts {
         request: u64,
         room: String,
     },
-    /// Redaction d'un seul événement, issue classifiée (404/403/429/5xx).
+    /// Redaction of a single event, with a classified outcome
+    /// (404/403/429/5xx).
     TranscriptRedact {
         request: u64,
         room: String,
         event: String,
     },
-    /// Tombstone `com.sion.transcript.deleted` (état) dans le salon de session.
+    /// `com.sion.transcript.deleted` tombstone (state) in the session room.
     TranscriptDeleteMark {
         request: u64,
         room: String,
@@ -377,8 +372,9 @@ pub enum Action {
         text: String,
         reply: Option<String>,
         edit: Option<String>,
-        /// Départ du fil où va le message quand il ne vise aucune réponse
-        /// (saisie d'un fil ouvert, nouveau fil en mode « Fils à part »).
+        /// Root of the thread where the message goes when it targets no reply
+        /// (composer of an open thread, new thread in the "Separate threads"
+        /// mode).
         thread: Option<String>,
         transaction: String,
     },
@@ -422,47 +418,47 @@ pub enum Action {
         fields: Value,
     },
     ProfileAvatar,
-    /// Avatar du compte recadré par l'éditeur d'image (JPEG 256 px).
+    /// Avatar of the account cropped by the picture editor (256 px JPEG).
     ProfileAvatarUpload {
         jpeg: Vec<u8>,
     },
-    /// Choisir une image et l'envoyer comme logo de l'espace.
+    /// Choose a picture and send it as the logo of the space.
     SpaceAvatar {
         id: u64,
         space: String,
     },
-    /// Logo d'espace recadré par l'éditeur d'image.
+    /// Logo of a space cropped by the picture editor.
     SpaceAvatarUpload {
         id: u64,
         space: String,
         jpeg: Vec<u8>,
     },
-    /// Choisir une image et l'envoyer comme logo du salon.
+    /// Choose a picture and send it as the logo of the room.
     RoomAvatar {
         id: u64,
         room: String,
     },
-    /// Logo de salon recadré par l'éditeur d'image.
+    /// Logo of a room cropped by the picture editor.
     RoomAvatarUpload {
         id: u64,
         room: String,
         jpeg: Vec<u8>,
     },
-    /// `true` retire la bannière ; `false` ouvre le sélecteur, puis l'éditeur
-    /// de recadrage 3:1.
+    /// `true` removes the banner; `false` opens the picker, then the 3:1 crop
+    /// editor.
     ProfileBanner(bool),
-    /// Bannière recadrée par l'éditeur d'image (JPEG 3:1).
+    /// Banner cropped by the picture editor (3:1 JPEG).
     ProfileBannerUpload {
         jpeg: Vec<u8>,
     },
-    /// Import corrélé : l'UI ignore tout résultat qui ne porte pas la demande
-    /// courante (fermeture, changement de compte ou choix plus récent).
+    /// Matched import: the UI ignores any result that does not carry the
+    /// current request (closing, change of account or more recent choice).
     PickCameraBackground {
         request: u64,
     },
-    Shortcuts(Preferences),
-    /// Copie l'image elle-même dans le presse-papiers système, puis rend
-    /// compte par `Event::ImageCopied` (corrélé à `request`).
+    Shortcuts(Box<Preferences>),
+    /// Copies the picture itself into the system clipboard, then reports
+    /// through `Event::ImageCopied` (matched to `request`).
     CopyImage {
         request: u64,
         url: String,
@@ -480,8 +476,8 @@ pub enum Action {
 }
 
 pub enum Event {
-    /// Comment on entre sur ce serveur ; injoignable si la sonde n'a pas
-    /// abouti à temps.
+    /// How to enter this server; unreachable when the probe did not succeed in
+    /// time.
     ServerProbe {
         server: String,
         entries: Box<sion_matrix::Entrees>,
@@ -491,9 +487,9 @@ pub enum Event {
         name: String,
         result: sion_matrix::Disponibilite,
     },
-    /// Page à ouvrir ou e-mail à confirmer pendant une entrée.
+    /// Page to open or e-mail to confirm during an entry.
     EntryProgress(sion_matrix::SuiviEntree),
-    /// Le compte créé dans le navigateur attend sa clé de récupération.
+    /// The account created in the browser is waiting for its recovery key.
     NewAccount(bool),
     PasswordPolicy(sion_matrix::PolitiqueMotDePasse),
     RegistrationToken {
@@ -501,7 +497,7 @@ pub enum Event {
         token: String,
         valid: Result<bool, String>,
     },
-    /// Verdict de suspension du compte connecté (attente de validation).
+    /// Suspension verdict of the connected account (waiting for approval).
     Suspended(Result<bool, String>),
     UpdateChecked {
         manual: bool,
@@ -511,13 +507,13 @@ pub enum Event {
         downloaded: u64,
         total: Option<u64>,
     },
-    /// `Ok` : nouvelle version en place et lancée, l'interface doit quitter.
+    /// `Ok`: new version in place and started, the interface must quit.
     UpdateInstalled(Result<(), String>),
-    /// Sion relancé sur ce profil (deep_links.rs) : revenir au premier plan,
-    /// et ouvrir le lien d'invitation s'il y en a un.
+    /// Sion started again on this profile (deep_links.rs): come back to the
+    /// front, and open the invitation link if there is one.
     Activate { link: Option<String> },
-    /// Reprise du profil Tauri terminée : l'interface applique les réglages
-    /// repris et affiche le compte rendu.
+    /// Tauri profile import finished: the interface applies the imported
+    /// settings and shows the report.
     TauriImported {
         preferences: Box<Preferences>,
         report: crate::tauri_import::ImportReport,
@@ -535,10 +531,10 @@ pub enum Event {
         room: String,
         id: String,
         result: Result<crate::composer_backend::PreparedFile, String>,
-        /// Refus pour taille : de quoi proposer une compression.
+        /// Refused for its size: enough to offer a compression.
         oversize: Option<crate::composer::Oversize>,
     },
-    /// Avancement d'une compression de pièce jointe (0 à 100).
+    /// Progress of the compression of an attachment (0 to 100).
     AttachmentProgress {
         id: String,
         percent: u8,
@@ -579,8 +575,8 @@ pub enum Event {
         banner: Option<String>,
         error: Option<String>,
     },
-    /// Sélecteur de bannière fermé sans image pour l'éditeur : annulé, ou
-    /// fichier refusé (`error`).
+    /// Banner picker closed without a picture for the editor: cancelled, or
+    /// file refused (`error`).
     BannerPickClosed {
         error: Option<String>,
     },
@@ -608,19 +604,19 @@ pub enum Event {
         request: u64,
         result: Result<Vec<crate::gifs::Gif>, String>,
     },
-    /// Avatar du compte : `selected` distingue un refus du sélecteur d'un
-    /// échec de préparation ou de téléversement.
+    /// Avatar of the account: `selected` tells a refusal of the picker from a
+    /// failed preparation or upload.
     AvatarChanged {
         selected: bool,
         result: Result<(), String>,
     },
-    /// Image choisie pour un avatar : elle part vers l'éditeur de recadrage.
+    /// Picture chosen for an avatar: it goes to the crop editor.
     AvatarPicked {
         target: crate::image_crop::Target,
         bytes: Vec<u8>,
     },
-    /// Icône choisie dans le formulaire de création d'un salon : téléversée
-    /// telle quelle après la création (pas d'éditeur pour les salons).
+    /// Icon chosen in the creation form of a room: uploaded as it is after the
+    /// creation (no editor for the rooms).
     AdminRoomAvatar {
         name: String,
         bytes: Vec<u8>,
@@ -640,34 +636,32 @@ pub enum Event {
         image: Option<Arc<gpui::RenderImage>>,
         player: Option<Arc<crate::media::Player>>,
     },
-    /// Écran verrouillé ou éteint (`true`), puis de nouveau actif, d'après
-    /// `screen_state`.
+    /// Screen locked or off (`true`), then active again, from `screen_state`.
     ScreenAway(bool),
     Qr {
         id: u64,
         user: String,
         image: Arc<gpui::RenderImage>,
         expires_at: Option<i64>,
-        /// Appareils présents avant l'émission du jeton de connexion.
+        /// Devices there before the sign-in token was issued.
         baseline: Vec<String>,
     },
-    /// Un appareil inconnu de la sonde vient d'apparaître : le téléphone a
-    /// scanné le QR code.
+    /// A device unknown to the probe has just appeared: the phone scanned the
+    /// QR code.
     PhoneConnected {
         name: String,
     },
-    /// Clic ou réponse sur une notification système (Linux seulement :
-    /// ailleurs `notifications::Service::show` refuse d'en afficher).
+    /// Click or reply on a system notification (Linux only: elsewhere
+    /// `notifications::Service::show` refuses to show any).
     #[cfg(target_os = "linux")]
     Notification {
         target: crate::notifications::Target,
         reply: Option<String>,
     },
-    /// `Action::Restore` a répondu : `false` quand aucune session n'a été
-    /// reprise (profil vierge). `Connection` ne suffit pas à le dire — le
-    /// `Deconnecte` d'un profil vierge est identique au premier `Deconnecte`
-    /// du watch — donc l'interface apprend ici qu'elle peut rendre le
-    /// formulaire de connexion.
+    /// `Action::Restore` has answered: `false` when no session was resumed (new
+    /// profile). `Connection` is not enough to say so, since the `Deconnecte`
+    /// of a new profile is identical to the first `Deconnecte` of the watch:
+    /// the interface learns here that it can show the sign-in form.
     RestoreFinished {
         resumed: bool,
     },
@@ -678,9 +672,9 @@ pub enum Event {
         error: Option<String>,
     },
     Timeline(FilSalon),
-    /// Une adhésion ou les niveaux d'un salon ont changé dans la synchro :
-    /// sa liste de membres en cache est à relire. `None` : signaux perdus,
-    /// tout relire.
+    /// A membership or the levels of a room changed in the synchronisation: its
+    /// cached member list must be read again. `None`: signals lost, read
+    /// everything again.
     MembersChanged(Option<String>),
     Typing(Frappe),
     Receipts(LecturesSalon),
@@ -711,8 +705,8 @@ pub enum Event {
         event: String,
         issue: sion_matrix::IssueRedaction,
     },
-    /// Tombstone, kick ou leave/forget : `step` vaut `tombstone`, `kick` ou
-    /// `leave` ; l'échec d'un kick n'arrête pas la file.
+    /// Tombstone, kick or leave/forget: `step` is `tombstone`, `kick` or
+    /// `leave`; a failed kick does not stop the queue.
     TranscriptDeleteStep {
         request: u64,
         room: String,
@@ -726,8 +720,8 @@ pub enum Event {
     },
     Boards {
         board: Option<String>,
-        /// Salon réellement lu (celui de la soundboard historique quand
-        /// `board` est `None`) : l'interface y repère les changements.
+        /// Room really read (that of the historical soundboard when `board` is
+        /// `None`): the interface looks there for changes.
         room: Option<String>,
         sounds: Vec<Son>,
         memes: Vec<Meme>,
@@ -752,11 +746,11 @@ pub enum Event {
         message: String,
     },
     Notice(String),
-    Preferences(Preferences),
+    Preferences(Box<Preferences>),
     TtsEngine(String),
-    /// Fond caméra choisi : chemin privé et nom d'origine (affiché sous la
-    /// vignette, comme `backgroundName` chez Tauri). `Cancelled` couvre le
-    /// sélecteur fermé ; un échec porte une clé de traduction.
+    /// Chosen camera background: private path and original name (shown under
+    /// the thumbnail). `Cancelled` covers the closed picker; a failure carries
+    /// a translation key.
     CameraBackground {
         request: u64,
         result: Result<crate::camera_import::Imported, crate::camera_import::Failure>,
@@ -767,8 +761,8 @@ pub enum Event {
         pressed: bool,
     },
     ShortcutsActive(u64, bool),
-    /// Raccourcis de sons, de mèmes ou de bascule que le système a refusés
-    /// (touche prise ailleurs) ; les autres restent actifs. Vide : aucun.
+    /// Sound, meme or toggle shortcuts that the system refused (key taken
+    /// elsewhere); the others stay active. Empty: none.
     ShortcutsRefused(u64, Vec<String>),
     Progress {
         id: u64,
@@ -784,8 +778,8 @@ pub enum Event {
         request: u64,
         message: String,
     },
-    /// Résultat de `Action::CopyImage` : l'UI ne confirme que sa propre
-    /// demande (une réponse tardive ne doit pas relabelliser un autre clic).
+    /// Result of `Action::CopyImage`: the UI only confirms its own request (a
+    /// late answer must not relabel another click).
     ImageCopied {
         request: u64,
         result: Result<(), String>,
@@ -805,14 +799,25 @@ pub enum Event {
         url: String,
         image: Option<Arc<gpui::RenderImage>>,
     },
-    #[cfg(feature = "native-voice")]
     Voice(crate::voice::VoiceEvent),
 }
 
-/// Un salon est commun à un espace s'il est public ou réservé à ses membres
-/// (`salonCommun` du client Tauri).
-/// `serveur\nrecherche` de la page Découvrir : deux champs facultatifs. Le
-/// serveur accepte une URL collée (`https://matrix.org/`).
+impl Event {
+    /// Answer to a request of the interface: its number, then its data or its error.
+    pub fn reply(&self) -> Option<(u64, Option<&Value>, Option<&str>)> {
+        match self {
+            Event::Completed { id, data } => Some((*id, Some(data), None)),
+            Event::Failed {
+                id: Some(id),
+                message,
+            } => Some((*id, None, Some(message))),
+            _ => None,
+        }
+    }
+}
+
+/// `server\nsearch` of the Discover page: two optional fields. The server
+/// accepts a pasted URL (`https://matrix.org/`).
 pub(crate) fn discover_term(term: &str) -> (Option<&str>, Option<&str>) {
     let (serveur, recherche) = term.split_once('\n').unwrap_or((term, ""));
     let serveur = serveur.trim();
@@ -828,7 +833,7 @@ pub(crate) fn discover_term(term: &str) -> (Option<&str>, Option<&str>) {
     )
 }
 
-/// Adhésions `(state_key, contenu)` d'un salon, pour [`knock_requests`].
+/// `(state_key, content)` memberships of a room, for [`knock_requests`].
 fn adhesions_json(adhesions: &[sion_matrix::EtatSalon]) -> Vec<(String, Value)> {
     adhesions
         .iter()
@@ -836,7 +841,7 @@ fn adhesions_json(adhesions: &[sion_matrix::EtatSalon]) -> Vec<(String, Value)> 
         .collect()
 }
 
-/// Demandes d'accès (`knock`) parmi les adhésions, avec le message laissé.
+/// Requests to join (`knock`) among the memberships, with the message left.
 pub(crate) fn knock_requests(adhesions: &[(String, Value)]) -> Vec<Value> {
     adhesions
         .iter()
@@ -871,10 +876,10 @@ pub(crate) fn space_common_rule(regle: Option<&Value>, espace: &str) -> bool {
             })
 }
 
-/// Harnais Voix : remplace uniquement le téléchargement Matrix de l'extrait de
-/// référence par un WAV local déjà décodé par le vrai `Player`. Le format est
-/// `<mxc> = <chemin>` (premier `=`), et le chemin doit exister. Aucun autre
-/// média n'est redirigé ; hors build debug, la fonction n'existe pas.
+/// Voice harness: only replaces the Matrix download of the reference excerpt
+/// with a local WAV, still decoded by the real `Player`. The format is `<mxc> =
+/// <path>` (first `=`), and the path must exist. No other media is redirected;
+/// outside a debug build, the function does not exist.
 #[cfg(debug_assertions)]
 fn preview_voice_reference(url: &str) -> Option<PathBuf> {
     let specification = std::env::var("SION_GPUI_TEST_VOICE_REFERENCE").ok()?;
@@ -886,16 +891,17 @@ fn preview_voice_reference(url: &str) -> Option<PathBuf> {
     path.is_file().then_some(path)
 }
 
-/// Mode aperçu de développement : le serveur de fixture des liens écoute sur
-/// la boucle locale. Jamais vrai hors build debug.
+/// Development preview mode: the fixture server of the links listens on the
+/// loopback. Never true outside a debug build.
 fn link_fixture_allows_private() -> bool {
     cfg!(debug_assertions) && std::env::var_os("SION_GPUI_PREVIEW_LINK_FIXTURE").is_some()
 }
 
-/// Média http(s) : image d'aperçu de lien, GIF, son de signal. L'adresse vient
-/// souvent du message de quelqu'un d'autre et part de cette machine : jamais
-/// vers une cible locale ou privée, ni d'emblée, ni après redirection, ni par
-/// un nom qui y pointe (même garde que les aperçus, module partagé).
+/// http(s) media: picture of a link preview, GIF, cue sound. The address often
+/// comes from someone else's message and leaves from this machine: never to a
+/// local or private target, neither at first, nor after a redirection, nor
+/// through a name that points there (same guard as the previews, shared
+/// module).
 pub(crate) async fn download_http(url: &str, allow_private: bool) -> Result<Vec<u8>> {
     const MAX_BYTES: usize = 100 * 1024 * 1024;
     static PUBLIC: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
@@ -952,18 +958,17 @@ pub struct Backend {
     admin_cancellations:
         std::sync::Mutex<std::collections::HashMap<u64, tokio::sync::oneshot::Sender<()>>>,
     pub events: async_channel::Sender<Event>,
-    /// Fichiers d'import créés par cette instance, supprimés à la fermeture
-    /// sans dépendre d'un dispatch d'action.
+    /// Import files created by this instance, deleted at closing without
+    /// depending on an action dispatch.
     pub(crate) import_temps: std::sync::Arc<crate::imports::ImportTemps>,
     authentication: Arc<tokio::sync::Mutex<()>>,
     room_requests: crate::room_requests::RoomRequests,
     pub(crate) image_fetches: Arc<tokio::sync::Semaphore>,
-    /// Mémoire de session des aperçus de liens (serveur refusé).
+    /// Session memory of the link previews (refused server).
     pub(crate) server_previews: Arc<crate::links::ServerPreviewStatus>,
     preferences: std::sync::Mutex<(u64, Preferences)>,
     preference_write: tokio::sync::Mutex<()>,
     pub notifications: crate::notifications::Service,
-    #[cfg(feature = "native-voice")]
     pub voice: Arc<crate::voice::VoiceService>,
 }
 
@@ -1000,7 +1005,6 @@ impl Backend {
             vault,
         ));
         let backend = Arc::new(Self {
-            #[cfg(feature = "native-voice")]
             voice: crate::voice::VoiceService::new(
                 core.clone(),
                 events.clone(),
@@ -1037,9 +1041,9 @@ impl Backend {
         Ok((backend, receiver))
     }
 
-    /// Raccourcis globaux du démarrage. Appelé après l'installation des
-    /// journaux : sous Windows, l'enregistrement (`RegisterHotKey`) est
-    /// immédiat et ses lignes « enregistré » / « refusé » seraient perdues.
+    /// Global shortcuts of the startup. Called once the logs are installed: on
+    /// Windows, the registration (`RegisterHotKey`) is immediate and its lines
+    /// would be lost.
     pub fn start_shortcuts(self: &Arc<Self>, preferences: &Preferences) {
         if preferences.global_shortcuts {
             crate::shortcuts::configure(
@@ -1089,13 +1093,13 @@ impl Backend {
                     }
                     session = next;
                     if session.is_some() {
-                        // Reconnexion : le serveur a pu être mis à jour, les
-                        // aperçus serveur redeviennent interrogeables.
+                        // Reconnection: the server may have been updated, the
+                        // server previews can be asked again.
                         server_previews.reset();
-                        // Nom de l'appareil à la version courante, comme le
-                        // client 2.0 : une session reprise de lui (ou nommée
-                        // « Sion GPUI » par les premières versions) suit les
-                        // mises à jour ; un nom choisi par l'utilisateur reste.
+                        // Name of the device with the current version: a
+                        // session taken over from the 2.0 client (or named
+                        // "Sion GPUI" by the first versions) follows the
+                        // updates; a name chosen by the user stays.
                         let label = core.clone();
                         tokio::spawn(async move {
                             match label.rafraichir_nom_appareil(&device_name()).await {
@@ -1104,22 +1108,21 @@ impl Backend {
                                 Err(error) => log::warn!("[Sion][session] nom de l'appareil inchangé : {error}"),
                             }
                         });
-                        // Migration des droits : `com.sion.call.left` (témoin
-                        // de départ) comme la version client, ouvert aux
-                        // membres. Idempotent, et seulement là où l'on peut
-                        // changer les niveaux.
+                        // Migration of the rights: `com.sion.call.left`
+                        // (departure witness), like the client version, is
+                        // opened to the members. Idempotent, and only where the
+                        // levels can be changed.
                         let migration = core.clone();
                         tokio::spawn(async move {
-                            if let Ok(n) = migration.ouvrir_droit_version().await {
-                                if n > 0 {
+                            if let Ok(n) = migration.ouvrir_droit_version().await
+                                && n > 0 {
                                     log::info!("[Sion][vocal] droits d'annonce ouverts dans {n} salon(s)");
                                 }
-                            }
-                            // Puis la version de ce client dans chaque salon
-                            // (`com.sion.client_version`), comme la 2.0
-                            // (`publishClientVersion`) : sans elle, les membres
-                            // voient la dernière version annoncée par la 2.0.
-                            // Seuls les salons où elle a changé sont écrits.
+                            // Then the version of this client in each room
+                            // (`com.sion.client_version`): otherwise the
+                            // members would see the last version announced by
+                            // an older client. Only the rooms where it has
+                            // changed are written.
                             let ts = std::time::SystemTime::now()
                                 .duration_since(std::time::UNIX_EPOCH)
                                 .map_or(0, |d| d.as_millis() as i64);
@@ -1250,39 +1253,32 @@ impl Backend {
         });
         let mut events = self.core.evenements_sion();
         let tx = self.events.clone();
-        #[cfg(feature = "native-voice")]
         let voice = Arc::downgrade(&self.voice);
         self.runtime.spawn(async move {
             loop {
                 match events.recv().await {
                     Ok(event) => {
-                        #[cfg(feature = "native-voice")]
-                        if event.type_ == "com.sion.transcript.session" {
-                            if let Some(voice) = voice.upgrade() {
+                        if event.type_ == "com.sion.transcript.session"
+                            && let Some(voice) = voice.upgrade() {
                                 voice.dispatch(crate::voice::VoiceCommand::TranscriptSession(
                                     event.clone(),
                                 ));
                             }
-                        }
-                        #[cfg(feature = "native-voice")]
-                        if event.type_ == crate::transcription::V2_MARKER_EVENT_TYPE {
-                            if let Some(voice) = voice.upgrade() {
+                        if event.type_ == crate::transcription::V2_MARKER_EVENT_TYPE
+                            && let Some(voice) = voice.upgrade() {
                                 voice.dispatch(crate::voice::VoiceCommand::TranscriptMarkerV2(
                                     event.clone(),
                                 ));
                             }
-                        }
-                        // Demande de join d'un retardataire : le service vocal
-                        // vérifie le lien et invite l'émetteur s'il est dans
-                        // l'appel (lot 2, plan 4.2.3).
-                        #[cfg(feature = "native-voice")]
-                        if event.type_ == crate::transcription::JOIN_REQUEST_EVENT_TYPE {
-                            if let Some(voice) = voice.upgrade() {
+                        // Join request of a latecomer: the voice service checks
+                        // the link and invites the sender if they are in the
+                        // call.
+                        if event.type_ == crate::transcription::JOIN_REQUEST_EVENT_TYPE
+                            && let Some(voice) = voice.upgrade() {
                                 voice.dispatch(crate::voice::VoiceCommand::TranscriptJoinOffer(
                                     event.clone(),
                                 ));
                             }
-                        }
                         if tx.send(Event::Sion(event)).await.is_err() {
                             break;
                         }
@@ -1294,14 +1290,14 @@ impl Backend {
         });
     }
 
-    /// Abandonne l'entrée en attente ; son action rend « M_SION_ANNULEE ».
-    /// Hors de la file d'actions, qu'elle occupe.
+    /// Gives up the waiting entry; its action returns "M_SION_ANNULEE". Outside
+    /// the action queue, which it occupies.
     pub fn cancel_entry(&self) {
         self.core.annuler_entree();
     }
 
-    /// Code lu sur le téléphone. Hors de la file d'actions, que la connexion
-    /// occupe ; un code faux la fait échouer.
+    /// Code read on the phone. Outside the action queue, which the sign-in
+    /// occupies; a wrong code makes it fail.
     pub fn send_qr_code(&self, code: String) {
         let core = self.core.clone();
         self.runtime.spawn(async move { core.envoyer_code_qr(&code).await });
@@ -1311,15 +1307,15 @@ impl Backend {
         self.core.renvoyer_courriel();
     }
 
-    /// Aperçu : événement fabriqué, livré comme ceux du moteur.
+    /// Preview: made-up event, delivered like those of the engine.
     #[cfg(debug_assertions)]
     pub fn inject(&self, event: Event) {
         let _ = self.events.try_send(event);
     }
 
     pub fn dispatch(self: &Arc<Self>, action: Action) {
-        // Écran de connexion : sondes indépendantes de la file d'actions,
-        // une sonde lente ne retient pas la connexion.
+        // Sign-in screen: probes independent of the action queue, a slow one
+        // does not hold back the sign-in.
         if let Action::ProbeServer(server) = action {
             let events = self.events.clone();
             self.runtime.spawn(async move {
@@ -1472,14 +1468,14 @@ impl Backend {
             return;
         }
         if let Action::CancelChatVideo(id) = &action {
-            self.chat_video_cancellations.lock().unwrap_or_else(|e| e.into_inner()).remove(id);
+            self.chat_video_cancellations.lock_or_recover().remove(id);
             sion_inference::cancel_media(format!("gpui-chat-video-{id}"));
             return;
         }
         if matches!(&action, Action::Logout) { self.cancel_chat_videos(); }
         if let Action::ChatVideo { id, owner, step } = action {
             let (cancel, mut receive) = tokio::sync::oneshot::channel();
-            self.chat_video_cancellations.lock().unwrap_or_else(|e| e.into_inner()).insert(id, cancel);
+            self.chat_video_cancellations.lock_or_recover().insert(id, cancel);
             let backend = self.clone();
             self.runtime.spawn(async move {
                 tokio::select! {
@@ -1613,9 +1609,9 @@ impl Backend {
         } else {
             None
         };
-        // L'historique prend sa place dans `execute` : il la rend avant
-        // d'annoncer `HistoryLoaded`, à quoi l'interface peut répondre par la
-        // page suivante sans la trouver encore occupée.
+        // The history takes its place in `execute`: it gives it back before
+        // announcing `HistoryLoaded`, which the interface may answer with the
+        // next page without finding it still busy.
         let request = match &action {
             Action::Select(room) => {
                 let Some(permit) = self.room_requests.start("details", room) else {
@@ -1737,7 +1733,7 @@ impl Backend {
             Action::ChatVideo { .. } | Action::CancelChatVideo(_) => unreachable!(),
             Action::BoardUrl { .. } => unreachable!(),
             Action::UpdateCheck { .. } | Action::UpdateInstall(_) => unreachable!(),
-            // Traitées à part par `dispatch`, hors de la file d'actions.
+            // Handled apart by `dispatch`, outside the action queue.
             Action::ProbeServer(_)
             | Action::CheckUsername { .. }
             | Action::CheckRegistrationToken { .. }
@@ -1764,9 +1760,7 @@ impl Backend {
                 // Cancellation can arrive after select polls its first branch
                 // but before the semaphore becomes ready on another thread.
                 // Check ownership at the I/O boundary as well as in select.
-                if !self
-                    .message_cancellations
-                    .lock_or_recover()
+                if !self.message_cancellations.lock_or_recover()
                     .contains_key(&request)
                 {
                     return Ok(());
@@ -1776,9 +1770,7 @@ impl Backend {
                     .message(&room, &event)
                     .await
                     .map_err(|e| e.to_string());
-                if !self
-                    .message_cancellations
-                    .lock_or_recover()
+                if !self.message_cancellations.lock_or_recover()
                     .contains_key(&request)
                 {
                     return Ok(());
@@ -1815,7 +1807,7 @@ impl Backend {
                         .await?;
                     return Ok(());
                 }
-                // 1) Serveur : endpoint Matrix standard, délai historique de 10 s.
+                // 1) Server: standard Matrix endpoint, 10 s limit.
                 let answer = if server_first && !self.server_previews.unavailable() {
                     match tokio::time::timeout(std::time::Duration::from_secs(10), async {
                         let Some(client) = self.core.client().await else {
@@ -1862,9 +1854,9 @@ impl Backend {
                     }
                     ServerAnswer::Nothing => None,
                     ServerAnswer::Refused { status, message } => {
-                        // Un refus explicite (endpoint coupé) vaut pour toute la
-                        // session ; une réponse vide, non : elle ne concerne
-                        // que cette URL.
+                        // An explicit refusal (endpoint turned off) holds for
+                        // the whole session; an empty answer does not: it only
+                        // concerns this URL.
                         if crate::links::server_failure_disables(status, &message) {
                             self.server_previews.disable();
                         }
@@ -1874,8 +1866,8 @@ impl Backend {
                         None
                     }
                 };
-                // 2) Appareil, en secours (ou seul selon le réglage). La garde
-                // SSRF est dans le module partagé avec Tauri.
+                // 2) Device, as a fallback (or alone, following the setting).
+                //    The SSRF guard is in the shared module.
                 if preview.is_none() && client_fallback {
                     let allow_private = link_fixture_allows_private();
                     preview = tokio::time::timeout(
@@ -1924,9 +1916,9 @@ impl Backend {
             } => self.media_import(id, &stage, fields, board).await?,
             Action::LoginQr { id, password } => {
                 let _guard = self.authentication.lock().await;
-                // Comme Tauri : l'ensemble des appareils est relevé AVANT
-                // l'émission du jeton, pour que la sonde ne confonde pas un
-                // appareil déjà présent avec le téléphone qui scanne.
+                // The set of the devices is read BEFORE the token is issued, so
+                // that the probe does not take a device already there for the
+                // phone that scans.
                 let baseline: Vec<String> = self
                     .core
                     .appareils()
@@ -1969,8 +1961,8 @@ impl Backend {
                     .await?;
             }
             Action::ProbePhone { baseline } => {
-                if let Ok(appareils) = self.core.appareils().await {
-                    if let Some(appareil) = appareils
+                if let Ok(appareils) = self.core.appareils().await
+                    && let Some(appareil) = appareils
                         .into_iter()
                         .find(|appareil| !baseline.contains(&appareil.device_id))
                     {
@@ -1980,7 +1972,6 @@ impl Backend {
                             .unwrap_or(appareil.device_id);
                         self.events.send(Event::PhoneConnected { name }).await?;
                     }
-                }
             }
             Action::VerificationQr { id, payload } => {
                 use base64::Engine;
@@ -2019,26 +2010,18 @@ impl Backend {
                     self.local_setting(id, &command, fields).await?;
                     return Ok(());
                 }
-                #[cfg(feature = "local-inference")]
-                {
-                    self.native_inference(id, &command, fields).await?;
-                }
-                #[cfg(not(feature = "local-inference"))]
-                {
-                    let _ = (id, command, fields);
-                    anyhow::bail!(t("gpui.ui.local_tools_are_not_included_in_this_build"));
-                }
+                self.native_inference(id, &command, fields).await?;
             }
             Action::Restore => {
                 let _guard = self.authentication.lock().await;
                 let resumed = self.core.reprendre().await?;
-                // Une reprise sans session ne change pas l'état observable
-                // (rester « Deconnecte ») : sans cet événement le formulaire
-                // resterait désactivé « Connexion en cours… » sur un profil
-                // vierge. Une erreur part par `Event::Failed`, générique.
+                // Resuming without a session does not change the observable
+                // state (it stays "Deconnecte"): without this event the form
+                // would stay disabled on a new profile. An error leaves through
+                // the generic `Event::Failed`.
                 self.events.send(Event::RestoreFinished { resumed }).await?;
-                // Une reconnexion peut signifier un serveur mis à jour : les
-                // aperçus serveur redeviennent interrogeables.
+                // A reconnection may mean an updated server: the server
+                // previews can be asked again.
                 self.server_previews.reset();
             }
             Action::Login {
@@ -2077,7 +2060,6 @@ impl Backend {
             }
             Action::Logout => {
                 let _guard = self.authentication.lock().await;
-                #[cfg(feature = "native-voice")]
                 self.voice.leave().await;
                 self.core.deconnecter().await?;
                 self.server_previews.reset();
@@ -2133,9 +2115,9 @@ impl Backend {
                     .await?;
             }
             Action::Transcripts { request, room } => {
-                // Le résultat (succès ou échec) repart sur l'événement dédié
-                // corrélé : un `?` laissait l'interface en chargement et le
-                // texte d'erreur générique à la place du volet.
+                // The result (success or failure) goes back on the dedicated
+                // matched event: a `?` would leave the interface loading, with
+                // the generic error text instead of the panel.
                 let result = self
                     .core
                     .historique_filtre(
@@ -2164,8 +2146,8 @@ impl Backend {
                 session,
                 payload,
             } => {
-                // Type dédié seulement : jamais `m.room.message`, le résumé ne
-                // doit pas apparaître dans le chat.
+                // Dedicated type only: never `m.room.message`, the summary must
+                // not appear in the chat.
                 let result = self
                     .core
                     .envoyer_evenement(&room, "com.sion.transcript.summary", payload)
@@ -2342,8 +2324,8 @@ impl Backend {
                 // and no microphone injection is sent to the voice channel.
                 let result = async {
                     let path = self.cached_media(&url, "preview-sound.audio").await?;
-                    // Test local : la durée mesurée n'est pas annoncée ici (aucun
-                    // badge, aucun événement de lecture envoyé au salon).
+                    // Local test: the measured duration is not announced here (no
+                    // badge, no playback event sent to the room).
                     crate::media::play_clip(path, gain, self.events.clone())
                         .await
                         .map(|_measured_ms| ())
@@ -2393,45 +2375,17 @@ impl Backend {
                 self.send_banner(result.map_err(anyhow::Error::from)).await?;
             }
             Action::ProfileBanner(false) => {
-                // Comme l'avatar : le fichier choisi part vers l'éditeur de
-                // recadrage (bandeau 3:1), qui renvoie le JPEG à téléverser.
-                let Some(file) = rfd::AsyncFileDialog::new()
-                    .add_filter("Image", &["png", "jpg", "jpeg", "webp"])
-                    .pick_file()
-                    .await
-                else {
-                    // Annulé : le bouton redevient disponible.
-                    self.events
-                        .send(Event::BannerPickClosed { error: None })
-                        .await?;
-                    return Ok(());
+                // The chosen file goes to the cropping window (3:1 band), which
+                // gives back the JPEG to upload. A cancelled choice frees the button.
+                let event = match crate::image_crop::pick().await {
+                    None => Event::BannerPickClosed { error: None },
+                    Some((_, Ok(bytes))) => Event::AvatarPicked {
+                        target: crate::image_crop::Target::Banner,
+                        bytes,
+                    },
+                    Some((_, Err(error))) => Event::BannerPickClosed { error: Some(error) },
                 };
-                let path = file.path().to_path_buf();
-                let picked = async {
-                    anyhow::ensure!(
-                        tokio::fs::metadata(&path).await?.len() <= AVATAR_MAX_BYTES,
-                        t("gpui.imageTooLarge")
-                    );
-                    Ok::<Vec<u8>, anyhow::Error>(file.read().await)
-                }
-                .await;
-                match picked {
-                    Ok(bytes) => {
-                        self.events
-                            .send(Event::AvatarPicked {
-                                target: crate::image_crop::Target::Banner,
-                                bytes,
-                            })
-                            .await?;
-                    }
-                    Err(error) => {
-                        self.events
-                            .send(Event::BannerPickClosed {
-                                error: Some(error.to_string()),
-                            })
-                            .await?;
-                    }
-                }
+                self.events.send(event).await?;
             }
             Action::ProfileBannerUpload { jpeg } => {
                 let mime = crate::image_crop::mime(&jpeg);
@@ -2442,50 +2396,19 @@ impl Backend {
                 self.send_banner(result.map_err(anyhow::Error::from)).await?;
             }
             Action::ProfileAvatar => {
-                let Some(file) = rfd::AsyncFileDialog::new()
-                    .add_filter("Image", &["png", "jpg", "jpeg", "webp"])
-                    .pick_file()
-                    .await
-                else {
-                    self.events
-                        .send(Event::AvatarChanged {
-                            selected: false,
-                            result: Ok(()),
-                        })
-                        .await?;
-                    return Ok(());
+                // The cropping window produces the 256 px square.
+                let event = match crate::image_crop::pick().await {
+                    None => Event::AvatarChanged { selected: false, result: Ok(()) },
+                    Some((_, Ok(bytes))) => Event::AvatarPicked {
+                        target: crate::image_crop::Target::Account,
+                        bytes,
+                    },
+                    Some((_, Err(message))) => Event::AvatarChanged {
+                        selected: true,
+                        result: Err(message),
+                    },
                 };
-                // Le fichier choisi part vers l'éditeur de recadrage : c'est
-                // l'interface qui produit le carré 256 px (`ImageCropper.tsx`
-                // fait de même dans un canvas).
-                let path = file.path().to_path_buf();
-                let picked = async {
-                    anyhow::ensure!(
-                        tokio::fs::metadata(&path).await?.len() <= AVATAR_MAX_BYTES,
-                        t("gpui.avatarTooLarge")
-                    );
-                    Ok::<Vec<u8>, anyhow::Error>(file.read().await)
-                }
-                .await
-                .map_err(|error| error.to_string());
-                match picked {
-                    Ok(bytes) => {
-                        self.events
-                            .send(Event::AvatarPicked {
-                                target: crate::image_crop::Target::Account,
-                                bytes,
-                            })
-                            .await?;
-                    }
-                    Err(message) => {
-                        self.events
-                            .send(Event::AvatarChanged {
-                                selected: true,
-                                result: Err(message),
-                            })
-                            .await?;
-                    }
-                }
+                self.events.send(event).await?;
             }
             Action::ProfileAvatarUpload { jpeg } => {
                 let result = async {
@@ -2540,36 +2463,31 @@ impl Backend {
                     .await?;
             }
             Action::PickCameraBackground { request } => {
-                #[cfg(feature = "native-voice")]
-                {
-                    let Some(source) = pick_camera_background_source().await else {
-                        self.events
-                            .send(Event::CameraBackground {
-                                request,
-                                result: Err(crate::camera_import::Failure::Cancelled),
-                            })
-                            .await?;
-                        return Ok(());
-                    };
-                    let directory = self.directory.clone();
-                    let result = tokio::task::spawn_blocking(move || {
-                        crate::camera_import::import(
-                            &directory,
-                            &source,
-                            &std::sync::atomic::AtomicBool::new(false),
-                        )
-                    })
-                    .await?;
+                let Some(source) = pick_camera_background_source().await else {
                     self.events
-                        .send(Event::CameraBackground { request, result })
+                        .send(Event::CameraBackground {
+                            request,
+                            result: Err(crate::camera_import::Failure::Cancelled),
+                        })
                         .await?;
-                }
-                #[cfg(not(feature = "native-voice"))]
-                let _ = request;
+                    return Ok(());
+                };
+                let directory = self.directory.clone();
+                let result = tokio::task::spawn_blocking(move || {
+                    crate::camera_import::import(
+                        &directory,
+                        &source,
+                        &std::sync::atomic::AtomicBool::new(false),
+                    )
+                })
+                .await?;
+                self.events
+                    .send(Event::CameraBackground { request, result })
+                    .await?;
             }
             Action::CopyImage { request, url } => {
-                // Même source qu'« Enregistrer » (`media_bytes`), mais toute
-                // erreur revient dans `Event::ImageCopied` pour rester corrélée.
+                // Same source as "Save" (`media_bytes`), but any error comes
+                // back in `Event::ImageCopied` to stay matched.
                 let copied: anyhow::Result<()> = async {
                     let bytes = self.media_bytes(&url).await?;
                     tokio::task::spawn_blocking(move || {
@@ -2588,10 +2506,10 @@ impl Backend {
                     .await?;
             }
             Action::OpenMedia { request, url, name } => {
-                // Harnais Voix : la seule frontière réseau remplacée est le
-                // téléchargement de l'extrait de référence. Le fichier local
-                // traverse ensuite le vrai `Player` et le vrai décodeur, comme
-                // un média mis en cache. Jamais actif hors build de debug.
+                // Voice harness: the only replaced network border is the
+                // download of the reference excerpt. The local file then goes
+                // through the real `Player` and the real decoder, like a cached
+                // media. Never active outside a debug build.
                 #[cfg(debug_assertions)]
                 let path = match preview_voice_reference(&url) {
                     Some(path) => path,
@@ -2636,7 +2554,7 @@ impl Backend {
         let _ = self.events.send(Event::Notice(message.into())).await;
     }
 
-    /// Résultat d'un changement de bannière (nouvelle adresse, ou retrait).
+    /// Result of a change of banner (new address, or removal).
     async fn send_banner(&self, result: Result<Option<String>>) -> Result<()> {
         let event = match result {
             Ok(banner) => Event::AccountBanner {
@@ -2652,54 +2570,23 @@ impl Backend {
         Ok(())
     }
 
-    /// Sélecteur d'image d'un espace ou d'un salon : le fichier part vers
-    /// l'éditeur de recadrage, qui renvoie un carré 256 px à téléverser.
+    /// Picture picker of a space or a room: the file goes to the crop editor,
+    /// which returns a 256 px square to upload.
     async fn pick_room_avatar(
         &self,
         target: crate::image_crop::Target,
         id: Option<u64>,
     ) -> Result<()> {
-        let Some(file) = rfd::AsyncFileDialog::new()
-            .add_filter("Image", &["png", "jpg", "jpeg", "webp"])
-            .pick_file()
-            .await
-        else {
-            return Ok(());
+        let event = match (crate::image_crop::pick().await, id) {
+            (None, _) => return Ok(()),
+            (Some((_, Ok(bytes))), _) => Event::AvatarPicked { target, bytes },
+            (Some((_, Err(message))), Some(id)) => Event::Completed {
+                id,
+                data: json!({ "avatar_error": message }),
+            },
+            (Some((_, Err(message))), None) => Event::Failed { id: None, message },
         };
-        let path = file.path().to_path_buf();
-        let picked = async {
-            anyhow::ensure!(
-                tokio::fs::metadata(&path).await?.len() <= AVATAR_MAX_BYTES,
-                t("gpui.avatarTooLarge")
-            );
-            Ok::<Vec<u8>, anyhow::Error>(file.read().await)
-        }
-        .await
-        .map_err(|error| error.to_string());
-        match picked {
-            Ok(bytes) => {
-                self.events
-                    .send(Event::AvatarPicked { target, bytes })
-                    .await?;
-            }
-            Err(message) => {
-                if let Some(id) = id {
-                    self.events
-                        .send(Event::Completed {
-                            id,
-                            data: json!({ "avatar_error": message }),
-                        })
-                        .await?;
-                } else {
-                    self.events
-                        .send(Event::Failed {
-                            id,
-                            message,
-                        })
-                        .await?;
-                }
-            }
-        }
+        self.events.send(event).await?;
         Ok(())
     }
 
@@ -2733,14 +2620,14 @@ impl Backend {
             }
             Query::KnownPeople => json!({ "utilisateurs": self.core.contacts_connus().await? }),
             Query::Discover => {
-                // `serveur\nrecherche` : vide = l'annuaire de son serveur.
+                // `server\nsearch`: empty = the directory of the user's own
+                // server.
                 let (serveur, recherche) = discover_term(term);
                 self.core.annuaire_public(serveur, recherche).await?
             }
             Query::SpaceHierarchy => {
-                // La hiérarchie est paginée (`next_batch`) et Tauri en parcourt
-                // toutes les pages (`espacesService.ts:132-146`) : s'arrêter à
-                // la première perdait les salons des pages suivantes.
+                // The hierarchy is paginated (`next_batch`): stopping at the
+                // first page would lose the rooms of the next ones.
                 let mut pages = vec![self.core.hierarchie_espace(room, None).await?];
                 let mut vus: Vec<String> = Vec::new();
                 loop {
@@ -2753,8 +2640,8 @@ impl Backend {
                     else {
                         break;
                     };
-                    // Un jeton répété (ou une pagination sans fin) boucle : on
-                    // s'arrête plutôt que de tourner indéfiniment.
+                    // A repeated token (or an endless pagination) loops: stop
+                    // rather than turning for ever.
                     if vus.iter().any(|connu| connu == &suivant) || vus.len() >= 100 {
                         break;
                     }
@@ -2813,8 +2700,8 @@ impl Backend {
             }
             Query::SpaceLibrary => self.space_library(room).await?,
             Query::AddSpaceOptions => {
-                // Premier Espace : `findSoundboardRoom` sans Espace actif.
-                // Aucune bibliothèque n'est créée par cette lecture.
+                // First space: `findSoundboardRoom` without an active space.
+                // This reading creates no library.
                 json!({ "migration_library": self.space_legacy_board().await })
             }
             Query::Admin => {
@@ -2877,8 +2764,8 @@ impl Backend {
                 json!({ "room": apercu.id, "space": apercu.espace, "membership": apercu.adhesion })
             }
             Query::InviteRequests => {
-                // Sans contacts publiés, le membre ne peut rien demander :
-                // l'échec de cette lecture n'empêche pas de voir les demandes.
+                // Without published contacts, the member can ask for nothing: a
+                // failure of this reading does not prevent seeing the requests.
                 let (requests, contacts) =
                     tokio::join!(self.core.demandes_invitation(), self.core.contacts_admin_serveur());
                 let contacts = contacts.unwrap_or_else(|error| {
@@ -2890,9 +2777,9 @@ impl Backend {
         })
     }
 
-    /// Rejoindre « tout-en-un » : l'aperçu dit s'il s'agit d'un Espace et
-    /// s'il faut demander l'accès. Sans aperçu (serveur muet, salon privé),
-    /// on tente l'adhésion directe et le serveur tranche.
+    /// "All in one" join: the preview tells whether it is a space and whether
+    /// access must be asked for. Without a preview (silent server, private
+    /// room), try to join directly and let the server decide.
     async fn join_any(&self, adresse: espaces::AdresseEspace, raison: &str) -> Result<Value> {
         let apercu = self
             .core
@@ -2931,8 +2818,8 @@ impl Backend {
         };
         match rejoint {
             Ok(id) => Ok(reponse(id, false, false)),
-            // Réservé aux membres d'un Espace dont je ne fais pas partie :
-            // la règle permet encore de demander.
+            // Reserved to the members of a space the user is not in: the rule
+            // still allows asking.
             Err(_) if !invite && regle == "knock_restricted" => {
                 Ok(reponse(demander().await?, true, false))
             }
@@ -2940,8 +2827,8 @@ impl Backend {
         }
     }
 
-    /// Tout ce que lit la fenêtre « Paramètres du salon » : une seule requête
-    /// par ouverture, pour que l'écran ne mélange pas deux salons.
+    /// Everything the "Room settings" window reads: a single request per
+    /// opening, so that the screen does not mix two rooms.
     async fn room_settings(&self, room: &str) -> Result<Value> {
         let details = self.core.details_salon_complet(room).await?;
         let power_levels = self.room_state(room, "m.room.power_levels").await;
@@ -2996,13 +2883,14 @@ impl Backend {
         settings["bannis"] = json!(banned);
         settings["invitations"] = json!(invited);
         settings["demandes"] = json!(knock_requests(&adhesions_json(&adhesions)));
-        // `null` si le serveur refuse de répondre : l'interrupteur se cache.
+        // `null` when the server refuses to answer: the switch hides.
         settings["directory"] = json!(self.core.visible_annuaire(room).await.ok());
         settings["versions"] = serde_json::to_value(versions)?;
         Ok(settings)
     }
 
-    /// Contenu de l'état d'un salon à clé vide (règle d'accès, seuils…).
+    /// Content of the state of a room with an empty key (join rule,
+    /// thresholds…).
     async fn room_state(&self, room: &str, type_: &str) -> Value {
         self.core
             .etats(room, type_)
@@ -3013,9 +2901,9 @@ impl Backend {
             .unwrap_or(Value::Null)
     }
 
-    /// Conversations privées « vides » du client Tauri : un MP rejoint, sans
-    /// participant vocal, dont je suis le seul membre vivant. Lire la règle
-    /// ici évite de quitter une conversation où quelqu'un est encore.
+    /// "Empty" direct messages: a joined one, without a voice participant,
+    /// where the user is the only living member. Reading the rule here avoids
+    /// leaving a conversation where someone still is.
     async fn clean_dms(&self) -> Result<Vec<Value>> {
         let me = self
             .core
@@ -3043,8 +2931,7 @@ impl Backend {
             let Ok(details) = self.core.details_salon(&salon.id).await else {
                 continue;
             };
-            // `details_salon` ne rend que les membres `join` : c'est la même
-            // liste que `cacheRust.detailsSalon(ch.id).membres` de Tauri.
+            // `details_salon` only returns the `join` members.
             if clean_dm_rule(
                 salon.is_dm,
                 salon.is_space,
@@ -3060,7 +2947,7 @@ impl Backend {
         Ok(empty)
     }
 
-    /// Chemin MSC4323 de suspension (le compte est encodé comme un segment).
+    /// MSC4323 suspension path (the account is encoded as one segment).
     fn admin_suspend_path(user: &str) -> String {
         let mut url = reqwest::Url::parse("https://unused.test/").unwrap();
         url.path_segments_mut().unwrap().push(user);
@@ -3084,8 +2971,8 @@ impl Backend {
         Ok(own)
     }
 
-    /// Re-vérification légère (`refresh` du client Tauri) : une requête REST
-    /// par compte connu, sans nouvelle commande au robot.
+    /// Light check: one REST request per known account, without a new command
+    /// to the bot.
     async fn admin_recheck(&self, ids: &[String]) -> Result<Vec<Value>> {
         self.require_admin_for_live().await?;
         let mut out = Vec::with_capacity(ids.len());
@@ -3132,8 +3019,8 @@ impl Backend {
         })
     }
 
-    /// `force-demote` du robot dans chaque salon non-MP où l'on administre,
-    /// puis sortie du salon d'administration (comportement `AdminActions`).
+    /// `force-demote` of the bot in each room, except direct messages, where
+    /// the user is an administrator, then out of the administration room.
     async fn admin_force_demote(&self, user: &str) -> Result<Value> {
         let own = self.require_admin_for_live().await?;
         anyhow::ensure!(
@@ -3155,21 +3042,20 @@ impl Backend {
                 .await
                 .is_err()
             {
-                // Repli : le niveau 0 par événement d'état, comme avant.
+                // Fallback: level 0 through a state event.
                 if let Err(error) = self.core.changer_niveau(&room.id, user, 0).await {
                     failures.push(format!("{} : {error}", room.id));
                 }
             }
         }
-        if let Some(room) = &admin_room {
-            if let Err(error) = self
+        if let Some(room) = &admin_room
+            && let Err(error) = self
                 .core
                 .commande_admin(&format!("!admin users force-leave-room {user} {room}"))
                 .await
             {
                 failures.push(format!("{room} : {error}"));
             }
-        }
         Ok(json!({
             "reply": t("gpui.ui.administration_permissions_removed_in_the_server_room"),
             "partial_failures": failures,
@@ -3194,9 +3080,10 @@ impl Backend {
             }
             Mutation::AdminAccount => {
                 let action = text("action");
-                // Comme Tauri, la rétrogradation passe par `force-demote` du
-                // robot dans chaque salon non-MP où l'on administre, puis par
-                // `force-leave-room` du salon d'administration.
+                // The demotion goes through `force-demote` of the bot in each
+                // room, except direct messages, where the user is an
+                // administrator, then through `force-leave-room` of the
+                // administration room.
                 result = if action == "demote" {
                     self.admin_force_demote(target).await?
                 } else {
@@ -3227,9 +3114,9 @@ impl Backend {
                 result = json!({ "visible": flag("visible") });
             }
             Mutation::JoinSelection => {
-                // Séquentiel comme `ParcourirSalonsEspace.tsx:69-73` : un salon
-                // en échec n'empêche pas les suivants, et le moteur reçoit le
-                // `via` du lien `m.space.child` pour chaque adhésion.
+                // One after the other: a room that fails does not prevent the
+                // next ones, and the engine receives the `via` of the
+                // `m.space.child` link for each membership.
                 let rooms = fields
                     .get("rooms")
                     .and_then(Value::as_array)
@@ -3287,9 +3174,8 @@ impl Backend {
                         flag("library"),
                     )
                     .await?;
-                // Sujet puis icône : appliqués après la création, comme Tauri
-                // (`createRoom` puis `setRoomTopic`/`changerAvatarSalon`), sans
-                // éditeur d'image pour un salon.
+                // Topic then icon: applied after the creation, without a
+                // picture editor for a room.
                 self.apply_new_room_details(&created, &fields).await?;
                 result = json!({ "room": created });
             }
@@ -3313,9 +3199,9 @@ impl Backend {
                     .find(|m| m.user_id == target)
                     .map(|m| m.power_level)
                     .unwrap_or(100);
-                // Signal Sion, pas une expulsion Matrix : un admin peut sortir
-                // un autre admin, et un créateur (niveau infini) compte pour
-                // 100. Les clients qui reçoivent exigent seulement 50.
+                // A Sion signal, not a Matrix kick: an admin can remove another
+                // admin, and a creator (infinite level) counts as 100. The
+                // clients that receive it only require 50.
                 anyhow::ensure!(
                     details.moi >= 50 && details.moi >= target_power.min(100),
                     t("gpui.ui.insufficient_permissions_to_remove_this_participant")
@@ -3374,7 +3260,7 @@ impl Backend {
                 result = json!({ "restored": self.core.restaurer_par_cle(text("key")).await? });
             }
             Mutation::InitializeEncryption => {
-                // Un compte créé dans le navigateur n'a pas de mot de passe ici.
+                // An account created in the browser has no password here.
                 let password = fields.get("password").and_then(Value::as_str);
                 result = json!({ "key": self.core.amorcer(password).await? });
             }
@@ -3442,7 +3328,7 @@ impl Backend {
                 result = json!({ "reply": self.core.commande_admin(text("command")).await? });
             }
             Mutation::EditSound => {
-                // Même règle qu'à l'ajout : nom obligatoire, borné.
+                // Same rule as when adding: mandatory name, limited length.
                 let name = crate::imports::published_name(false, text("name"))?;
                 self.core
                     .modifier_son_dans(
@@ -3497,8 +3383,8 @@ impl Backend {
                 result = json!({ "room": self.core.rejoindre_avec_via(target, via).await? });
             }
             Mutation::AddSpaceJoin => {
-                // Saisie brute acceptée dans `target`, sinon `address` : le
-                // décodage est local (aucun GET sur le lien reçu).
+                // Raw input accepted in `target`, otherwise `address`: the
+                // decoding is local (no GET on the received link).
                 let entree = if target.trim().is_empty() {
                     text("address")
                 } else {
@@ -3631,7 +3517,7 @@ impl Backend {
                         &[("rooms", echecs.join(", "))]
                     )
                 );
-                // L'espace reste rejoint tant qu'un salon n'a pas pu être quitté.
+                // The space stays joined as long as a room could not be left.
                 if let Err(error) = self.core.quitter(room).await {
                     return Err(anyhow::anyhow!("{} : {error}", t("spaces.leaveSpaceFailed")));
                 }
@@ -3656,58 +3542,27 @@ impl Backend {
                 match text("rule") {
                     "public" => self.core.changer_regle_acces(room, true).await?,
                     "invite" => self.core.changer_regle_acces(room, false).await?,
-                    // Un salon restreint n'est ni public ni sur invitation : le
-                    // noyau ne connaît que ces deux cas, l'état part donc tel
-                    // quel avec l'Espace autorisé (`allow`).
-                    "restricted" => {
-                        let allow: Vec<Value> = fields
-                            .get("allow")
-                            .and_then(Value::as_array)
-                            .cloned()
-                            .unwrap_or_default()
-                            .into_iter()
-                            .map(|space| json!({ "type": "m.room_membership", "room_id": space }))
-                            .collect();
-                        anyhow::ensure!(!allow.is_empty(), t("gpui.ui.restricted_needs_a_space"));
+                    // A restricted room is neither public nor on invitation:
+                    // the core only knows these two cases, so the state is sent
+                    // as it is with the allowed space (`allow`).
+                    //
+                    // `knock`: anyone can ask, a moderator accepts (invitation)
+                    // or refuses. `knock_restricted`: the members of the space
+                    // enter directly, the others on request.
+                    rule @ ("restricted" | "knock" | "knock_restricted") => {
+                        let mut content = json!({ "join_rule": rule });
+                        if rule != "knock" {
+                            let allow: Vec<Value> = fields["allow"]
+                                .as_array()
+                                .into_iter()
+                                .flatten()
+                                .map(|space| json!({ "type": "m.room_membership", "room_id": space }))
+                                .collect();
+                            anyhow::ensure!(!allow.is_empty(), t("gpui.ui.restricted_needs_a_space"));
+                            content["allow"] = allow.into();
+                        }
                         self.core
-                            .envoyer_etat(
-                                room,
-                                "m.room.join_rules",
-                                "",
-                                json!({ "join_rule": "restricted", "allow": allow }),
-                            )
-                            .await?;
-                    }
-                    // Sur demande : n'importe qui peut demander, un
-                    // modérateur accepte (invitation) ou refuse.
-                    "knock" => {
-                        self.core
-                            .envoyer_etat(
-                                room,
-                                "m.room.join_rules",
-                                "",
-                                json!({ "join_rule": "knock" }),
-                            )
-                            .await?;
-                    }
-                    // Membres de l'Espace directement, les autres sur demande.
-                    "knock_restricted" => {
-                        let allow: Vec<Value> = fields
-                            .get("allow")
-                            .and_then(Value::as_array)
-                            .cloned()
-                            .unwrap_or_default()
-                            .into_iter()
-                            .map(|space| json!({ "type": "m.room_membership", "room_id": space }))
-                            .collect();
-                        anyhow::ensure!(!allow.is_empty(), t("gpui.ui.restricted_needs_a_space"));
-                        self.core
-                            .envoyer_etat(
-                                room,
-                                "m.room.join_rules",
-                                "",
-                                json!({ "join_rule": "knock_restricted", "allow": allow }),
-                            )
+                            .envoyer_etat(room, "m.room.join_rules", "", content)
                             .await?;
                     }
                     other => anyhow::bail!(format!("règle d'accès inconnue : {other}")),
@@ -3729,8 +3584,8 @@ impl Backend {
                     .await?;
             }
             Mutation::RoomPowerLevels => {
-                // On relit l'état complet : envoyer un contenu partiel
-                // effacerait les niveaux des autres membres.
+                // The complete state is read again: sending a partial content
+                // would erase the levels of the other members.
                 let mut content = self.room_state(room, "m.room.power_levels").await;
                 if !content.is_object() {
                     content = json!({});
@@ -3816,7 +3671,7 @@ impl Backend {
         Ok(result)
     }
 
-    /// Serveur du compte : lien d'invitation, `via` des rattachements.
+    /// Server of the account: invitation link, `via` of the attachments.
     async fn space_server(&self) -> Result<String> {
         Ok(self
             .core
@@ -3840,15 +3695,15 @@ impl Backend {
             .to_string())
     }
 
-    /// Bibliothèque historique du serveur (`findSoundboardRoom` sans Espace
-    /// actif) : alias `#soundboard:<domaine>` résolu, jamais créé.
+    /// Historical library of the server (`findSoundboardRoom` without an active
+    /// space): alias `#soundboard:<domain>` resolved, never created.
     async fn space_legacy_board(&self) -> Option<String> {
         self.core.salon_soundboard().await.ok().flatten()
     }
 
-    /// Création d'un Espace avec migration des salons choisis, reprise sûre et
-    /// logo recadré (`GestionEspaces.tsx:123-152`). `partial_failures` permet à
-    /// l'appelant de reprendre avec `created_space` sans recréer l'Espace.
+    /// Creation of a space with migration of the chosen rooms, safe resumption
+    /// and cropped logo. `partial_failures` lets the caller resume with
+    /// `created_space` without creating the space again.
     async fn space_create(&self, fields: &Value) -> Result<Value> {
         let texte = |cle: &str| fields.get(cle).and_then(Value::as_str).unwrap_or_default();
         let nom = texte("name").trim();
@@ -3857,8 +3712,9 @@ impl Backend {
             .get("public")
             .and_then(Value::as_bool)
             .unwrap_or(false);
-        // Tout valider avant la création : un payload invalide ne doit pas
-        // laisser un Espace orphelin, ni forcer un second essai à le recréer.
+        // Validate everything before the creation: an invalid payload must
+        // neither leave an orphan space, nor force a second attempt to create
+        // it again.
         let mut migration: Vec<String> = Vec::new();
         let mut vus = std::collections::HashSet::new();
         for entree in fields
@@ -3912,7 +3768,8 @@ impl Backend {
         {
             Some(id) => {
                 anyhow::ensure!(id.starts_with('!'), t("spaces.notSpace"));
-                // L'ID de reprise doit encore désigner un Espace que je gère.
+                // The ID to resume must still designate a space the user
+                // manages.
                 let creation = self.core.etats(id, "m.room.create").await?;
                 let est_espace = creation.iter().any(|etat| {
                     etat.state_key.is_empty()
@@ -3928,8 +3785,8 @@ impl Backend {
             }
         };
         let mut failures: Vec<String> = Vec::new();
-        // Salons choisis : lire la règle avant les membres, comme la référence,
-        // et ne recréer aucun salon.
+        // Chosen rooms: read the rule before the members, and create no room
+        // again.
         let mut salons = Vec::new();
         for id in &migration {
             if id == &reponse {
@@ -3953,8 +3810,8 @@ impl Backend {
                         .map(|membre| membre.user_id)
                         .collect(),
                     Err(error) => {
-                        // Sans la liste, les invitations manqueront : le dire
-                        // sans annuler la création déjà faite.
+                        // Without the list, the invitations will be missing:
+                        // say so without undoing the creation already done.
                         failures.push(format!("{id} : {error}"));
                         Vec::new()
                     }
@@ -3969,8 +3826,8 @@ impl Backend {
             });
         }
         let mut bibliotheque_migration = None;
-        if let Some(id) = &bibliotheque {
-            if id != &reponse {
+        if let Some(id) = &bibliotheque
+            && id != &reponse {
                 let membres = match self.core.details_salon(id).await {
                     Ok(details) => details
                         .membres
@@ -3988,7 +3845,6 @@ impl Backend {
                     membres,
                 });
             }
-        }
         let plan = espaces::plan_migration(&salons, bibliotheque_migration.as_ref(), &moi);
         for salon in &plan.liens {
             let commun = salons
@@ -3999,8 +3855,8 @@ impl Backend {
                 failures.push(format!("{salon} : {error}"));
             }
         }
-        // Bibliothèque historique : réutiliser `space_link_room` et l'état
-        // `com.sion.space`, jamais recréer un Board.
+        // Historical library: reuse `space_link_room` and the `com.sion.space`
+        // state, never create a board again.
         if let Some(id) = bibliotheque_migration.as_ref() {
             let id = &id.salon;
             let mut liee = self.space_board(&reponse).await.as_deref() == Some(id.as_str());
@@ -4034,9 +3890,9 @@ impl Backend {
                 }
             }
         }
-        // Invitations à l'Espace : membres des salons publics et de la
-        // bibliothèque reprise, hors moi, sans doublon. Un utilisateur déjà
-        // joint ou déjà invité n'est pas un échec (reprise).
+        // Invitations to the space: members of the public rooms and of the
+        // reused library, except oneself, without duplicates. A user already
+        // joined or invited is not a failure (resumption).
         let etats = match self.core.etats(&reponse, "m.room.member").await {
             Ok(etats) => etats,
             Err(error) => {
@@ -4079,13 +3935,13 @@ impl Backend {
         Ok(Self::space_create_payload(&reponse, failures))
     }
 
-    /// Contrat de retour après `creer_espace` : l'ID est toujours renvoyé,
-    /// même quand la suite échoue, pour que l'UI reprenne sans recréer.
+    /// Return contract after `creer_espace`: the ID is always returned, even
+    /// when the rest fails, so that the UI resumes without creating again.
     fn space_create_payload(space: &str, failures: Vec<String>) -> Value {
         json!({ "space": space, "partial_failures": failures })
     }
 
-    /// Salon de bibliothèque désigné par `com.sion.space`.
+    /// Library room designated by `com.sion.space`.
     async fn space_board(&self, espace: &str) -> Option<String> {
         self.core
             .etats(espace, "com.sion.space")
@@ -4112,7 +3968,7 @@ impl Backend {
             .map(|etat| etat.content)
     }
 
-    /// Droits de gestion de l'espace, comme `verifierResponsable`.
+    /// Rights to manage the space.
     async fn space_details_gestion(&self, espace: &str) -> Result<DetailsSalon> {
         let details = self.core.details_salon(espace).await?;
         anyhow::ensure!(
@@ -4122,7 +3978,7 @@ impl Backend {
         Ok(details)
     }
 
-    /// Hiérarchie complète, pages suivies comme `hierarchieEspace`.
+    /// Complete hierarchy, following the pages.
     async fn space_hierarchy(&self, espace: &str) -> Result<Vec<Value>> {
         let mut rooms: std::collections::HashMap<String, Value> = Default::default();
         let mut pages: std::collections::HashSet<String> = Default::default();
@@ -4149,9 +4005,9 @@ impl Backend {
         Ok(rooms.into_values().collect())
     }
 
-    /// Sujet et icône d'un salon tout juste créé. Le formulaire de création
-    /// n'ouvre pas l'éditeur de recadrage (comme Tauri pour les salons) :
-    /// l'image choisie est téléversée telle quelle après la création.
+    /// Topic and icon of a room that has just been created. The creation form
+    /// does not open the crop editor: the chosen picture is uploaded as it is
+    /// after the creation.
     async fn apply_new_room_details(&self, salon: &str, fields: &Value) -> Result<()> {
         let topic = fields
             .get("topic")
@@ -4180,12 +4036,12 @@ impl Backend {
         Ok(())
     }
 
-    /// Rattachement d'un salon, avec `via` et `m.space.parent` (lierSalon).
+    /// Attaches a room, with `via` and `m.space.parent`.
     async fn space_link_room(&self, espace: &str, salon: &str, commun: bool) -> Result<()> {
         self.space_details_gestion(espace).await?;
         let mut regle = self.space_join_rule(salon).await;
         let debut = std::time::Instant::now();
-        // Un salon tout neuf peut précéder son état dans /sync.
+        // A brand new room may come before its state in /sync.
         while regle.is_none() && debut.elapsed() < std::time::Duration::from_secs(20) {
             tokio::time::sleep(std::time::Duration::from_millis(150)).await;
             regle = self.space_join_rule(salon).await;
@@ -4193,7 +4049,7 @@ impl Backend {
         if commun && !space_common_rule(regle.as_ref(), espace) {
             return Err(anyhow::anyhow!(t("spaces.privateRoom")));
         }
-        // Un salon public rattaché à une équipe devient réservé à ses membres.
+        // A public room attached to a team becomes reserved to its members.
         if commun
             && regle
                 .as_ref()
@@ -4231,13 +4087,13 @@ impl Backend {
         Ok(())
     }
 
-    /// Détachement d'un salon (retirerSalon), accès commun compris.
+    /// Detaches a room, common access included.
     async fn space_unlink_room(&self, espace: &str, salon: &str) -> Result<()> {
         self.space_details_gestion(espace).await?;
         if let Some(regle) = self.space_join_rule(salon).await {
             let publique = regle.get("join_rule").and_then(Value::as_str) == Some("public");
-            if space_common_rule(Some(&regle), espace) && !publique {
-                if let Some(allow) = regle.get("allow").and_then(Value::as_array) {
+            if space_common_rule(Some(&regle), espace) && !publique
+                && let Some(allow) = regle.get("allow").and_then(Value::as_array) {
                     let filtre: Vec<Value> = allow
                         .iter()
                         .filter(|entree| {
@@ -4258,7 +4114,6 @@ impl Backend {
                         .envoyer_etat(salon, "m.room.join_rules", "", contenu)
                         .await?;
                 }
-            }
         }
         self.core
             .envoyer_etat(salon, "m.space.parent", espace, json!({}))
@@ -4269,7 +4124,7 @@ impl Backend {
         Ok(())
     }
 
-    /// Invitations aux membres de l'espace (inviterMembresEspace).
+    /// Invites the members of the space.
     async fn space_invite_members(&self, espace: &str, salon: &str) -> Vec<String> {
         let Ok(details) = self.core.details_salon(espace).await else {
             return Vec::new();
@@ -4281,7 +4136,7 @@ impl Backend {
                 continue;
             }
             if self.core.inviter(salon, &membre.user_id).await.is_err() {
-                // Déjà membre : une invitation inutile n'est pas un échec.
+                // Already a member: a useless invitation is not a failure.
                 let present = self
                     .core
                     .details_salon(salon)
@@ -4301,7 +4156,7 @@ impl Backend {
         echecs
     }
 
-    /// État de la bibliothèque de l'espace (chargerBibliothequeEspace).
+    /// State of the library of the space.
     async fn space_library(&self, espace: &str) -> Result<Value> {
         let details = self.core.details_salon(espace).await?;
         let administrateur = details.moi >= 100;
@@ -4454,7 +4309,7 @@ impl Backend {
         }))
     }
 
-    /// Création de la bibliothèque (creerBibliotheque).
+    /// Creation of the library.
     async fn space_library_create(&self, espace: &str) -> Result<Value> {
         let details = self.core.details_salon(espace).await?;
         anyhow::ensure!(
@@ -4486,7 +4341,7 @@ impl Backend {
         Ok(json!({ "room": salon, "already": false, "invited": invited, "failures": failures }))
     }
 
-    /// Invitations des membres manquants de la bibliothèque.
+    /// Invites the missing members of the library.
     async fn space_library_invite(&self, espace: &str, utilisateur: Option<&str>) -> Result<Value> {
         let acces = self.space_library(espace).await?;
         let salon = acces["salon"]
@@ -4516,7 +4371,7 @@ impl Backend {
         Ok(json!({ "invited": invited, "failures": failures }))
     }
 
-    /// Expulsion, bannissement ou rétablissement dans la bibliothèque.
+    /// Kick, ban or restoration in the library.
     async fn space_library_moderate(
         &self,
         espace: &str,
@@ -4599,9 +4454,9 @@ impl Backend {
             self.core.memes_dans(board.as_deref())
         )?;
         let room = board.clone().or(legacy);
-        // Cartes supprimées dont le fichier est resté sur le serveur (autre
-        // client, membre sans droits d'administration) : ménage en tâche de
-        // fond, une fois par board et par session, administrateurs seulement.
+        // Deleted cards whose file stayed on the server (another client, a
+        // member without administration rights): cleaned in the background,
+        // once per board and per session, administrators only.
         if let Some(id) = room.clone() {
             let core = self.core.clone();
             self.runtime.spawn(async move {
@@ -4622,8 +4477,8 @@ impl Backend {
         Ok(())
     }
 
-    /// Octets d'un média à enregistrer ou copier : fichier local du profil
-    /// (`local:`, jamais hors de lui) ou média distant (`media`).
+    /// Bytes of a media to save or copy: local file of the profile (`local:`,
+    /// never outside it) or remote media (`media`).
     pub async fn media_bytes(&self, url: &str) -> Result<Vec<u8>> {
         if let Some(local) = url.strip_prefix("local:") {
             let path = PathBuf::from(local).canonicalize()?;
@@ -4731,10 +4586,9 @@ impl Backend {
     }
 
     pub fn shutdown(self: &Arc<Self>) -> tokio::task::JoinHandle<()> {
-        // Avant `events.close()` : les dispatches d'actions émis ensuite
-        // n'atteindront plus personne. Les chemins exacts créés par cette
-        // instance sont retirés ici, et un résultat tardif sera refusé par le
-        // registre fermé.
+        // Before `events.close()`: the actions dispatched afterwards will reach
+        // nobody. The exact paths created by this instance are removed here,
+        // and a late result will be refused by the closed registry.
         let imports_removed = self.close_import_temps();
         if imports_removed > 0 {
             log::info!(
@@ -4754,7 +4608,6 @@ impl Backend {
             );
             backend.flush_preferences().await;
             let _ = tokio::task::spawn_blocking(sion_inference::shutdown).await;
-            #[cfg(feature = "native-voice")]
             backend.voice.leave().await;
             backend.core.fermer().await;
         })
@@ -4796,9 +4649,9 @@ impl Backend {
     }
 }
 
-/// Fusionne les pages d'une hiérarchie d'espace comme `hierarchieEspace` de
-/// Tauri : les pages suivantes ajoutent leurs salons sans écraser le nœud
-/// racine de la première page, seul porteur du `children_state` complet.
+/// Merges the pages of a space hierarchy: the next pages add their rooms
+/// without overwriting the root node of the first one, the only one with the
+/// complete `children_state`.
 pub(crate) fn fusionner_hierarchie(pages: Vec<Value>) -> Value {
     let mut rooms: Vec<Value> = Vec::new();
     let mut vus: Vec<String> = Vec::new();
@@ -4823,18 +4676,17 @@ pub(crate) fn fusionner_hierarchie(pages: Vec<Value>) -> Value {
 }
 
 impl Backend {
-    /// Convertit une adresse `mxc://` en URL média http, pour les vignettes.
+    /// Converts an `mxc://` address into an http media URL, for the thumbnails.
     pub fn media_url(&self, mxc: &str) -> Option<String> {
         self.core.url_media(mxc)
     }
 }
 
 
-/// Règle exacte de `NavigationEspaces.tsx` (clic droit sur l'onglet MP) : un MP
-/// rejoint, sans participant vocal, dont je suis le seul membre vivant est
-/// « vide » et peut être quitté. Fonction partagée par le chemin réel
-/// (`Backend::clean_dms`) et l'aperçu (`open_clean_dms`) : une seule règle,
-/// pour que le harnais éprouve celle qui tourne.
+/// A joined direct message, without a voice participant, where the user is the
+/// only living member is "empty" and can be left. Shared by the real path
+/// (`Backend::clean_dms`) and the preview (`open_clean_dms`): a single rule, so
+/// that the harness tests the one that runs.
 pub(crate) fn clean_dm_rule(
     is_dm: bool,
     is_space: bool,

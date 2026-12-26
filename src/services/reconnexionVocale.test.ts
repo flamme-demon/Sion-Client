@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@tauri-apps/plugin-log", () => ({ info: vi.fn() }));
 
-// localStorage simulé (les stores persistés y touchent au chargement).
+// Simulated localStorage (the persisted stores touch it when they load).
 const stockage: Record<string, string> = {};
 Object.defineProperty(globalThis, "localStorage", {
   configurable: true,
@@ -63,7 +63,7 @@ describe("reconnexion vocale après une session perdue", () => {
     reprise.demarrerReconnexion(SALON, true, true);
     reussir = true;
     await vi.advanceTimersByTimeAsync(3_000);
-    // Micro coupé AVANT de rejoindre, sourdine une fois dans l'appel.
+    // Microphone off BEFORE joining, deafened once in the call.
     expect(toggleMute.mock.invocationCallOrder[0]).toBeLessThan(rejoindre.mock.invocationCallOrder[0]);
     expect(useAppStore.getState().isMuted).toBe(true);
     expect(useAppStore.getState().isDeafened).toBe(true);

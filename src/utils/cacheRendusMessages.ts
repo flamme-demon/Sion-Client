@@ -6,8 +6,10 @@ export function viderCachesRendusMessages(): void {
   for (const vider of nettoyages) vider();
 }
 
-/** Cache des transformations pures du chat, partagé entre les remontages.
- * Borné par nombre de messages et par volume de texte. */
+/**
+ * Cache of the pure transformations of the chat, shared between mounts. Limited
+ * by number of messages and by volume of text.
+ */
 export function creerCacheRendus<T>() {
   const cache = new Map<string, T>();
   let volume = 0;

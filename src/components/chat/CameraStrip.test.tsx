@@ -5,7 +5,6 @@ import { montage } from "../../test/interface";
 const mock = vi.hoisted(() => ({ member: vi.fn(), invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: mock.invoke }));
 vi.mock("../../services/matrixService", () => ({
-  getMatrixClient: () => null,
   getRoomMemberInfo: mock.member,
 }));
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));

@@ -39,7 +39,7 @@ export function BarreSelectionMessages({ salon, ids, onAnnuler, onRetirer }: {
   return <div className="sion-barre-selection" aria-live="polite" data-selection-messages>
     {confirmation ? <div className="sion-selection-confirmation" role="alertdialog" aria-label={t("chat.deleteSelectedConfirm", { count: ids.size })}>
       <strong>{t("chat.deleteSelectedConfirm", { count: ids.size })}</strong>
-      <div><button disabled={occupe} onClick={() => setConfirmation(false)}>{t("auth.cancel")}</button>
+      <div><button disabled={occupe} onClick={() => setConfirmation(false)}>{t("common.cancel")}</button>
         <button className="sion-selection-supprimer" disabled={occupe || !autorise} onClick={() => void supprimer()} data-confirmer-suppression>
           <TrashIcon />{t(occupe ? "chat.deletingSelected" : "chat.deleteSelected", { count: ids.size })}</button></div>
     </div> : <>
@@ -47,7 +47,7 @@ export function BarreSelectionMessages({ salon, ids, onAnnuler, onRetirer }: {
         {!autorise && <p style={{ fontSize: 11 }}>{t("chat.selectionNotAllowed")}</p>}
         {erreur > 0 && <p role="alert" style={{ fontSize: 11, color: "var(--color-error)" }}>{t("chat.deleteSelectedFailed", { count: erreur })}</p>}</div>
       <button className="sion-selection-supprimer" disabled={!autorise || occupe} onClick={() => setConfirmation(true)} aria-label={t("chat.deleteSelected", { count: ids.size })}><TrashIcon /></button>
-      <button disabled={occupe} onClick={onAnnuler} aria-label={t("auth.cancel")}><CloseIcon /></button>
+      <button disabled={occupe} onClick={onAnnuler} aria-label={t("common.cancel")}><CloseIcon /></button>
     </>}
   </div>;
 }

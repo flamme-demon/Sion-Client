@@ -1,23 +1,22 @@
-//! Réunion caméras + partages — parité `useVideoMeeting.ts` / `VideoMeeting.tsx`
-//! / `CameraFloating.tsx`.
+//! Meeting with cameras and shares.
 //!
-//! Un seul état (`MeetingState`) décrit ce qui est affiché : mode fermé,
-//! fenêtre interne ou PiP système ; sélection `None` = tous les flux publiés et
-//! les arrivées suivent ; focus `None` = automatique (un partage d'écran de
-//! préférence), `Some("")` = grille explicite, `Some(clé)` = ce flux agrandi.
+//! A single state (`MeetingState`) describes what is displayed: closed mode,
+//! internal window or system PiP; `None` selection = all the published streams,
+//! and the arrivals follow; `None` focus = automatic (a screen share by
+//! preference), `Some("")` = explicit grid, `Some(key)` = this stream enlarged.
 //!
-//! Le catalogue ne contient **jamais** l'aperçu privé : une caméra n'y entre
-//! que si sa tentative est réellement publiée (`camera_key_admitted`), avec son
-//! identifiant complet et son nom humain résolu comme la bande. Les partages
-//! gardent leur clé (identité Matrix), donc les commandes écran existantes
-//! (son, pointeur, plein écran) continuent de fonctionner.
+//! The catalogue **never** contains the private preview: a camera only enters it
+//! when its attempt is really published (`camera_key_admitted`), with its
+//! complete identifier and its human name resolved like in the strip. The shares
+//! keep their key (Matrix identity), so the existing screen commands (sound,
+//! pointer, full screen) keep working.
 //!
-//! Aucune fenêtre secondaire n'est créée pour changer le focus, cocher un flux
-//! ou en voir arriver un : en mode interne la carte se contente de relire
-//! `videos` ; en mode système la même fenêtre PiP est resynchronisée par clé.
+//! No secondary window is created to change the focus, tick a stream or see one
+//! arrive: in internal mode the card just reads `videos` again; in system mode
+//! the same PiP window is synchronised again by key.
 use super::*;
 
-/// Taille initiale de la carte interne, comme `CameraFloating.tsx`.
+/// Initial size of the internal card.
 pub(super) const MEETING_SIZE: (f32, f32) = (560., 370.);
 const MEETING_MARGIN: f32 = 8.;
 const MEETING_MIN: (f32, f32) = (200., 150.);
@@ -46,15 +45,15 @@ pub(super) struct MeetingStream {
 #[derive(Clone, Debug)]
 pub(super) struct MeetingState {
     pub mode: MeetingMode,
-    /// `None` : tous les flux, y compris ceux qui arrivent ensuite.
+    /// `None`: all the streams, those that arrive later included.
     pub selection: Option<Vec<String>>,
-    /// `None` automatique, `Some("")` grille, `Some(clé)` flux agrandi.
+    /// `None` automatic, `Some("")` grid, `Some(key)` enlarged stream.
     pub focus: Option<String>,
-    /// Rectangle de la carte interne, en coordonnées fenêtre.
+    /// Rectangle of the internal card, in window coordinates.
     pub rect: Option<[f32; 4]>,
     pub picking: bool,
-    /// Clés réellement ouvertes dans le PiP système par la réunion, pour ne
-    /// pas fermer une incrustation ouverte hors réunion.
+    /// Keys really opened in the system PiP by the meeting, so as not to close
+    /// an overlay opened outside the meeting.
     pub pip_keys: Vec<String>,
 }
 
@@ -77,7 +76,7 @@ pub(super) struct MeetingGesture {
     pub resize: bool,
 }
 
-/// Flux retenus par la sélection, dans l'ordre du catalogue.
+/// Streams kept by the selection, in the order of the catalogue.
 pub(super) fn selected_streams<'a>(
     streams: &'a [MeetingStream],
     selection: Option<&[String]>,
@@ -90,8 +89,8 @@ pub(super) fn selected_streams<'a>(
         .collect()
 }
 
-/// Focus effectif : une clé absente ou vide retombe sur le premier partage,
-/// sinon sur le premier flux du catalogue.
+/// Effective focus: a missing or empty key falls back to the first share,
+/// otherwise to the first stream of the catalogue.
 pub(super) fn resolved_focus(streams: &[MeetingStream], focus: Option<&str>) -> Option<String> {
     match focus {
         Some("") => None,
@@ -104,8 +103,7 @@ pub(super) fn resolved_focus(streams: &[MeetingStream], focus: Option<&str>) -> 
     }
 }
 
-/// Décoche/coche un flux. Refuse de vider la sélection : c'est le garde-fou
-/// des cases désactivées de Tauri (`if (!next.length) return`).
+/// Unticks/ticks a stream. Refuses to empty the selection.
 pub(super) fn toggle_selection(
     selection: &mut Option<Vec<String>>,
     streams: &[MeetingStream],
@@ -135,7 +133,7 @@ pub(super) fn toggle_selection(
     true
 }
 
-/// « Tous » : gèle la liste courante, ou revient au suivi des arrivées.
+/// "All": freezes the current list, or goes back to following the arrivals.
 pub(super) fn toggle_all(selection: &mut Option<Vec<String>>, streams: &[MeetingStream]) {
     *selection = if selection.is_none() {
         Some(streams.iter().map(|stream| stream.key.clone()).collect())
@@ -144,14 +142,14 @@ pub(super) fn toggle_all(selection: &mut Option<Vec<String>>, streams: &[Meeting
     };
 }
 
-/// « Seul » : une clé, agrandie.
+/// "Only": one key, enlarged.
 pub(super) fn only_selection(selection: &mut Option<Vec<String>>, streams: &[MeetingStream], key: &str) {
     if streams.iter().any(|stream| stream.key == key) {
         *selection = Some(vec![key.to_owned()]);
     }
 }
 
-/// Retire les clés disparues ; vrai si la liste a changé.
+/// Removes the keys that have disappeared; true when the list changed.
 pub(super) fn prune_selection(selection: &mut Option<Vec<String>>, streams: &[MeetingStream]) -> bool {
     let Some(selected) = selection.as_mut() else {
         return false;
@@ -161,7 +159,7 @@ pub(super) fn prune_selection(selection: &mut Option<Vec<String>>, streams: &[Me
     before != selected.len()
 }
 
-/// Maintient la carte dans la fenêtre, taille minimale comprise.
+/// Keeps the card within the window, minimum size included.
 pub(super) fn fit_rect(rect: [f32; 4], viewport: (f32, f32)) -> [f32; 4] {
     let max_w = (viewport.0 - MEETING_MARGIN * 2.).max(MEETING_MIN.0);
     let max_h = (viewport.1 - MEETING_MARGIN * 2.).max(MEETING_MIN.1);
@@ -172,36 +170,27 @@ pub(super) fn fit_rect(rect: [f32; 4], viewport: (f32, f32)) -> [f32; 4] {
     [x, y, width, height]
 }
 
-/// Rectangle de la carte pour une position de pointeur : même calcul pour les
-/// mouvements et pour le relâchement, donc la carte finit sous le pointeur quel
-/// que soit le nombre de `on_mouse_move` coalescés par la dernière frame.
+/// Rectangle of the card for a pointer position: same computation for the moves
+/// and for the release, so the card ends under the pointer whatever the number
+/// of `on_mouse_move` coalesced by the last frame.
 pub(super) fn meeting_rect_at(
     gesture: &MeetingGesture,
     position: Point<Pixels>,
     viewport: (f32, f32),
 ) -> [f32; 4] {
-    let dx = f32::from(position.x - gesture.origin.x);
-    let dy = f32::from(position.y - gesture.origin.y);
-    let mut rect = gesture.rect;
-    if gesture.resize {
-        rect[2] += dx;
-        rect[3] += dy;
-    } else {
-        rect[0] += dx;
-        rect[1] += dy;
-    }
+    let rect = dragged_rect(gesture.rect, gesture.origin, position, gesture.resize);
     fit_rect(rect, viewport)
 }
 
 impl SionApp {
-    /// Catalogue vidéo des surfaces, indépendant des pixels : la liste
-    /// `voice.video_streams` du moteur fait foi (publications actives, y
-    /// compris suspendues par le budget) ; la caméra locale **publiée** est
-    /// ajoutée en tête. Un flux sans première image reste donc sélectionnable.
+    /// Video catalogue of the surfaces, independent of the pixels: the
+    /// `voice.video_streams` list of the engine is authoritative (active
+    /// publications, those suspended by the budget included); the **published**
+    /// local camera is added at the top. A stream without a first picture can
+    /// therefore still be selected.
     ///
-    /// En aperçu seulement, une fixture qui n'injecte aucun catalogue retombe
-    /// sur `videos` : les anciens scénarios L3/L7a gardent leur comportement.
-    /// En production cette union n'existe jamais.
+    /// In preview mode only, a fixture that injects no catalogue falls back to
+    /// `videos`. In production this union never exists.
     pub(super) fn video_catalog(&self) -> Vec<MeetingStream> {
         let explicit = !self.voice.video_streams.is_empty();
         if explicit || !self.preview_mode {
@@ -221,8 +210,9 @@ impl SionApp {
                     continue;
                 }
                 if info.camera || info.key.starts_with("camera:") {
-                    // Garde L3 : une caméra coupée ne réapparaît pas par le
-                    // catalogue du moteur, même si sa publication existe.
+                    // A camera that is off does not come back through the
+                    // catalogue of the engine, even when its publication
+                    // exists.
                     if self.camera_key_admitted(&info.key) {
                         cameras.push(MeetingStream {
                             key: info.key.clone(),
@@ -240,7 +230,7 @@ impl SionApp {
             }
             return cameras.into_iter().chain(screens).collect();
         }
-        // Repli d'aperçu pour les anciennes fixtures : jamais en production.
+        // Preview fallback for the older fixtures: never in production.
         let mut cameras = Vec::new();
         let mut screens = Vec::new();
         for key in self.videos.keys() {
@@ -270,19 +260,20 @@ impl SionApp {
         cameras.into_iter().chain(screens).collect()
     }
 
-    /// Ancien point d'entrée, conservé pour le harnais et les appelants L7a.
+    /// Entry point kept for the harness.
     pub(super) fn meeting_catalog(&self) -> Vec<MeetingStream> {
         self.video_catalog()
     }
 
-    /// Vrai quand le budget a retiré les pixels de ce flux (le flux, sa
-    /// sélection et sa fenêtre restent).
+    /// True when the budget removed the pixels of this stream (the stream, its
+    /// selection and its window stay).
     pub(super) fn stream_suspended(&self, key: &str) -> bool {
         self.suspended_streams.contains(key)
     }
 
-    /// Frame affichable : jamais une image d'un flux non admis par le moteur
-    /// (production) ni d'une caméra coupée (garde L3, conservée en aperçu).
+    /// Frame that can be displayed: never a picture of a stream that the engine
+    /// did not admit (production) nor of a camera that is off (guard kept in
+    /// preview mode).
     pub(super) fn stream_frame(&self, key: &str) -> Option<Arc<RenderImage>> {
         if key.starts_with("camera:") && !self.camera_key_admitted(key) {
             return None;
@@ -296,8 +287,8 @@ impl SionApp {
         self.videos.get(key).cloned()
     }
 
-    /// Texte du placeholder d'un flux sans pixels, localisé et distinct de la
-    /// première image attendue.
+    /// Text of the placeholder of a stream without pixels, localised and
+    /// distinct from the expected first picture.
     pub(super) fn stream_placeholder(&self, key: &str) -> &'static str {
         if self.stream_suspended(key) {
             t("gpui.ui.video_suspended")
@@ -306,11 +297,11 @@ impl SionApp {
         }
     }
 
-    /// Demande de vue vidéo à pousser au moteur. Priorité du focus : plein
-    /// écran, caméra agrandie, focus de réunion, partage actif, puis bande
-    /// caméra. Les visibles sont l'union des surfaces réellement peintes, y
-    /// compris les flux suspendus (le moteur décide, pas l'UI) et hors
-    /// masquage manuel de partage. `Some(vec![])` = aucune demande visible.
+    /// Video view demand to push to the engine. Priority of the focus: full
+    /// screen, enlarged camera, meeting focus, active share, then camera strip.
+    /// The visible ones are the union of the surfaces really painted, suspended
+    /// streams included (the engine decides, not the UI) and without the shares
+    /// hidden by hand. `Some(vec![])` = no visible demand.
     pub(super) fn video_view_demand(
         &self,
     ) -> Option<(String, Option<String>, Option<Vec<String>>)> {
@@ -326,12 +317,11 @@ impl SionApp {
             add(&mut visible, key);
             focus.get_or_insert_with(|| key.to_owned());
         }
-        if focus.is_none() {
-            if let Some(key) = self.camera_expanded.as_deref() {
+        if focus.is_none()
+            && let Some(key) = self.camera_expanded.as_deref() {
                 add(&mut visible, key);
                 focus = Some(key.to_owned());
             }
-        }
         let meeting_selected = if self.meeting.mode != MeetingMode::Closed {
             self.meeting_selected()
         } else {
@@ -347,14 +337,13 @@ impl SionApp {
                 focus = resolved_focus(&meeting_selected, self.meeting.focus.as_deref());
             }
         }
-        if let Some(key) = self.pip_focus.as_deref() {
-            if self.pips.contains_key(key) {
+        if let Some(key) = self.pip_focus.as_deref()
+            && self.pips.contains_key(key) {
                 add(&mut visible, key);
                 focus.get_or_insert_with(|| key.to_owned());
             }
-        }
-        // Masquage manuel : le partage n'est plus demandé, mais il reste au
-        // catalogue et dans les onglets (ce n'est pas une suspension).
+        // Hidden by hand: the share is no longer asked for, but it stays in the
+        // catalogue and in the tabs (this is not a suspension).
         let shares: Vec<String> = self
             .share_keys()
             .into_iter()
@@ -365,9 +354,9 @@ impl SionApp {
             for key in &shares {
                 add(&mut visible, key);
             }
-            // La mosaïque affiche tous les partages, mais le curseur d'onglet
-            // désigne celui qui porte le focus de qualité : sans lui, le
-            // budget classerait tous les partages derrière les caméras.
+            // The mosaic shows all the shares, but the tab cursor designates
+            // the one that carries the quality focus: without it, the budget
+            // would rank all the shares behind the cameras.
             if let Some(key) = shares
                 .get(self.share_index.min(shares.len().saturating_sub(1)))
                 .cloned()
@@ -395,9 +384,8 @@ impl SionApp {
         Some((room, focus, Some(visible)))
     }
 
-    /// Pousse la demande si elle a changé. Jamais appelée depuis `render` ni
-    /// depuis `Frames` : uniquement après une vraie action ou un événement de
-    /// session.
+    /// Pushes the demand when it changed. Never called from `render` nor from
+    /// `Frames`: only after a real action or a session event.
     pub(super) fn sync_video_view(&self) {
         let demand = self.video_view_demand();
         let mut sent = self.video_view_sent.borrow_mut();
@@ -415,8 +403,8 @@ impl SionApp {
         *sent = demand;
     }
 
-    /// Trace du dernier choix UI (pas du planificateur moteur) pour le
-    /// harnais : salon, focus, visibles et nombre d'envois réels.
+    /// Trace of the last UI choice (not of the planner of the engine) for the
+    /// harness: room, focus, visible ones and number of real sendings.
     #[cfg(debug_assertions)]
     pub(super) fn video_view_trace(&self) -> Value {
         match self.video_view_sent.borrow().as_ref() {
@@ -435,7 +423,7 @@ impl SionApp {
         }
     }
 
-    /// Flux affichés par la réunion ; `None` suit le catalogue.
+    /// Streams displayed by the meeting; `None` follows the catalogue.
     pub(super) fn meeting_selected(&self) -> Vec<MeetingStream> {
         let catalog = self.meeting_catalog();
         selected_streams(&catalog, self.meeting.selection.as_deref())
@@ -444,8 +432,8 @@ impl SionApp {
             .collect()
     }
 
-    /// Vrai quand la réunion affiche déjà ce flux : la bande et le panneau ne
-    /// doivent pas le peindre une seconde fois.
+    /// True when the meeting already shows this stream: the strip and the panel
+    /// must not paint it a second time.
     pub(super) fn meeting_owns(&self, key: &str) -> bool {
         self.meeting.mode != MeetingMode::Closed
             && self
@@ -461,7 +449,7 @@ impl SionApp {
             .collect()
     }
 
-    /// Ouvre la carte interne, ou la ramène au premier plan logique.
+    /// Opens the internal card, or brings it back to the logical foreground.
     pub(super) fn meeting_open_internal(
         &mut self,
         focus: Option<String>,
@@ -472,8 +460,8 @@ impl SionApp {
             return;
         }
         let was_system = self.meeting.mode == MeetingMode::System;
-        // `CameraStrip.tsx` referme l'agrandissement dès qu'il détache : la
-        // même caméra ne reste pas peinte en grand derrière la carte.
+        // The enlargement closes as soon as it is detached: the same camera
+        // does not stay painted large behind the card.
         self.camera_expanded = None;
         if self.meeting.mode == MeetingMode::Closed {
             self.meeting.selection = None;
@@ -491,13 +479,13 @@ impl SionApp {
         cx.notify();
     }
 
-    /// Bascule dans la fenêtre PiP système, mêmes flux et même focus.
+    /// Switches to the system PiP window, same streams and same focus.
     pub(super) fn meeting_open_system(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let keys = self.meeting_selected_keys();
         if keys.is_empty() {
             return;
         }
-        // Comme `detachSystem` : l'agrandissement se referme en basculant.
+        // The enlargement closes when switching.
         self.camera_expanded = None;
         self.meeting.mode = MeetingMode::System;
         self.meeting.picking = false;
@@ -536,14 +524,13 @@ impl SionApp {
         cx.notify();
     }
 
-    /// Retire les handles dont la fenêtre a été fermée par le système. GPUI
-    /// ne notifie pas toujours cette fermeture : on sonde au rendu suivant.
-    /// Une clé sortie de `pips` sans handle mort (bouton maison du PiP,
-    /// « Retour dans Sion ») quitte aussi `pip_keys` : le mode système ne
-    /// survit pas à sa fenêtre. Plus aucune fenêtre alors que la réunion est
-    /// en mode système referme la réunion, comme `VideoMeeting.tsx`
-    /// (`closeVideoMeeting` quand `pip.sources` est vide) ; les caméras
-    /// reviennent à la bande. Renvoie vrai quand la réunion doit se fermer.
+    /// Removes the handles whose window was closed by the system. GPUI does not
+    /// always report this closing: it is probed at the next render. A key gone
+    /// from `pips` without a dead handle (own button of the PiP, "Back to
+    /// Sion") leaves `pip_keys` too: the system mode does not outlive its
+    /// window. No window left while the meeting is in system mode closes the
+    /// meeting; the cameras go back to the strip. Returns true when the meeting
+    /// must close.
     fn meeting_prune_dead_pips(&mut self, cx: &mut Context<Self>) -> bool {
         let dead: Vec<String> = self
             .pips
@@ -554,23 +541,23 @@ impl SionApp {
         for key in dead {
             self.pips.remove(&key);
         }
-        // Une clé déjà retirée de `pips` par un autre chemin n'a plus de
-        // fenêtre : la garder laisserait `pip_keys` non vide sans PiP.
+        // A key already removed from `pips` through another path no longer has
+        // a window: keeping it would leave `pip_keys` non-empty without a PiP.
         self.meeting
             .pip_keys
             .retain(|key| self.pips.contains_key(key));
         self.meeting.mode == MeetingMode::System && self.meeting.pip_keys.is_empty()
     }
 
-    /// Reconcile la sélection avec les flux réellement vivants : une clé
-    /// disparue quitte la liste, une liste vidée par les départs referme la
-    /// réunion, et un focus orphelin redevient automatique.
+    /// Reconciles the selection with the streams that are really alive: a key
+    /// that disappeared leaves the list, a list emptied by the departures
+    /// closes the meeting, and an orphan focus becomes automatic again.
     pub(super) fn meeting_sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.meeting.mode == MeetingMode::Closed {
             return;
         }
-        // Une fenêtre PiP disparue sans handle mort referme la réunion : la
-        // fermeture a besoin de la fenêtre, d'où le drapeau rendu ici.
+        // A PiP window gone without a dead handle closes the meeting: the
+        // closing needs the window, hence the flag returned here.
         if self.meeting_prune_dead_pips(cx) {
             self.meeting_close(window, cx);
             return;
@@ -591,8 +578,8 @@ impl SionApp {
             self.meeting_close(window, cx);
             return;
         }
-        // En mode système, une arrivée (sélection `None`) ou un retrait doit
-        // resynchroniser la même fenêtre, sans attendre un geste.
+        // In system mode, an arrival (`None` selection) or a removal must
+        // synchronise the same window again, without waiting for a gesture.
         if self.meeting.mode == MeetingMode::System {
             let keys: Vec<String> = selected.iter().map(|stream| stream.key.clone()).collect();
             if keys != self.meeting.pip_keys {
@@ -600,20 +587,19 @@ impl SionApp {
                 return;
             }
         }
-        if let Some(focus) = self.meeting.focus.as_deref() {
-            if !focus.is_empty() && !selected.iter().any(|stream| stream.key == focus) {
+        if let Some(focus) = self.meeting.focus.as_deref()
+            && !focus.is_empty() && !selected.iter().any(|stream| stream.key == focus) {
                 self.meeting.focus = None;
                 changed = true;
             }
-        }
         if changed {
             self.meeting_resync(window, cx);
         }
     }
 
-    /// Réapplique la sélection au mode courant. En système, la même fenêtre
-    /// est resynchronisée par clé : aucun nouveau handle pour un focus ou une
-    /// arrivée.
+    /// Applies the selection to the current mode again. In system mode, the
+    /// same window is synchronised again by key: no new handle for a focus or
+    /// an arrival.
     pub(super) fn meeting_resync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.meeting.mode == MeetingMode::System {
             let keys = self.meeting_selected_keys();
@@ -807,7 +793,7 @@ impl SionApp {
             for stream in chunk {
                 row = row.child(self.meeting_tile(stream, cx));
             }
-            // Garde les colonnes égales quand la dernière rangée est partielle.
+            // Keeps the columns equal when the last row is partial.
             for _ in chunk.len()..columns.max(1) {
                 row = row.child(div().flex_1().min_w_0());
             }
@@ -973,8 +959,49 @@ impl SionApp {
         button
     }
 
-    /// Carte interne (`CameraFloating`) : en-tête déplaçable à la souris et au
-    /// clavier, sélecteur dans son espace, poignée de redimensionnement.
+    fn meeting_grid_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        self.meeting_control_button(
+            "meeting-grid",
+            IconName::Mosaic,
+            UiAction::MeetingFocus(String::new()),
+            "meeting.grid",
+            self.meeting.focus.as_deref() == Some(""),
+            cx,
+        )
+    }
+
+    fn meeting_close_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        self.meeting_control_button(
+            "meeting-close",
+            IconName::X,
+            UiAction::MeetingClose,
+            "camera.dockBack",
+            false,
+            cx,
+        )
+    }
+
+    /// Opens the list of videos, and tells how many of them are shown.
+    fn meeting_choose_button(&self, count: usize, total: usize, cx: &mut Context<Self>) -> Stateful<Div> {
+        let p = self.palette;
+        self.bare_control("meeting-choose", UiAction::MeetingPick, cx)
+            .h(px(26.))
+            .px(px(7.))
+            .rounded(px(7.))
+            .text_size(px(11.))
+            .text_color(if self.meeting.picking { p.accent } else { p.muted })
+            .hover(|style| style.text_color(p.accent))
+            .child(format!("{count}/{total}"))
+            .when(self.preview_mode, |button| {
+                button.relative().child(self.record_bounds("meeting-choose"))
+            })
+            .tooltip(|window, cx| {
+                gpui_component::tooltip::Tooltip::new(t("meeting.choose")).build(window, cx)
+            })
+    }
+
+    /// Internal card: header that can be moved with the mouse and the keyboard,
+    /// selector in its own space, resizing handle.
     pub(super) fn render_meeting_internal(
         &mut self,
         viewport: (f32, f32),
@@ -1012,7 +1039,6 @@ impl SionApp {
         };
         let count = selected.len();
         let total = catalog.len();
-        let grid_active = self.meeting.focus.as_deref() == Some("");
         let drag = div()
             .id("meeting-drag")
             .flex_1()
@@ -1093,34 +1119,8 @@ impl SionApp {
             });
         let mut buttons = div().flex_shrink_0().flex().items_center().gap(px(2.));
         buttons = buttons
-            .child(self.meeting_control_button(
-                "meeting-grid",
-                IconName::Mosaic,
-                UiAction::MeetingFocus(String::new()),
-                "meeting.grid",
-                grid_active,
-                cx,
-            ))
-            .child(
-                self.bare_control(
-                    "meeting-choose",
-                    UiAction::MeetingPick,
-                    cx,
-                )
-                .h(px(26.))
-                .px(px(7.))
-                .rounded(px(7.))
-                .text_size(px(11.))
-                .text_color(if self.meeting.picking { p.accent } else { p.muted })
-                .hover(|style| style.text_color(p.accent))
-                .child(format!("{count}/{total}"))
-                .when(self.preview_mode, |button| {
-                    button.relative().child(self.record_bounds("meeting-choose"))
-                })
-                .tooltip(|window, cx| {
-                    gpui_component::tooltip::Tooltip::new(t("meeting.choose")).build(window, cx)
-                }),
-            )
+            .child(self.meeting_grid_button(cx))
+            .child(self.meeting_choose_button(count, total, cx))
             .child(self.meeting_control_button(
                 "meeting-system",
                 IconName::NativePip,
@@ -1129,14 +1129,7 @@ impl SionApp {
                 false,
                 cx,
             ))
-            .child(self.meeting_control_button(
-                "meeting-close",
-                IconName::X,
-                UiAction::MeetingClose,
-                "camera.dockBack",
-                false,
-                cx,
-            ));
+            .child(self.meeting_close_button(cx));
         let resize = div()
             .id("meeting-resize")
             .absolute()
@@ -1167,11 +1160,10 @@ impl SionApp {
             });
         div()
             .id("meeting-card")
-            // La carte est peinte au-dessus du fil mais ses enfants (vidéo,
-            // marge) n'ont aucun gestionnaire : sans ces deux gardes, le clic
-            // atteindrait le lien du message dessous et la molette ferait
-            // défiler le chat (`CameraFloating.tsx` est un élément DOM qui
-            // capte tout).
+            // The card is painted above the timeline but its children (video,
+            // margin) have no handler: without these two guards, the click
+            // would reach the link of the message below and the wheel would
+            // scroll the chat.
             .occlude()
             .on_scroll(|_, _, cx| cx.stop_propagation())
             .absolute()
@@ -1216,8 +1208,8 @@ impl SionApp {
             .into_any_element()
     }
 
-    /// Contrôleur compact en mode système (`sion-meeting-controller`) : rappel
-    /// des flux, grille, sélecteur, retour dans Sion et fermeture.
+    /// Compact controller in system mode: reminder of the streams, grid,
+    /// selector, back to Sion and closing.
     pub(super) fn render_meeting_controller(&self, cx: &mut Context<Self>) -> AnyElement {
         if self.meeting.mode != MeetingMode::System {
             return div().into_any_element();
@@ -1241,8 +1233,8 @@ impl SionApp {
         };
         let bar = div()
             .id("meeting-controller")
-            // Même garde que la carte : la barre flotte au-dessus du fil et
-            // ne doit ni cliquer ni faire défiler derrière elle.
+            // Same guard as the card: the bar floats above the timeline and
+            // must neither click nor scroll behind it.
             .occlude()
             .on_scroll(|_, _, cx| cx.stop_propagation())
             .relative()
@@ -1269,47 +1261,17 @@ impl SionApp {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(t("meeting.title")),
             )
-            .child(self.meeting_control_button(
-                "meeting-grid",
-                IconName::Mosaic,
-                UiAction::MeetingFocus(String::new()),
-                "meeting.grid",
-                self.meeting.focus.as_deref() == Some(""),
-                cx,
-            ))
-            .child(
-                self.bare_control("meeting-choose", UiAction::MeetingPick, cx)
-                    .h(px(26.))
-                    .px(px(7.))
-                    .rounded(px(7.))
-                    .text_size(px(11.))
-                    .text_color(if self.meeting.picking { p.accent } else { p.muted })
-                    .hover(|style| style.text_color(p.accent))
-                    .child(format!("{count}/{total}"))
-                    .when(self.preview_mode, |button| {
-                        button.relative().child(self.record_bounds("meeting-choose"))
-                    })
-                    .tooltip(|window, cx| {
-                        gpui_component::tooltip::Tooltip::new(t("meeting.choose"))
-                            .build(window, cx)
-                    }),
-            )
+            .child(self.meeting_grid_button(cx))
+            .child(self.meeting_choose_button(count, total, cx))
             .child(self.meeting_control_button(
                 "meeting-in-app",
                 IconName::Float,
                 UiAction::MeetingInternal,
-                "meeting.inApp",
+                "camera.floatPip",
                 false,
                 cx,
             ))
-            .child(self.meeting_control_button(
-                "meeting-close",
-                IconName::X,
-                UiAction::MeetingClose,
-                "camera.dockBack",
-                false,
-                cx,
-            ))
+            .child(self.meeting_close_button(cx))
             .child(picker);
         div()
             .absolute()
@@ -1341,9 +1303,8 @@ impl SionApp {
         self.apply_meeting_rect(rect, event.position, cx);
     }
 
-    /// Termine le geste sur la position réelle du relâchement : les mouvements
-    /// absorbés dans la dernière frame ne doivent pas laisser la carte en
-    /// retrait du pointeur.
+    /// Ends the gesture at the real position of the release: the moves absorbed
+    /// in the last frame must not leave the card behind the pointer.
     pub(super) fn release_meeting(
         &mut self,
         position: Point<Pixels>,
@@ -1488,8 +1449,8 @@ mod tests {
 
     #[test]
     fn un_flux_muet_ne_revient_pas_par_la_selection() {
-        // Le catalogue ne contient que les clés réellement admises : une frame
-        // d'une caméra muette n'entre pas, donc aucune image obsolète.
+        // The catalogue only contains the keys really admitted: a frame of a
+        // muted camera does not enter it, so no stale picture.
         let mut selection = Some(vec!["@b:x".to_owned()]);
         let streams = vec![stream("camera:@a:x", MeetingKind::Camera)];
         assert!(prune_selection(&mut selection, &streams));
@@ -1498,9 +1459,9 @@ mod tests {
 
     #[test]
     fn le_glisser_finit_sur_la_position_relachee() {
-        // Le geste mémorise le rect de départ et l'origine du pointeur : la
-        // position de relâchement doit donner exactement départ + delta, même
-        // si aucun `on_mouse_move` n'a été livré pour la dernière portion.
+        // The gesture remembers the starting rect and the origin of the
+        // pointer: the release position must give exactly start + delta, even
+        // when no `on_mouse_move` was delivered for the last part.
         let gesture = MeetingGesture {
             origin: gpui::point(gpui::px(200.), gpui::px(200.)),
             rect: [100., 100., 560., 370.],
@@ -1510,8 +1471,8 @@ mod tests {
         assert_eq!(mid, [140., 130., 560., 370.]);
         let end = meeting_rect_at(&gesture, gpui::point(gpui::px(300.), gpui::px(290.)), (1200., 900.));
         assert_eq!(end, [200., 190., 560., 370.]);
-        // Même formule en redimensionnement : le delta va à la taille, pas à
-        // la position.
+        // Same formula when resizing: the delta goes to the size, not to the
+        // position.
         let resize = MeetingGesture {
             origin: gpui::point(gpui::px(500.), gpui::px(500.)),
             rect: [100., 100., 560., 370.],
@@ -1519,7 +1480,7 @@ mod tests {
         };
         let grown = meeting_rect_at(&resize, gpui::point(gpui::px(540.), gpui::px(530.)), (1200., 900.));
         assert_eq!(grown, [100., 100., 600., 400.]);
-        // Et le débordement reste ramené dans la fenêtre par `fit_rect`.
+        // And an overflow is still brought back into the window by `fit_rect`.
         let clamped = meeting_rect_at(&gesture, gpui::point(gpui::px(2000.), gpui::px(2000.)), (1200., 900.));
         assert_eq!(clamped, [1200. - 568., 900. - 378., 560., 370.]);
     }

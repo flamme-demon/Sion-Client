@@ -1,6 +1,6 @@
 use super::*;
 use super::boards::tts_model_label;
-use gpui_component::menu::{DropdownMenu, PopupMenuItem};
+use gpui_component::menu::DropdownMenu;
 
 impl SionApp {
     pub(super) fn render_board_editor(
@@ -16,16 +16,9 @@ impl SionApp {
         let busy = overlay.request.is_some();
         let testing = overlay.data["testing"].as_bool().unwrap_or(false);
         let error = overlay.error.clone();
-        let fields: HashMap<_, _> = overlay
-            .fields
-            .iter()
-            .map(|f| (f.key, f.input.line_state().clone()))
-            .collect();
+        let fields = overlay.inputs();
         let value = |key: &str| {
-            fields
-                .get(key)
-                .map(|f| f.read(cx).value().to_string())
-                .unwrap_or_default()
+            fields.get(key).map(|f| f.read(cx).value().to_string()).unwrap_or_default()
         };
         let name = value("name");
         let emoji = value("emoji");
@@ -34,9 +27,8 @@ impl SionApp {
             overlay.data["original_fields"][f.key].as_str()
                 != Some(f.input.value(cx).as_ref())
         });
-        // Tauri : éditer un son peut être enregistré sans changement
-        // (`SoundboardUploadModal.tsx:161`), éditer un mème exige une
-        // modification (`MemeboardPanel.tsx:176-177`).
+        // Editing a sound can be saved without a change, editing a meme
+        // requires one.
         let valid = !name.trim().is_empty() && (sound || changed) && !busy;
         let tts_model = if sound {
             self.sounds
@@ -62,29 +54,13 @@ impl SionApp {
             window,
         );
         let field = |key: &'static str| {
-            div()
-                .relative()
-                .min_w_0()
-                .px(px(10.))
-                .py(px(4.))
-                .rounded(px(10.))
-                .border_1()
-                .border_color(p.border)
-                .bg(p.card)
-                .child(
-                    Input::new(&fields[key])
-                        .appearance(false)
-                        .bordered(false)
-                        .disabled(busy)
-                        .text_size(px(13.)),
-                )
-                .child(self.record_bounds(&format!("board-edit-{key}")))
+            self.board_field(&fields[key], &format!("board-edit-{key}"), busy)
         };
         let mut emoji_field = div().flex().flex_col().gap(px(4.)).flex_shrink_0().child(
             div().text_size(px(12.)).child(t(if sound {
                 "soundboard.emoji"
             } else {
-                "memeboard.emoji"
+                "chat.emojiTab"
             })),
         );
         let mut emoji_buttons = div().flex().items_center().gap(px(4.)).child(
@@ -150,27 +126,7 @@ impl SionApp {
                             .size(px(24.))
                             .rounded(px(6.))
                             .disabled(busy)
-                            .dropdown_menu(move |mut menu, _, _| {
-                                for category in &categories {
-                                    let view = view.clone();
-                                    let category = category.clone();
-                                    menu =
-                                        menu.item(PopupMenuItem::new(category.clone()).on_click(
-                                            move |_, window, cx| {
-                                                let _ = view.update(cx, |this, cx| {
-                                                    this.act(
-                                                        UiAction::BoardCategoryValue(
-                                                            category.clone(),
-                                                        ),
-                                                        window,
-                                                        cx,
-                                                    )
-                                                });
-                                            },
-                                        ));
-                                }
-                                menu
-                            }),
+                            .dropdown_menu(actions_menu(category_choices(categories), view)),
                     )
                     .child(self.record_bounds("board-category-options")),
             );
@@ -204,7 +160,7 @@ impl SionApp {
                             .child(div().text_size(px(12.)).child(t(if sound {
                                 "soundboard.label"
                             } else {
-                                "memeboard.name"
+                                "channels.editName"
                             })))
                             .child(field("name")),
                     )
@@ -218,7 +174,7 @@ impl SionApp {
                     .child(div().text_size(px(12.)).child(t("soundboard.category")))
                     .child(category),
             );
-        // Son généré : badge et modèle, comme `SoundboardUploadModal.tsx:266-277`.
+        // Generated sound: badge and model.
         if let Some(model) = tts_model.as_deref() {
             body = body.child(
                 div()
@@ -307,24 +263,16 @@ impl SionApp {
                 .text_color(if primary { p.on_accent } else { p.text })
                 .child(label)
         };
-        // Libellés Tauri : « Enregistrer » et « … » pour un son
-        // (`SoundboardUploadModal.tsx:333-336`), « Enregistrer » et
-        // « Enregistrement… » pour un mème (`MemeboardPanel.tsx:199-202`).
-        let cancel_label: SharedString = if sound {
-            t("auth.cancel").into()
-        } else {
-            t("memeboard.cancel").into()
-        };
+        // Labels: "Save" and "…" for a sound, "Save" and "Saving…" for a meme.
+        let cancel_label: SharedString = t("common.cancel").into();
         let save_label: SharedString = if busy {
             if sound {
                 "…".into()
             } else {
-                t("memeboard.saving").into()
+                t("common.saving").into()
             }
-        } else if sound {
-            t("soundboard.editBtn").into()
         } else {
-            t("memeboard.save").into()
+            t("common.save").into()
         };
         body = body.child(
             div()

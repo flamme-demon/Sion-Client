@@ -1,21 +1,20 @@
-//! Annuaire et « Rejoindre » partagés par la page Découvrir et l'assistant
-//! d'accueil.
+//! Directory and "Join" shared by the Discover page and the welcome assistant.
 //!
-//! - Un seul champ accepte un lien d'invitation matrix.to, une URI `matrix:`,
-//!   un alias ou un ID : le backend (`Mutation::JoinAny`) devine s'il s'agit
-//!   d'un salon ou d'un Espace, entre directement ou demande l'accès.
-//! - L'annuaire public liste le serveur du compte par défaut, ou n'importe
-//!   quel serveur Matrix (matrix.org…) si le serveur fédère.
-//! - Chaque entrée dit ce qu'on peut y faire : rejoindre, demander l'accès
-//!   (`knock`, avec un message facultatif), patienter, ou ouvrir.
+//! - A single field accepts a matrix.to invitation link, a `matrix:` URI, an
+//!   alias or an ID: the backend (`Mutation::JoinAny`) guesses whether it is a
+//!   room or a space, enters directly or asks for access.
+//! - The public directory lists the server of the account by default, or any
+//!   Matrix server (matrix.org…) when the server federates.
+//! - Each entry says what can be done there: join, ask for access (`knock`,
+//!   with an optional message), wait, or open.
 //!
-//! En aperçu, rien ne part au réseau : listes et réponses viennent de
-//! fixtures, et chaque geste est consigné dans
-//! `preview-directory-actions.jsonl` pour le harnais.
+//! In preview mode, nothing goes to the network: lists and answers come from
+//! fixtures, and each gesture is recorded in `preview-directory-actions.jsonl`
+//! for the harness.
 use super::*;
 use super::components::{initial_color, room_initial};
 
-/// Issue d'un geste sur une entrée.
+/// Outcome of a gesture on an entry.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum JoinState {
     Busy,
@@ -36,15 +35,15 @@ impl JoinState {
     }
 }
 
-/// Surface qui affiche l'annuaire : « Ouvrir » n'a de sens que dans
-/// Découvrir, l'assistant se contente de « Rejoint ».
+/// Surface that shows the directory: "Open" only makes sense in Discover, the
+/// assistant just says "Joined".
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum DirectoryHost {
     Discover,
     Onboarding,
 }
 
-/// Ce qu'une entrée propose.
+/// What an entry offers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum EntryAction {
     Open,
@@ -58,29 +57,30 @@ pub(super) struct Directory {
     pub search: Entity<InputState>,
     pub address: Entity<InputState>,
     pub reason: Entity<InputState>,
-    /// Liste en cours de chargement.
+    /// List being loaded.
     pub request: Option<u64>,
-    /// Serveur de la liste affichée (vide = celui du compte), pour le `via`.
+    /// Server of the displayed list (empty = that of the account), for the
+    /// `via`.
     pub browsed: String,
     pub entries: Option<Vec<Value>>,
     pub error: Option<String>,
-    /// Gestes en cours : requête → salon visé.
+    /// Gestures in progress: request → target room.
     pub actions: HashMap<u64, String>,
     pub states: HashMap<String, JoinState>,
-    /// Entrée dont le message de demande est déplié.
+    /// Entry whose request message is unfolded.
     pub knocking: Option<String>,
-    /// « Rejoindre » par lien ou identifiant.
+    /// "Join" by link or identifier.
     pub address_request: Option<u64>,
     pub address_result: Option<Result<Value, String>>,
-    /// Saisie d'un autre serveur Matrix dépliée.
+    /// Input of another Matrix server unfolded.
     pub server_open: bool,
-    /// Frappe dans la recherche : seule la dernière relance la liste.
+    /// Typing in the search: only the last one runs the list again.
     search_generation: u64,
     _subscriptions: Vec<Subscription>,
 }
 
-/// Ce qu'une entrée de l'annuaire propose, d'après l'adhésion locale, la
-/// règle d'accès et les demandes déjà envoyées.
+/// What an entry of the directory offers, from the local membership, the join
+/// rule and the requests already sent.
 pub(super) fn entry_action(entry: &Value, state: Option<&JoinState>, knocked: bool) -> EntryAction {
     match state {
         Some(JoinState::Joined) => return EntryAction::Open,
@@ -102,9 +102,9 @@ pub(super) fn entry_action(entry: &Value, state: Option<&JoinState>, knocked: bo
     }
 }
 
-/// Cible à rejoindre : l'alias s'il existe (il porte son serveur), sinon un
-/// lien matrix.to avec le serveur parcouru en `via` (un ID seul ne suffit
-/// pas pour un salon d'un autre serveur).
+/// Target to join: the alias when it exists (it carries its server), otherwise
+/// a matrix.to link with the browsed server as `via` (an ID alone is not enough
+/// for a room of another server).
 pub(super) fn entry_target(entry: &Value, browsed: &str) -> String {
     if let Some(alias) = entry["canonical_alias"].as_str().filter(|a| !a.is_empty()) {
         return alias.to_owned();
@@ -117,7 +117,7 @@ pub(super) fn entry_target(entry: &Value, browsed: &str) -> String {
     }
 }
 
-/// Le serveur d'un identifiant Matrix (`@nom:serveur` → `serveur`).
+/// The server of a Matrix identifier (`@name:server` → `server`).
 pub(super) fn server_of(user_id: &str) -> &str {
     user_id.split_once(':').map_or("", |(_, serveur)| serveur)
 }
@@ -151,7 +151,8 @@ impl Directory {
 }
 
 impl SionApp {
-    /// Crée l'état de l'annuaire au premier affichage et lance la liste.
+    /// Creates the state of the directory at the first display and starts the
+    /// list.
     pub(super) fn directory_ensure(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.directory.is_some() {
             return;
@@ -159,7 +160,7 @@ impl SionApp {
         let own = server_of(self.user_id()).to_owned();
         let server = cx.new(|cx| {
             InputState::new(window, cx).placeholder(if own.is_empty() {
-                t("gpui.access.serverPlaceholder").to_owned()
+                t("boards.server").to_owned()
             } else {
                 own.clone()
             })
@@ -179,9 +180,8 @@ impl SionApp {
                 cx.notify();
             },
         )];
-        // La recherche se relance d'elle-même après une courte pause de
-        // frappe (plus de bouton « Parcourir » à côté), ou tout de suite sur
-        // Entrée.
+        // The search runs again by itself after a short typing pause, or at
+        // once on Enter.
         subscriptions.push(cx.subscribe_in(
             &search,
             window,
@@ -222,11 +222,10 @@ impl SionApp {
                 match event {
                     InputEvent::PressEnter { secondary: false, .. } => this.directory_join_address(cx),
                     InputEvent::Change => {
-                        if let Some(directory) = &mut this.directory {
-                            if directory.address_request.is_none() {
+                        if let Some(directory) = &mut this.directory
+                            && directory.address_request.is_none() {
                                 directory.address_result = None;
                             }
-                        }
                     }
                     _ => {}
                 }
@@ -237,11 +236,10 @@ impl SionApp {
             &reason,
             window,
             |this, _, event: &InputEvent, _window, cx| {
-                if matches!(event, InputEvent::PressEnter { secondary: false, .. }) {
-                    if let Some(room) = this.directory.as_ref().and_then(|d| d.knocking.clone()) {
+                if matches!(event, InputEvent::PressEnter { secondary: false, .. })
+                    && let Some(room) = this.directory.as_ref().and_then(|d| d.knocking.clone()) {
                         this.directory_send_knock(room, cx);
                     }
-                }
                 cx.notify();
             },
         ));
@@ -266,7 +264,8 @@ impl SionApp {
         self.directory_browse(cx);
     }
 
-    /// Relit l'annuaire du serveur saisi (vide = celui du compte).
+    /// Reads the directory of the typed server again (empty = that of the
+    /// account).
     pub(super) fn directory_browse(&mut self, cx: &mut Context<Self>) {
         let Some(directory) = &mut self.directory else {
             return;
@@ -279,15 +278,14 @@ impl SionApp {
         directory.error = None;
         directory.knocking = None;
         let own = server_of(self.user_id());
-        // Son propre serveur saisi en toutes lettres reste « le sien » : les
-        // ID locaux n'ont pas besoin de `via`.
+        // The user's own server typed in full stays "their own": the local IDs
+        // need no `via`.
         let server = if server == own { String::new() } else { server };
-        // Retour à son serveur : la saisie d'un autre serveur se replie.
-        if server.is_empty() {
-            if let Some(directory) = &mut self.directory {
+        // Back to one's own server: the input of another server folds.
+        if server.is_empty()
+            && let Some(directory) = &mut self.directory {
                 directory.server_open = false;
             }
-        }
         #[cfg(debug_assertions)]
         if self.preview_mode {
             let entries = preview_directory(&server, &search);
@@ -320,12 +318,12 @@ impl SionApp {
         cx.notify();
     }
 
-    /// « Rejoindre » d'une entrée de l'annuaire (salon ou Espace).
+    /// "Join" on an entry of the directory (room or space).
     pub(super) fn directory_join(&mut self, room: String, target: String, cx: &mut Context<Self>) {
         self.directory_mutate(Mutation::JoinAny, room, target, json!({}), cx);
     }
 
-    /// Déplie le message facultatif d'une demande d'accès.
+    /// Unfolds the optional message of a request to join.
     pub(super) fn directory_start_knock(&mut self, room: String, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(directory) = &mut self.directory {
             directory.knocking = Some(room);
@@ -380,8 +378,8 @@ impl SionApp {
                 .and_then(|d| d.entries.as_ref())
                 .and_then(|entries| entries.iter().find(|e| e["room_id"] == room.as_str()).cloned())
                 .unwrap_or_default();
-            // Fixture : « restricted » refuse (pas membre de l'Espace),
-            // « knock_restricted » retombe sur une demande, comme le backend.
+            // Fixture: "restricted" refuses (not a member of the space),
+            // "knock_restricted" falls back to a request, like the backend.
             let rule = entry["join_rule"].as_str().unwrap_or("public");
             let state = if knock || rule == "knock_restricted" {
                 self.remember_knock(&room);
@@ -411,7 +409,7 @@ impl SionApp {
         cx.notify();
     }
 
-    /// Le champ unique : lien d'invitation, alias ou identifiant.
+    /// The single field: invitation link, alias or identifier.
     pub(super) fn directory_join_address(&mut self, cx: &mut Context<Self>) {
         let Some(directory) = &mut self.directory else {
             return;
@@ -431,8 +429,8 @@ impl SionApp {
         #[cfg(debug_assertions)]
         if self.preview_mode {
             self.preview_directory_action(json!({ "action": "address", "target": address }));
-            // Fixture : un alias contenant « demande » répond par une
-            // demande d'accès, un autre par une adhésion.
+            // Fixture: an alias that contains "demande" answers with a request
+            // to join, another one with a membership.
             let knocked = address.contains("demande");
             let room = format!("!{}:sion.test", address.trim_start_matches(['#', '!']).split(':').next().unwrap_or("salon"));
             if knocked {
@@ -464,7 +462,7 @@ impl SionApp {
         cx.notify();
     }
 
-    /// Réponses destinées à l'annuaire ; `true` si l'événement lui revenait.
+    /// Answers meant for the directory; `true` when the event was for it.
     pub(super) fn directory_event(&mut self, event: &Event, cx: &mut Context<Self>) -> bool {
         let (id, result) = match event {
             Event::Completed { id, data } => (*id, Ok(data.clone())),
@@ -492,12 +490,11 @@ impl SionApp {
         if directory.address_request == Some(id) {
             directory.address_request = None;
             if let Ok(data) = &result {
-                if data["knocked"] == true {
-                    if let Some(room) = data["room"].as_str() {
+                if data["knocked"] == true
+                    && let Some(room) = data["room"].as_str() {
                         let room = room.to_owned();
                         self.remember_knock(&room);
                     }
-                }
                 self.enter_joined_space(data, cx);
             }
             if let Some(directory) = &mut self.directory {
@@ -525,31 +522,30 @@ impl SionApp {
         true
     }
 
-    /// Un Espace vient d'être rejoint par le lien ou l'annuaire (pas une
-    /// demande, pas une adhésion déjà faite) : ses salons communs suivent.
+    /// A space has just been joined through the link or the directory (not a
+    /// request, not a membership already there): its common rooms follow.
     fn enter_joined_space(&mut self, data: &Value, cx: &mut Context<Self>) {
-        if data["space"] == true && data["knocked"] != true && data["already"] != true {
-            if let Some(space) = data["room"].as_str() {
+        if data["space"] == true && data["knocked"] != true && data["already"] != true
+            && let Some(space) = data["room"].as_str() {
                 self.start_space_entry(space.to_owned(), cx);
             }
-        }
     }
 
-    /// Note une demande d'accès envoyée : l'invitation qui y répondra sera
-    /// acceptée d'office.
+    /// Notes a request to join that was sent: the invitation that answers it
+    /// will be accepted at once.
     pub(super) fn remember_knock(&mut self, room: &str) {
         if room.is_empty() || self.preferences.knocked.iter().any(|r| r == room) {
             return;
         }
         self.preferences.knocked.push(room.to_owned());
-        // Une demande jamais traitée ne doit pas grossir sans fin.
+        // A request never handled must not grow endlessly.
         let surplus = self.preferences.knocked.len().saturating_sub(64);
         self.preferences.knocked.drain(..surplus);
         self.persist();
     }
 
-    /// Invitations qui répondent à une demande d'accès : acceptées d'office
-    /// (les salons le sont déjà par le moteur, pas les Espaces).
+    /// Invitations that answer a request to join: accepted at once (the engine
+    /// already does so for the rooms, not for the spaces).
     pub(super) fn accept_knock_invites(&mut self) {
         if self.preferences.knocked.is_empty() {
             return;
@@ -569,7 +565,7 @@ impl SionApp {
         }
         for room in invites {
             let id = self.next_request();
-            // Espace admis : ses salons communs suivent l'adhésion.
+            // Admitted to the space: its common rooms follow the membership.
             self.space_entry_after.insert(id, room.clone());
             self.backend.dispatch(Action::Mutate {
                 id,
@@ -608,8 +604,8 @@ impl SionApp {
         let p = self.palette;
         let filled = primary && enabled;
         let fill = if filled { p.accent } else { p.high };
-        // Survol : la teinte s'assombrit, jamais le gris de `control` qui
-        // effacerait le libellé clair d'un bouton plein.
+        // Hover: the tint gets darker, never the grey of `control`, which would
+        // erase the light label of a filled button.
         let hover = if !enabled {
             fill
         } else if filled {
@@ -634,10 +630,9 @@ impl SionApp {
             .child(self.record_bounds(&id))
     }
 
-    /// Bouton d'une ligne de l'annuaire : contour fin et libellé accent,
-    /// pour qu'une liste de dix entrées ne fasse pas dix aplats bleus.
-    /// Inactif (Rejoint, Demande envoyée, Envoi…) : libellé atténué, sans
-    /// contour.
+    /// Button of a line of the directory: thin outline and accent label, so
+    /// that a list of ten entries does not make ten blue blocks. Inactive
+    /// (Joined, Request sent, Sending…): dimmed label, without an outline.
     pub(super) fn directory_row_button(
         &self,
         id: String,
@@ -665,8 +660,8 @@ impl SionApp {
             .child(self.record_bounds(&id))
     }
 
-    /// Champ « lien ou identifiant » et son verdict (rejoint, demande
-    /// envoyée, erreur).
+    /// "Link or identifier" field and its verdict (joined, request sent,
+    /// error).
     pub(super) fn render_directory_address(
         &mut self,
         window: &mut Window,
@@ -699,7 +694,7 @@ impl SionApp {
                         if busy {
                             t("gpui.access.joining")
                         } else {
-                            t("gpui.access.join")
+                            t("common.join")
                         },
                         true,
                         !busy,
@@ -721,7 +716,7 @@ impl SionApp {
                 } else if data["already"] == true {
                     t_args("gpui.access.addressAlready", &[("name", name)])
                 } else {
-                    t_args("gpui.access.addressJoined", &[("name", name)])
+                    t_args("bienvenue.joinedNotice", &[("name", name)])
                 };
                 column = column.child(
                     div()
@@ -747,8 +742,8 @@ impl SionApp {
         column.into_any_element()
     }
 
-    /// Recherche (le serveur parcouru se choisit au bout du champ) et liste
-    /// de l'annuaire, Espaces d'abord.
+    /// Search (the browsed server is chosen at the end of the field) and list
+    /// of the directory, spaces first.
     pub(super) fn render_directory_browser(
         &mut self,
         host: DirectoryHost,
@@ -773,12 +768,12 @@ impl SionApp {
         let knocking = directory.knocking.clone();
         let own = server_of(self.user_id()).to_owned();
         let shown = if browsed.is_empty() { own.clone() } else { browsed.clone() };
-        // Survol d'une ligne : un cran au-dessus du fond qui l'accueille
-        // (carte de l'assistant, ou fenêtre Découvrir déjà en `card`).
+        // Hover of a line: one step above the background that holds it (card of
+        // the assistant, or Discover window already in `card`).
         let row_hover = if host == DirectoryHost::Onboarding { p.card } else { p.high };
 
-        // Serveur parcouru, au bout du champ de recherche : un clic déplie
-        // la saisie d'un autre serveur Matrix.
+        // Browsed server, at the end of the search field: a click unfolds the
+        // input of another Matrix server.
         let chip = div()
             .id("directory-server-toggle")
             .relative()
@@ -794,7 +789,7 @@ impl SionApp {
             .text_color(if server_open { p.text } else { p.muted })
             .cursor_pointer()
             .hover(move |style| style.text_color(p.text))
-            .child(if shown.is_empty() { t("gpui.access.serverPlaceholder").to_owned() } else { shown })
+            .child(if shown.is_empty() { t("boards.server").to_owned() } else { shown })
             .child(Icon::new(IconName::ChevronDown).size(px(14.)))
             .child(self.record_bounds("directory-server-toggle"))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -855,7 +850,7 @@ impl SionApp {
                     )
                     .child(self.caption(t_args(
                         "gpui.access.directoryHelp",
-                        &[("server", if own.is_empty() { "—".into() } else { own.clone() })],
+                        &[("server", if own.is_empty() { "—".into() } else { own })],
                     ))),
             );
         }
@@ -884,8 +879,8 @@ impl SionApp {
                     .child(self.record_bounds("directory-empty")),
             );
         }
-        // Lignes à plat : pastille, nom et membres, description sur une
-        // ligne. Le bouton dit déjà si l'accès est libre ou sur demande.
+        // Flat lines: badge, name and members, description on one line. The
+        // button already tells whether the access is free or on request.
         let mut list = div().flex().flex_col().mx(px(-8.));
         let mut ordered: Vec<(usize, &Value)> = entries.iter().enumerate().collect();
         ordered.sort_by_key(|(index, entry)| (entry["room_type"] != "m.space", *index));
@@ -911,12 +906,12 @@ impl SionApp {
             let members = entry["num_joined_members"].as_u64().unwrap_or_default();
             let mut meta = vec![
                 if space { t("gpui.access.spaceChip") } else { t("gpui.access.roomChip") }.to_owned(),
-                t_args("gpui.access.members", &[("count", members.to_string())]),
+                t_args("members.count_other", &[("count", members.to_string())]),
             ];
-            // Seules les règles que le bouton ne dit pas.
+            // Only the rules that the button does not tell.
             match rule {
                 "restricted" => meta.push(t("gpui.access.ruleRestricted").to_owned()),
-                "invite" => meta.push(t("gpui.access.ruleInvite").to_owned()),
+                "invite" => meta.push(t("channels.accessInvite").to_owned()),
                 _ => {}
             }
             let state = states.get(&room);
@@ -988,7 +983,7 @@ impl SionApp {
             let button = match action {
                 EntryAction::Open if host == DirectoryHost::Discover => {
                     let open = room.clone();
-                    self.directory_row_button(key, t("gpui.access.open"), true, cx)
+                    self.directory_row_button(key, t("common.open"), true, cx)
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.act(UiAction::Close, window, cx);
                             if space {
@@ -1000,13 +995,13 @@ impl SionApp {
                 }
                 EntryAction::Open => self.directory_row_button(key, t("gpui.access.joined"), false, cx),
                 EntryAction::Pending => {
-                    self.directory_row_button(key, t("gpui.access.pending"), false, cx)
+                    self.directory_row_button(key, t("bienvenue.asked"), false, cx)
                 }
                 EntryAction::Knock => {
                     let target = room.clone();
                     let button = self.directory_row_button(
                         key,
-                        if busy { t("gpui.access.sending") } else { t("gpui.access.knock") },
+                        if busy { t("common.sending") } else { t("gpui.access.knock") },
                         !busy,
                         cx,
                     );
@@ -1023,7 +1018,7 @@ impl SionApp {
                     let joined = room.clone();
                     let button = self.directory_row_button(
                         key,
-                        if busy { t("gpui.access.joining") } else { t("gpui.access.join") },
+                        if busy { t("gpui.access.joining") } else { t("common.join") },
                         !busy,
                         cx,
                     );
@@ -1093,7 +1088,7 @@ impl SionApp {
                                 .child(
                                     self.directory_pill(
                                         "directory-knock-cancel".into(),
-                                        t("auth.cancel"),
+                                        t("common.cancel"),
                                         false,
                                         true,
                                         cx,
@@ -1113,8 +1108,8 @@ impl SionApp {
         body.child(list).into_any_element()
     }
 
-    /// Découvrir : le champ « lien ou identifiant » puis l'annuaire, chacun
-    /// sous un intitulé discret.
+    /// Discover: the "link or identifier" field then the directory, each under
+    /// a discreet heading.
     pub(super) fn render_directory_block(
         &mut self,
         window: &mut Window,
@@ -1152,9 +1147,9 @@ impl SionApp {
     }
 }
 
-/// Annuaire d'aperçu : le serveur du compte (`sion.test`) liste deux
-/// Espaces et deux salons couvrant chaque règle d'accès ; matrix.org un
-/// salon public ; tout autre serveur échoue comme un serveur non fédéré.
+/// Preview directory: the server of the account (`sion.test`) lists two spaces
+/// and two rooms that cover each join rule; matrix.org a public room; any other
+/// server fails like a server that does not federate.
 #[cfg(debug_assertions)]
 fn preview_directory(server: &str, search: &str) -> Result<Vec<Value>, String> {
     let entries = match server {
@@ -1192,8 +1187,8 @@ mod tests {
         let mixte = json!({"room_id": "!c:s", "join_rule": "knock_restricted"});
         assert_eq!(entry_action(&public, None, false), EntryAction::Join);
         assert_eq!(entry_action(&knock, None, false), EntryAction::Knock);
-        // Mixte : l'adhésion directe est tentée, le backend retombe sur une
-        // demande si l'on n'est pas membre de l'Espace.
+        // Mixed: the direct membership is tried, the backend falls back to a
+        // request when the user is not a member of the space.
         assert_eq!(entry_action(&mixte, None, false), EntryAction::Join);
         assert_eq!(entry_action(&knock, None, true), EntryAction::Pending);
         assert_eq!(entry_action(&knock, Some(&JoinState::Knocked), false), EntryAction::Pending);
@@ -1211,8 +1206,8 @@ mod tests {
         assert_eq!(entry_target(&local, "matrix.org"), "https://matrix.to/#/!a:sion.test?via=matrix.org");
         let alias = json!({"room_id": "!a:matrix.org", "canonical_alias": "#matrix:matrix.org"});
         assert_eq!(entry_target(&alias, "matrix.org"), "#matrix:matrix.org");
-        // La cible distante reste décodable par le même décodeur que le
-        // champ « Rejoindre ».
+        // The remote target can still be decoded by the same decoder as the
+        // "Join" field.
         let decodee = crate::backend::adresse_espace(&entry_target(&local, "matrix.org")).unwrap();
         assert_eq!(decodee.adresse, "!a:sion.test");
         assert_eq!(decodee.via, vec!["matrix.org".to_owned()]);

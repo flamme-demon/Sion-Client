@@ -1,16 +1,13 @@
 name: Build audio.cpp
 
-# Produit le moteur des voix générées pour Linux et macOS.
+# Builds the engine behind generated voices for Linux and macOS.
 #
-# audio.cpp ne publie des binaires que pour Windows ; sur les autres
-# plateformes il faut compiler. Ce workflow le fait une fois pour toutes et
-# attache le résultat à une release Sion, d'où `download_tts_engine` peut le
-# récupérer comme il récupère llama-cli.
+# audio.cpp only publishes binaries for Windows, so the other platforms have to
+# be compiled. This workflow does it once and attaches the result to a Sion
+# release, from which `download_tts_engine` fetches it as it fetches llama-cli.
 #
-# Déclenché à la main : le moteur ne bouge qu'au rythme des mises à jour
-# d'audio.cpp, pas à celui de Sion. Épingler un tag connu bon plutôt que de
-# suivre main — le projet est très actif et un commit de la veille n'a été
-# testé par personne.
+# Started by hand: the engine changes with audio.cpp, not with Sion. Pin a tag
+# known to work rather than following main, which moves fast and is not tested.
 
 on:
   workflow_dispatch:
@@ -40,8 +37,8 @@ jobs:
             cmake_flags: -DENGINE_ENABLE_VULKAN=ON
           - name: macos-arm64-metal
             os: macos-14
-            # AppleClang ne livre pas OpenMP ; CMake ne trouve libomp que si on
-            # lui passe les chemins de Homebrew à la main.
+            # AppleClang ships no OpenMP, and CMake only finds libomp when given
+            # the Homebrew paths.
             cmake_flags: >-
               -DENGINE_ENABLE_METAL=ON
               -DOpenMP_C_FLAGS=-Xclang\ -fopenmp\ -I/opt/homebrew/opt/libomp/include
@@ -57,9 +54,8 @@ jobs:
           repository: 0xShug0/audio.cpp
           ref: ${{ inputs.ref }}
 
-      # spirv-headers fournit <spirv/unified1/spirv.hpp>, inclus par
-      # ggml-vulkan.cpp. Sans lui la compilation s'arrête net — c'est le piège
-      # à ne pas découvrir au moment du packaging.
+      # spirv-headers provides <spirv/unified1/spirv.hpp>, included by
+      # ggml-vulkan.cpp.
       - name: Dépendances Vulkan (Linux)
         if: runner.os == 'Linux'
         run: |
@@ -76,18 +72,17 @@ jobs:
       - name: Build
         run: cmake --build build -j4
 
-      # model_specs/ accompagne obligatoirement le binaire : les modèles
-      # safetensors (Chatterbox, Qwen3) ne démarrent pas sans, seuls les GGUF
-      # embarquent leur spec. Il est placé à côté du binaire, disposition que
-      # `model_specs_dir` (tts.rs) sait retrouver.
-      # ggml et onnxruntime sont liés statiquement (le CMake ne produit que des
-      # .a) : le binaire de ~76 Mo se suffit à lui-même, rien à copier à côté.
+      # model_specs/ must come with the binary: safetensors models (Chatterbox,
+      # Qwen3) do not start without it, only GGUF files embed their spec. It
+      # sits next to the binary, where `model_specs_dir` (tts.rs) looks. ggml
+      # and onnxruntime are linked statically, so the ~76 MB binary needs
+      # nothing else.
       - name: Assembler l'archive
         run: |
           mkdir -p dist/audiocpp
           cp build/bin/audiocpp_cli dist/audiocpp/
           cp -r model_specs dist/audiocpp/
-          # Apache-2.0 : la licence doit accompagner toute redistribution du binaire.
+          # Apache-2.0: the licence must come with any redistributed binary.
           cp LICENSE dist/audiocpp/
           tar -czf audiocpp-${{ matrix.name }}.tar.gz -C dist audiocpp
 
@@ -103,6 +98,6 @@ jobs:
         if: inputs.release_tag != ''
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        # `-R` est indispensable : le dossier courant est un checkout d'audio.cpp,
-        # donc gh y déduirait le dépôt et chercherait la release chez l'amont.
+        # `-R` is required: the current folder is a checkout of audio.cpp, so gh
+        # would look for the release upstream.
         run: gh release upload "${{ inputs.release_tag }}" "audiocpp-${{ matrix.name }}.tar.gz" --clobber -R ${{ github.repository }}

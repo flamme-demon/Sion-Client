@@ -1,12 +1,11 @@
 use super::*;
 use gpui_component::menu::{PopupMenu, PopupMenuItem};
 
-/// Entrée du menu contextuel d'un message.
+/// Entry of the context menu of a message.
 ///
-/// Les actions ordinaires passent par `UiAction` et `act`, comme avant. La
-/// suppression n'est pas une action différée : elle ouvre une **seconde phase
-/// du même menu**, à la même ancre, et rien n'est envoyé avant le clic de
-/// confirmation (Tauri `Message.tsx:1000-1014`, `Message.test.tsx:201-215`).
+/// The ordinary actions go through `UiAction` and `act`. The deletion is not a
+/// deferred action: it opens a **second phase of the same menu**, at the same
+/// anchor, and nothing is sent before the confirmation click.
 #[derive(Clone)]
 pub(super) enum MessageMenuEntry {
     Act(UiAction),
@@ -18,20 +17,20 @@ pub(super) enum MessageMenuEntry {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum MessageMenuPhase {
-    /// Menu complet : répondre, réagir, copier, épingler, modifier, supprimer.
+    /// Complete menu: reply, react, copy, pin, edit, delete.
     List,
-    /// Même menu, même ancre : « Supprimer ce message ? » puis « Annuler ».
+    /// Same menu, same anchor: "Delete this message?" then "Cancel".
     ConfirmDelete,
 }
 
-/// Menu de message monté à la racine (comme `member_menu`) : son entité
-/// `PopupMenu` survit aux repeints de la liste virtualisée et porte les deux
-/// phases. `gpui-component` ferme inconditionnellement son menu après un clic
-/// (`popup_menu.rs:730-755`), donc la phase de confirmation est une nouvelle
-/// entité ancrée à la position mémorisée, pas un `keep_open` supposé.
+/// Message menu mounted at the root (like `member_menu`): its `PopupMenu`
+/// entity survives the repaints of the virtualised list and carries both
+/// phases. `gpui-component` unconditionally closes its menu after a click, so
+/// the confirmation phase is a new entity anchored to the remembered position,
+/// not an assumed `keep_open`.
 pub(super) struct MessageMenu {
-    /// Compte (utilisateur, appareil) au moment de l'armement : une
-    /// connexion, une déconnexion ou un changement de compte désarment.
+    /// Account (user, device) when it was armed: a sign-in, a sign-out or a
+    /// change of account disarm it.
     account: (String, String),
     room: String,
     event: String,
@@ -42,8 +41,8 @@ pub(super) struct MessageMenu {
     _subscription: Subscription,
 }
 
-/// Refus opposé à une confirmation devenue invalide entre l'armement et le
-/// clic final : aucun envoi n'a lieu, le menu est simplement consommé.
+/// Refusal of a confirmation that became invalid between the arming and the
+/// final click: nothing is sent, the menu is simply consumed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum DeleteRefusal {
     Account,
@@ -58,10 +57,9 @@ pub(super) struct DeleteTarget<'a> {
     pub sender: &'a str,
 }
 
-/// Revalidation pure du triplet armé (compte, salon, message) et des droits au
-/// clic final. Tauri ne garde pas de formulaire ouvert : la cible est relue au
-/// moment d'agir, et un message disparu ou une permission perdue ne supprime
-/// rien.
+/// Pure check of the armed triplet (account, room, message) and of the rights
+/// at the final click. The target is read again when acting, and a message that
+/// disappeared or a lost permission deletes nothing.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn delete_revalidation(
     kept_account: (&str, &str),
@@ -94,16 +92,15 @@ pub(super) fn delete_revalidation(
 }
 
 impl SionApp {
-    /// Compte courant, identité des messages et des menus.
+    /// Current account, identity of the messages and of the menus.
     fn message_menu_account(&self) -> (String, String) {
         self.compte()
             .map(|(utilisateur, appareil)| (utilisateur.to_owned(), appareil.to_owned()))
             .unwrap_or_default()
     }
 
-    /// Droit de supprimer : auteur, ou modérateur au niveau de suppression du
-    /// salon (`Message.tsx:878-880`). Utilisé pour construire l'entrée **et**
-    /// pour revalider au clic final.
+    /// Right to delete: author, or moderator at the deletion level of the room.
+    /// Used to build the entry **and** to check again at the final click.
     fn can_delete_message(&self, room: &str, sender: &str) -> bool {
         (!self.user_id().is_empty() && sender == self.user_id())
             || self
@@ -118,13 +115,13 @@ impl SionApp {
         image: Option<&sion_matrix::PieceJointe>,
     ) -> Vec<(String, MessageMenuEntry)> {
         let mut entries = Vec::new();
-        // Pièce jointe sous le clic droit : image (ouvrir, copier,
-        // enregistrer) ou fichier (enregistrer). « Enregistrer » range dans
-        // le dossier des téléchargements, « Enregistrer sous… » demande où.
+        // Attachment under the right click: picture (open, copy, save) or file
+        // (save). "Save" stores it in the download folder, "Save as…" asks
+        // where.
         if let Some(image) = image {
             if image.mime_type.starts_with("image/") {
                 entries.push((
-                    t("download.open").into(),
+                    t("common.open").into(),
                     MessageMenuEntry::Act(UiAction::OpenChatImage(
                         message.event_id.clone(),
                         image.id.clone(),
@@ -140,7 +137,7 @@ impl SionApp {
                 ));
             } else {
                 entries.push((
-                    t("gpui.downloads.save").into(),
+                    t("common.save").into(),
                     MessageMenuEntry::Act(UiAction::Save(image.url.clone(), image.name.clone())),
                 ));
             }
@@ -159,7 +156,7 @@ impl SionApp {
             MessageMenuEntry::Act(UiAction::EmojiPicker(message.event_id.clone())),
         ));
         entries.push((
-            t("gpui.ui.copy").into(),
+            t("common.copy").into(),
             MessageMenuEntry::Act(UiAction::Copy(message.text.clone())),
         ));
         let room = self.preferences.active_room.clone().unwrap_or_default();
@@ -191,10 +188,10 @@ impl SionApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // La cible média appartient au clic qui vient d'avoir lieu. La
-        // consommer même quand un voile bloque le menu : sinon un clic suivant
-        // sur le texte de la même ligne rouvrirait « Ouvrir l'image » pour une
-        // pièce jointe qui n'a pas été cliquée.
+        // The media target belongs to the click that has just happened. Consume
+        // it even when a veil blocks the menu: otherwise a next click on the
+        // text of the same line would offer "Open the picture" again for an
+        // attachment that was not clicked.
         let image = image_menu.borrow_mut().take();
         if self.blocking_overlay() && self.preview_message(&message.event_id).is_none() {
             return;
@@ -344,8 +341,8 @@ impl SionApp {
         })
     }
 
-    /// Premier clic sur « Supprimer le message » : le menu reste ouvert et
-    /// change de phase. Aucun `Action::Delete` n'est émis ici.
+    /// First click on "Delete the message": the menu stays open and changes its
+    /// phase. No `Action::Delete` is sent here.
     pub(super) fn arm_message_delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(current) = &self.message_menu else {
             return;
@@ -358,7 +355,7 @@ impl SionApp {
                 t("chat.deleteMessageConfirm").into(),
                 MessageMenuEntry::ConfirmDelete,
             ),
-            (t("auth.cancel").into(), MessageMenuEntry::Cancel),
+            (t("common.cancel").into(), MessageMenuEntry::Cancel),
         ];
         let menu = self.build_message_menu(&entries, window, cx);
         let subscription = cx.subscribe_in(
@@ -388,9 +385,9 @@ impl SionApp {
         cx.notify();
     }
 
-    /// Clic final : relit la cible et les droits, puis envoie exactement une
-    /// fois. La cible est consommée avant l'envoi : une seconde confirmation
-    /// ne peut pas doubler la suppression.
+    /// Final click: reads the target and the rights again, then sends exactly
+    /// once. The target is consumed before the sending: a second confirmation
+    /// cannot double the deletion.
     pub(super) fn confirm_message_delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(menu) = self.message_menu.take() else {
             return;
@@ -444,7 +441,7 @@ impl SionApp {
         cx.notify();
     }
 
-    /// « Annuler », Échap ou clic hors du menu : rien n'est envoyé.
+    /// "Cancel", Escape or a click outside the menu: nothing is sent.
     pub(super) fn close_message_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(menu) = self.message_menu.take() else {
             return;
@@ -462,7 +459,7 @@ impl SionApp {
         cx.notify();
     }
 
-    /// Fermeture par le menu lui-même (Échap, clic à l'extérieur).
+    /// Closed by the menu itself (Escape, outside click).
     fn message_menu_dismissed(
         &mut self,
         menu: EntityId,
@@ -502,8 +499,8 @@ impl SionApp {
         }
     }
 
-    /// Même règle que le chemin existant : derrière une modale, seul le menu
-    /// du message de l'aperçu d'épinglé reste disponible.
+    /// Same rule as the existing path: behind a dialog, only the menu of the
+    /// message of the pin preview stays available.
     fn message_menu_stale(&self, state: &MessageMenu) -> bool {
         let account = self.message_menu_account();
         account != state.account
@@ -524,9 +521,9 @@ impl SionApp {
             .entries
             .iter()
             .filter_map(|(label, entry)| match entry {
-                // Les séparateurs ne sont pas des entrées ; les trois actions
-                // média restent dans `labels` pour que le harnais vérifie leur
-                // ordre Tauri : Ouvrir, Copier l'image, Enregistrer l'image.
+                // The separators are not entries; the three media actions stay
+                // in `labels` so that the harness checks their order: Open,
+                // Copy the picture, Save the picture.
                 MessageMenuEntry::Separator => None,
                 _ => Some(label),
             })

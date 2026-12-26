@@ -1,6 +1,6 @@
 import { useTranslation } from "react-i18next";
 import { useAppStore } from "../../stores/useAppStore";
-import { openLocalFile, showInFolder } from "../../utils/openExternal";
+import { openFile } from "../../utils/openExternal";
 
 export function DownloadToast() {
   const { t } = useTranslation();
@@ -12,12 +12,7 @@ export function DownloadToast() {
   const { filename, path } = notification;
 
   const handleOpen = () => {
-    openLocalFile(path);
-    dismiss();
-  };
-
-  const handleShowFolder = () => {
-    showInFolder(path);
+    void openFile(path, filename);
     dismiss();
   };
 
@@ -65,24 +60,7 @@ export function DownloadToast() {
           whiteSpace: "nowrap",
         }}
       >
-        {t("download.open")}
-      </button>
-      <button
-        onClick={handleShowFolder}
-        style={{
-          padding: "3px 10px",
-          borderRadius: 8,
-          border: "1px solid var(--color-outline-variant)",
-          background: "transparent",
-          color: "var(--color-on-surface-variant)",
-          fontSize: 11,
-          fontWeight: 600,
-          cursor: "pointer",
-          fontFamily: "inherit",
-          whiteSpace: "nowrap",
-        }}
-      >
-        {t("download.showFolder")}
+        {t("common.open")}
       </button>
       <button
         onClick={dismiss}

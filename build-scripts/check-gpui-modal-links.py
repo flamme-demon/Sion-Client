@@ -1,25 +1,23 @@
 #!/usr/bin/env python3
-"""Contrôle : un clic sur une modale n'ouvre pas le lien peint derrière.
+"""Check: a click on a dialog does not open the link painted behind.
 
-Le défaut (gpui-component 0.5.1, `src/text/inline.rs`) ouvrait un lien sur tout
-MouseUp dans les bornes du texte, sans consulter la hitbox : cliquer sur
-« Annuler » / « Démarrer » d'une modale ouverte au-dessus du fil ouvrait l'URL
-du message situé dessous. Sion le corrigeait par un patch ; GPUI Kit 0.12
-(`gpui-base`, `text/inline.rs` et `text/text_view.rs`) consulte maintenant la
-hitbox à l'ouverture d'un lien comme au début d'une sélection, et ce contrôle
-vérifie que la correction amont tient.
+A text component that opens a link on any MouseUp within the bounds of the text,
+without asking the hitbox, would open the URL of the message below when clicking
+"Cancel" / "Start" of a dialog above the thread. GPUI Kit 0.12 (`gpui-base`,
+`text/inline.rs` and `text/text_view.rs`) asks the hitbox when opening a link and
+when starting a selection; this check makes sure it stays so.
 
-Preuves, par de vrais clics xdotool, sans navigateur (hook
-`SION_GPUI_TEST_OPEN_URL_LOG`, patch `vendor-patches/sion-gpui/gpui-pre-linux`) :
+Proofs, with real xdotool clicks and without a browser (hook
+`SION_GPUI_TEST_OPEN_URL_LOG`, patch `vendor-patches/sion-gpui/gpui-pre-linux`):
 
-a. témoin positif, modale fermée : un clic sur le lien du message enregistre
-   exactement une ouverture, la bonne URL ;
-b. modale ouverte (options de partage, caméra) : un clic sur un bouton dont le
-   rectangle recouvre ce lien n'enregistre aucune ouverture et l'action du
-   bouton a bien lieu (fermeture / partage démarré / caméra publiée) ;
-c. clic sur le voile au-dessus du lien : la modale se ferme, zéro ouverture.
+a. positive check, dialog closed: a click on the link of the message records
+exactly one opening, with the right URL;
+b. dialog open (share options, camera): a click on a button whose rectangle
+covers this link records no opening and the action of the button does happen
+(closed / share started / camera published);
+c. click on the veil above the link: the dialog closes, zero openings.
 
-Scénarios `parity-*` et données fictives ; aucun serveur, aucun compte réel.
+`parity-*` scenarios and fictitious data; no server, no real account.
 """
 import importlib.util
 import json
@@ -43,7 +41,7 @@ SCENARIOS = ("parity-share-options", "parity-camera")
 
 
 def intersection(*rects):
-    """Plus grand rectangle commun, ou None."""
+    """Largest common rectangle, or None."""
     left = max(r[0] for r in rects)
     top = max(r[1] for r in rects)
     right = min(r[0] + r[2] for r in rects)
@@ -66,7 +64,7 @@ class Probe:
         self.nom = None
         self.log = destination / "url-opens.log"
 
-    # ── Journal des ouvertures d'URL ──────────────────────────────────────
+    # --- Log of the opened URLs ---
     def opens(self):
         try:
             lines = self.log.read_text().splitlines()
@@ -75,8 +73,9 @@ class Probe:
         return [line for line in lines if line.strip()]
 
     def ouvertures(self, attendues, label):
-        """Compare le journal à `attendues` et le relit après stabilisation :
-        une seconde ouverture tardive doit aussi faire échouer le contrôle."""
+        """Compares the log with `attendues` and reads it again once settled: a
+        late second opening must also fail the check.
+        """
         deadline = time.monotonic() + 8
         while time.monotonic() < deadline:
             if self.opens() == attendues:
@@ -88,7 +87,7 @@ class Probe:
             f"{label} : ouvertures {self.opens()} != {attendues} attendues"
         )
 
-    # ── Lecture et gestes ─────────────────────────────────────────────────
+    # --- Reading and actions ---
     def layout(self):
         return self.f.load("preview-layout.json")
 
@@ -103,7 +102,7 @@ class Probe:
         return self.f.load("preview-camera.json")
 
     def point_stable(self, key):
-        """Rectangle relu à l'instant du geste (la trace suit la peinture)."""
+        """Rectangle read at the time of the action (the trace follows the paint)."""
         previous = None
         deadline = time.monotonic() + 4
         while time.monotonic() < deadline:
@@ -126,11 +125,12 @@ class Probe:
             self.f.capture(f"{self.nom}-{label}")
 
     def desel(self):
-        """Clique sous le texte pour effacer la sélection du message.
+        """Clicks under the text to clear the selection of the message.
 
-        Un clic sur le texte démarre une sélection (comportement normal) ; le
-        `Inline` ne pose alors plus son gestionnaire de lien. Sans ce clic,
-        chaque étape passerait sans rien prouver."""
+        A click on the text starts a selection (normal behaviour); the `Inline`
+        then no longer sets its link handler. Without this click, each step
+        would pass without proving anything.
+        """
         body = self.point_stable(BODY)
         zone = self.point_stable(VIEWPORT)
         y = body[1] + body[3] + 8
@@ -144,9 +144,9 @@ class Probe:
         time.sleep(0.2)
         return self.f.capture(f"{self.nom}-{label}")
 
-    # ── Cible : le lien du message ────────────────────────────────────────
+    # --- Target: the link of the message ---
     def lien(self, viewport="chat-message-list"):
-        """Rectangle du lien : tout le corps du message est un seul lien."""
+        """Rectangle of the link: the whole body of the message is a single link."""
         body = self.point_stable(BODY)
         zone = self.point_stable(viewport)
         rect = intersection(body, zone)
@@ -161,11 +161,12 @@ class Probe:
         return (rect[0] + rect[2] / 2, rect[1] + rect[3] / 2)
 
     def point_sur_controle(self, controle, body, zone):
-        """Point du bouton qui tombe aussi sur le lien derrière.
+        """Point of the button that also falls on the link behind.
 
-        Le bouton doit être recouvert sur toute sa hauteur : un recouvrement
-        partiel placerait le clic sur la marge de la liste, pas sur le texte,
-        et le contrôle passerait sans rien prouver."""
+        The button must be covered over its full height: a partial overlap would
+        put the click on the margin of the list, not on the text, and the check
+        would pass without proving anything.
+        """
         bouton = self.point_stable(controle)
         rect = intersection(bouton, body, zone)
         assert rect, (
@@ -184,7 +185,7 @@ class Probe:
         return bouton, point
 
     def point_voile(self, body, zone, panneau):
-        """Point du lien visible hors du panneau de la modale (le voile)."""
+        """Point of the visible link outside the panel of the dialog (the veil)."""
         rect = intersection(body, zone)
         assert rect, ("Le lien ne recouvre pas la liste visible", body, zone)
         for ratio in (0.02, 0.1, 0.25, 0.5, 0.75, 0.9, 0.98):
@@ -198,10 +199,11 @@ class Probe:
         )
 
     def point_zone_modale(self, panneau, body, zone):
-        """Point du panneau sans contrôle (bande de titre) posé sur le lien.
+        """Point of the panel without a control (title band) placed on the link.
 
-        C'est la zone où le défaut se reproduisait : aucun gestionnaire ne
-        consomme le relâchement, donc l'`Inline` du message le recevait."""
+        No handler consumes the release there, so the `Inline` of the message
+        could receive it.
+        """
         for dy in (10, 14, 18, 24, 30):
             point = (panneau[0] + panneau[2] / 2, panneau[1] + dy)
             if inside(body, point) and inside(zone, point):
@@ -211,9 +213,10 @@ class Probe:
         )
 
     def temoin(self):
-        """Témoin positif, deux fois : la sélection entre les deux est effacée,
-        sinon le second clic passerait sans gestionnaire de lien et toutes les
-        étapes suivantes seraient vides."""
+        """Positive check, twice: the selection in between is cleared, or the
+        second click would have no link handler and all the next steps would
+        prove nothing.
+        """
         body, zone, rect = self.lien()
         self.clic(self.point_sur_lien(rect), "lien-temoin")
         self.ouvertures([URL], "témoin positif du lien")
@@ -227,11 +230,12 @@ class Probe:
 
 
 def ouvrir_options(p):
-    """Ouvre les options de partage et replie « Réglages avancés ».
+    """Opens the share options and folds "Advanced settings".
 
-    Déplié, le panneau rend la fenêtre trop haute pour que son pied recouvre
-    le fil : le clic tomberait sur la marge de la liste. On le replie par un
-    vrai clic sur son en-tête."""
+    Unfolded, the panel makes the window too tall for its footer to cover the
+    thread: the click would fall on the margin of the list. It is folded with a
+    real click on its header.
+    """
     p.f.click("share-screen")
     p.attendre(lambda: "share-options-dialog" in p.layout(), "Options de partage absentes")
     if p.status()["share_options"]["advanced"]:
@@ -247,8 +251,7 @@ def case_share(p):
     f = p.f
     p.temoin()
 
-    # (b) Zone du panneau sans contrôle, posée sur le lien : le défaut
-    # d'origine ouvrait l'URL ici (le relâchement atteignait l'`Inline`).
+    # (b) Area of the panel without a control, on the link.
     ouvrir_options(p)
     body = p.point_stable(BODY)
     zone = p.point_stable(VIEWPORT)
@@ -259,7 +262,7 @@ def case_share(p):
     p.ouvertures([URL, URL], "clic sur le panneau au-dessus du lien")
     print(f"OK zone modale : point {libre} sur le lien, aucune ouverture", flush=True)
 
-    # (b bis) Annuler, dont le rectangle recouvre le lien.
+    # (b 2) Cancel, whose rectangle covers the link.
     body = p.point_stable(BODY)
     zone = p.point_stable(VIEWPORT)
     bouton, point = p.point_sur_controle("share-options-cancel", body, zone)
@@ -270,7 +273,7 @@ def case_share(p):
     p.ouvertures([URL, URL], "clic sur Annuler au-dessus du lien")
     print(f"OK annuler : bouton {bouton} sur le lien, aucune ouverture", flush=True)
 
-    # (c) Voile au-dessus du lien : la modale se ferme, zéro ouverture.
+    # (c) Veil above the link: the dialog closes, zero openings.
     ouvrir_options(p)
     body = p.point_stable(BODY)
     zone = p.point_stable(VIEWPORT)
@@ -281,7 +284,7 @@ def case_share(p):
                "Le clic sur le voile ne referme pas les options")
     p.ouvertures([URL, URL], "clic sur le voile au-dessus du lien")
 
-    # (b ter) Démarrer, s'il recouvre aussi le lien.
+    # (b 3) Start, when it also covers the link.
     ouvrir_options(p)
     body = p.point_stable(BODY)
     zone = p.point_stable(VIEWPORT)
@@ -314,7 +317,7 @@ def case_camera(p):
             p.point_stable("camera-dialog"),
         )
 
-    # (b) Zone du panneau sans contrôle, posée sur le lien.
+    # (b) Area of the panel without a control, on the link.
     body, zone, panneau = ouvrir()
     libre = p.point_zone_modale(panneau, body, zone)
     p.capture("zone-modale-sur-lien")
@@ -323,7 +326,7 @@ def case_camera(p):
     assert p.camera()["open"], "Le clic sur le panneau a fermé la modale"
     print(f"OK zone modale caméra : point {libre} sur le lien, aucune ouverture", flush=True)
 
-    # (b bis) Annuler de la modale caméra.
+    # (b 2) Cancel of the camera dialog.
     body = p.point_stable(BODY)
     zone = p.point_stable(VIEWPORT)
     bouton, point = p.point_sur_controle("camera-cancel", body, zone)
@@ -341,7 +344,7 @@ def case_camera(p):
     p.attendre(lambda: not p.camera()["open"], "Le voile ne referme pas la modale caméra")
     p.ouvertures([URL, URL], "clic sur le voile caméra au-dessus du lien")
 
-    # (b ter) Activer, s'il recouvre le lien.
+    # (b 3) Enable, when it covers the link.
     body, zone, panneau = ouvrir()
     bouton = p.point_stable("camera-activate")
     rect = intersection(bouton, body, zone)

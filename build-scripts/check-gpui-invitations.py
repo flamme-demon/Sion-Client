@@ -1,28 +1,27 @@
 #!/usr/bin/env python3
-"""Invitations à créer un compte (inscription.rs, login.rs, admin_menu/invite.rs).
+"""Invitations to create an account (inscription.rs, login.rs, admin_menu/invite.rs).
 
-`login` : un lien d'invitation reçu par un second lancement ouvre
-l'inscription, serveur et token remplis, avec le bandeau de l'invitation. Une
-invitation échue ou un serveur fermé disent que le lien ne vaut plus.
+`login`: an invitation link received by a second start opens the sign-up, server and token
+filled in, with the banner of the invitation. An expired invitation or a closed server say
+that the link is no longer valid.
 
-`admin` : Administration › Inscriptions › « Inviter quelqu'un » crée un token
-à usage unique (`--once`), en fait un lien de la page Sion et un QR code ; le
-lien se copie, et « Envoyer par mail » ouvre un `mailto:` sans destinataire.
-Les demandes des membres s'y traitent (lien pour l'espace demandé, refus avec
-un mot) ; la validation d'un compte propose l'espace d'une invitation qui
-vient de servir ; la fenêtre d'un espace crée un lien qui y mène.
+`admin`: Administration › Registrations › "Invite someone" creates a single-use token
+(`--once`) and turns it into a link of the Sion page and a QR code; the link can be copied,
+and "Send by mail" opens a `mailto:` without a recipient. The requests of the members are
+handled there (link for the requested space, refusal with a note); the approval of an account
+offers the space of an invitation that has just been used; the window of a space creates a
+link that leads to it.
 
-`member` : un membre qui n'est pas admin du serveur demande un lien depuis la
-fenêtre d'un espace ; le lien revenu s'affiche avec son QR code, un refus
-permet une nouvelle demande.
+`member`: a member who is not an administrator of the server asks for a link from the window
+of a space; the returned link is shown with its QR code, a refusal allows a new request.
 
-`login` finit par une inscription sur invitation qui porte un espace : une
-fois le compte validé, Sion ouvre cet espace.
+`login` ends with a sign-up from an invitation that carries a space: once the account is
+approved, Sion opens this space.
 
-Serveurs et tokens fictifs (sion.test, ferme.test), aucune requête réseau.
-À lancer sous Xvfb privé, son coupé :
-    PULSE_SERVER=unix:/nonexistent-sion-test PIPEWIRE_REMOTE=/nonexistent-sion-test \\
-    python3 build-scripts/run-gpui-headless.py python3 build-scripts/check-gpui-invitations.py
+Fictitious servers and tokens (sion.test, ferme.test), no network request. To run under a
+private Xvfb, sound muted:
+PULSE_SERVER=unix:/nonexistent-sion-test PIPEWIRE_REMOTE=/nonexistent-sion-test \\
+  python3 build-scripts/run-gpui-headless.py python3 build-scripts/check-gpui-invitations.py
 """
 import importlib.util
 import json
@@ -69,20 +68,21 @@ def login(window, process, log, destination):
     assert not (f.profile / "pending-link.json").exists(), "une invitation a été gardée sur disque"
     f.capture("invitation")
 
-    # Lien `sion:` déjà échu : même serveur, mais l'invitation ne vaut plus.
+    # `sion:` link already expired: same server, but the invitation is no longer
+    # valid.
     links.launch(f.profile, "sion:inscription?serveur=sion.test&jeton=previewOld&expire=1000")
     f.wait(lambda: state()["spent"] and "register-spent" in layout(), "invitation échue encore présentée comme valable")
     assert state()["step"] == "server" and state()["invitation"] is None, state()
     f.capture("invitation-expired")
 
-    # Serveur fermé : le message de l'invitation remplace « aucune inscription ».
+    # Closed server: the message of the invitation replaces "no registration".
     links.launch(f.profile, "sion:inscription?serveur=ferme.test&jeton=previewClosed")
     f.wait(lambda: fields()["server"] == "ferme.test" and state()["probe"] == "closed", "serveur fermé non sondé")
     f.wait(lambda: "register-spent" in layout() and "register-closed" not in layout(), "l'invitation usée n'est pas expliquée")
     f.capture("invitation-closed")
     print("OK invitation : droit au compte, lien échu et serveur fermé", flush=True)
 
-    # Invitation qui mène à un espace : inscription, validation, puis l'espace.
+    # Invitation that leads to a space: sign-up, approval, then the space.
     links.launch(f.profile, f"https://join.sionchat.fr/inscription#serveur=sion.test&jeton=previewInvite43&espace=%21jeux%3Asion.test&expire={week}")
     f.wait(lambda: fields()["server"] == "sion.test" and state()["invitation"]["space"] == "!jeux:sion.test", "l'invitation à un espace ne s'ouvre pas")
     f.wait(lambda: state()["step"] == "account", "l'invitation à un espace ne mène pas au compte")
@@ -130,7 +130,7 @@ def admin(window, process, log, destination):
          "espace": SECONDARY, "espace_nom": "Autre espace", "note": "Pour ma sœur"},
         {"salon": "!asks-lea:sion.test", "event_id": "$lea", "auteur": "@lea:sion.test", "ts": now * 1000 - 120000},
     ])
-    # Une invitation pour « Autre espace » a servi : la validation le proposera.
+    # An invitation for another space was used: the approval will offer it.
     (f.profile / "invitations.json").write_text(json.dumps([
         {"token": "usedPreviewTok", "expire": now + 3600, "space": SECONDARY, "used": now - 60},
     ]))
@@ -185,7 +185,7 @@ def admin(window, process, log, destination):
     f.wait(lambda: invite()["created"] is None and "admin-invite-create" in f.load("preview-layout.json"), "« Nouvelle invitation » ne revient pas au formulaire")
     print("OK « Inviter quelqu'un » : --once, lien, QR, échéance notée, copie et mail", flush=True)
 
-    # Demandes des membres : la plus récente d'abord ; le lien mène à l'espace demandé.
+    # Requests of the members: newest first; the link leads to the requested space.
     f.wait(lambda: asks()["count"] == 2 and "admin-ask-link-0" in layout() and "admin-ask-link-1" in layout(), "demandes absentes")
     f.capture("asks")
     reply = f.profile / "preview-invite-reply.json"
@@ -216,7 +216,7 @@ def admin(window, process, log, destination):
     f.capture("asks-done")
     print("OK demandes : lien pour l'espace demandé, refus avec un mot", flush=True)
 
-    # Validation : l'espace de l'invitation utilisée est proposé, puis attribué.
+    # Approval: the space of the used invitation is offered, then given.
     approve_keys = lambda: [k for k in layout() if re.fullmatch(r"admin-approve-\d+", k)]
     f.wait(lambda: approve_keys(), "aucun compte à valider")
     f.click(min(approve_keys(), key=lambda k: f.bounds(k)[1]))
@@ -228,13 +228,14 @@ def admin(window, process, log, destination):
     f.wait(lambda: action.exists() and json.loads(action.read_text())["action"] == "approve", "validation non envoyée")
     sent = json.loads(action.read_text())
     assert sent["room"] == SECONDARY, sent
-    # Attribuée, la fiche n'est plus proposée (puis s'oublie à la relecture des tokens).
+    # Once given, the record is no longer offered (and is forgotten when the tokens are
+    # read again).
     records = json.loads((f.profile / "invitations.json").read_text())
     used = [r for r in records if r["token"] == "usedPreviewTok"]
     assert all(r.get("admitted") == sent["target"] for r in used), (used, sent, target)
     print("OK validation : espace de l'invitation proposé, puis attribué", flush=True)
 
-    # Fenêtre d'un espace : un admin du serveur crée un lien qui y mène.
+    # Window of a space: a server administrator creates a link that leads to it.
     f.wait(lambda: "admin-form-submit" not in layout() or "admin-form-cancel" in layout(), "formulaire bloqué")
     for _ in range(4):
         if not state()["open"]:
@@ -281,7 +282,8 @@ def member(window, process, log, destination):
     f.wait(lambda: "space-ask-pending" in layout(), "la demande envoyée n'est pas affichée")
     f.capture("member-pending")
 
-    # Un admin répond avec un lien : il revient dans la fenêtre de l'espace.
+    # An administrator answers with a link: it comes back in the window of the
+    # space.
     data = json.loads((f.profile / "preview-invite-requests.json").read_text())
     expire = int(time.time()) + 7 * 24 * 3600
     link = f"https://join.sionchat.fr/inscription#serveur=sion.test&jeton=previewReply7&espace=%21preview-secondary%3Asion.test&expire={expire}"
@@ -301,7 +303,7 @@ def member(window, process, log, destination):
     f.wait(lambda: last_url(opened) != before_mail, "« Envoyer par mail » n'ouvre rien")
     assert link in unquote(last_url(opened)), last_url(opened)
 
-    # Refus : le mot de l'admin, puis une nouvelle demande possible.
+    # Refusal: the note of the administrator, then a new request is possible.
     data["requests"][0]["reponse"] = {"par": "@admin:sion.test", "ts": int(time.time() * 1000), "note": "Complet"}
     (f.profile / "preview-invite-requests.json").write_text(json.dumps(data))
     space_command(f, action="tab", tab="general")
@@ -312,7 +314,8 @@ def member(window, process, log, destination):
     f.click("space-ask-again", parent="space-content-members")
     f.wait(lambda: "space-ask-send" in layout(), "« Nouvelle demande » ne rouvre pas le formulaire")
 
-    # Serveur sans contact admin publié : rien à demander par Sion.
+    # Server without a published administrator contact: nothing to ask through
+    # Sion.
     write_requests(f, [], contacts=())
     space_command(f, action="tab", tab="general")
     time.sleep(.4)

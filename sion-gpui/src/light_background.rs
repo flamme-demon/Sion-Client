@@ -1,14 +1,14 @@
-//! Copie allégée d'un fond vidéo.
+//! Light copy of a video background.
 //!
-//! Un fond s'affiche à 20 images par seconde dans 1024×576 au plus, mais le
-//! décoder demande toutes les images du fichier d'origine, puis de réduire
-//! chacune de celles qu'on garde : 10 % d'un cœur en continu pour un clip
-//! 720p à 30 images par seconde. La copie a déjà la taille et la cadence de
-//! l'affichage et se décode pour 1 à 2 % d'un cœur.
+//! A background is shown at 20 frames per second in 1024×576 at most, but
+//! decoding it means asking for all the frames of the original file, then
+//! reducing each of those that are kept: 10 % of a core continuously for a 720p
+//! clip at 30 frames per second. The copy already has the size and the frame
+//! rate of the display and is decoded for 1 to 2 % of a core.
 //!
-//! Elle se prépare une seule fois, en priorité basse, pendant que l'original
-//! joue. Le lecteur y passe à la fin d'une boucle : rien ne saute à l'image.
-//! C'est un cache : absente, illisible ou effacée, l'original la remplace.
+//! It is prepared only once, at low priority, while the original plays. The
+//! player switches to it at the end of a loop: nothing jumps on screen. It is a
+//! cache: when missing, unreadable or erased, the original replaces it.
 use crate::{media::MediaInfo, video_loader::Decoder};
 use std::{
     fs,
@@ -19,24 +19,25 @@ use std::{
 
 pub const MAX_WIDTH: u32 = 1024;
 pub const MAX_HEIGHT: u32 = 576;
-/// Au-dessous, un clip à 30 images par seconde avance tantôt d'une image, tantôt
-/// de deux, et le mouvement paraît saccadé ; à 12, une sur trois manquait.
+/// A clip at 30 frames per second loses one frame out of three; at 12, it lost
+/// three out of five and the movement looked jerky.
 pub const FPS: u32 = 20;
-/// Débit large pour cette taille : aucune perte visible sous le voile.
+/// Generous bitrate for this size: no visible loss under the veil.
 const KBPS: u64 = 8_000;
-/// Au-delà, la copie pèserait trop sur le disque : l'original reste lu.
+/// Beyond this, the copy would weigh too much on the disk: the original is
+/// still played.
 const MAX_BYTES: u64 = 120 * 1024 * 1024;
-/// Le démarrage de Sion et les essais de fonds passent d'abord.
+/// The startup of Sion and the tries of backgrounds go first.
 const DELAY: Duration = Duration::from_millis(if cfg!(test) { 300 } else { 20_000 });
-/// Surface en dessous de laquelle l'original se décode déjà pour presque rien.
+/// Area below which the original is already decoded for almost nothing.
 const SMALL: u32 = if cfg!(test) { 160 * 90 } else { 480 * 360 };
 const KEPT: usize = 8;
-/// À changer avec la taille, la cadence ou le codec : les copies d'une autre
-/// version ne servent plus et sont effacées.
+/// To change with the size, the frame rate or the codec: the copies of another
+/// version are no longer used and are erased.
 const SUFFIX: &str = "-v2.mp4";
 
-/// Emplacement de la copie. La taille et la date de l'original en font partie :
-/// un fichier remplacé ne réutilise jamais l'ancienne copie.
+/// Location of the copy. The size and the date of the original are part of it:
+/// a replaced file never reuses the old copy.
 pub fn path(cache: &Path, source: &Path) -> Option<PathBuf> {
     let meta = fs::metadata(source).ok()?;
     let modified = meta
@@ -55,8 +56,8 @@ pub fn path(cache: &Path, source: &Path) -> Option<PathBuf> {
     Some(cache.join(format!("{stem}-{}-{modified}{SUFFIX}", meta.len())))
 }
 
-/// Plus grand côté de la copie, ou `None` quand elle n'apporterait rien :
-/// durée inconnue, petite vidéo, ou clip trop long pour le disque.
+/// Largest side of the copy, or `None` when it would bring nothing: unknown
+/// duration, small video, or clip too long for the disk.
 fn target_side(info: &MediaInfo) -> Option<u32> {
     let (width, height) = (info.width, info.height);
     if info.duration_ms == 0 || width == 0 || height == 0 || width * height <= SMALL {
@@ -71,7 +72,7 @@ fn target_side(info: &MediaInfo) -> Option<u32> {
     Some((f64::from(width.max(height)) * scale).round() as u32)
 }
 
-/// Prépare la copie ; `None` si elle est inutile, refusée ou interrompue.
+/// Prepares the copy; `None` when it is useless, refused or interrupted.
 pub fn prepare(
     decoder: &Decoder,
     source: &Path,
@@ -129,8 +130,8 @@ fn convert(
     Some(())
 }
 
-/// Garde les copies les plus récentes de cette version : changer souvent de
-/// fond ne remplit pas le disque.
+/// Keeps the most recent copies of this version: changing the background often
+/// does not fill the disk.
 fn keep_recent(latest: &Path) {
     let Some(folder) = latest.parent() else {
         return;
@@ -154,8 +155,8 @@ fn keep_recent(latest: &Path) {
     }
 }
 
-/// Ce fil et ceux que l'encodeur crée depuis lui cèdent le processeur à tout
-/// le reste.
+/// This thread and those the encoder creates from it give way to everything
+/// else on the processor.
 fn lower_priority() {
     #[cfg(target_os = "linux")]
     {
@@ -164,7 +165,8 @@ fn lower_priority() {
             fn setpriority(which: i32, who: u32, priority: i32) -> i32;
         }
         const PRIO_PROCESS: i32 = 0;
-        // SAFETY: ne change que la priorité du fil courant (`who` = son numéro).
+        // SAFETY: only changes the priority of the current thread (`who` = its
+        // number).
         unsafe {
             setpriority(PRIO_PROCESS, gettid() as u32, 19);
         }
@@ -188,7 +190,7 @@ mod tests {
     fn la_copie_tient_dans_le_cadre_affiche() {
         assert_eq!(target_side(&info(1280, 720, 58_000)), Some(1024));
         assert_eq!(target_side(&info(1920, 1080, 58_000)), Some(1024));
-        // Portrait : la hauteur commande.
+        // Portrait: the height decides.
         assert_eq!(target_side(&info(1080, 1920, 10_000)), Some(576));
         // Jamais agrandie.
         assert_eq!(target_side(&info(800, 450, 10_000)), Some(800));
@@ -235,7 +237,7 @@ mod tests {
         assert!(folder.path().join(format!("{}{SUFFIX}", KEPT + 2)).exists());
     }
 
-    /// La copie se lit, à la taille et à la cadence du fond.
+    /// The copy can be played, at the size and frame rate of the background.
     #[test]
     fn la_copie_se_decode_a_la_cadence_du_fond() {
         let decoder = crate::video_loader::available().expect("module vidéo natif");

@@ -144,10 +144,9 @@ impl SionApp {
                         .opacity(if person.deafened { 0.6 } else { 1. })
                         .child(person.name.clone()),
                 );
-            // Téléphone de CET appareil, comme la liste large
-            // (`ChannelItem.tsx`, carte de survol) : une même compte peut être
-            // sur ordinateur et sur téléphone, seule la ligne du téléphone le
-            // porte.
+            // Phone of THIS device, like the wide list: a same account may be
+            // on a computer and on a phone, only the line of the phone carries
+            // it.
             if person.mobile {
                 row = row.child(
                     div()
@@ -160,41 +159,7 @@ impl SionApp {
                         .child(self.record_bounds(&format!("hover-mobile-{}", person.id))),
                 );
             }
-            if person.muted && !person.deafened {
-                row = row.child(
-                    div()
-                        .relative()
-                        .child(
-                            Icon::new(IconName::MicOff)
-                                .size(px(12.))
-                                .text_color(p.error),
-                        )
-                        .child(self.record_bounds(&format!("hover-muted-{}", person.id))),
-                );
-            }
-            if person.deafened {
-                row = row
-                    .child(
-                        div()
-                            .relative()
-                            .child(
-                                div()
-                                    .rounded(px(4.))
-                                    .px(px(4.))
-                                    .py(px(2.))
-                                    .bg(p.error.opacity(0.12))
-                                    .text_color(p.error)
-                                    .text_size(px(9.))
-                                    .child("AFK"),
-                            )
-                            .child(self.record_bounds(&format!("hover-afk-{}", person.id))),
-                    )
-                    .child(
-                        Icon::new(IconName::HeadphoneOff)
-                            .size(px(12.))
-                            .text_color(p.error),
-                    );
-            }
+            row = self.voice_marks(row, person.muted, person.deafened, &person.id, "hover");
             content = content.child(row);
         }
         div()
@@ -231,8 +196,8 @@ impl SionApp {
                         });
                     if let Some(person) = person {
                         this.open_member_menu(
-                            // Le menu agit sur le compte : jamais l'identité
-                            // suffixée d'un appareil.
+                            // The menu acts on the account: never the suffixed
+                            // identity of a device.
                             person.matrix_id,
                             person.name,
                             person.avatar,

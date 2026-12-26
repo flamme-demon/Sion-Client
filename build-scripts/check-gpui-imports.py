@@ -56,7 +56,7 @@ def make_fixture(destination):
 
 
 def make_audio(destination, seconds=60, rate=8000):
-    """60 s de ton modulé : le découpeur décode une vraie forme d'onde."""
+    """60 s of modulated tone: the trimmer decodes a real waveform."""
     path = destination/f"decoupe-{seconds}s.wav"
     frames = bytearray()
     total = int(seconds*rate)
@@ -96,8 +96,8 @@ def exercise(window, process, log, destination):
         raise AssertionError("Disposition illisible")
 
     def draft():
-        # Le fichier est réécrit pendant la peinture : une lecture peut tomber
-        # sur une écriture partielle (JSON tronqué), jamais sur un état faux.
+        # The file is rewritten during the paint: a reading may fall on a
+        # partial write (truncated JSON), never on a wrong state.
         path = f.profile/"preview-import-draft.json"
         for _ in range(30):
             try:
@@ -115,10 +115,10 @@ def exercise(window, process, log, destination):
         raise AssertionError("Interactions illisibles")
 
     def calls():
-        # Le journal de la fixture est partagé par tous les scénarios du
-        # fichier : ne compter que les appels de celui-ci. Le chemin du journal
-        # vient de la configuration, pas du binaire (le scénario « absent » le
-        # remplace après installation).
+        # All the scenarios of the file share the log of the fixture: only count
+        # the calls of this one. The path of the log comes from the
+        # configuration, not from the program (the "absent" scenario replaces it
+        # after installation).
         config_path = Path(os.environ.get("SION_GPUI_TEST_YTDLP_CONFIG", ""))
         if not config_path.is_file():
             return []
@@ -127,25 +127,25 @@ def exercise(window, process, log, destination):
         return [json.loads(line) for line in lines[call_baseline:] if line.strip()]
 
     def probe_calls(url):
-        """Sondes de métadonnées demandées par le client pour cette adresse.
+        """Metadata probes asked by the client for this address.
 
-        Le client GPUI projette (`--simulate --print`) au lieu de dumper ;
-        `--dump-json` reste reconnu pour qu'un binaire non corrigé soit
-        journalisé, pas confondu avec un téléchargement.
+        The GPUI client projects (`--simulate --print`) instead of dumping;
+        `--dump-json` stays recognised so that it is logged as such, not taken
+        for a download.
         """
         return [c for c in calls()
                 if ("--dump-json" in c.get("args", []) or "--print" in c.get("args", []))
                 and c.get("args") and str(c["args"][-1]).endswith(url)]
 
     def download_calls(url):
-        """Téléchargements yt-dlp (une ou deux pistes), hors sonde."""
+        """yt-dlp downloads (one or two tracks), without the probe."""
         return [c for c in calls()
                 if "--dump-json" not in c.get("args", [])
                 and "--print" not in c.get("args", [])
                 and c.get("args") and str(c["args"][-1]).endswith(url)]
 
     def trim():
-        # Même relecture que `fields` : le fichier est réécrit à chaque trame.
+        # Read again as in `fields`: the file is rewritten at each frame.
         for _ in range(30):
             try:
                 return f.status().get("trim") or {}
@@ -154,8 +154,9 @@ def exercise(window, process, log, destination):
         raise AssertionError("Découpeur illisible")
 
     def drag(record, dx, dy=0, settle=.3):
-        """Glisse une poignée (ou le corps) par un vrai geste souris, sur un
-        rectangle stable (deux lectures identiques, comme `click`)."""
+        """Drags a handle (or the body) with a real mouse action, on a stable
+        rectangle (two identical readings, as in `click`).
+        """
         for _ in range(60):
             try:
                 b = layout()[record]
@@ -183,8 +184,9 @@ def exercise(window, process, log, destination):
         time.sleep(.25)
 
     def drag_until(record, dx, predicate, message, attempts=3):
-        """Un glisser synthétique peut se perdre sous Lavapipe : on vérifie son
-        effet et on le rejoue au besoin, sans jamais relâcher l'assertion."""
+        """A synthetic drag can be lost under Lavapipe: its effect is checked and
+        it is repeated when needed, without relaxing the assertion.
+        """
         for _ in range(attempts):
             drag(record, dx)
             deadline = time.monotonic() + 2
@@ -229,12 +231,12 @@ def exercise(window, process, log, destination):
         raise AssertionError("Contrôle instable : "+name)
 
     def stable(name, attempts=40):
-        """Rectangle lu sur une frame complète, comme `click`.
+        """Rectangle read from a complete frame, as in `click`.
 
-        `preview-layout.json` est réécrit pendant la peinture : une lecture
-        unique juste après un `wait` peut tomber avant l'enregistrement de la
-        sonde (KeyError observé sur `board-import-dialog`), puis la clé
-        revient. Deux lectures identiques, jamais d'assertion relâchée."""
+        `preview-layout.json` is rewritten during the paint: a single reading
+        right after a `wait` may come before the probe is recorded, then the key
+        returns. Two identical readings, the assertion is never relaxed.
+        """
         for _ in range(attempts):
             try:
                 snapshot = layout()
@@ -251,12 +253,13 @@ def exercise(window, process, log, destination):
         raise AssertionError("Rectangle instable : "+name)
 
     def empty_first_page(label):
-        """Première page Tauri : actions seules, aucun champ, envoi désactivé.
-        L'absence est lue dans les sondes peintes (un champ non rendu n'a pas
-        de rectangle), pas dans le JSON des interactions."""
-        # Une frame partielle ferait passer l'absence pour une preuve : les
-        # deux actions d'origine doivent être enregistrées (lecture stable)
-        # avant de conclure qu'autre chose manque.
+        """First page: actions alone, no field, sending disabled. The absence is
+        read in the painted probes (a field that is not rendered has no
+        rectangle), not in the JSON of the interactions.
+        """
+        # A partial frame would turn an absence into a proof: both original
+        # actions must be recorded (stable reading) before concluding that
+        # something else is missing.
         for key in ("import-mode-file", "import-mode-url", "publish-import-empty"):
             stable(key)
         absent = [k for k in layout() if k.startswith((
@@ -271,8 +274,8 @@ def exercise(window, process, log, destination):
             assert key in layout(), (label+" : action absente", key, sorted(layout()))
         if meme:
             assert "listen-import-empty" in layout(), label+" : Tester mème absent du pied vide"
-        # Aucune action ne doit être survolée dans la mesure : le clic
-        # précédent laisse le pointeur sur un bouton (fond `high`).
+        # No action may be hovered during the measure: the previous click leaves
+        # the pointer on a button (`high` background).
         f.point(8, 8)
         time.sleep(.3)
         shot = f.capture(label)
@@ -281,15 +284,15 @@ def exercise(window, process, log, destination):
         assert file_bg == link_bg, ("Aucune origine ne doit être présélectionnée", file_bg, link_bg)
 
     def hover_check(name, label, expect_accent=True):
-        """Contraste réel au survol : fond dominant et libellé lus sur le PNG.
+        """Real contrast on hover: dominant background and label read from the PNG.
 
-        `control()` + `bg(accent)` laissait le libellé `on_accent` sur un fond
-        gris ; on exige >= 3:1 et un fond qui change au survol.
+        `control()` + `bg(accent)` leaves the `on_accent` label on a grey
+        background; >= 3:1 and a background that changes on hover are required.
         """
         bounds = stable(name)
-        # Le geste précédent peut laisser le pointeur sur le bouton : le fond
-        # « repos » doit être lu hors survol, sinon les deux mesures sont
-        # identiques (déjà vu sur `parity-import-sound-publish`).
+        # The previous action may leave the pointer on the button: the
+        # background at rest must be read without a hover, or both measures are
+        # identical.
         f.point(8, 8)
         time.sleep(.35)
         rest = f.capture("hover-"+label+"-repos")
@@ -307,9 +310,10 @@ def exercise(window, process, log, destination):
         print(f"OK {scenario} : survol {label} {ratio:.2f}:1 (fond {bg}, libellé {glyph})", flush=True)
 
     def origin_tooltip(expected_url):
-        """Le titre du lien est sur la ligne des actions ; son infobulle porte
-        le titre entier et l'adresse. La sonde est écrite par le constructeur
-        d'infobulle au survol, comme `preview-tooltip.json` du chat."""
+        """The title of the link is on the line of the actions; its tooltip carries
+        the full title and the address. The probe is written by the tooltip
+        builder on hover, like the `preview-tooltip.json` of the chat.
+        """
         bounds = stable("board-import-origin")
         trace = f.profile/"preview-import-origin.json"
         if trace.exists():
@@ -324,9 +328,10 @@ def exercise(window, process, log, destination):
         return data
 
     def assert_link_origin(expected_url):
-        """Après téléchargement : le mode technique est fichier (une seule
-        source), mais l'origine affichée reste le lien — bouton Lien actif,
-        titre peint, adresse dans l'infobulle."""
+        """After a download the technical mode is a file (a single source), but the
+        displayed origin stays the link: active Link button, painted title,
+        address in the tooltip.
+        """
         f.wait(lambda: draft().get("origin") == "link", "L’origine lien est perdue après téléchargement")
         data = draft()
         assert data.get("url") is None, ("L’URL redevient une source technique", data)
@@ -377,8 +382,8 @@ def exercise(window, process, log, destination):
         assert "board-import-name" not in layout(), "Des champs restent peints en mode lien"
         card = stable("board-import-url-dialog")
         assert abs(card[2]-500) <= 2, ("carte URL", card)
-        # Plus d'action Analyser, un seul geste dans le pied ; le champ prend la
-        # largeur et le pied est séparé du corps par 12–16 px réservés.
+        # No separate Analyse action, a single button in the footer; the field
+        # takes the width and the footer is separated from the body by 12-16 px.
         assert "board-url-analyze" not in layout(), "Le bouton Analyser est encore peint"
         body = stable("board-url-body")
         footer = stable("board-url-footer")
@@ -386,17 +391,17 @@ def exercise(window, process, log, destination):
         if "board-url-input" in layout():
             field = stable("board-url-input")
             assert field[2] >= body[2] - 8, ("le champ URL ne prend pas la largeur", field, body)
-            # « Depuis un lien » amène directement la saisie dans le champ.
+            # "From a link" puts the typing directly in the field.
             f.wait(lambda: f.status().get("focused_field") == "url", "Le champ du lien n’a pas le focus")
         else:
-            # Sans yt-dlp, la carte ne peint que l'installation : aucun champ.
+            # Without yt-dlp, the card only paints the installation: no field.
             assert draft().get("installed") is False, ("champ URL absent", draft())
         gap = footer[1] - (body[1] + body[3])
         assert 11.5 <= gap <= 16.5, ("séparation corps/pied hors budget", gap, body, footer)
         bottom = card[1] + card[3] - (footer[1] + footer[3])
         assert 19 <= bottom <= 22, ("pied non tenu dans la carte", bottom, card, footer)
         f.wait(lambda: draft().get("installed") is not None, "Détection yt-dlp absente")
-        # Le lien part tout seul : aucun bouton de choix avant la sonde.
+        # The link starts by itself: no choice button before the probe.
         assert "board-url-choose-quality" not in layout(), "« Choisir la qualité… » encore peint"
         return "board-import-url-dialog"
 
@@ -408,9 +413,10 @@ def exercise(window, process, log, destination):
         assert draft().get("origin") in (None, "none")
 
     def probe_then_stop(url, parent="board-import-url-dialog", key=None):
-        """Télécharger (ou Entrée, même geste) sonde puis s'arrête sur une
-        garde — plage > 5 min ou piste > 40 Mo : l'info s'affiche, aucune
-        intention ne survit, aucun média n'est demandé."""
+        """Download (or Enter, same action) probes then stops on a guard (range > 5
+        min or track > 40 MB): the information is shown, no intent survives, no
+        media is requested.
+        """
         enter("board-url-input", "url", url, parent)
         if key:
             f.key(key)
@@ -421,10 +427,11 @@ def exercise(window, process, log, destination):
         f.wait(lambda: draft().get("title"), "Titre analysé absent")
 
     def instagram_qualities(url, parent="board-import-url-dialog", always=False):
-        """Instagram refuse l'accès anonyme : le choix du navigateur s'ouvre,
-        puis, l'analyse réussie avec lui, laisse la place aux qualités (même
-        déroulé que l'import vidéo du chat). `always` coche « Toujours
-        utiliser ce profil pour Instagram » avant le clic."""
+        """Instagram refuses anonymous access: the choice of the browser opens,
+        then gives way to the qualities once the analysis succeeds with it (same
+        flow as the video import of the chat). `always` ticks "Always use this
+        profile for Instagram" before the click.
+        """
         enter("board-url-input", "url", url, parent)
         click("board-url-download", parent)
         f.wait(lambda: draft().get("login_required") is True, "Le refus d’Instagram n’ouvre pas le choix du navigateur")
@@ -439,33 +446,33 @@ def exercise(window, process, log, destination):
                "L’analyse avec le navigateur n’aboutit pas")
         f.wait(lambda: "board-browser-panel" not in layout(), "Le choix du navigateur reste sous les qualités")
         f.wait(lambda: "board-url-browser-using" in layout(), "Le navigateur utilisé n’est pas rappelé")
-        # Cette analyse ne télécharge rien et n'écrit aucune intention.
+        # This analysis downloads nothing and writes no intent.
         time.sleep(.4)
         assert not download_calls("SyntheticReel1/"), "L’analyse avec le navigateur a téléchargé"
         assert draft().get("download_intent") is None, ("Analyse et intention", draft())
 
     def prepare_and_publish(clip_duration="10.5" if meme else "20.5", kept_original=False, hover=False):
-        # Le bouton accentué du pied est Envoyer (`publish-import`) ; la voie
-        # technique `prepare-import` n'existe qu'en aperçu et reste un bouton
-        # discret, sans contraste d'accent à mesurer.
+        # The accented button of the footer is Send (`publish-import`); the
+        # technical way `prepare-import` only exists in the preview and stays a
+        # discreet button, without an accent contrast to measure.
         clip = f.profile/"cache/imports"/("preview-clip.mp4" if meme else "preview-clip.ogg")
         published = f.profile/"preview-import-publish.json"
         if meme:
-            # Le mème a lui aussi le découpeur visuel : une frise d'images de la
-            # vidéo, les pistes, et une sélection bornée à 10 s. Plus de champs
-            # numériques, ni le volume propre aux sons.
+            # A meme has the visual trimmer too: a strip of video frames, the
+            # tracks, and a selection limited to 10 s. No numeric fields, nor
+            # the volume specific to sounds.
             f.wait(lambda: "board-sound-trimmer" in layout(), "Découpeur du mème absent")
             assert "board-import-start" not in layout() and "board-import-end" not in layout(), \
                 "Champs numériques du mème encore visibles"
             assert "board-import-gain" not in layout(), "Le mème montre le volume des sons"
             f.wait(lambda: "board-trim-frames" in layout(), "Frise d’images du mème absente")
-            # La vidéo elle-même : zone de 240 px, figée au début de la
-            # sélection au repos (la lecture y peint ses images).
+            # The video itself: 240 px area, frozen at the start of the
+            # selection at rest (the playback paints its frames there).
             f.wait(lambda: "board-meme-video" in layout(), "Zone vidéo du mème absente")
             f.wait(lambda: trim().get("video_still") is True, "Image fixe du mème absente")
             assert trim().get("frames") == 8, ("Frise incomplète", trim())
-            # Écran à gauche, nom et catégorie à droite ; fenêtre élargie qui
-            # tient entière, pied compris, sans défiler.
+            # Screen on the left, name and category on the right; widened window
+            # that fits whole, footer included, without scrolling.
             screen, name = stable("board-meme-video"), stable("board-import-name")
             assert screen[0] + screen[2] <= name[0] and abs(screen[1] - name[1]) < 40, (screen, name)
             dialog = stable("board-import-dialog")
@@ -477,8 +484,8 @@ def exercise(window, process, log, destination):
             time.sleep(.3)
             f.capture("import-memeboard-trimmer")
         else:
-            # Le découpeur remplace les champs numériques : la sélection doit
-            # être réelle (forme d'onde décodée) et bornée par la poignée.
+            # The trimmer replaces the numeric fields: the selection must be
+            # real (decoded waveform) and limited by the handle.
             f.wait(lambda: "board-sound-trimmer" in layout(), "Découpeur son absent")
             f.wait(lambda: trim().get("peaks") == "ready", "Forme d’onde non décodée")
             assert "board-import-start" not in layout() and "board-import-end" not in layout(), \
@@ -489,7 +496,7 @@ def exercise(window, process, log, destination):
             assert trim()["end"] <= 20.001, ("Sélection au-delà de 20 s", trim())
             assert trim()["over"] is False
             if kept_original:
-                # Source complète ≤ 20 s et ≤ 1 Mio : Tauri garde ses octets.
+                # Whole source ≤ 20 s and ≤ 1 MiB: its bytes are kept.
                 click("prepare-import", "board-import-dialog")
                 deadline = time.monotonic() + 8
                 while time.monotonic() < deadline and draft().get("phase") != "ready":
@@ -506,8 +513,8 @@ def exercise(window, process, log, destination):
             f.capture("import-"+panel+"-selection")
             time.sleep(.3)
         if meme:
-            # « Tester chez moi » d'abord : prépare puis écoute en local, sans
-            # jamais publier sur Matrix.
+            # "Test for me" first: prepares then plays locally, without ever
+            # publishing to Matrix.
             assert not published.exists(), "La modale a publié avant le clic Envoyer"
             click("listen-import", "board-import-dialog")
             f.wait(lambda: f.load("preview-settings-action.json")["action"] == "import-listen",
@@ -518,8 +525,8 @@ def exercise(window, process, log, destination):
                 time.sleep(.1)
             assert draft().get("prepared_key"), "Tester un mème ne prépare pas son clip"
         else:
-            # Aucun clip préparé ici : c'est le clic Envoyer qui prépare ET
-            # publie, en un seul geste (l'invalidation vient d'en supprimer un).
+            # No clip prepared here: the click on Send prepares AND publishes,
+            # in one action (the invalidation has just deleted one).
             assert draft().get("prepared_key") is None, "Un clip périmé survit à la sélection"
         prepared = None
         if draft().get("prepared_key"):
@@ -528,8 +535,8 @@ def exercise(window, process, log, destination):
             hover_check("publish-import", scenario+"-publish")
         if prepared is not None and meme:
             if "board-meme-video" in layout():
-                # L'écran du découpeur montre déjà la vidéo : pas de vignette
-                # en plus après « Tester chez moi ».
+                # The screen of the trimmer already shows the video: no extra
+                # thumbnail after "Test for me".
                 time.sleep(.3)
                 assert "board-import-thumbnail" not in layout(), "La vignette double l’écran du mème"
             else:
@@ -571,7 +578,7 @@ def exercise(window, process, log, destination):
         f.capture("import-"+panel+"-ready")
         region = None if meme else trim()
         action_before = f.load("preview-settings-action.json")["action"]
-        # UN SEUL clic sur Envoyer : prépare au plus une fois puis publie.
+        # A SINGLE click on Send: prepares at most once, then publishes.
         click("publish-import", "board-import-dialog")
         f.wait(lambda: (f.profile/"preview-import-publish.json").exists(), "Envoi préparé non raccordé")
         sent_stat = (f.profile/"preview-import-publish.json").stat().st_mtime_ns
@@ -590,18 +597,18 @@ def exercise(window, process, log, destination):
         assert sent["name"] == "Nom final" and sent["category"] == "Tests/Extraits" and sent["emoji"] == "😂"
         assert sent["meme"] == meme
         if meme:
-            # Tester puis Envoyer réutilise le clip préparé : aucune seconde
-            # préparation entre les deux gestes.
+            # Test then Send reuses the prepared clip: no second preparation in
+            # between.
             assert prepared is not None and sent["file"] == str(prepared), (sent, prepared)
             assert f.load("preview-settings-action.json")["action"] == action_before, \
                 "Envoyer après Tester réencode le clip au lieu de le réutiliser"
         else:
             assert str(sent["file"]).startswith("cache/imports/") or "cache/imports" in str(sent["file"]), sent
-            # Le son n'avait aucun clip : le clic Envoyer a préparé puis publié.
+            # The sound had no clip: the click on Send prepared then published.
             assert f.load("preview-settings-action.json")["action"] == "import-stage", \
                 "Envoyer n’a pas préparé le clip dans le même geste"
         assert sent["mode"] == "file" and sent["source_staged"], sent
-        # Une seule source dans le payload : la copie stagée, jamais l'URL.
+        # A single source in the payload: the staged copy, never the URL.
         assert sent.get("url") in (None, ""), ("URL et copie dans le même payload", sent)
         assert sent["mime"] == ("video/mp4" if meme else "audio/ogg"), sent
         assert sent.get("gain", "1") == gain
@@ -612,7 +619,7 @@ def exercise(window, process, log, destination):
         staged = Path(sent["source_staged"])
         f.wait(lambda: "board-import-dialog" not in layout(), "La publication ne ferme pas la modale")
         f.wait(lambda: (f.profile/"preview-import-published.json").exists(), "Succès de publication non tracé")
-        # Aucune seconde action : le payload n'est pas réécrit après coup.
+        # No second action: the payload is not rewritten afterwards.
         time.sleep(1.2)
         assert (f.profile/"preview-import-publish.json").stat().st_mtime_ns == sent_stat, \
             "Un second envoi est parti sans second clic"
@@ -624,8 +631,9 @@ def exercise(window, process, log, destination):
         return sent
 
     def exercise_trimmer():
-        """Scénario ciblé du découpeur : pistes, poignée, payload, préécoute,
-        invalidation du clip préparé, original conservé, bords de fenêtre."""
+        """Scenario dedicated to the trimmer: tracks, handle, payload, preview,
+        invalidation of the prepared clip, original kept, edges of the window.
+        """
         def mmss(seconds):
             tenths = int(round(seconds*10))
             minutes, rest = divmod(tenths, 600)
@@ -643,7 +651,8 @@ def exercise(window, process, log, destination):
         f.wait(lambda: trim().get("peaks") == "ready", "Forme d’onde non décodée")
         assert abs(trim()["duration"]-60) < .1, trim()
         assert trim()["start"] == 0 and abs(trim()["end"]-20) < .001, trim()
-        # Une seule piste (toute la source) sous sa mini-carte, plus de zoom fixe.
+        # A single track (the whole source) under its mini map, without a fixed
+        # zoom.
         f.wait(lambda: "board-trim-lane" in layout() and "board-trim-overview" in layout(), "Piste ou mini-carte absente")
         assert "board-trim-zoom" not in layout(), "Ancienne piste de zoom encore affichée"
         assert trim()["view"] == [0, 60] or abs(trim()["view"][1]-60) < .1, trim()
@@ -656,7 +665,7 @@ def exercise(window, process, log, destination):
         assert wave["buckets"] == 600 and wave["loud"] > 300 and wave["level"] > .2, wave
         f.capture("import-sound-trimmer"+lang)
 
-        # Bords de fenêtre : la modale et la piste tiennent dans 760 px.
+        # Edges of the window: the dialog and the track fit in 760 px.
         geometry = dict(line.split("=", 1) for line in f.xdo("getwindowgeometry", "--shell", window).splitlines() if "=" in line)
         width, height = int(geometry["WIDTH"]), int(geometry["HEIGHT"])
         current, dlg = geometry, None
@@ -668,8 +677,8 @@ def exercise(window, process, log, destination):
                 dlg = f.bounds("board-import-dialog")
             except (KeyError, FileNotFoundError, json.JSONDecodeError):
                 continue
-            # La modale garde 560 px ; c'est son recentrage (x ≈ 100) qui
-            # prouve que GPUI a traité le redimensionnement.
+            # The dialog keeps 560 px; its new centring (x ≈ 100) proves that
+            # GPUI handled the resize.
             if int(current["WIDTH"]) <= 800 and dlg[0] < 200:
                 break
         else:
@@ -699,7 +708,7 @@ def exercise(window, process, log, destination):
         else:
             raise AssertionError("Fenêtre non restaurée")
 
-        # Curseur posé d'un clic dans la piste, puis « Début ici ».
+        # Cursor placed by a click in the track, then "Start here".
         click_track(.25)
         f.wait(lambda: trim().get("cursor") is not None, "Clic zoom sans curseur")
         cursor = trim()["cursor"]
@@ -709,7 +718,7 @@ def exercise(window, process, log, destination):
         fixed = trim()
         assert fixed["readout"].startswith(mmss(fixed["start"])+"–"), (fixed["readout"], fixed["start"])
 
-        # Glisser la poignée gauche : start, readout et payload.
+        # Drag the left handle: start, readout and payload.
         before = trim()
         drag("board-trim-left", 20)
         after = trim()
@@ -720,8 +729,8 @@ def exercise(window, process, log, destination):
         assert abs(float(fields()["end"])-after["end"]) < .0015, (fields().get("end"), after)
         assert after["end"]-after["start"] <= 20.001 and after["over"] is False
 
-        # Préécoute locale AVANT tout encodage : « ▶ Lire » part du curseur,
-        # resté sur le début glissé, jusqu'à la fin de la sélection.
+        # Local preview BEFORE any encoding: "▶ Play" starts from the cursor,
+        # left on the dragged start, to the end of the selection.
         assert abs(after["cursor"]-after["start"]) < .01, ("Le curseur ne suit pas la poignée", after)
         click("board-trim-play", "board-import-dialog")
         f.wait(lambda: (f.profile/"preview-sound-audition.json").exists(), "Préécoute avant encodage absente")
@@ -735,13 +744,13 @@ def exercise(window, process, log, destination):
         assert f.load("preview-sound-audition-stop.json")["reason"] == "pause"
         f.capture("import-sound-trimmer-audition"+lang)
 
-        # « Tester » auditionne puis s'arrête, sans encodage.
+        # "Test" plays then stops, without encoding.
         click("board-trim-test", "board-import-dialog")
         f.wait(lambda: trim().get("playing") is True, "Tester n’auditionne pas")
         click("board-trim-test", "board-import-dialog")
         f.wait(lambda: trim().get("playing") is False, "Tester ne s’arrête pas")
 
-        # Gain 0–3 appliqué à la préécoute (une seule couche).
+        # Gain 0–3 applied to the preview (a single layer).
         b = f.bounds("board-import-gain")
         f.point(b[0]+b[2]*.18, b[1]+b[3]/2)
         f.xdo("click", 1)
@@ -752,8 +761,8 @@ def exercise(window, process, log, destination):
         click("board-trim-test", "board-import-dialog")
         f.wait(lambda: trim().get("playing") is False, "Tester ne s’arrête pas")
 
-        # Préparer (voie technique d'aperçu), puis modifier la sélection : le
-        # clip périmé disparaît et Envoyer ne peut pas le ressusciter.
+        # Prepare (technical way of the preview), then change the selection: the
+        # stale clip disappears and Send cannot bring it back.
         click("prepare-import", "board-import-dialog")
         f.wait(lambda: draft().get("phase") == "ready", "Préparation absente")
         prepared = Path(draft()["prepared_key"])
@@ -763,19 +772,19 @@ def exercise(window, process, log, destination):
                    lambda: draft().get("prepared_key") is None,
                    "La sélection garde un clip préparé")
         f.wait(lambda: not prepared.exists(), "Le clip périmé n’est pas supprimé")
-        # Envoyer reste offert (un clic), mais repart d'une préparation :
-        # aucun clip périmé n'est réutilisé.
+        # Send stays offered (one click), but starts a new preparation: no stale
+        # clip is reused.
         assert "publish-import" in layout(), "Envoyer disparaît alors qu'une sélection valide existe"
         assert "prepare-import" not in layout() or draft().get("prepared_key") is None
 
-        # Sans nom, Envoyer ne publie rien ; le champ n'est jamais prérempli.
+        # Without a name, Send publishes nothing; the field is never prefilled.
         assert fields()["name"] == "", ("Nom prérempli depuis le fichier", fields())
         click("publish-import", "board-import-dialog")
         time.sleep(.8)
         assert not (f.profile/"preview-import-publish.json").exists(), "Publié sans nom"
         enter("board-import-name", "name", "Decoupe")
 
-        # Un seul clic sur Envoyer : prépare puis publie. Payload = sélection.
+        # A single click on Send: prepares then publishes. Payload = selection.
         region = trim()
         click("publish-import", "board-import-dialog")
         f.wait(lambda: (f.profile/"preview-import-publish.json").exists(), "Envoi préparé non raccordé")
@@ -792,9 +801,9 @@ def exercise(window, process, log, destination):
         print(f"OK {scenario}: découpeur son (pistes, zoom, poignée→payload, préécoute locale, clip périmé, original conservé)", flush=True)
 
     if scenario.endswith("-auto"):
-        # Son depuis un lien : saisir le lien suffit, l'analyse puis le
-        # téléchargement partent seuls, sans clic sur « Télécharger ». Le
-        # titre de la vidéo n'est jamais repris comme nom.
+        # Sound from a link: typing the link is enough, the analysis then the
+        # download start by themselves, without a click on "Download". The title
+        # of the video is never taken as the name.
         open_dialog()
         card = to_url_card()
         f.wait(lambda: draft().get("installed") is True, "yt-dlp non détecté")
@@ -826,8 +835,8 @@ def exercise(window, process, log, destination):
             exercise_trimmer()
             return
         if cancel:
-            # Le sélecteur réel peut rendre la main sans fichier : rien ne doit
-            # changer (ni origine, ni champs, ni pied).
+            # The real picker may return without a file: nothing may change
+            # (origin, fields, footer).
             open_dialog()
             empty_first_page("import-cancel-empty")
             click("import-mode-file", "board-import-dialog")
@@ -845,8 +854,8 @@ def exercise(window, process, log, destination):
             empty_first_page("import-cancel-after-link")
             print(f"OK {scenario}: annulation fichier et lien sans faux changement", flush=True)
             return
-        # Première page Tauri : deux actions d'origine, aucun champ tant
-        # qu'aucune source n'est choisie, envoi désactivé.
+        # First page: two original actions, no field until a source is chosen,
+        # sending disabled.
         open_dialog()
         lang = "-en" if scenario.endswith("-en") else ""
         empty_first_page("import-"+panel+"-empty"+lang)
@@ -887,17 +896,17 @@ def exercise(window, process, log, destination):
         assert draft().get("source_name") == ("controle.mp4" if meme else "controle.wav")
         assert float(fields()["end"]) == (10 if meme else 20)
         assert fields()["category"] == "Jeux", "Ajouter perd la catégorie sélectionnée"
-        # Le nom n'est jamais déduit du fichier : l'utilisateur le choisit.
+        # The name is never derived from the file: it has to be chosen.
         assert fields()["name"] == "", ("Nom prérempli depuis le fichier", fields())
         f.wait(lambda: "board-import-name-required" in layout(), "Le nom obligatoire n’est pas signalé")
         f.wait(lambda: f.status().get("focused_field") == "name", "Le champ du nom n’a pas le focus")
         f.wait(lambda: "board-import-origin" in layout(), "Le nom de la source locale n’est pas peint")
         assert "pick-import-file" not in layout(), "Le second bouton fichier est encore là"
-        # La sonde de disposition est écrite au prepaint : laisser la frame se
-        # présenter avant la capture, sinon le PNG montre encore la page vide.
+        # The layout probe is written at prepaint: let the frame be presented
+        # before the capture, or the PNG still shows the empty page.
         time.sleep(.6)
         f.capture("import-"+panel+"-local")
-        # Un vrai choix remplace la source précédente ; un nom saisi survit.
+        # A real choice replaces the previous source; a typed name survives.
         enter("board-import-name", "name", "Nom avant")
         click("import-mode-file", "board-import-dialog")
         f.wait(lambda: draft().get("source_staged") not in (None, first_staged), "Le second choix ne remplace pas la source")
@@ -906,16 +915,16 @@ def exercise(window, process, log, destination):
                "L’ancienne copie stagée n’est pas supprimée")
         assert fields()["name"] == "Nom avant", "L’analyse écrase un nom personnalisé"
         assert draft().get("origin") == "file", draft()
-        # Mode lien : la première page disparaît (pas de champs derrière), la
-        # copie stagée est supprimée, la carte fait 500 px, Entrée = Télécharger.
+        # Link mode: the first page disappears (no fields behind), the staged
+        # copy is deleted, the card is 500 px wide, Enter = Download.
         card = to_url_card()
         f.wait(lambda: draft().get("mode") == "url", "Le mode lien n’est pas mémorisé")
         f.wait(lambda: not Path(second_staged).exists(), "Changer de mode conserve la copie stagée")
         assert draft().get("source_staged") is None and draft().get("url") is None
         f.wait(lambda: draft().get("installed") is True,
                f"La détection yt-dlp n’a pas répondu ({draft()})")
-        # Entrée dans le champ fait exactement le geste du pied : la sonde part,
-        # la plage > 5 min manque, donc rien ne se télécharge.
+        # Enter in the field does exactly what the footer does: the probe
+        # starts, the range > 5 min is missing, so nothing is downloaded.
         probe_then_stop("http://a/long", key="Return")
         assert draft()["info"]["duration"] == 400
         assert draft().get("source_staged") is None
@@ -925,7 +934,7 @@ def exercise(window, process, log, destination):
                "Plage > 5 min absente")
         if not meme:
             assert "board-url-quality-360" not in layout(), "Un son propose des formats vidéo"
-        # Changer l'URL efface l'analyse : aucune métadonnée périmée.
+        # Changing the URL clears the analysis: no stale metadata.
         enter("board-url-input", "url", "http://a/another", card)
         f.wait(lambda: draft().get("info") is None and draft().get("title") is None,
                "Changer l’URL garde l’ancienne analyse")
@@ -937,7 +946,7 @@ def exercise(window, process, log, destination):
         empty_first_page("import-"+panel+"-after-link-back"+lang)
         f.wait(lambda: "import-mode-file" in layout() and "board-url-input" not in layout(),
                "Les actions d’origine ne reviennent pas après le lien")
-        # Troisième fichier : la préparation/publication reste celle du lot 1.
+        # Third file: same preparation and publication as before.
         click("import-mode-file", "board-import-dialog")
         f.wait(lambda: bool(draft().get("source_staged")), "Second choix fichier non stagé")
         staged = draft()["source_staged"]
@@ -947,8 +956,8 @@ def exercise(window, process, log, destination):
         print(f"OK {scenario}: première page Tauri, action fichier unique, remplacement, origine lien, survol, publication", flush=True)
         return
 
-    # URL : installation/détection, formats, plage source, téléchargement réel,
-    # progression, annulation, garde 40 Mo.
+    # URL: installation/detection, formats, source range, real download,
+    # progress, cancellation, 40 MB guard.
     open_dialog()
     card = to_url_card()
     f.wait(lambda: draft().get("installed") is not None, "Détection yt-dlp absente")
@@ -964,8 +973,8 @@ def exercise(window, process, log, destination):
         f.wait(lambda: draft().get("installed") is True, "Installation non terminée")
         f.wait(lambda: "board-url-download" in layout() and "board-url-install" not in layout(),
                "Télécharger ne revient pas après installation")
-        # Après installation, le geste du pied sonde une source longue et
-        # s'arrête sur la plage obligatoire : aucun téléchargement.
+        # After the installation, the footer probes a long source and stops on
+        # the mandatory range: no download.
         probe_then_stop("http://a/long")
         assert draft()["info"]["duration"] == 400
         time.sleep(.4)
@@ -979,9 +988,9 @@ def exercise(window, process, log, destination):
 
     f.wait(lambda: draft().get("installed") is True, "La fixture yt-dlp n’est pas détectée")
     if not meme:
-        # Un clic Télécharger **sans Analyser** : la sonde part sous le clic,
-        # puis la garde 40 Mo refuse le gros téléchargement. L'info et la
-        # raison restent visibles ; aucun média n'est demandé.
+        # A click on Download **without analysing**: the probe starts under the
+        # click, then the 40 MB guard refuses the large download. The
+        # information and the reason stay visible; no media is requested.
         enter("board-url-input", "url", "http://a/huge-audio", card)
         click("board-url-download", card)
         f.wait(lambda: draft().get("info") is not None and "board-url-too-large" in layout(),
@@ -994,8 +1003,8 @@ def exercise(window, process, log, destination):
         assert not download_calls("/huge-audio"), "Le gros média a été téléchargé"
         assert draft().get("download_intent") is None, ("L’intention survit au refus", draft())
         f.capture("import-url-too-large")
-        # Même parcours pour > 5 min : la sonde revient, la carte montre la
-        # plage obligatoire, rien ne part avant les bornes.
+        # Same for > 5 min: the probe returns, the card shows the mandatory
+        # range, nothing starts before the bounds.
         enter("board-url-input", "url", "http://a/long", card)
         click("board-url-download", card)
         f.wait(lambda: draft().get("info") is not None,
@@ -1007,13 +1016,13 @@ def exercise(window, process, log, destination):
         assert not download_calls("/long"), "Le média long a été téléchargé sans plage"
         assert draft().get("download_intent") is None, ("L’intention survit au refus de plage", draft())
         f.capture("import-url-oneclick-range" + ("-en" if scenario.endswith("-en") else ""))
-        # Plage valide puis téléchargement réel : progression, découpe native.
+        # Valid range then real download: progress, native cut.
         enter("board-url-start", "download_start", "10", card)
         enter("board-url-end", "download_end", "20", card)
         f.wait(lambda: draft().get("download_range") is None, "Le brouillon garde une plage avant l’envoi")
         if scenario == "parity-import-url-sound":
-            # Petit viewport, état le plus long (info + plage) : le corps seul
-            # défile, le pied et sa séparation restent visibles dans la carte.
+            # Small viewport, longest state (information + range): only the body
+            # scrolls, the footer and its separation stay visible in the card.
             geometry = dict(line.split("=", 1) for line in f.xdo("getwindowgeometry", "--shell", window).splitlines() if "=" in line)
             width, height = int(geometry["WIDTH"]), int(geometry["HEIGHT"])
             f.xdo("windowsize", "--sync", window, "760", "620")
@@ -1043,9 +1052,9 @@ def exercise(window, process, log, destination):
         assert draft().get("source_mime").startswith("audio/"), draft()
         assert 9.5 <= float(draft().get("duration")) <= 10.5, ("durée de la plage", draft().get("duration"))
         assert draft().get("download_range") is None, "La plage source est revalidée contre la source coupée"
-        # Le média long est téléchargé entier (aucune section réseau : ffmpeg
-        # est interdit), puis coupé localement : la durée stagée ci-dessus le
-        # prouve, le journal le montre.
+        # The long media is downloaded whole (no network section: ffmpeg is
+        # forbidden), then cut locally: the staged duration above proves it, the
+        # log shows it.
         downloaded=download_calls("/long")
         assert len(downloaded) == 1, ("Téléchargement long attendu une fois", calls())
         assert len(probe_calls("/long")) == 1, ("Le téléchargement a re-sondé l’adresse", calls())
@@ -1054,8 +1063,8 @@ def exercise(window, process, log, destination):
         f.capture("import-url-staged")
         assert_link_origin("http://a/long")
     else:
-        # Formats du mème : ils apparaissent quand l'analyse s'arrête avant le
-        # téléchargement, ici après la connexion Instagram par navigateur.
+        # Formats of the meme: they appear when the analysis stops before the
+        # download, here after the Instagram sign-in through a browser.
         reel = "https://www.instagram.com/reel/SyntheticReel1/"
         instagram_qualities(reel)
         assert draft().get("source_staged") is None, draft()
@@ -1068,12 +1077,12 @@ def exercise(window, process, log, destination):
         f.capture("import-url-formats")
         click("board-url-quality-360", card)
         f.wait(lambda: draft().get("height") == 360, "Le choix 360p n’est pas mémorisé")
-        # Changer l'URL invalide l'analyse et les formats.
+        # Changing the URL invalidates the analysis and the formats.
         enter("board-url-input", "url", "http://a/another", card)
         f.wait(lambda: draft().get("info") is None, "Changer l’URL garde les formats")
         time.sleep(.4)
         assert "board-url-quality-360" not in layout(), "Les formats de l’ancienne URL restent"
-        # Firefox a marché pour Instagram : il revient présélectionné.
+        # Firefox worked for Instagram: it comes back preselected.
         instagram_qualities(reel, always=True)
         click("board-url-quality-360", card)
         f.wait(lambda: draft().get("height") == 360, "Le second choix 360p n’est pas mémorisé")
@@ -1089,13 +1098,14 @@ def exercise(window, process, log, destination):
         f.capture("import-url-video-staged")
         assert_link_origin(reel)
 
-    # Préparation et publication de la source téléchargée (même chemin que le
-    # lot 1), puis fermeture/nettoyage.
+    # Preparation and publication of the downloaded source (same way as above),
+    # then closing and cleaning.
     prepare_and_publish(kept_original=not meme)
     f.wait(lambda: "board-import-dialog" not in layout(), "Publication non fermée")
-    # ---- Télécharger en un clic, sans geste Analyser -----------------------
-    # La sonde part sous le clic et s'annonce « Analyse… » (aucun pourcentage
-    # fictif) ; sa réponse enchaîne le téléchargement par défaut.
+    # ---- Download in one click, without a separate analysis ----
+    #
+    # The probe starts under the click and is announced as "Analysing…" (no
+    # fictitious percentage); its answer goes on with the default download.
     open_dialog()
     card = to_url_card()
     f.wait(lambda: draft().get("installed") is True, "yt-dlp non détecté après publication")
@@ -1106,7 +1116,7 @@ def exercise(window, process, log, destination):
     if not meme and not en:
         f.wait(lambda: draft().get("phase") == "analyzing",
                "Le clic Télécharger ne lance pas la sonde")
-        # Laisser la frame peindre l'état avant de lire le libellé et les pixels.
+        # Let the frame paint the state before reading the label and the pixels.
         time.sleep(.5)
         intent = draft().get("download_intent") or {}
         assert intent.get("url") == one_click and intent.get("job") == draft().get("job"), (
@@ -1125,7 +1135,7 @@ def exercise(window, process, log, destination):
         allowed = (".mp4",)
     else:
         assert len(downloads) == 1, ("Un seul téléchargement audio attendu", calls())
-        # Source courte sans plage : aucune découpe, le format d'origine reste.
+        # Short source without a range: no cut, the original format stays.
         expected = ".m4a"
         allowed = (".m4a", ".ogg")
     staged = Path(draft()["source_staged"])
@@ -1134,7 +1144,7 @@ def exercise(window, process, log, destination):
         assert str(draft().get("source_mime") or "").startswith("audio/"), draft()
     assert draft().get("origin") == "link" and draft().get("origin_url") == one_click, draft()
     assert draft().get("url") is None, ("L’URL redevient une source technique", draft())
-    # La carte fichier remplace la carte lien : attendre la frame, pas le JSON.
+    # The file card replaces the link card: wait for the frame, not the JSON.
     f.wait(lambda: "board-import-dialog" in layout() and "board-import-url-dialog" not in layout(),
            "La source adoptée ne revient pas à la carte fichier")
     time.sleep(.4)
@@ -1144,9 +1154,9 @@ def exercise(window, process, log, destination):
     f.wait(lambda: "board-import-dialog" not in layout(),
            "Échap ne ferme pas la carte après le clic direct")
     if meme:
-        # « Toujours » coché à la seconde analyse Instagram : un nouveau lien
-        # Instagram part d'office avec Firefox, sans sonde anonyme ni choix,
-        # et le clic Télécharger enchaîne avec la même source.
+        # "Always" ticked at the second Instagram analysis: a new Instagram link
+        # starts directly with Firefox, without an anonymous probe or a choice,
+        # and the click on Download goes on with the same source.
         open_dialog()
         card = to_url_card()
         f.wait(lambda: draft().get("installed") is True, "yt-dlp non détecté pour « Toujours »")
@@ -1164,12 +1174,12 @@ def exercise(window, process, log, destination):
         print(f"OK {scenario}: « Toujours » Instagram, une sonde avec Firefox puis téléchargement", flush=True)
         f.key("Escape")
         f.wait(lambda: "board-import-dialog" not in layout(), "Échap ne ferme pas après « Toujours »")
-    # Annulation réelle : fermer pendant un téléchargement lent supprime la
-    # source temporaire et aucune réponse tardive ne remplit le brouillon.
+    # Real cancellation: closing during a slow download deletes the temporary
+    # source, and no late answer fills the draft.
     open_dialog()
     card = to_url_card()
     f.wait(lambda: draft().get("installed") is True, "yt-dlp non détecté à la réouverture")
-    # Un seul geste : Télécharger sonde puis télécharge la source lente.
+    # A single action: Download probes then downloads the slow source.
     enter("board-url-input", "url", "http://a/slow", card)
     f.click("board-url-download", card)
     f.wait(lambda: draft().get("progress") == 25, "Téléchargement lent absent")
@@ -1184,7 +1194,7 @@ def exercise(window, process, log, destination):
     assert not leftovers, ("temporaire de téléchargement conservé", leftovers)
     f.key("Escape")
     f.wait(lambda: "board-import-dialog" not in layout(), "Échap ne ferme pas la carte")
-    # Une sonde en échec ne télécharge pas ; le clic suivant repart proprement.
+    # A failed probe downloads nothing; the next click starts again cleanly.
     if not meme and not en:
         open_dialog()
         card = to_url_card()
@@ -1203,7 +1213,7 @@ def exercise(window, process, log, destination):
                "Le nouvel essai après échec ne télécharge pas")
         assert len(probe_calls("/retry")) == 1 and len(download_calls("/retry")) == 1, calls()
         f.capture("import-url-probe-retry")
-        # Annuler pendant la sonde : la réponse tardive ne télécharge rien.
+        # Cancelling during the probe: the late answer downloads nothing.
         card = to_url_card()
         before_downloads = len(download_calls("/delayed-probe"))
         enter("board-url-input", "url", "http://a/delayed-probe", card)
@@ -1233,10 +1243,10 @@ if __name__ == "__main__":
     missing = destination/"absent"/"yt-dlp"
     missing.parent.mkdir(parents=True, exist_ok=True)
     os.environ["SION_GPUI_TEST_YTDLP_INSTALL_SOURCE"] = str(fake)
-    # Vraie vidéo pour le découpeur des mèmes (frise d'images, 40 s > 10 s).
+    # Real video for the meme trimmer (strip of frames, 40 s > 10 s).
     os.environ["SION_GPUI_TEST_IMPORT_VIDEO"] = str(ROOT/"build-scripts/fixtures/media/inline-320x180-40s.mkv")
     os.environ["SION_GPUI_TEST_YTDLP_CONFIG"] = str(fake.with_suffix(".json"))
-    # Navigateurs « présents » pour le choix de connexion Instagram.
+    # Browsers "present" for the choice of the Instagram sign-in.
     os.environ.setdefault("SION_GPUI_TEST_BROWSERS", "firefox,chromium")
     scenarios = [
         "parity-import-sound",
@@ -1253,8 +1263,8 @@ if __name__ == "__main__":
         "parity-import-url-meme-auto",
     ]
     for scenario in scenarios:
-        # Les parcours historiques cliquent « Télécharger » eux-mêmes : seul
-        # le scénario « -auto » laisse partir le téléchargement automatique.
+        # The older runs click "Download" themselves: only the "-auto" scenario
+        # lets the automatic download start.
         if scenario.endswith("-auto"):
             os.environ.pop("SION_GPUI_TEST_BOARD_MANUAL", None)
         else:

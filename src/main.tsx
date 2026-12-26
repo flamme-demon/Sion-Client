@@ -6,13 +6,13 @@ import { openExternalUrl } from "./utils/openExternal";
 import { hydrateSessionFromAppData, startSettingsMirror } from "./services/sessionPersist";
 import { attachConsole, error as journalErreur } from "@tauri-apps/plugin-log";
 import { installMemoryDiagnostics } from "./services/memoryDiagnostics";
-import { initialiserDemarrage, terminerDemarrage } from "./services/demarrage";
-// Suivi « Sion au premier plan » dès le démarrage (notifications système).
+import { initialiserDemarrage } from "./services/demarrage";
+// Tracks "Sion in the foreground" from the start (system notifications).
 import "./services/premierPlan";
-// Téléphone : vidéo des partages masquée en arrière-plan et, au besoin, en
-// données mobiles — à installer avant l'arrivée du premier partage.
+// Phone: video of the shares hidden in the background and, if needed, on mobile
+// data; must be installed before the first share arrives.
 import "./stores/useVideoMasqueeStore";
-// Téléphone : memes préchargés en mémoire en entrant en vocal (Wi-Fi).
+// Phone: memes preloaded in memory when entering a voice room (Wi-Fi).
 import "./services/memeCache";
 
 initialiserDemarrage();
@@ -22,9 +22,9 @@ initialiserDemarrage();
 // logger's Webview target. No-op outside Tauri.
 attachConsole().catch(() => {});
 
-// Et l'inverse : une erreur JS non rattrapée (rendu React compris) part dans le
-// journal Rust — le seul lisible sans outils de développement. Sans cela, une
-// page blanche au démarrage ne laissait aucune trace.
+// And the reverse: an uncaught JS error (React render included) goes to the
+// Rust log, the only one readable without developer tools. Otherwise a blank
+// page at startup would leave no trace.
 window.addEventListener("error", (e) => {
   journalErreur(`[Sion][js] ${e.message} (${e.filename}:${e.lineno})\n${e.error?.stack ?? ""}`).catch(() => {});
 });
@@ -33,8 +33,8 @@ window.addEventListener("unhandledrejection", (e) => {
   journalErreur(`[Sion][js] promesse rejetée : ${raison?.stack ?? String(e.reason)}`).catch(() => {});
 });
 
-// DIAGNOSTIC DEV : compteurs mémoire (messages retenus, blobs vivants) dans la
-// console/le log — pour expliquer la courbe RSS du processus WebKit.
+// DEV DIAGNOSTICS: memory counters (messages held, live blobs) in the
+// console/log.
 installMemoryDiagnostics();
 
 // Intercept all clicks on external links to open in default browser (Tauri)
@@ -80,64 +80,38 @@ window.addEventListener("keydown", (e) => {
   }
 }, { capture: true });
 
-// IMPORTANT: App, i18n et themeService sont importés dynamiquement seulement
-// APRÈS l'hydratation. Un import ES statique est évalué avant ce code : App
-// charge alors les stores Zustand sur un localStorage encore vide et garde les
-// valeurs par défaut en mémoire, même si hydrateSessionFromAppData remplit le
-// stockage quelques millisecondes plus tard. La première modification finit
-// ensuite par écraser la sauvegarde globale (notamment voiceSounds).
+// IMPORTANT: App, i18n and themeService are imported dynamically only AFTER the
+// hydration. A static ES import is evaluated before this code: App would load
+// the Zustand stores on an empty localStorage and keep the default values in
+// memory, even if hydrateSessionFromAppData fills the storage a few
+// milliseconds later. The first change would then overwrite the global backup
+// (voiceSounds in particular).
 async function bootstrap() {
   await hydrateSessionFromAppData();
-  // Un rechargement du WebView ne démonte pas les effets React : libérer
-  // les lecteurs de l'ancienne page avant d'en créer de nouveaux.
+  // Reloading the WebView does not unmount the React effects: free the players
+  // of the old page before creating new ones.
   if (/Android/i.test(navigator.userAgent)) {
     const { invoke } = await import("@tauri-apps/api/core");
     await invoke("media_cache_liberer", { id: null }).catch(() => {});
   }
 
-  // i18n lit directement sion-settings à l'évaluation du module.
+  // i18n reads sion-settings directly when the module is evaluated.
   await import("./i18n");
-  // Moteur Matrix (docs/plan-matrix-rust-sdk.md) : JS par défaut ; le cœur
-  // Rust avec `SION_MATRIX_MOTEUR=rust` (l'appli) ou `=rust-apercu` (l'écran
-  // de diagnostic du cœur, à la place de l'appli). Un seul aller-retour IPC.
-  const [{ moteurDemande }, { definirMoteur }] = await Promise.all([
-    import("./services/matrixCore"),
-    import("./services/moteur"),
-  ]);
-  const moteur = await moteurDemande();
-  definirMoteur(moteur === "rust" ? "rust" : "js");
-  if (moteur !== "js") {
-    // Images servies par le cœur : voir repriseImages.ts.
-    (await import("./services/repriseImages")).installerRepriseImages();
-  }
-  if (moteur === "rust-apercu") {
-    const [{ MoteurRustApercu }, { installThemeSync: synchroniserTheme }] = await Promise.all([
-      import("./components/dev/MoteurRustApercu"),
-      import("./services/themeService"),
-    ]);
-    synchroniserTheme();
-    createRoot(document.getElementById("root")!).render(
-      <StrictMode>
-        <MoteurRustApercu />
-      </StrictMode>,
-    );
-    terminerDemarrage();
-    return;
-  }
+  // Pictures served by the Matrix core: see repriseImages.ts.
+  (await import("./services/repriseImages")).installerRepriseImages();
   const [{ default: App }, { installThemeSync }, { useSettingsStore }] = await Promise.all([
     import("./App"),
     import("./services/themeService"),
     import("./stores/useSettingsStore"),
   ]);
 
-  // Thème : appliqué avant le premier rendu React (aucun flash du thème par
-  // défaut), mais après restauration de son store persistant.
+  // Theme: applied before the first React render (no flash of the default
+  // theme), but after its persistent store is restored.
   installThemeSync();
 
-  // Langue : tant que l'utilisateur n'a pas choisi explicitement (store
-  // `language` vide = « Système »), on lit la locale OS côté Rust. Sous
-  // WRY/WebKitGTK, `navigator.language` peut annoncer en-US sur un système
-  // français ; la locale OS fait donc foi pour la détection automatique.
+  // Language: as long as the user has not chosen one explicitly (empty
+  // `language` store = "System"), the locale of the system is read from Rust,
+  // since `navigator.language` may differ from it.
   if (!useSettingsStore.getState().language) {
     import("@tauri-apps/api/core").then(({ invoke }) =>
       invoke<string>("system_locale").then((loc) => {
@@ -150,8 +124,8 @@ async function bootstrap() {
   }
   // Keep the settings snapshot in app-data fresh as the user changes them.
   startSettingsMirror();
-  // Volumes réglés par personne : le moteur vocal ne les garde que le temps
-  // du processus.
+  // Volumes set per person: the voice engine only keeps them for the life of
+  // the process.
   void import("./services/volumesParticipants").then((m) => m.appliquerTousLesVolumes()).catch(() => {});
   createRoot(document.getElementById("root")!).render(
     <StrictMode>

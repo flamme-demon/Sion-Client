@@ -3,23 +3,23 @@ use super::*;
 use gpui_component::checkbox::Checkbox;
 use sion_matrix::Sondage;
 
-/// Résultat du dépouillement d'un sondage MSC3381.
+/// Result of counting an MSC3381 poll.
 ///
-/// `Sondage::votes` est indexé par l'identifiant Matrix de l'**émetteur**, pas
-/// par l'identifiant de réponse : une lecture `votes.get(&answer.id)` compile
-/// et renvoie toujours une liste vide. Tout le comptage passe donc par ici,
-/// pour que l'affichage et les tests partagent la même règle.
+/// `Sondage::votes` is indexed by the Matrix identifier of the **sender**, not
+/// by the identifier of the answer: a reading such as `votes.get(&answer.id)`
+/// compiles and always returns an empty list. The whole counting therefore goes
+/// through here, so that the display and the tests share the same rule.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct Depouillement {
-    /// Nombre de voix par identifiant de réponse.
+    /// Number of votes per answer identifier.
     pub(super) counts: BTreeMap<String, usize>,
-    /// Émetteurs ayant choisi chaque réponse, dans l'ordre stable des clés.
+    /// Senders who chose each answer, in the stable order of the keys.
     pub(super) voters: BTreeMap<String, Vec<String>>,
-    /// Nombre d'émetteurs ayant au moins une réponse.
+    /// Number of senders with at least one answer.
     pub(super) total: usize,
-    /// Réponses choisies par l'utilisateur courant (vide = aucun vote).
+    /// Answers chosen by the current user (empty = no vote).
     pub(super) mine: Vec<String>,
-    /// Clos par l'auteur/modération, ou échéance passée.
+    /// Closed by the author/moderation, or past its deadline.
     pub(super) ended: bool,
 }
 
@@ -32,8 +32,8 @@ impl Depouillement {
         self.mine.iter().any(|id| id == answer)
     }
 
-    /// Pourcentage arrondi comme le client de référence : aucune division par
-    /// zéro, et 0 % tant que personne n'a voté.
+    /// Rounded percentage: no division by zero, and 0 % as long as nobody
+    /// voted.
     pub(super) fn percent(&self, answer: &str) -> usize {
         if self.total == 0 {
             return 0;
@@ -41,8 +41,9 @@ impl Depouillement {
         ((self.count(answer) as f64 / self.total as f64) * 100.).round() as usize
     }
 
-    /// Choix suivant pour un clic sur `answer` : retrait si déjà choisi, sinon
-    /// remplacement (choix unique) ou ajout borné à `max_selections`.
+    /// Next choice for a click on `answer`: removal when already chosen,
+    /// otherwise replacement (single choice) or addition limited to
+    /// `max_selections`.
     pub(super) fn next_vote(&self, answer: &str, max_selections: i64) -> Vec<String> {
         let max = max_selections.max(1) as usize;
         if max <= 1 {
@@ -68,15 +69,14 @@ impl Depouillement {
     }
 }
 
-/// Dépouille `poll` pour `me`. `now` est l'horloge courante en millisecondes,
-/// utilisée pour la fermeture automatique quand aucune fin explicite n'est
-/// arrivée du serveur.
+/// Counts `poll` for `me`. `now` is the current clock in milliseconds, used for
+/// the automatic closing when no explicit end arrived from the server.
 pub(super) fn depouiller(poll: &Sondage, me: &str, now: i64) -> Depouillement {
     let mut counts: BTreeMap<String, usize> = BTreeMap::new();
     let mut voters: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut total = 0;
     for (sender, answers) in &poll.votes {
-        // Un vote rétracté laisse une liste vide : l'émetteur ne compte plus.
+        // A retracted vote leaves an empty list: the sender no longer counts.
         if answers.is_empty() {
             continue;
         }
@@ -110,11 +110,11 @@ pub(super) fn depouiller(poll: &Sondage, me: &str, now: i64) -> Depouillement {
     }
 }
 
-/// Nombre d'avatars votants affichés avant la pastille « +N ».
+/// Number of voter avatars shown before the "+N" badge.
 const VOTER_STACK_MAX: usize = 5;
 
-/// Clés stables des réponses d'un sondage. `Field::key` est un `&'static str`
-/// et l'ordre du formulaire suit celui de ce tableau.
+/// Stable keys of the answers of a poll. `Field::key` is a `&'static str` and
+/// the order of the form follows that of this array.
 pub(super) const POLL_ANSWER_KEYS: [&str; 12] = [
     "answer-0",
     "answer-1",
@@ -130,7 +130,7 @@ pub(super) const POLL_ANSWER_KEYS: [&str; 12] = [
     "answer-11",
 ];
 
-/// Presets d'échéance, dans l'ordre du sélecteur Tauri.
+/// Deadline presets, in the order of the selector.
 const POLL_DEADLINES: [(&str, &str); 7] = [
     ("none", "poll.autoEndNone"),
     ("1h", "poll.duration1h"),
@@ -142,8 +142,8 @@ const POLL_DEADLINES: [(&str, &str); 7] = [
 ];
 
 impl SionApp {
-    /// Formulaire de création, sur le modèle de `PollCreateModal.tsx` :
-    /// une ligne par réponse, emoji par champ, choix multiples et échéance.
+    /// Creation form: one line per answer, emoji per field, multiple choices
+    /// and deadline.
     pub(super) fn render_poll_form(
         &mut self,
         _window: &mut Window,
@@ -184,9 +184,9 @@ impl SionApp {
             .filter(|(_, answer)| !answer.trim().is_empty())
             .count();
         let valid = !question.trim().is_empty() && filled >= 2 && !busy;
-        // Un champ de saisie bordé, comme les éditeurs de boards. La hauteur
-        // n'est pas imposée : `Input` occupe son parent et cale son texte en
-        // haut, donc c'est lui qui doit donner la hauteur du cadre.
+        // A bordered input field, like the board editors. The height is not
+        // imposed: `Input` fills its parent and sets its text at the top, so it
+        // must give the height of the frame.
         let field = |input: &Entity<InputState>| {
             div()
                 .relative()
@@ -252,7 +252,7 @@ impl SionApp {
                 )
                 .child(emoji_button(self, 0, cx)),
         );
-        // Une ligne par réponse : saisie, emoji, retrait.
+        // One line per answer: input, emoji, removal.
         for (index, _) in &answers {
             let key = POLL_ANSWER_KEYS[*index];
             let mut row = div()
@@ -286,8 +286,9 @@ impl SionApp {
             body = body.child(row);
         }
         if answers.len() < POLL_ANSWER_KEYS.len() {
-            // Un parent flex en ligne garde le bouton à la largeur du texte :
-            // `Stateful` n'a pas d'alignement propre (`self_start` n'existe pas).
+            // A flex row parent keeps the button at the width of its text:
+            // `Stateful` has no alignment of its own (`self_start` does not
+            // exist).
             body = body.child(
                 div().flex().child(
                     self.control(
@@ -307,7 +308,7 @@ impl SionApp {
                 ),
             );
         }
-        // Cases à cocher natives du thème, comme la référence (pas de glyphe ☐).
+        // Native boxes of the theme (no ☐ glyph).
         for (key, selected) in [("multiple", multiple), ("secret", secret)] {
             let label = if key == "multiple" {
                 t("poll.multiple")
@@ -331,7 +332,7 @@ impl SionApp {
                     .child(self.record_bounds(&format!("poll-flag-{key}"))),
             );
         }
-        // Échéance : un sélecteur fermé, comme le `<select>` de la référence.
+        // Deadline: a closed selector.
         let chosen = POLL_DEADLINES
             .iter()
             .find(|(key, _)| *key == deadline)
@@ -371,8 +372,8 @@ impl SionApp {
                 .child(div().text_size(px(11.)).text_color(p.muted).child("⌄"))
                 .child(self.record_bounds("poll-deadline"));
         if open && !busy {
-            // `deferred` garde la position mais peint après tout le reste,
-            // sinon le pied de la fenêtre (Annuler/Créer) passe par-dessus.
+            // `deferred` keeps the position but paints after everything else,
+            // otherwise the footer of the window (Cancel/Create) goes over it.
             let mut options = div()
                 .absolute()
                 .left_0()
@@ -475,7 +476,7 @@ impl SionApp {
                 .gap(px(8.))
                 .child(button(
                     "poll-cancel",
-                    t("poll.cancel").to_owned(),
+                    t("common.cancel").to_owned(),
                     UiAction::Close,
                     false,
                     cx,
@@ -483,7 +484,7 @@ impl SionApp {
                 .child(
                     button(
                         "poll-submit",
-                        t("poll.send").to_owned(),
+                        t("common.create").to_owned(),
                         if valid {
                             UiAction::Submit
                         } else {
@@ -520,9 +521,8 @@ impl SionApp {
 }
 
 impl SionApp {
-    /// Carte de sondage : mêmes états et mêmes actions que `PollMessage.tsx`.
-    /// `width` vient de la largeur du chat afin de ne jamais déborder en
-    /// fenêtre étroite, comme le `maxWidth: 100%` de la référence.
+    /// Poll card. `width` comes from the width of the chat so as never to
+    /// overflow in a narrow window.
     pub(super) fn render_poll_card(
         &mut self,
         message_id: &str,
@@ -540,8 +540,8 @@ impl SionApp {
         let tally = depouiller(poll, &me, now);
         let ended = tally.ended;
         self.schedule_poll_close(event_id, poll.ends_ts, ended, window, cx);
-        // Les sondages ouverts montrent leurs résultats en direct ; les autres
-        // n'affichent que le libellé d'attente jusqu'à la clôture.
+        // The open polls show their results live; the others only show the
+        // waiting label until the closing.
         let results = ended || poll.kind == "disclosed";
         let multiple = poll.max_selections > 1;
         let can_end = author
@@ -549,8 +549,8 @@ impl SionApp {
                 .details
                 .get(&room)
                 .is_some_and(|details| details.moi >= 50);
-        // Un écho local n'a pas encore d'identifiant d'événement : ni vote ni
-        // clôture ne peuvent le viser.
+        // A local echo has no event identifier yet: neither a vote nor a
+        // closing can target it.
         let pending = event_id.starts_with('~');
         let mut card = div()
             .relative()
@@ -625,7 +625,7 @@ impl SionApp {
                         }))
                 });
             if results {
-                // La barre est peinte sous le contenu, largeur = pourcentage.
+                // The bar is painted under the content, width = percentage.
                 row = row.child(
                     div()
                         .absolute()
@@ -747,7 +747,7 @@ impl SionApp {
         card.into_any_element()
     }
 
-    /// Pile d'avatars des votants : cinq au plus, puis une pastille « +N ».
+    /// Stack of avatars of the voters: five at most, then a "+N" badge.
     fn render_voter_stack(&mut self, voters: &[String], cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
         let room = self.preferences.active_room.clone().unwrap_or_default();
@@ -795,8 +795,8 @@ impl SionApp {
         stack.into_any_element()
     }
 
-    /// Une seule temporisation par identifiant d'événement : la liste est
-    /// virtualisée et ses rangées sont reconstruites au défilement.
+    /// A single timer per event identifier: the list is virtualised and its
+    /// rows are rebuilt while scrolling.
     pub(super) fn schedule_poll_close(
         &mut self,
         event_id: &str,
@@ -827,8 +827,8 @@ impl SionApp {
 
 #[cfg(test)]
 mod tests {
-    // Pas de `use super::*` : le prélude de GPUI exporte un attribut `test`,
-    // qui masquerait l'attribut natif et ferait récurser son expansion.
+    // No `use super::*`: the GPUI prelude exports a `test` attribute, which
+    // would hide the native one and make its expansion recurse.
     use super::depouiller;
     use serde_json::json;
     use sion_matrix::{ReponseSondage, Sondage};
@@ -883,9 +883,8 @@ mod tests {
         assert_eq!(resultat.percent("1"), 67);
         assert!(resultat.has_voted("0"));
         assert!(!resultat.has_voted("1"));
-        // La régression d'origine lisait `votes.get(&answer.id)` : cette clé
-        // n'existe jamais, et alimenter une réponse nommée comme un compte ne
-        // doit pas être confondu avec un vote.
+        // `votes.get(&answer.id)` never exists as a key: an answer named like
+        // an account must not be mistaken for a vote.
         assert!(poll.votes.get("0").is_none());
     }
 
@@ -915,7 +914,7 @@ mod tests {
         let resultat = depouiller(&poll, "@alice:hs", 0);
         assert_eq!(resultat.total, 1);
         assert_eq!(resultat.count("7"), 1);
-        // La réponse n'existe pas dans `answers` : elle n'est jamais affichée.
+        // The answer does not exist in `answers`: it is never displayed.
         assert_eq!(resultat.count("0"), 0);
     }
 
@@ -937,9 +936,9 @@ mod tests {
             multiple.next_vote("1", 2),
             vec!["0".to_owned(), "1".to_owned()]
         );
-        // Choix unique : un nouveau clic remplace le précédent.
+        // Single choice: a new click replaces the previous one.
         assert_eq!(multiple.next_vote("1", 1), vec!["1".to_owned()]);
-        // Plafond atteint : le troisième choix n'est pas ajouté.
+        // Limit reached: the third choice is not added.
         let plein = depouiller(
             &sondage(2, &[("@alice:hs", &["0", "1"])], None),
             "@alice:hs",

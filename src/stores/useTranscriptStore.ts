@@ -19,7 +19,7 @@ export interface TranscriptEntry {
 /** One meeting-transcription session: born when a SECOND participant arms
  *  (uuid + date), ended for everyone by any participant. The unit of the
  *  future transcript history. */
-export interface TranscriptSession {
+interface TranscriptSession {
   id: string;
   /** Session start, epoch ms (from the starter's clock). */
   ts: number;
@@ -29,25 +29,22 @@ export interface TranscriptSession {
   endedAt?: number;
 }
 
-/** Réunion à laquelle ce compte a participé : un salon privé par session, lié
- *  au salon vocal. */
+/**
+ * Meeting this account took part in: one private room per session, linked to
+ * the voice room.
+ */
 export interface Reunion {
   salon: string;
   parent: string;
   creeLe: number;
 }
 
-export interface ResumeReunion {
+interface ResumeReunion {
   text: string;
   ts: number;
-  /** Écrit par quelqu'un arrivé en cours de route. */
+  /** Written by someone who arrived along the way. */
   partiel?: boolean;
 }
-
-/** Engine lifecycle for OUR OWN transcription (remote entries arrive over
- *  Matrix regardless of this state). "armed" = waiting for a second
- *  participant before any audio flows. */
-export type TranscribeState = "off" | "armed" | "starting" | "on" | "error";
 
 /** Cap per room — a 3 h meeting is well under this; beyond it we drop the
  *  oldest entries to bound memory. */
@@ -61,43 +58,30 @@ interface TranscriptStore {
   /** Every session ever seen per room (live events + history backfill),
    *  sorted newest first — the transcript history. */
   history: Record<string, TranscriptSession[]>;
-  /** Résumés publiés, par salon puis par session : le plus récent complet,
-   *  sinon le plus récent (même choix que sur ordinateur). */
+  /**
+   * Published summaries, by room then by session: the most recent complete one,
+   * otherwise the most recent (same choice as on the computer).
+   */
   summaries: Record<string, Record<string, ResumeReunion>>;
-  /** Réunions transcrites de ce compte, de la plus récente à la plus ancienne. */
+  /** Transcribed meetings of this account, newest first. */
   reunions: Reunion[];
   /** Remote participants currently armed ("waiting for a 2nd") in OUR voice
    *  channel — the visible invitation. Rempli par `transcriptionService`
    *  (paquets `sion-transcribe-arm`). */
   armedPeers: { identity: string; name: string }[];
-  /** Our own engine state. */
-  state: TranscribeState;
-  /** Human-readable error (model load failed, …). */
-  error: string | null;
-  /** Model download progress 0–100, null when idle. */
-  downloadPct: number | null;
-  /** Meeting-summary pipeline state (phase 2, llama.cpp). "downloading"
-   *  covers both the llama binary and the LLM model fetches. */
-  summaryState: "idle" | "downloading" | "running";
-  /** Download progress for the summary assets, 0–100. */
-  summaryPct: number | null;
 
   addEntry: (entry: TranscriptEntry) => void;
-  /** Toute une réunion d'un coup : une seule mise à jour de l'affichage. */
+  /** A whole meeting at once: a single update of the display. */
   ajouterEntrees: (roomId: string, entrees: TranscriptEntry[]) => void;
   definirReunions: (reunions: Reunion[]) => void;
-  /** Déconnexion : rien d'une réunion ne reste pour le compte suivant. */
+  /** Sign-out: nothing of a meeting stays for the next account. */
   vider: () => void;
-  setState: (state: TranscribeState, error?: string | null) => void;
-  setDownloadPct: (pct: number | null) => void;
-  setSummaryState: (state: "idle" | "downloading" | "running", pct?: number | null) => void;
   setSession: (roomId: string, session: TranscriptSession | null) => void;
   /** Merge a session sighting into the history (by id): earliest ts wins,
    *  endedAt/startedBy fill in as they become known. */
   upsertHistorySession: (roomId: string, session: Partial<TranscriptSession> & { id: string }) => void;
   setSummary: (roomId: string, sessionId: string, text: string, ts: number, partiel?: boolean) => void;
   setArmedPeers: (peers: { identity: string; name: string }[]) => void;
-  clearRoom: (roomId: string) => void;
 }
 
 export const useTranscriptStore = create<TranscriptStore>((set) => ({
@@ -107,11 +91,6 @@ export const useTranscriptStore = create<TranscriptStore>((set) => ({
   summaries: {},
   reunions: [],
   armedPeers: [],
-  state: "off",
-  error: null,
-  downloadPct: null,
-  summaryState: "idle",
-  summaryPct: null,
 
   addEntry: (entry) =>
     set((s) => {
@@ -152,15 +131,12 @@ export const useTranscriptStore = create<TranscriptStore>((set) => ({
       const toutes = [...avant, ...nouvelles].sort((a, b) => a.t0 - b.t0).slice(-MAX_ENTRIES_PER_ROOM);
       return { entries: { ...s.entries, [roomId]: toutes } };
     }),
-  // Le cœur republie les salons à chaque message : une liste inchangée garde
-  // son tableau et ne redessine rien.
+  // The core publishes the rooms again at each message: an unchanged list keeps
+  // its array and redraws nothing.
   definirReunions: (reunions) =>
     set((s) => (JSON.stringify(s.reunions) === JSON.stringify(reunions) ? s : { reunions })),
   vider: () => set({ entries: {}, sessions: {}, history: {}, summaries: {}, reunions: [], armedPeers: [] }),
 
-  setState: (state, error = null) => set({ state, error }),
-  setDownloadPct: (pct) => set({ downloadPct: pct }),
-  setSummaryState: (state, pct = null) => set({ summaryState: state, summaryPct: pct }),
   setSession: (roomId, session) =>
     set((s) => ({ sessions: { ...s.sessions, [roomId]: session } })),
   upsertHistorySession: (roomId, incoming) =>
@@ -214,10 +190,4 @@ export const useTranscriptStore = create<TranscriptStore>((set) => ({
       };
     }),
   setArmedPeers: (peers) => set({ armedPeers: peers }),
-  clearRoom: (roomId) =>
-    set((s) => {
-      const entries = { ...s.entries };
-      delete entries[roomId];
-      return { entries };
-    }),
 }));

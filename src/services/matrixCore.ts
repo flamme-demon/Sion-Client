@@ -1,26 +1,21 @@
 /**
- * Façade du cœur Matrix en Rust (`src-tauri/sion-matrix`, via
- * `src-tauri/src/matrix_pont.rs`). Plan et tranches :
- * `docs/plan-matrix-rust-sdk.md`.
+ * Facade of the Matrix core in Rust (`src-tauri/sion-matrix`, through
+ * `src-tauri/src/matrix_pont.rs`).
  *
- * T0 : moteur actif, session (connexion, reprise, déconnexion) et état de
- * connexion. T1 : liste des salons, au format `Channel` du moteur JS.
- * T2 : fil de messages de chaque salon, au format `ChatMessage` ; les médias
- * arrivent en URL `sion-media`, servies (et déchiffrées) par Rust.
- * T3 : envoi, mêmes contenus que `matrixService.ts` ; chaque envoi rend
- * l'identifiant serveur de l'événement, le message revenant par le fil.
- * T4 : membres, niveaux, gestion des salons, profil, appareils, inscription,
- * administration (API du serveur par un mandataire : le jeton reste en Rust).
- * T5 : vérification par emojis (mêmes étapes que `useMatrixStore`),
- * récupération par clé, restauration de la sauvegarde, amorçage.
- * T6 : soundboard et memeboard, événements et états `com.sion.*` (relayés en
- * direct), versions de client, notifications push, URL de médias mxc.
- * Le jeton d'accès ne passe jamais par ici : il reste côté Rust.
+ * Session, connection state, list of the rooms (`Channel` format), message
+ * thread of each room (`ChatMessage` format), sending, members, levels, room
+ * management, profile, devices, sign-up, administration (server API through a
+ * proxy), verification, key recovery, soundboard and memeboard, `com.sion.*`
+ * events and states (relayed live), push notifications, mxc media URLs. The
+ * media arrive as `sion-media` URLs, served (and decrypted) by Rust; each
+ * sending returns the server identifier of the event, and the message comes
+ * back through the thread. The access token never goes through here: it stays
+ * in Rust.
  */
 
 import type { Channel, ChatMessage, MatrixPresence } from "../types/matrix";
 import type { DemandeCompte, Disponibilite, Entrees, PolitiqueMotDePasse, SuiviEntree } from "./entree";
-import type { PinnedSummary, SionMemberVersion, SoundboardCreationResult } from "./matrixService";
+import type { PinnedSummary, SionMemberVersion } from "./matrixService";
 import type { SoundEntry } from "./soundboardService";
 import type { MemeEntry } from "./memeboardService";
 import { heureMessage } from "../utils/heure";
@@ -29,32 +24,16 @@ import { deposer } from "./depot";
 export type EtatConnexion =
   | { etat: "deconnecte" }
   | { etat: "connexion" }
-  /** `navigateur` : compte géré sur la page de son serveur, sans mot de
-   *  passe dans Sion. */
+  /**
+   * `navigateur`: account managed on the page of its server, without a password
+   * in Sion.
+   */
   | { etat: "connecte"; utilisateur: string; appareil: string; navigateur: boolean }
   | { etat: "erreur"; message: string };
 
 async function invoquer<T>(commande: string, args?: Record<string, unknown>): Promise<T> {
   const { invoke } = await import("@tauri-apps/api/core");
   return invoke<T>(commande, args);
-}
-
-/** Moteur Matrix demandé pour ce lancement : l'appli sur le cœur Rust
- *  (« rust »), l'écran de diagnostic du cœur (« rust-apercu »), ou le moteur
- *  JS. Hors Tauri, ou si le pont ne répond pas : le moteur JS. */
-export async function moteurDemande(): Promise<"js" | "rust" | "rust-apercu"> {
-  try {
-    const m = await invoquer<string>("matrix_moteur");
-    return m === "rust" || m === "rust-apercu" ? m : "js";
-  } catch {
-    return "js";
-  }
-}
-
-/** Moteur Matrix de ce lancement (le cœur Rust, pour l'appli comme pour
- *  l'écran de diagnostic). */
-export async function moteurMatrix(): Promise<"js" | "rust"> {
-  return (await moteurDemande()) === "js" ? "js" : "rust";
 }
 
 export const etatConnexion = () => invoquer<EtatConnexion>("matrix_etat");
@@ -68,50 +47,57 @@ export interface ResultatAnnuaire {
   utilisateurs: UtilisateurAnnuaire[];
   limite: boolean;
 }
-/** Annuaire Matrix du serveur connecté ; le jeton reste dans le cœur Rust. */
+/**
+ * Matrix directory of the connected server; the token stays in the Rust core.
+ */
 export const rechercherUtilisateurs = (terme: string) =>
   invoquer<ResultatAnnuaire>("matrix_rechercher_utilisateurs", { terme });
 
-/** Connexion comme NOUVEL appareil : tout état local précédent est effacé. */
+/** Signs in as a NEW device: any previous local state is erased. */
 export const connecter = (serveur: string, identifiant: string, motDePasse: string) =>
   invoquer<void>("matrix_connecter", { serveur, identifiant, motDePasse });
 
-/** Reprend la session sauvegardée ; `false` s'il n'y en a pas (ou plus). */
+/** Resumes the saved session; `false` when there is none (or no longer). */
 export const reprendre = () => invoquer<boolean>("matrix_reprendre");
 
-/** Supprime l'appareil côté serveur, puis la session et les magasins locaux. */
+/** Deletes the device on the server, then the session and the local stores. */
 export const deconnecter = () => invoquer<void>("matrix_deconnecter");
 
-/** Suit l'état de connexion ; renvoie la fonction de désabonnement. */
+/** Follows the connection state; returns the function that unsubscribes. */
 export async function surEtat(rappel: (etat: EtatConnexion) => void): Promise<() => void> {
   const { listen } = await import("@tauri-apps/api/event");
   return listen<EtatConnexion>("matrix-etat", (evenement) => rappel(evenement.payload));
 }
 
-/** Liste des salons rejoints, telle que le cœur l'a publiée en dernier. */
+/** List of the joined rooms, as the core published it last. */
 export const salons = () => invoquer<Channel[]>("matrix_salons");
 
-/** Écart de l'horloge locale avec le serveur, en minutes (0 sous 5 min). */
+/**
+ * Difference between the local clock and the server, in minutes (0 under 5
+ * min).
+ */
 export const ecartHorloge = () => invoquer<number>("matrix_ecart_horloge");
 
-/** Suit la liste des salons (republiée seulement quand elle change). */
+/** Follows the list of the rooms (published again only when it changes). */
 export async function surSalons(rappel: (liste: Channel[]) => void): Promise<() => void> {
   const { listen } = await import("@tauri-apps/api/event");
   return listen<Channel[]>("matrix-salons", (evenement) => rappel(evenement.payload));
 }
 
-/** Les messages d'un salon, tels que le cœur les publie. */
+/** The messages of a room, as the core publishes them. */
 export interface FilSalon {
   salon: string;
   messages: ChatMessage[];
-  /** Reste-t-il de l'historique à charger ? */
+  /** Is there more history to load? */
   aPlus: boolean;
-  /** Identifiants des messages épinglés (`getPinnedEventIds`). */
+  /** Identifiers of the pinned messages (`getPinnedEventIds`). */
   epingles: string[];
 }
 
-/** Le cœur ne fournit pas `time` : l'heure affichée est celle de CETTE
- *  machine, calculée ici comme le faisait le moteur JS. */
+/**
+ * The core does not give `time`: the displayed time is that of THIS machine,
+ * computed here.
+ */
 function avecHeure(fil: Omit<FilSalon, "messages"> & { messages: Omit<ChatMessage, "time">[] }): FilSalon {
   return {
     ...fil,
@@ -122,44 +108,49 @@ function avecHeure(fil: Omit<FilSalon, "messages"> & { messages: Omit<ChatMessag
   };
 }
 
-/** Dernière version publiée de tous les fils. */
+/** Last published version of all the threads. */
 export const fils = async () => (await invoquer<FilSalon[]>("matrix_fils")).map(avecHeure);
 
-/** Suit les fils : un appel par salon dont les messages ont changé. */
+/** Follows the threads: one call per room whose messages have changed. */
 export async function surMessages(rappel: (fil: FilSalon) => void): Promise<() => void> {
   const { listen } = await import("@tauri-apps/api/event");
   return listen<FilSalon>("matrix-messages", (evenement) => rappel(avecHeure(evenement.payload)));
 }
 
-/** Remonte ~30 messages d'historique (et envoie l'accusé de lecture) ;
- *  renvoie « il en reste ». Le fil mis à jour arrive par `surMessages`. */
+/**
+ * Loads ~30 more messages of history (and sends the read receipt); returns
+ * whether more remain. The updated thread arrives through `surMessages`.
+ */
 export const chargerHistorique = (salon: string) => invoquer<boolean>("matrix_charger_historique", { salon });
 
-/** Accusé de lecture sur le dernier événement du salon. */
-export const marquerLu = (salon: string) => invoquer<void>("matrix_marquer_lu", { salon });
-
-/** Un message précis, même hors du fil chargé — demandé au serveur et
- *  déchiffré par le cœur : l'aperçu d'un épinglé ou d'une réponse trop
- *  ancienne. `null` s'il est illisible ou supprimé. */
+/**
+ * A given message, even outside the loaded thread, asked of the server and
+ * decrypted by the core: the preview of a pinned message or of a reply that is
+ * too old. `null` when it is unreadable or deleted.
+ */
 export async function message(salon: string, evenement: string): Promise<ChatMessage | null> {
   const m = await invoquer<Omit<ChatMessage, "time"> | null>("matrix_message", { salon, evenement });
   if (!m) return null;
   return { ...m, time: heureMessage(m.ts ?? 0) };
 }
 
-/** Résumés des épinglés, du plus récent au plus ancien (`getPinnedSummaries`) :
- *  un épinglé hors du fil chargé est demandé au serveur (`loaded: false`). */
+/**
+ * Summaries of the pinned messages, newest first (`getPinnedSummaries`): one
+ * outside the loaded thread is asked of the server (`loaded: false`).
+ */
 export const epingles = (salon: string) => invoquer<PinnedSummary[]>("matrix_epingles", { salon });
 
-/** Clé : 16 chiffres hexadécimaux (média chiffré) ou `m` + base64url de
- *  l'adresse `mxc://` (média en clair, voir `cle` dans medias.rs). */
+/**
+ * Key: 16 hexadecimal digits (encrypted media) or `m` + base64url of the
+ * `mxc://` address (unencrypted media, see `cle` in medias.rs).
+ */
 const URL_SION_MEDIA = /^(?:sion-media:\/\/localhost|http:\/\/sion-media\.localhost)\/([0-9a-f]{16}|m[A-Za-z0-9_-]+)(?:\?|$)/;
 
-/** URL qu'un `<audio>` ou une `<video>` savent lire. Sous WebKitGTK, ces
- *  éléments passent par GStreamer, qui ignore `sion-media://` : le média est
- *  alors servi par le serveur média local (`/matrix/<clé>`, requêtes par
- *  plage). Une autre URL est rendue telle quelle ; `null` si le serveur local
- *  est indisponible. */
+/**
+ * URL that an `<audio>` or a `<video>` can read: the media is served by the
+ * local media server (`/matrix/<key>`, range requests). Any other URL is
+ * returned as it is; `null` when the local server is not available.
+ */
 export async function urlLecture(url: string): Promise<string | null> {
   const cle = URL_SION_MEDIA.exec(url)?.[1];
   if (!cle) return url;
@@ -174,25 +165,25 @@ export const libererMediaLecture = (id: number) =>
 
 // ── Envoi (T3) ──────────────────────────────────────────────────────────────
 
-/** Message texte, mentions `@Nom` reconnues comme le JS (`sendTextMessage`). */
+/** Text message, `@Name` mentions recognised (`sendTextMessage`). */
 export const envoyerTexte = (salon: string, corps: string, transaction?: string) =>
   invoquer<string>("matrix_envoyer_texte", { salon, corps, transaction: transaction ?? null });
 
 export const repondre = (salon: string, cible: string, corps: string, transaction?: string) =>
   invoquer<string>("matrix_repondre", { salon, cible, corps, transaction: transaction ?? null });
 
-/** Édition — chiffrée dans un salon chiffré (le moteur JS l'envoyait en clair). */
+/** Edit, encrypted in an encrypted room. */
 export const editer = (salon: string, cible: string, texte: string) =>
   invoquer<string>("matrix_editer", { salon, cible, texte });
 
-/** Suppression d'un message, d'une réaction (son `eventIds[userId]`), d'un vote… */
+/** Deletion of a message, of a reaction (its `eventIds[userId]`), of a vote… */
 export const supprimer = (salon: string, cible: string) => invoquer<void>("matrix_supprimer", { salon, cible });
 
 export const reagir = (salon: string, cible: string, cle: string) => invoquer<string>("matrix_reagir", { salon, cible, cle });
 
 export const poker = (salon: string) => invoquer<string>("matrix_poker", { salon });
 
-/** Sondage ; `fin` : échéance Sion en ms depuis l'epoch (`app.sion.poll_ends_ts`). */
+/** Poll; `fin`: Sion deadline in ms since the epoch (`app.sion.poll_ends_ts`). */
 export const creerSondage = (
   salon: string,
   question: string,
@@ -200,18 +191,20 @@ export const creerSondage = (
   { secret = false, max = 1, fin }: { secret?: boolean; max?: number; fin?: number } = {},
 ) => invoquer<string>("matrix_creer_sondage", { salon, question, options, secret, max, fin: fin ?? null });
 
-/** Vote ; remplace le précédent, `[]` le retire. */
+/** Vote; replaces the previous one, `[]` removes it. */
 export const voter = (salon: string, sondage: string, reponses: string[]) =>
   invoquer<string>("matrix_voter", { salon, sondage, reponses });
 
 export const cloreSondage = (salon: string, sondage: string) => invoquer<string>("matrix_clore_sondage", { salon, sondage });
 
-/** Épingle, ou désépingle s'il l'était. */
+/** Pins, or unpins when it was pinned. */
 export const epingler = (salon: string, cible: string) => invoquer<void>("matrix_epingler", { salon, cible });
 
-/** Fichier : déposé par `stage_media` (`depot.ts`), puis
- *  envoyé — chiffré si le salon l'est. Dimensions, durée et miniature sont
- *  facultatives : l'APK envoie ses vidéos telles quelles. */
+/**
+ * File: staged by `stage_media` (`depot.ts`), then sent, encrypted when the
+ * room is. Dimensions, duration and thumbnail are optional: the APK sends its
+ * videos as they are.
+ */
 export async function envoyerFichier(
   salon: string,
   fichier: File,
@@ -232,10 +225,10 @@ export async function envoyerFichier(
   });
 }
 
-/** GIF du sélecteur, téléchargé et téléversé par le cœur (`sendImageUrl`). */
+/** GIF of the picker, downloaded and uploaded by the core (`sendImageUrl`). */
 export const envoyerImageUrl = (salon: string, url: string) => invoquer<string>("matrix_envoyer_image_url", { salon, url });
 
-/** Taille maximale d'un envoi annoncée par le serveur (`getMaxUploadSize`). */
+/** Largest upload size announced by the server (`getMaxUploadSize`). */
 export const tailleMaxEnvoi = () => invoquer<number>("matrix_taille_max_envoi");
 
 // ── Membres, salons, compte, administration (T4) ────────────────────────────
@@ -245,27 +238,34 @@ export interface MembreSalon {
   displayName: string;
   avatarUrl: string | null;
   powerLevel: number;
-  /** Présence reçue par Matrix ; absente si le serveur ne l'annonce pas. */
+  /**
+   * Presence received through Matrix; missing when the server does not announce
+   * it.
+   */
   presence?: MatrixPresence;
 }
 
-/** Ce que les écrans de gestion lisent d'un salon (`getRoomMembers`,
- *  `getUserPowerLevel`, `getStatePowerLevel`, `getInvitePowerLevel`,
- *  `canSendMessage`, règle d'accès). */
+/**
+ * What the management screens read of a room (`getRoomMembers`,
+ * `getUserPowerLevel`, `getStatePowerLevel`, `getInvitePowerLevel`,
+ * `canSendMessage`, join rule).
+ */
 export interface DetailsSalon {
   membres: MembreSalon[];
   adhesions?: { stateKey: string; content: Record<string, unknown>; sender?: string }[];
   moi: number;
   niveauEtat: number;
   niveauInvitation: number;
-  /** Optionnel pendant la transition depuis les binaires antérieurs. */
+  /** Optional: older cores do not send it. */
   niveauSuppression?: number;
   peutEcrire: boolean;
   regleAcces: string | null;
 }
 
-/** Le cœur code l'infini (créateur d'un salon v12) par `i64::MAX` ; le JS
- *  donne `Infinity`. */
+/**
+ * The core encodes infinity (creator of a v12 room) as `i64::MAX`; the
+ * interface uses `Infinity`.
+ */
 const niveauJs = (n: number) => (n >= Number.MAX_SAFE_INTEGER ? Infinity : n);
 
 export async function detailsSalon(salon: string, membresComplets = false): Promise<DetailsSalon> {
@@ -289,23 +289,23 @@ export const rejoindre = (salon: string) => invoquer<void>("matrix_rejoindre", {
 export const quitter = (salon: string) => invoquer<void>("matrix_quitter", { salon });
 export const renommerSalon = (salon: string, nom: string) => invoquer<void>("matrix_renommer_salon", { salon, nom });
 export const changerSujet = (salon: string, sujet: string) => invoquer<void>("matrix_changer_sujet", { salon, sujet });
-/** Règle d'accès ; un salon qui devient public est ouvert à tout le serveur. */
+/** Join rule; a room that becomes public is open to the whole server. */
 export const changerRegleAcces = (salon: string, publique: boolean) =>
   invoquer<void>("matrix_changer_regle_acces", { salon, publique });
-/** Création d'un salon (`createChannel`) ; public, il est ouvert à tout le serveur. */
+/** Creation of a room (`createChannel`); public, it is open to the whole server. */
 export const creerSalon = (nom: string, vocal: boolean, publique = true, chiffre = false, espace?: string, bibliotheque = false) =>
   invoquer<string>("matrix_creer_salon", { nom, vocal, publique, chiffre, ...(espace ? { espace, bibliotheque } : {}) });
 export const creerEspace = (nom: string, sujet: string, publique: boolean) => invoquer<string>("matrix_creer_espace", { nom, sujet, publique });
 export const rejoindreEspace = (adresse: string, via: string[]) => invoquer<string>("matrix_rejoindre_espace", { adresse, via });
 export const rejoindreAvecVia = (adresse: string, via: string[]) => invoquer<string>("matrix_rejoindre_avec_via", { adresse, via });
 export const hierarchieEspace = (espace: string, suivant?: string) => invoquer<{ rooms: import("./espacesService").SalonHierarchie[]; next_batch?: string }>("matrix_hierarchie_espace", { espace, suivant: suivant ?? null });
-/** MP avec un utilisateur, réutilisé s'il existe (`createOrGetDMRoom`). */
+/** Direct message with a user, reused when it exists (`createOrGetDMRoom`). */
 export const mpAvec = (utilisateur: string) => invoquer<string>("matrix_mp_avec", { utilisateur });
 
 export const changerAvatarSalon = async (salon: string, fichier: File) =>
   invoquer<void>("matrix_changer_avatar_salon", { salon, chemin: await deposer(fichier), mime: fichier.type || "application/octet-stream" });
 export const changerNom = (nom: string) => invoquer<void>("matrix_changer_nom", { nom });
-/** Avatar du compte ; rend son URL http. */
+/** Avatar of the account; returns its http URL. */
 export const changerAvatar = async (fichier: File) =>
   invoquer<string | null>("matrix_changer_avatar", { chemin: await deposer(fichier), mime: fichier.type || "application/octet-stream" });
 export const changerMotDePasse = (ancien: string, nouveau: string) =>
@@ -317,15 +317,17 @@ export interface Appareil {
   last_seen_ts?: number;
   last_seen_ip?: string;
 }
-/** Même forme que `getDevices` : `{ devices }`. */
+/** Same shape as `getDevices`: `{ devices }`. */
 export const appareils = async () => ({ devices: await invoquer<Appareil[]>("matrix_appareils") });
 export const supprimerAppareil = (appareil: string, motDePasse: string) =>
   invoquer<void>("matrix_supprimer_appareil", { appareil, motDePasse });
-/** Compte suspendu ? (sans changer le nom d'affichage, contrairement au JS). */
+/** Is the account suspended? (without changing the display name). */
 export const estSuspendu = () => invoquer<boolean>("matrix_est_suspendu");
-/** Ajout par le robot, invitation d'abord hors salon public, adhésion vérifiée. */
+/**
+ * Added by the bot, invited first when the room is not public, membership checked.
+ */
 export const forcerEntree = (cible: string, salon: string) => invoquer<void>("matrix_forcer_entree", { cible, salon });
-/** Prévient un compte validé dans sa conversation privée, comme un poke. */
+/** Notifies an approved account in its private conversation, like a poke. */
 export const annoncerValidation = (cible: string, texte: string) => invoquer<void>("matrix_annoncer_validation", { cible, texte });
 export interface EntreeAnnuaire {
   room_id: string;
@@ -334,45 +336,53 @@ export interface EntreeAnnuaire {
   num_joined_members?: number;
   room_type?: string;
   join_rule?: string;
-  /** Adhésion locale : `join`, `invite`, `knock`… */
+  /** Local membership: `join`, `invite`, `knock`… */
   membership?: string;
 }
-/** Annuaire public d'un serveur ; le mien sans `serveur`. */
+/** Public directory of a server; the user's own without `serveur`. */
 export const annuairePublic = (serveur?: string, terme?: string) =>
   invoquer<EntreeAnnuaire[]>("matrix_annuaire_public", { serveur: serveur ?? null, terme: terme ?? null });
 export const apercuAcces = (adresse: string, via: string[]) =>
   invoquer<{ id: string; nom: string | null; espace: boolean; regle: string; adhesion: string | null }>("matrix_apercu_acces", { adresse, via });
-/** Demande à entrer ; un modérateur accepte ou refuse. */
+/** Asks to join; a moderator accepts or refuses. */
 export const demanderAcces = (adresse: string, via: string[]) => invoquer<string>("matrix_demander_acces", { adresse, via });
-/** Suppression DÉFINITIVE du compte ; `effacer` retire aussi ses messages.
- *  La session locale est oubliée ensuite, comme à la déconnexion. */
+/**
+ * PERMANENT deletion of the account; `effacer` also removes its messages. The
+ * local session is then forgotten, as when signing out.
+ */
 export const supprimerCompte = (motDePasse: string, effacer: boolean) =>
   invoquer<void>("matrix_supprimer_compte", { motDePasse, effacer });
 
-// ── Entre membres : frappe, « vu par », signalement, ignorés, bannière ──────
+// --- Between members: typing, "seen by", reports, ignored users, banner ---
 
-/** Un membre tel que le salon l'affiche. */
+/** A member as the room shows them. */
 export interface Personne {
   id: string;
   nom: string;
   avatar?: string;
 }
-/** Qui écrit dans un salon (moi et les ignorés exceptés). */
+/** Who is typing in a room (except oneself and the ignored users). */
 export interface Frappe {
   salon: string;
   personnes: Personne[];
 }
-/** « Vu par » : pour chaque message affiché (par `eventId`), les membres
- *  dont la lecture s'arrête là. */
+/**
+ * "Seen by": for each displayed message (by `eventId`), the members whose
+ * reading stops there.
+ */
 export interface LecturesSalon {
   salon: string;
   lectures: Record<string, Personne[]>;
 }
 
-/** J'écris (ou plus) : le cœur ne prévient le serveur qu'au changement, ou
- *  toutes les 3 s au plus. */
+/**
+ * Typing (or no longer): the core only tells the server on a change, or every 3
+ * s at most.
+ */
 export const ecrire = (salon: string, actif: boolean) => invoquer<void>("matrix_ecrire", { salon, actif });
-/** Pusher HTTP de cet appareil (push Android via ntfy), format event_id_only. */
+/**
+ * HTTP pusher of this device (Android push through ntfy), event_id_only format.
+ */
 export const enregistrerPusher = (passerelle: string, cle: string, appId: string, appareil: string) =>
   invoquer<void>("matrix_enregistrer_pusher", { passerelle, cle, appId, appareil });
 export const retirerPusher = (cle: string, appId: string) => invoquer<void>("matrix_retirer_pusher", { cle, appId });
@@ -385,68 +395,86 @@ export async function surLectures(rappel: (l: LecturesSalon) => void): Promise<(
   const { listen } = await import("@tauri-apps/api/event");
   return listen<LecturesSalon>("matrix-lectures", (e) => rappel(e.payload));
 }
-/** Signale un message aux administrateurs du serveur. */
+/** Reports a message to the administrators of the server. */
 export const signaler = (salon: string, evenement: string, raison?: string) =>
   invoquer<void>("matrix_signaler", { salon, evenement, raison: raison ?? null });
 export const ignorer = (utilisateur: string) => invoquer<void>("matrix_ignorer", { utilisateur });
 export const nePlusIgnorer = (utilisateur: string) => invoquer<void>("matrix_ne_plus_ignorer", { utilisateur });
-/** Utilisateurs ignorés, lus sur le serveur. */
+/** Ignored users, read from the server. */
 export const ignores = () => invoquer<string[]>("matrix_ignores");
-/** Salons rejoints où cet utilisateur est aussi. */
+/** Joined rooms where this user is too. */
 export const salonsEnCommun = (utilisateur: string) => invoquer<string[]>("matrix_salons_en_commun", { utilisateur });
-/** Bannière de profil (MSC4427), en URL `sion-media`. */
+/** Profile banner (MSC4427), as a `sion-media` URL. */
 export const banniere = (utilisateur: string) => invoquer<string | null>("matrix_banniere", { utilisateur });
-/** Ma bannière ; sans fichier, elle est retirée. Rend sa nouvelle URL. */
+/**
+ * The user's own banner; without a file, it is removed. Returns its new URL.
+ */
 export const changerBanniere = async (fichier: File | null) =>
   invoquer<string | null>(
     "matrix_changer_banniere",
     fichier ? { chemin: await deposer(fichier), mime: fichier.type || "image/png" } : { chemin: null, mime: null },
   );
 
-/** Tout ce que le serveur propose pour se connecter et créer un compte
- *  (même lecture que l'ordinateur, sion-matrix/src/entree.rs). */
+/**
+ * Everything the server offers to sign in and create an account (same reading
+ * as on the computer, sion-matrix/src/entree.rs).
+ */
 export const sonderEntrees = (serveur: string) => invoquer<Entrees>("matrix_sonder_entrees", { serveur });
-/** Identifiant encore libre sur ce serveur ? */
+/** Is the identifier still free on this server? */
 export const verifierNom = (serveur: string, nom: string) => invoquer<Disponibilite>("matrix_verifier_nom", { serveur, nom });
-/** Règles de mot de passe du serveur de la session. */
+/** Password rules of the server of the session. */
 export const politiqueMotDePasse = () => invoquer<PolitiqueMotDePasse>("matrix_politique_mot_de_passe");
-/** Suit une entrée qui attend la personne : page à ouvrir, e-mail à confirmer. */
+/**
+ * Follows an entry that waits for the person: page to open, e-mail to confirm.
+ */
 export async function surEntree(rappel: (suivi: SuiviEntree) => void): Promise<() => void> {
   const { listen } = await import("@tauri-apps/api/event");
   return listen<SuiviEntree>("matrix-entree", (evenement) => rappel(evenement.payload));
 }
-/** Entre par la page du serveur, ou d'un fournisseur s'il est donné. */
+/** Enters through the page of the server, or of a provider when given. */
 export const entrerParNavigateur = (serveur: string, fournisseur: { id?: string } | null, creer: boolean) =>
   invoquer<void>("matrix_entrer_par_navigateur", { serveur, oauth: !fournisseur, fournisseur: fournisseur?.id ?? null, creer });
-/** Lien rendu par le navigateur ; `false` si aucune entrée ne l'attend. */
+/** Link returned by the browser; `false` when no entry is waiting for it. */
 export const retourNavigateur = (lien: string) => invoquer<boolean>("matrix_retour_navigateur", { lien });
 export const annulerEntree = () => invoquer<void>("matrix_annuler_entree");
 
-/** Où en est l'ordinateur qu'on connecte en scannant son QR code
- *  (sion-matrix/src/connexion_qr.rs). */
+/**
+ * Where the computer being connected by scanning its QR code stands
+ * (sion-matrix/src/connexion_qr.rs).
+ */
 export type SuiviAutorisation =
   | { type: "repos" }
   | { type: "rencontre" }
-  /** Deux chiffres à écrire sur l'ordinateur. */
+  /** Two digits to type on the computer. */
   | { type: "code"; code: string }
-  /** Page du serveur où accepter l'ordinateur. */
+  /** Page of the server where to accept the computer. */
   | { type: "page"; url: string }
   | { type: "finalisation" };
 export async function surAutorisation(rappel: (suivi: SuiviAutorisation) => void): Promise<() => void> {
   const { listen } = await import("@tauri-apps/api/event");
   return listen<SuiviAutorisation>("matrix-autorisation", (evenement) => rappel(evenement.payload));
 }
-/** Rend la main quand l'ordinateur a reçu sa session et les clés du compte. */
+/**
+ * Returns once the computer has received its session and the keys of the
+ * account.
+ */
 export const autoriserParQr = (octets: number[]) => invoquer<void>("matrix_autoriser_par_qr", { octets });
 export const annulerAutorisation = () => invoquer<void>("matrix_annuler_autorisation");
 export const renvoyerCourriel = () => invoquer<void>("matrix_renvoyer_courriel");
-/** Page du serveur où gérer ce compte ; `null` s'il a un mot de passe dans Sion. */
+/**
+ * Page of the server where to manage this account; `null` when it has a password in
+ * Sion.
+ */
 export const pageCompte = (action: "profil" | "supprimerAppareil" | "supprimerCompte", appareil?: string) =>
   invoquer<string | null>("matrix_page_compte", { action, appareil: appareil ?? null });
-/** Le token vaut-il encore ? `null` : pas vérifiable, l'inscription tranchera. */
+/**
+ * Is the token still valid? `null`: cannot be checked, the sign-up will decide.
+ */
 export const jetonInscriptionValide = (serveur: string, jeton: string) =>
   invoquer<boolean | null>("matrix_jeton_inscription_valide", { serveur, jeton });
-/** Invitation à créer un compte (lien de la page Sion, `sion:`, QR code). */
+/**
+ * Invitation to create an account (link of the Sion page, `sion:`, QR code).
+ */
 export interface Invitation {
   serveur: string;
   jeton: string;
@@ -454,10 +482,10 @@ export interface Invitation {
   expire?: number;
 }
 export const lireInvitation = (texte: string) => invoquer<Invitation | null>("matrix_lire_invitation", { texte });
-/** Lien de la page Sion pour une invitation (format de sion-matrix). */
+/** Link of the Sion page for an invitation (sion-matrix format). */
 export const lienInvitation = (invitation: Invitation) => invoquer<string>("matrix_lien_invitation", { invitation });
 
-/** Réponse d'un admin à une demande d'invitation : un lien, ou un refus. */
+/** Answer of an admin to an invitation request: a link, or a refusal. */
 export interface ReponseDemande {
   par: string;
   ts: number;
@@ -465,7 +493,7 @@ export interface ReponseDemande {
   expire?: number;
   note?: string;
 }
-/** Demande d'invitation d'un membre (sion-matrix › demandes). */
+/** Invitation request of a member (sion-matrix › demandes). */
 export interface DemandeInvitation {
   salon: string;
   event_id: string;
@@ -476,25 +504,30 @@ export interface DemandeInvitation {
   note?: string;
   reponse?: ReponseDemande;
 }
-/** Demandes des salons de demandes rejoints, et contacts admin publiés. */
+/** Requests of the joined request rooms, and published admin contacts. */
 export const demandesInvitation = () =>
   invoquer<{ requests: DemandeInvitation[]; contacts: string[] }>("matrix_demandes_invitation");
-/** Envoie une demande aux admins publiés ; `corps` et `nomSalon` déjà traduits. */
+/**
+ * Sends a request to the published admins; `corps` and `nomSalon` already
+ * translated.
+ */
 export const demanderInvitation = (corps: string, nomSalon: string, espace?: string, espaceNom?: string, note?: string) =>
   invoquer<{ room: string; event: string }>("matrix_demander_invitation", {
     corps, nomSalon, espace: espace ?? null, espaceNom: espaceNom ?? null, note: note ?? null,
   });
-/** Répond à une demande : le lien créé (et son échéance), ou un refus. */
+/** Answers a request: the created link (and its expiry), or a refusal. */
 export const repondreDemande = (salon: string, demande: string, corps: string, lien?: string, expire?: number, note?: string) =>
   invoquer<string>("matrix_repondre_demande", {
     salon, demande, corps, lien: lien ?? null, expire: expire ?? null, note: note ?? null,
   });
-/** Inscription puis connexion comme nouvel appareil (`registerUser` + `login`). */
+/** Sign-up then sign-in as a new device (`registerUser` + `login`). */
 export const inscrire = (serveur: string, demande: DemandeCompte) =>
   invoquer<void>("matrix_inscrire", { serveur, ...demande, jeton: demande.jeton ?? null, courriel: demande.courriel ?? null });
 
-/** Même erreur que `adminService.ts`, pour que les écrans d'administration
- *  n'aient rien à changer. */
+/**
+ * Same error as `adminService.ts`, so that the administration screens have
+ * nothing to change.
+ */
 export class ErreurApiAdmin extends Error {
   status: number;
   errcode?: string;
@@ -505,8 +538,10 @@ export class ErreurApiAdmin extends Error {
   }
 }
 
-/** Mandataire de l'API d'administration du serveur (`/_continuwuity/…`,
- *  suspension MSC4323) : la requête part de Rust, jeton compris. */
+/**
+ * Proxy of the administration API of the server (`/_continuwuity/…`, MSC4323
+ * suspension): the request leaves from Rust, token included.
+ */
 export async function requeteAdmin<T>(
   chemin: string,
   { methode = "GET", corps, authentifiee = false }: { methode?: string; corps?: unknown; authentifiee?: boolean } = {},
@@ -520,89 +555,89 @@ export async function requeteAdmin<T>(
   return r.corps as T;
 }
 
-/** Salon d'administration (`findAdminRoom`). */
+/** Administration room (`findAdminRoom`). */
 export const salonAdmin = () => invoquer<string | null>("matrix_salon_admin");
-/** Commande au robot d'administration ; rend sa réponse (`sendAdminCommand`). */
+/**
+ * Command to the administration bot; returns its answer (`sendAdminCommand`).
+ */
 export const commandeAdmin = (commande: string) => invoquer<string>("matrix_commande_admin", { commande });
 
-// ── Chiffrement et confiance (T5) ───────────────────────────────────────────
+// --- Encryption and trust ---
 
-/** Étapes de la vérification, identiques à `verificationStep` du store JS. */
+/** Steps of the verification, identical to `verificationStep` of the store. */
 export type EtapeVerification =
   | "idle" | "requesting" | "waiting" | "pret" | "comparing" | "confirmed"
   | "qr-scanne" | "qr-attente" | "done" | "cancelled" | "error";
 
 export interface EtatVerification {
   etape: EtapeVerification;
-  /** Les 7 emojis à comparer (`EmojiData` : `{ emoji, name }`). */
+  /** The 7 emojis to compare (`EmojiData`: `{ emoji, name }`). */
   emojis: { emoji: string; name: string }[];
   erreur?: string;
-  /** Étape `pret` : QR de vérification à afficher (octets en base64). */
+  /** `pret` step: verification QR code to show (base64 bytes). */
   qr?: string;
-  /** Étape `pret` : cet appareil peut scanner le QR de l'autre. */
+  /** `pret` step: this device can scan the QR code of the other one. */
   scanner?: boolean;
 }
 
 export const verification = () => invoquer<EtatVerification>("matrix_verification");
 
-/** Suit la vérification (demande reçue d'un autre appareil comprise). */
+/** Follows the verification (request received from another device included). */
 export async function surVerification(rappel: (etat: EtatVerification) => void): Promise<() => void> {
   const { listen } = await import("@tauri-apps/api/event");
   return listen<EtatVerification>("matrix-verification", (evenement) => rappel(evenement.payload));
 }
 
-/** Vérifier cet appareil par un autre appareil du compte (`startCrossDeviceVerification`). */
+/** Verify this device with another device of the account (`startCrossDeviceVerification`). */
 export const demarrerVerification = () => invoquer<void>("matrix_demarrer_verification");
 export const confirmerEmojis = () => invoquer<void>("matrix_confirmer_emojis");
 export const refuserEmojis = () => invoquer<void>("matrix_refuser_emojis");
 export const annulerVerification = () => invoquer<void>("matrix_annuler_verification");
-/** Étape `pret` : comparer des emojis plutôt que le QR. */
+/** `pret` step: compare emojis rather than the QR code. */
 export const verificationParEmojis = () => invoquer<void>("matrix_verification_emojis");
-/** Étape `pret` : octets du QR de l'autre appareil, lus par la caméra. */
+/**
+ * `pret` step: bytes of the QR code of the other device, read by the camera.
+ */
 export const verificationScanner = (octets: number[]) => invoquer<void>("matrix_verification_scanner", { octets });
-/** Étape `qr-scanne` : l'autre appareil a bien scanné notre QR. */
+/** `qr-scanne` step: the other device did scan the QR code of this one. */
 export const verificationConfirmerQr = () => invoquer<void>("matrix_verification_confirmer_qr");
 
-/** Jeton de connexion à usage unique pour un autre appareil (mot de passe
- *  redemandé par le serveur) ; `expireMs` : sa durée de vie. */
-export const jetonConnexion = (motDePasse: string) =>
-  invoquer<{ jeton: string; expireMs: number }>("matrix_jeton_connexion", { motDePasse });
-/** Connexion par le jeton lu dans le QR code d'un autre appareil. */
+/** Sign-in with the token read in the QR code of another device. */
 export const connecterJeton = (serveur: string, jeton: string) =>
   invoquer<void>("matrix_connecter_jeton", { serveur, jeton });
-/** QR code en SVG, dessiné par Sion (aucun service extérieur). */
+/** QR code as SVG, drawn by Sion (no outside service). */
 export const qrSvg = (source: { texte: string } | { octetsBase64: string }) =>
   invoquer<string>("qr_svg", { texte: null, octetsBase64: null, ...source });
 
 /** `checkDeviceVerified`. */
 export const appareilVerifie = () => invoquer<boolean>("matrix_appareil_verifie");
-/** `hasUndecryptableMessages`. */
-export const messagesIndechiffrables = () => invoquer<boolean>("matrix_messages_indechiffrables");
-/** Clé de récupération → appareil vérifié et clés restaurées ; rend le nombre
- *  de salons restaurés. Les fils se re-déchiffrent d'eux-mêmes. */
+/**
+ * Recovery key → verified device and restored keys; returns the number of
+ * restored rooms. The threads are decrypted again by themselves.
+ */
 export const restaurerParCle = (cle: string) => invoquer<number>("matrix_restaurer_par_cle", { cle });
-/** `tryAutoRestoreKeyBackup`, après une vérification. */
+/** `tryAutoRestoreKeyBackup`, after a verification. */
 export const restaurerAutomatiquement = () => invoquer<number>("matrix_restaurer_automatiquement");
 /** `checkNeedsBootstrap`. */
 export const aBesoinAmorcage = () => invoquer<boolean>("matrix_a_besoin_amorcage");
-/** Amorçage d'un compte neuf (`bootstrapAll`) ; rend la clé de récupération.
- *  Refusé par le cœur si le compte a déjà une identité ou un stockage de secrets. */
+/**
+ * Bootstrap of a new account (`bootstrapAll`); returns the recovery key. Refused by
+ * the core when the account already has an identity or a secret storage.
+ */
 export const amorcer = (motDePasse?: string) => invoquer<string>("matrix_amorcer", { motDePasse: motDePasse ?? null });
-/** `regenerateRecoveryKey` (la sauvegarde est gardée, seule la clé change). */
+/** `regenerateRecoveryKey` (the backup is kept, only the key changes). */
 export const nouvelleCleRecuperation = () => invoquer<string>("matrix_nouvelle_cle_recuperation");
 
-// ── Fonctions propres à Sion (T6) ───────────────────────────────────────────
+// --- Functions specific to Sion ---
 
-/** Salon de la soundboard (`findSoundboardRoom`). */
+/** Soundboard room (`findSoundboardRoom`). */
 export const salonSoundboard = () => invoquer<string | null>("matrix_salon_soundboard");
-/** `createOrSyncSoundboardRoom`. */
-export const creerOuSynchroniserSoundboard = () => invoquer<SoundboardCreationResult>("matrix_creer_ou_synchroniser_soundboard");
-/** `listSounds`, au format `SoundEntry`. */
+/** `listSounds`, in the `SoundEntry` format. */
 export const sons = (salon?: string) => invoquer<SoundEntry[]>("matrix_sons", salon ? { salon } : undefined);
-/** `listMemes`, au format `MemeEntry`. */
+/** `listMemes`, in the `MemeEntry` format. */
 export const memes = (salon?: string) => invoquer<MemeEntry[]>("matrix_memes", salon ? { salon } : undefined);
 
-/** `uploadSound` : même contrôles (audio, 1 Mo, 20 s ; la durée est mesurée ici). */
+/** `uploadSound`: same checks (audio, 1 MB, 20 s; the duration is measured here). */
 export async function ajouterSon(
   fichier: File,
   label: string,
@@ -621,7 +656,7 @@ export async function ajouterSon(
   });
 }
 
-/** `editSound` ; dans `voix`, une clé absente laisse le champ, `null` l'efface. */
+/** `editSound`; in `voix`, a missing key leaves the field, `null` erases it. */
 export const modifierSon = (
   eventId: string,
   label: string,
@@ -632,14 +667,14 @@ export const modifierSon = (
   salon?: string,
 ) => invoquer<void>("matrix_modifier_son", { eventId, label, categorie, emoji, gain, changements: voix, ...(salon ? { salon } : {}) });
 
-/** Nom et emoji d'un meme (édition `m.replace`) ; `null` retire l'emoji. */
+/** Name and emoji of a meme (`m.replace` edit); `null` removes the emoji. */
 export const modifierMeme = (eventId: string, label: string, emoji: string | null, categorie?: string, salon?: string) =>
   invoquer<void>("matrix_modifier_meme", { eventId, label, emoji, categorie: categorie ?? null, ...(salon ? { salon } : {}) });
 
 /** `deleteSound` / `supprimerMeme`. */
 export const supprimerDuSoundboard = (eventId: string, salon?: string) => invoquer<void>("matrix_supprimer_du_soundboard", { eventId, ...(salon ? { salon } : {}) });
 
-/** Un événement `com.sion.*` du fil, tel que le cœur le relaie. */
+/** A `com.sion.*` event of the thread, as the core relays it. */
 export interface EvenementSion {
   salon: string;
   eventId: string;
@@ -649,67 +684,72 @@ export interface EvenementSion {
   content: Record<string, unknown>;
 }
 
-/** Suit les événements `com.sion.*` (transcriptions, éjection vocale…). */
+/**
+ * Follows the `com.sion.*` events (transcriptions, removal from a voice room…).
+ */
 export async function surEvenementsSion(rappel: (ev: EvenementSion) => void): Promise<() => void> {
   const { listen } = await import("@tauri-apps/api/event");
   return listen<EvenementSion>("matrix-evenement-sion", (evenement) => rappel(evenement.payload));
 }
 
-/** Événement quelconque (`com.sion.transcript`, `com.sion.voice_kick`…). */
+/** Any event (`com.sion.transcript`, `com.sion.voice_kick`…). */
 export const envoyerEvenement = (salon: string, typeEvenement: string, contenu: Record<string, unknown>) =>
   invoquer<string>("matrix_envoyer_evenement", { salon, typeEvenement, contenu });
 export const envoyerEtat = (salon: string, typeEvenement: string, cle: string, contenu: Record<string, unknown>) =>
   invoquer<void>("matrix_envoyer_etat", { salon, typeEvenement, cle, contenu });
 export const etats = (salon: string, typeEvenement: string) =>
   invoquer<{ stateKey: string; content: Record<string, unknown>; sender?: string }[]>("matrix_etats", { salon, typeEvenement });
-/** Historique filtré par types, du plus ancien au plus récent (réunions transcrites). */
+/** History filtered by types, oldest first (transcribed meetings). */
 export const historiqueFiltre = (salon: string, types: string[]) => invoquer<EvenementSion[]>("matrix_historique_filtre", { salon, types });
 
 /** `getRoomClientVersions`. */
 export const versionsSalon = (salon: string) => invoquer<SionMemberVersion[]>("matrix_versions_salon", { salon });
-/** `publishClientVersion` ; rend le nombre de salons où la version a été annoncée. */
+/**
+ * `publishClientVersion`; returns the number of rooms where the version was
+ * announced.
+ */
 export const publierVersion = (version: string, os: string) => invoquer<number>("matrix_publier_version", { version, os, ts: Date.now() });
 /** `ouvrirDroitAnnonceVersion`. */
 export const ouvrirDroitVersion = () => invoquer<number>("matrix_ouvrir_droit_version");
 /** `refreshDeviceVersionLabel`. */
 export const rafraichirNomAppareil = (nom: string) => invoquer<boolean>("matrix_rafraichir_nom_appareil", { nom });
 
-/** URL `sion-media` d'un mxc (sons, voix, memes), téléchargé authentifié par le cœur. */
+/**
+ * `sion-media` URL of an mxc (sounds, voices, memes), downloaded with authentication by
+ * the core.
+ */
 export const urlMedia = (mxc: string) => invoquer<string | null>("matrix_url_media", { mxc });
 
-/** `client.setPusher` (JSON du protocole ; `kind: null` retire le pousseur). */
-export const definirPousseur = (pousseur: Record<string, unknown>) => invoquer<void>("matrix_definir_pousseur", { pousseur });
-/** `client.deletePushRule`. */
-export const supprimerReglePush = (portee: string, genre: string, regle: string) =>
-  invoquer<void>("matrix_supprimer_regle_push", { portee, genre, regle });
-
-/** `client.addPushRule` : `regle` peut être un identifiant de salon. */
+/** `client.addPushRule`: `regle` may be a room identifier. */
 export const definirReglePush = (portee: string, genre: string, regle: string, corps: Record<string, unknown>) =>
   invoquer<void>("matrix_definir_regle_push", { portee, genre, regle, corps });
 
-// ── Voix (étape 3) ─────────────────────────────────────────────────────────
-// Le cœur tient l'appartenance à l'appel et les clés des médias, qu'il remet
-// lui-même au moteur vocal natif : l'interface ne voit que l'adresse et le
-// jeton du serveur média.
+// --- Voice ---
+//
+// The core holds the membership of the call and the keys of the media, which it
+// hands to the native voice engine itself: the interface only sees the address
+// and the token of the media server.
 
 export interface ConnexionVoix {
   salon: string;
-  /** `wss://…` du serveur média. */
+  /** `wss://…` of the media server. */
   url: string;
   jeton: string;
-  /** Salon chiffré : médias chiffrés avec les clés du cœur. */
+  /** Encrypted room: media encrypted with the keys of the core. */
   chiffre: boolean;
-  /** Notre identité sur le serveur média (`@moi:serveur:APPAREIL`). */
+  /** The user's identity on the media server (`@me:server:DEVICE`). */
   identite: string;
 }
 
-/** Rejoint l'appel d'un salon (la session précédente est quittée). */
+/** Joins the call of a room (the previous session is left). */
 export const rejoindreVoix = (salon: string) => invoquer<ConnexionVoix>("matrix_rejoindre_voix", { salon });
-/** Quitte l'appel (départ publié dans l'état du salon). */
+/** Leaves the call (departure published in the state of the room). */
 export const quitterVoix = () => invoquer<void>("matrix_quitter_voix");
-/** Mute et sourdine annoncés dans l'appartenance ; `false` hors appel. */
+/** Mute and deafened announced in the membership; `false` outside a call. */
 export const etatVoix = (muet: boolean, sourd: boolean) => invoquer<boolean>("matrix_etat_voix", { muet, sourd });
-/** « On ne m'entend pas » : appartenance republiée, clé renouvelée ; `false` hors appel. */
+/** "Nobody hears me": membership published again, key renewed; `false` outside a call. */
 export const republierVoix = () => invoquer<boolean>("matrix_republier_voix");
-/** Remet toutes les clés connues au moteur vocal qui vient de se connecter. */
+/**
+ * Hands all the known keys again to the voice engine that has just connected.
+ */
 export const rejouerClesVoix = () => invoquer<number>("matrix_rejouer_cles_voix");

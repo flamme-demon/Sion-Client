@@ -1,4 +1,4 @@
-import { useCallback, lazy, Suspense, useEffect, useState, type DragEvent } from "react";
+import { useCallback, lazy, Suspense, useState, type DragEvent } from "react";
 import { ChatHeader } from "../chat/ChatHeader";
 import { CameraLifecycle } from "../chat/CameraControls";
 import { CameraStrip } from "../chat/CameraStrip";
@@ -13,17 +13,16 @@ import { DropZone } from "../chat/DropZone";
 import { Bulle } from "./Bulle";
 import { PanneauLateral, CiblesModules } from "./PanneauLateral";
 import { RailServeurs } from "./RailServeurs";
-import { MIME_PANNEAU, useLayoutStore } from "../../stores/useLayoutStore";
+import { useLayoutStore } from "../../stores/useLayoutStore";
 import { useAppStore } from "../../stores/useAppStore";
 import { useLiveKitStore } from "../../stores/useLiveKitStore";
 import { useIsMobile } from "../../hooks/useIsMobile";
 import { usePanneauxVisibles } from "../../hooks/usePanneauxVisibles";
 import { MOBILE_VOICE_BAR_HEIGHT } from "../mobile/MobileVoiceBar";
 
-// La vue de partage d'écran (1700+ lignes, tout le pipeline curseurs/flux
-// natif) ne rejoint le bundle qu'au premier partage actif (perf mémoire,
-// 2026-09-12). Sans partage elle rendait `null` de toute façon ; le portail
-// `hasActiveShare` reproduit exactement cette condition d'affichage.
+// The screen share view only joins the bundle with the first active share
+// (memory). Without a share it rendered `null` anyway; the `hasActiveShare`
+// guard reproduces exactly this condition.
 const ScreenShareView = lazy(() =>
   import("../chat/ScreenShareView").then((m) => ({ default: m.ScreenShareView })),
 );
@@ -38,20 +37,17 @@ export function MainArea() {
   const positionsPanneaux = useLayoutStore((s) => s.positionsPanneaux);
   const panneauxDesDeuxCotes = panneauxVisibles.some((id) => positionsPanneaux[id] === "left")
     && panneauxVisibles.some((id) => (positionsPanneaux[id] ?? "right") === "right");
-  // Portail du chunk paresseux, **collant** : on monte la vue dès qu'un
-  // partage est vu et on la garde montée (son early-return gère l'absence de
-  // partage, comme avant le chargement paresseux). Sans ce latch, un
-  // re-partage qui ferait clignoter le drapeau dans le store démonterait la
-  // vue et l'image/disposition serait perdue.
+  // **Sticky** gate of the lazy chunk: the view is mounted as soon as a share
+  // is seen and stays mounted (its early return handles the absence of a
+  // share). Without this latch, a new share that makes the flag flicker in the
+  // store would unmount the view and lose the picture and the layout.
   const hasActiveShare = useLiveKitStore((s) => s.participants.some((p) => p.isScreenSharing));
   const [shareViewMounted, setShareViewMounted] = useState(hasActiveShare);
-  useEffect(() => {
-    if (hasActiveShare) setShareViewMounted(true);
-  }, [hasActiveShare]);
-  // Les fonds du chat et des panneaux se règlent dans l'apparence.
+  if (hasActiveShare && !shareViewMounted) setShareViewMounted(true);
+  // The backgrounds of the chat and of the panels are set in the appearance.
 
   const handleDragOver = useCallback((e: DragEvent) => {
-    if (e.dataTransfer.types.includes(MIME_PANNEAU) || useLayoutStore.getState().panneauEnDeplacement) return;
+    if (useLayoutStore.getState().panneauEnDeplacement) return;
     e.preventDefault();
     setDraggingOver(true);
   }, [setDraggingOver]);
@@ -64,7 +60,7 @@ export function MainArea() {
   }, [setDraggingOver]);
 
   const handleDrop = useCallback((e: DragEvent) => {
-    if (e.dataTransfer.types.includes(MIME_PANNEAU) || useLayoutStore.getState().panneauEnDeplacement) return;
+    if (useLayoutStore.getState().panneauEnDeplacement) return;
     e.preventDefault();
     setDraggingOver(false);
     const files = e.dataTransfer.files;

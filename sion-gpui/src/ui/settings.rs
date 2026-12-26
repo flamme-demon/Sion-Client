@@ -73,8 +73,8 @@ impl SionApp {
                     if let Some(error) = &trust.erreur {
                         body = body.child(self.caption(error.clone()));
                     }
-                    if let Some(image) = &self.verification_qr {
-                        if trust.qr.is_some() {
+                    if let Some(image) = &self.verification_qr
+                        && trust.qr.is_some() {
                             body = body
                                 .child(
                                     img(image.clone())
@@ -96,7 +96,6 @@ impl SionApp {
                                     cx,
                                 ));
                         }
-                    }
                     if trust.etape == "qr-scanne" {
                         body = body.child(
                             self.button(
@@ -201,7 +200,7 @@ impl SionApp {
                 }
                 body = body.child(self.button(
                     "refresh-ignored",
-                    t("admin.pending.refresh"),
+                    t("common.refresh"),
                     UiAction::Query(Query::Ignored, String::new()),
                     cx,
                 ));
@@ -321,8 +320,8 @@ impl SionApp {
                 self.refresh_list();
             }
             "video-import-auto" => {
-                // L'interrupteur vit dans le dialogue vidéo : une requête en
-                // vol le grise, une bascule concurrente est ignorée.
+                // The switch lives in the video dialog: a request in flight
+                // greys it out, a concurrent toggle is ignored.
                 if self
                     .chat_video
                     .as_ref()
@@ -361,13 +360,13 @@ impl SionApp {
                     };
             }
             "share-cursor-overlay" => {
-                // Tauri bascule l'overlay immédiatement si un partage tourne.
+                // The overlay is toggled at once when a share is running.
                 self.preferences.share_cursor_overlay = !self.preferences.share_cursor_overlay;
             }
             "global-shortcuts" => {
                 self.preferences.global_shortcuts = !self.preferences.global_shortcuts;
                 self.backend
-                    .dispatch(Action::Shortcuts(self.preferences.clone()));
+                    .dispatch(Action::Shortcuts(Box::new(self.preferences.clone())));
             }
             "push-to-talk" => self.preferences.push_to_talk = !self.preferences.push_to_talk,
             "voice-cues" => {
@@ -384,13 +383,13 @@ impl SionApp {
         }
         self.persist();
         if key == "video-import-auto" {
-            // Réglage propre au dialogue vidéo : ni audio ni partage à
-            // resynchroniser, et le dialogue s'est déjà rafraîchi.
+            // Setting of the video dialog: neither audio nor share to
+            // synchronise again, and the dialog has already refreshed itself.
             return;
         }
         if key.starts_with("share-") {
-            // Les réglages de partage n'ont rien à voir avec les périphériques
-            // audio : le moteur mémorise et ajuste l'overlay immédiatement.
+            // The share settings have nothing to do with the audio devices: the
+            // engine remembers them and adjusts the overlay at once.
             self.sync_share_preferences();
         } else {
             self.sync_voice_settings();
@@ -404,8 +403,8 @@ impl SionApp {
         preferences.active_space = None;
         preferences.sound_counts.clear();
         preferences.meme_counts.clear();
-        // Profils de navigateur retenus par site : propres à cet appareil
-        // (dossiers locaux), ils ne quittent jamais l'appareil.
+        // Browser profiles remembered per site: specific to this device (local
+        // folders), they never leave it.
         preferences.video_sites.clear();
         let tx = self.backend.events.clone();
         self.backend.runtime.spawn(async move {
@@ -443,7 +442,7 @@ impl SionApp {
                 let event = match serde_json::from_slice::<Preferences>(&file.read().await) {
                     Ok(mut preferences) => {
                         preferences.normalize();
-                        Event::Preferences(preferences)
+                        Event::Preferences(Box::new(preferences))
                     }
                     Err(error) => Event::Failed {
                         id: None,
@@ -457,9 +456,9 @@ impl SionApp {
 }
 
 impl SionApp {
-    /// Rubrique Caméra : l'appareil, puis les effets en sections (mêmes
-    /// tuiles que la modale caméra, cinq par rangée), les réglages en lignes
-    /// à interrupteur et la remise à zéro.
+    /// Camera section: the device, then the effects in sections (same tiles as
+    /// the camera dialog, five per row), the settings as lines with a switch
+    /// and the reset.
     fn render_camera_settings(&mut self, cx: &mut Context<Self>) -> Stateful<Div> {
         use super::settings_kit::KitButton;
         let settings = self.camera_effects.editing.clone();
@@ -470,7 +469,6 @@ impl SionApp {
         let mut name = t("gpui.ui.default_camera").to_owned();
         #[allow(unused_mut)]
         let mut choices = vec![(name.clone(), UiAction::CameraOption("device", json!("")))];
-        #[cfg(feature = "native-voice")]
         if let Some(devices) = self.audio_devices["camera"].as_array() {
             for device in devices {
                 let label = device["label"]

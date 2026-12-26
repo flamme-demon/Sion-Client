@@ -86,8 +86,8 @@ async function fetchPreview(url: string): Promise<LinkPreviewData | null> {
   const failAt = failureCache.get(url);
   if (failAt && Date.now() - failAt < FAILURE_TTL_MS) return null;
 
-  // Un même lien peut apparaître dans plusieurs messages, ou être remonté
-  // par React en dev. Tous attendent la même requête, y compris sa reprise.
+  // The same link may appear in several messages, or be mounted again by React
+  // in development. They all wait for the same request, retry included.
   const pending = pendingPreviews.get(url);
   if (pending) return pending;
   const request = fetchPreviewUncached(url).finally(() => pendingPreviews.delete(url));

@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""Contrôle du bandeau d'erreur global GPUI.
+"""Checks the global error banner of GPUI.
 
-Le bandeau doit être une carte opaque en haut de la zone de contenu, sous
-l'en-tête du salon. Un clic réel dans la carte ne doit pas atteindre le
-gestionnaire racine qui referme l'administration ; « Fermer » ne doit effacer
-que l'erreur, laisser `admin.open` et la surface active inchangés. Un clic hors
-de la carte doit continuer à fermer l'administration normalement.
+The banner must be an opaque card at the top of the content area, under the
+header of the room. A real click in the card must not reach the root handler
+that closes the administration; "Close" must only erase the error and leave
+`admin.open` and the active surface unchanged. A click outside the card must
+still close the administration normally.
 
-Fixture synthétique `parity-admin-error-banner`, données fictives, profil
-temporaire, aucun compte ni serveur réel.
+Synthetic fixture `parity-admin-error-banner`, fictitious data, temporary
+profile, no real account or server.
 """
 import importlib.util
 import json
@@ -69,7 +69,9 @@ def exercise(window, process, log, destination):
         return f.load("preview-layout.json")
 
     def read(name):
-        """Lit un rectangle volatile, sans course avec la réécriture du JSON."""
+        """Reads a volatile rectangle, without racing with the rewriting of the
+        JSON.
+        """
         deadline = time.monotonic() + 5.
         while time.monotonic() < deadline and process.poll() is None:
             try:
@@ -129,9 +131,9 @@ def exercise(window, process, log, destination):
         return card, message, button
 
     def assert_opaque(path, card):
-        # Pixel dans le rembourrage gauche, à mi-hauteur : ni texte, ni bord,
-        # ni coin arrondi. Une carte opaque doit peindre exactement le token
-        # `color-error` du thème sombre par défaut.
+        # Pixel in the left padding, at mid-height: neither text, nor edge, nor
+        # rounded corner. An opaque card must paint exactly the `color-error`
+        # token of the default dark theme.
         expected = THEMES["sion-dark"]["color-error"]
         actual = pixel_color(path, card[0] + 6., card[1] + card[3] / 2.)
         target = tuple(int(expected.lstrip("#")[index:index + 2], 16) for index in (0, 2, 4))
@@ -139,8 +141,8 @@ def exercise(window, process, log, destination):
             f"fond non opaque : pixel {actual}, token attendu {target}"
         )
 
-    # Les deux thèmes doivent garder un libellé lisible dans la carte et sur le
-    # bouton (paires error/on-error inversées).
+    # Both themes must keep a readable label in the card and on the button
+    # (error/on-error pairs swapped).
     for theme in ("sion-dark", "sion-light"):
         ratio = contrast(THEMES[theme]["color-error"], THEMES[theme]["color-on-error"])
         assert ratio >= 4.5, f"contraste insuffisant dans {theme}: {ratio:.2f}"
@@ -160,8 +162,8 @@ def exercise(window, process, log, destination):
     card = stable["global-error"]
     assert_opaque(path, card)
 
-    # Un clic dans le texte de la carte ne ferme rien, n'ouvre rien et
-    # n'atteint pas le témoin interactif placé dessous.
+    # A click in the text of the card closes nothing, opens nothing and does not
+    # reach the interactive control placed below.
     f.click("error-message")
     time.sleep(.25)
     assert state()["global_error"] and not state()["open"], "Un clic dans la carte a changé l'administration"
@@ -171,7 +173,7 @@ def exercise(window, process, log, destination):
     assert not witness_file.exists(), "Un clic dans le rembourrage de la carte a atteint le témoin dessous"
     assert not state()["open"], "Un clic dans la carte a ouvert l'administration"
 
-    # Fenêtre étroite : le texte et le bouton restent dans la carte.
+    # Narrow window: the text and the button stay in the card.
     f.xdo("windowsize", "--sync", window, 560, 720)
     time.sleep(1.0)
     f.wait(lambda: geometry()[0] <= 562, "La fenêtre n'a pas été redimensionnée")
@@ -187,8 +189,8 @@ def exercise(window, process, log, destination):
     f.wait(lambda: geometry()[0] >= 1438, "La fenêtre n'a pas retrouvé sa taille")
     f.wait(lambda: read("main")[2] > 1000., "La zone de contenu n'a pas retrouvé sa largeur")
 
-    # Ouvrir l'administration avec l'erreur déjà présente, puis cliquer dans
-    # la carte : le listener racine ne doit pas recevoir le mouse down.
+    # Open the administration with the error already there, then click in the
+    # card: the root listener must not receive the mouse down.
     f.click("header-admin")
     f.wait(lambda: state()["open"] and "admin-panel" in layout(), "Le panneau admin ne s'ouvre pas")
     before_panel = read("admin-panel")
@@ -203,7 +205,7 @@ def exercise(window, process, log, destination):
     assert not witness_file.exists(), "Un clic dans la carte a atteint le témoin dessous"
     assert read("admin-panel") == before_panel, "Le panneau admin a bougé sous la carte"
 
-    # Vrai clic down/up sur Fermer : seul self.error disparaît.
+    # Real down/up click on Close: only self.error disappears.
     f.click("dismiss-error")
     f.wait(lambda: state()["global_error"] is None, "Fermer n'efface pas l'erreur")
     f.wait(lambda: not probes_present(), "Les sondes du bandeau survivent à sa disparition")
@@ -218,25 +220,25 @@ def exercise(window, process, log, destination):
     assert after_state == before_state, f"État admin modifié par Fermer : {before_state} -> {after_state}"
     f.capture("admin-dismissed")
 
-    # Réinjection : un clic hors de la carte doit continuer à fermer
-    # l'administration par le chemin normal.
+    # Injected again: a click outside the card must still close the
+    # administration the normal way.
     command("Réponse périmée")
     f.wait(lambda: state()["global_error"] == "Réponse périmée" and probes_present(), "Réinjection absente")
     assert state()["open"], "L'administration s'est fermée avant le clic extérieur"
-    # Point dans la gouttière de la fenêtre, hors de tout enfant interactif :
-    # le listener racine doit recevoir le clic et fermer l'administration.
+    # Point in the gutter of the window, outside any interactive child: the root
+    # listener must receive the click and close the administration.
     outside = read("workspace")
     f.point(outside[0] + 6., outside[1] + outside[3] - 6.)
     f.xdo("click", 1)
     f.wait(lambda: not state()["open"], "Un clic hors de la carte ne ferme plus l'administration")
     assert state()["global_error"] == "Réponse périmée", "Le clic extérieur a effacé l'erreur"
-    # La fermeture de l'admin élargit la zone de contenu : attendre que la
-    # carte ait repris sa place avant de viser le bouton, puis rejouer le clic
-    # synthétique si Lavapipe l'a perdu (oracle : l'erreur reste visible).
+    # Closing the administration widens the content area: wait until the card is
+    # back in place before aiming at the button, then repeat the synthetic click
+    # if Lavapipe lost it (the error stays visible).
     f.wait(lambda: read("main")[2] > 1000., "La zone de contenu n'a pas repris sa largeur après fermeture admin")
     f.wait(lambda: read("global-error")[0] > 500., "Le bandeau n'a pas repris sa place après fermeture admin")
 
-    # Admin fermé : Fermer reste local et ne rouvre aucune surface.
+    # Administration closed: Close stays local and opens no surface.
     dismissal_attempts = 0
     for attempt in range(3):
         dismissal_attempts += 1
@@ -254,8 +256,8 @@ def exercise(window, process, log, destination):
     assert state()["open"] is False, "Fermer a rouvert l'administration"
     assert f.status()["blocking_overlay"] is False, "Fermer admin fermé a créé un voile"
 
-    # Disparition automatique (délai court fixé par le harnais) : suspendue
-    # tant que la souris est sur la carte, puis le bandeau part seul.
+    # Automatic disappearance (short delay set by the harness): suspended while
+    # the mouse is on the card, then the banner leaves by itself.
     short = "Attends quelques secondes avant de relancer un mème."
     (f.profile / "preview-error-command.json").write_text(
         json.dumps({"message": short, "dismiss_ms": 1200})
@@ -271,7 +273,7 @@ def exercise(window, process, log, destination):
     f.wait(lambda: state()["global_error"] is None and not probes_present(), "Le bandeau ne disparaît pas seul")
     waited = time.monotonic() - started
     assert waited > .8, f"Le bandeau est parti avant la fin du délai ({waited:.2f} s)"
-    # Le même message reposé repart pour un délai complet.
+    # The same message set again starts a full delay.
     (f.profile / "preview-error-command.json").write_text(
         json.dumps({"message": short, "dismiss_ms": 1200})
     )

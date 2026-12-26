@@ -1,42 +1,42 @@
 #!/usr/bin/env python3
-"""Harnais du parcours inline Voix (branchement `UiAction::VoicePanel`).
+"""Harness of the inline Voice path (`UiAction::VoicePanel`).
 
-La carte d'une voix ouvre le formulaire inline ; le canal DÉMO
-`preview-voice-panel-command.json` n'existe que sur `parity-board-voices*`,
-avec `SION_PREVIEW_VOICE_PANEL=1`. `preview-voice-command.json` reste réservé
-aux badges vocaux.
+The card of a voice opens the inline form; the DEMO channel
+`preview-voice-panel-command.json` only exists on `parity-board-voices*`, with
+`SION_PREVIEW_VOICE_PANEL=1`. `preview-voice-command.json` stays reserved for the voice
+badges.
 
-Protocole démo, un seul canal borné, aucune synthèse ni publication :
+Demo protocol, a single bounded channel, no synthesis or publication:
 
-  `<profil>/preview-voice-panel-command.json` — écrit ici par remplacement atomique,
-  supprimé par le hook après traitement :
-    { "demo": "models", "data": { ... } }        // réponse exacte Query::Models
-    { "demo": "generated", "request": N, "local_audio": "<profil>/flow.wav" }
-    { "demo": "late", "request": N, "local_audio": "<profil>/flow.wav" }
-    { "demo": "failed", "request": N, "message": "..." }
-    { "demo": "progress", "request": N, "percent": M }
-    { "demo": "install-progress", "request": N, "percent": M }
-    { "demo": "installed", "request": N, "data": { ... } }
-    { "demo": "install-failed", "request": N, "message": "..." }
-  Maximum 9 commandes par scénario ; toute autre clé est refusée par le hook.
-  `local_audio` doit être un WAV régulier enfant du profil, sinon refusé.
+`<profile>/preview-voice-panel-command.json`, written here with an atomic replacement,
+deleted by the hook once handled:
+  { "demo": "models", "data": { ... } }        // exact answer to Query::Models
+  { "demo": "generated", "request": N, "local_audio": "<profile>/flow.wav" }
+  { "demo": "late", "request": N, "local_audio": "<profile>/flow.wav" }
+  { "demo": "failed", "request": N, "message": "..." }
+  { "demo": "progress", "request": N, "percent": M }
+  { "demo": "install-progress", "request": N, "percent": M }
+  { "demo": "installed", "request": N, "data": { ... } }
+  { "demo": "install-failed", "request": N, "message": "..." }
+At most 9 commands per scenario; any other key is refused by the hook. `local_audio`
+must be a regular WAV file inside the profile, otherwise it is refused.
 
-  `<profil>/preview-voice-panel-trace.json` — écrit par le hook, lu par `Fixture.load` :
-    { "native": [ { "command": "tts-generate", "fields": { ... } } ],
-      "opened": N, "closed": N, "cancel": [N, ...], "last_request": N,
-      "late": N, "failed": N, "progress": N, "player": N }
+`<profile>/preview-voice-panel-trace.json`, written by the hook, read by `Fixture.load`:
+  { "native": [ { "command": "tts-generate", "fields": { ... } } ],
+    "opened": N, "closed": N, "cancel": [N, ...], "last_request": N,
+    "late": N, "failed": N, "progress": N, "player": N }
 
-Le WAV est une tonalité locale de 0,4 s fabriquée **dans le profil** du
-scénario. Aucune commande ne déclenche audio.cpp, un téléchargement, une
-écriture Matrix ou une diffusion ; aucune publication n'est jamais demandée.
+The WAV is a local 0.4 s tone made **in the profile** of the scenario. No command starts
+audio.cpp, a download, a Matrix write or a playback to others; no publication is ever
+asked for.
 
-Prouvé une fois branché : clic réel sur une voix → formulaire inline (aucun
-`dialog`), modèle sélectionné peint, texte saisi au clavier, payload
-`tts-generate` figé, résultat préécoutable, `Retour` qui annule, réponse
-tardive ignorée. Le second flow (`exercise_install`) prouve en plus le clic
-d'installation moteur/modèle, les payloads, progrès, succès et l'erreur croisée
-sans réseau. Non prouvé : téléchargement réel, génération réelle, publication,
-diffusion, et l'annulation d'une publication déjà partie (impossible).
+Proved: real click on a voice → inline form (no `dialog`), selected model painted, text
+typed on the keyboard, frozen `tts-generate` payload, result that can be listened to,
+`Back` that cancels, late answer ignored. The second flow (`exercise_install`) also
+proves the click that installs the engine/model, the payloads, progress, success and the
+crossed error without a network. Not proved: a real download, a real generation,
+publication, playback to others, and the cancellation of a publication already sent
+(impossible).
 """
 from __future__ import annotations
 
@@ -56,16 +56,16 @@ BINAIRE = Path(
     os.environ.get("SION_GPUI_BIN", ROOT / "src-tauri/target/debug/sion-gpui")
 )
 DESTINATION = ROOT / "sion-gpui/artifacts/voice-panel-flow"
-# WAV public du harnais, fourni à la place du téléchargement Matrix de la
-# référence ; il traverse le vrai décodeur et le vrai lecteur PCM.
+# Public WAV of the harness, given in place of the Matrix download of the
+# reference; it goes through the real decoder and the real PCM player.
 REFERENCE_FIXTURE = DESTINATION / "voice-reference-fixture.wav"
 VOICE_CARD = "voice-card-$voice-1"
-# `preview-voice-command.json` appartient déjà aux badges vocaux : le volet
-# Voix a son propre canal, borné au scénario `parity-board-voices`.
+# `preview-voice-command.json` already belongs to the voice badges: the Voice
+# panel has its own channel, limited to the scenario `parity-board-voices`.
 COMMAND = "preview-voice-panel-command.json"
 TRACE = "preview-voice-panel-trace.json"
-# Preuve croisée FR/EN de la mention sous le champ fermé, remplie par chaque
-# scénario et comparée après la boucle (même processus).
+# Crossed FR/EN proof of the mention under the closed field, filled in by each
+# scenario and compared after the loop (same process).
 PREUVES: dict[str, tuple[list[float], int]] = {}
 
 
@@ -80,7 +80,7 @@ def _ui():
 
 
 def tone(path: Path, seconds: float = 0.4, rate: int = 24_000) -> Path:
-    """Tonalité locale mono 24 kHz — aucun son réel, aucun réseau."""
+    """Local mono 24 kHz tone: no real sound, no network."""
     frames = int(seconds * rate)
     with wave.open(str(path), "wb") as out:
         out.setnchannels(1)
@@ -108,7 +108,7 @@ def models() -> dict:
 
 
 def models_utilisateur() -> dict:
-    """Catalogue exact de la capture : seuls Qwen est installé, en 3e."""
+    """Exact catalog of the capture: only Qwen is installed, in third place."""
     return {
         "tts_engine": "/tmp/audiocpp_cli",
         "tts": [
@@ -123,7 +123,7 @@ def models_utilisateur() -> dict:
 
 
 def models_aucun_installe() -> dict:
-    """Aucun installé : le contrat retombe sur la première entrée, avec état."""
+    """None installed: the contract falls back to the first entry, with its state."""
     return {
         "tts_engine": "/tmp/audiocpp_cli",
         "tts": [
@@ -138,14 +138,14 @@ def models_aucun_installe() -> dict:
 
 
 def models_sans_moteur() -> dict:
-    """Catalogue avec chatterbox installé, higgs non, moteur absent."""
+    """Catalog with chatterbox installed, higgs not, engine missing."""
     data = models()
     data["tts_engine"] = None
     return data
 
 
 def models_higgs_installe() -> dict:
-    """Après installation de higgs : chatterbox reste premier installé."""
+    """After installing higgs: chatterbox stays the first installed one."""
     return {
         "tts_engine": "/tmp/audiocpp_cli",
         "tts": [
@@ -167,7 +167,7 @@ def models_qwen_installe() -> dict:
 
 
 def choisir_modele_par_ordre(fixture, cible: str, index: int, message: str) -> None:
-    """Choix réel par position dans le menu (index 0 = première entrée)."""
+    """Real choice by position in the menu (index 0 = first entry)."""
     cle = f"voice-panel-modele-{cible}"
     for attempt in range(3):
         cliquer_stable(fixture, "voice-model")
@@ -187,12 +187,12 @@ def choisir_modele_par_ordre(fixture, cible: str, index: int, message: str) -> N
 def attendre_cle(
     fixture, cle: str, message: str, seconds: float = 4.0
 ) -> dict:
-    """Attend une frame qui contient la clé et rend SON snapshot.
+    """Waits for a frame that holds the key and returns ITS snapshot.
 
-    Les clés volatiles sont purgées à chaque frame et seules les zones
-    repeintes les réécrivent : relire le fichier après l'attente peut tomber
-    sur une frame sans la clé. Les assertions doivent porter sur le snapshot
-    qui la contient, jamais sur une relecture ultérieure.
+    The volatile keys are purged at each frame and only the repainted areas
+    write them again: reading the file again after the wait may fall on a frame
+    without the key. The assertions must bear on the snapshot that holds it,
+    never on a later reading.
     """
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
@@ -209,7 +209,7 @@ def attendre_cle(
 def attendre_cles(
     fixture, cles: tuple[str, ...], message: str, seconds: float = 4.0
 ) -> dict:
-    """Comme `attendre_cle`, mais exige toutes les clés dans la même frame."""
+    """Like `attendre_cle`, but requires all the keys in the same frame."""
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
         try:
@@ -225,7 +225,7 @@ def attendre_cles(
 def attendre_absence(
     fixture, cle: str, message: str, soeurs: tuple[str, ...] = (), seconds: float = 4.0
 ) -> None:
-    """Absence stable : layout lisible, sondes sœurs présentes, frames stables."""
+    """Stable absence: readable layout, sibling probes present, stable frames."""
     stable = 0
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
@@ -254,12 +254,13 @@ def attendre_absence(
 
 
 def choisir_modele(fixture, cible: str, message: str) -> None:
-    """Choix réel au menu : clic du champ, settle 0,6 s, clavier, oracle = id.
+    """Real choice in the menu: click on the field, 0.6 s to settle, keyboard,
+    oracle = id.
 
-    `DropdownMenu` part sans entrée sélectionnée : un `Down` pose l'index 0,
-    puis `Return` confirme (sans `Down`, `Return` ne fait rien). Le clic et la
-    confirmation sont rejoués si Lavapipe perd une frappe ; l'oracle reste la
-    clé exacte `voice-panel-modele-<id>`, jamais un texte peint.
+    `DropdownMenu` starts without a selected entry: a `Down` sets index 0, then
+    `Return` confirms (without `Down`, `Return` does nothing). The click and the
+    confirmation are repeated if Lavapipe loses a keystroke; the oracle stays
+    the exact key `voice-panel-modele-<id>`, never a painted text.
     """
     cle = f"voice-panel-modele-{cible}"
     for attempt in range(3):
@@ -281,10 +282,10 @@ def choisir_modele(fixture, cible: str, message: str) -> None:
 def frame_complete(
     fixture, cles: tuple[str, ...], message: str, seconds: float = 6.0
 ) -> dict:
-    """Deux frames identiques contenant toutes les sondes demandées.
+    """Two identical frames holding all the requested probes.
 
-    Une frame partielle peut peindre la carte sans la galerie (ou l'inverse) :
-    cliquer dessus au mauvais instant perd le geste sous Lavapipe.
+    A partial frame may paint the card without the gallery (or the reverse):
+    clicking on it at the wrong moment loses the action under Lavapipe.
     """
     precedent = None
     deadline = time.monotonic() + seconds
@@ -305,11 +306,11 @@ def frame_complete(
 
 
 def ouvrir_voix(fixture, carte: str, message: str = "formulaire inline") -> None:
-    """Ouvre une carte et vérifie l'effet ; rejoue un clic réel perdu.
+    """Opens a card and checks the effect; repeats a real click that was lost.
 
-    Le clic X11 arrive parfois pendant la repose de la galerie après un Retour
-    (carte survolée, aucun `voice-form`). Chaque tentative reste un vrai clic ;
-    l'oracle est l'ouverture réelle du formulaire, jamais un état supposé.
+    The X11 click sometimes arrives while the gallery settles after a Back (card
+    hovered, no `voice-form`). Each attempt stays a real click; the oracle is
+    the form really opening, never an assumed state.
     """
     for attempt in range(3):
         frame_complete(
@@ -328,11 +329,11 @@ def ouvrir_voix(fixture, carte: str, message: str = "formulaire inline") -> None
 def attendre_au_dessus(
     fixture, haut: str, bas: str, message: str, seconds: float = 8.0
 ) -> dict:
-    """Attend deux frames cohérentes où `haut` est entièrement au-dessus de `bas`.
+    """Waits for two consistent frames where `haut` is entirely above `bas`.
 
-    `attendre_cles` peut rendre une frame mixte : la nouvelle sonde est peinte
-    alors que celle du champ déplacé garde encore son ancien rectangle. Une
-    capture ou une assertion d'ordre doit attendre la géométrie reposée.
+    `attendre_cles` may return a mixed frame: the new probe is painted while that
+    of the moved field still keeps its old rectangle. A capture or an assertion on
+    the order must wait for the settled geometry.
     """
     precedent = None
     deadline = time.monotonic() + seconds
@@ -357,10 +358,10 @@ def attendre_au_dessus(
 
 
 def attendre_rect_stable(fixture, cle: str, seconds: float = 4.0) -> list[float]:
-    """Attend deux rectangles non nuls identiques.
+    """Waits for two identical non-empty rectangles.
 
-    Une frame peut omettre la clé (zone non repeinte) : ces absences sont
-    ignorées, seule une vraie dérive du rectangle casse la stabilité.
+    A frame may omit the key (area not repainted): these absences are ignored,
+    only a real drift of the rectangle breaks the stability.
     """
     precedent = None
     vus: list[list[float]] = []
@@ -382,9 +383,10 @@ def attendre_rect_stable(fixture, cle: str, seconds: float = 4.0) -> list[float]
 
 
 def cliquer_stable(fixture, cle: str) -> None:
-    """Clique au rectangle stable sans le relire après le survol : sous
-    Lavapipe, `Fixture.click` voit parfois deux rectangles pour ce champ
-    pendant que le corps se repose, et renonce."""
+    """Clicks on the stable rectangle without reading it again after the hover:
+    under Lavapipe, `Fixture.click` sometimes sees two rectangles for this field
+    while the body settles, and gives up.
+    """
     rect = attendre_rect_stable(fixture, cle)
     fixture.point(rect[0] + rect[2] / 2, rect[1] + rect[3] / 2)
     fixture.xdo("click", 1)
@@ -394,10 +396,10 @@ def cliquer_stable(fixture, cle: str) -> None:
 def attendre_valeur(
     fixture, cle: str, valeur: str, message: str, seconds: float = 10.0
 ) -> None:
-    """Trace DÉMO de la valeur réellement reçue par un champ.
+    """DEMO trace of the value really received by a field.
 
-    Dix secondes bornées : sous Lavapipe, une frappe peut attendre plusieurs
-    frames ; l'échec nomme le préfixe réellement reçu.
+    Ten seconds at most: under Lavapipe, a keystroke may wait for several
+    frames; the failure names the prefix really received.
     """
     derniere = None
     deadline = time.monotonic() + seconds
@@ -413,20 +415,20 @@ def attendre_valeur(
 
 
 def attendre_presente(fixture, nombre: int = 2, seconds: float = 10.0) -> None:
-    """Après la sonde de peinture, laisse deux frames et un settle.
+    """After the paint probe, leaves two frames and a pause.
 
-    Le trace de layout est écrit au prepaint ; `import -window` peut encore
-    lire le tampon précédent sous Lavapipe. Deux frames supplémentaires et un
-    court repos garantissent que la capture montre la valeur.
+    The layout trace is written at prepaint; `import -window` may still read the
+    previous buffer under Lavapipe. Two more frames and a short rest guarantee
+    that the capture shows the value.
     """
     try:
         avant = int((fixture.profile / "preview-frame-count").read_text())
     except (FileNotFoundError, ValueError):
         time.sleep(.8)
         return
-    # gpui-pre (GPUI Kit 0.12) ne redessine plus une fenêtre au repos : si
-    # aucune frame ne suit pendant 1,5 s, plus rien ne change et la dernière
-    # image peinte est celle présentée.
+    # gpui-pre (GPUI Kit 0.12) no longer redraws a window at rest: if no frame
+    # follows for 1.5 s, nothing changes any more and the last painted image is
+    # the one presented.
     deadline = time.monotonic() + seconds
     repos = time.monotonic() + 1.5
     derniere = avant
@@ -451,12 +453,12 @@ def attendre_presente(fixture, nombre: int = 2, seconds: float = 10.0) -> None:
 def saisir_champ(
     fixture, cle_probe: str, texte: str, message: str, remplacer: bool = True
 ) -> None:
-    """Saisie réelle avec oracle de valeur et de repeinte.
+    """Real typing with an oracle on the value and the repaint.
 
-    Le clic X11 sur un champ peut tomber pendant une repose de frame sous
-    Lavapipe : la valeur reçue par l'`InputState` (trace DÉMO) est l'oracle,
-    jamais le simple envoi des touches. La sonde de peinture porte la longueur
-    effective, donc la capture ne peut pas précéder l'affichage de la valeur.
+    The X11 click on a field may fall while a frame settles under Lavapipe: the
+    value received by the `InputState` (DEMO trace) is the oracle, never the
+    mere sending of the keys. The paint probe carries the real length, so the
+    capture cannot come before the value is shown.
     """
     cle_valeur = "text_value" if cle_probe == "voice-text" else "transcription_value"
     cle_peinte = (
@@ -483,11 +485,11 @@ def saisir_champ(
 
 
 def generer_au_bouton(fixture, message: str, hint: list[float]) -> dict:
-    """Clique « Générer » au gabarit connu et prouve l'émission du payload.
+    """Clicks "Generate" at its known size and proves that the payload is sent.
 
-    La sonde est persistante tant que le formulaire est ouvert ; le survol
-    force au besoin une repeinte. Un clic perdu est rejoué, l'oracle restant
-    la commande `tts-generate` réellement journalisée.
+    The probe persists as long as the form is open; the hover forces a repaint
+    when needed. A lost click is repeated, the oracle being the `tts-generate`
+    command really logged.
     """
     for attempt in range(3):
         avant = len(trace(fixture).get("native", []))
@@ -513,7 +515,7 @@ def generer_au_bouton(fixture, message: str, hint: list[float]) -> dict:
 
 
 def pixels_lumineux(chemin, rect, seuil: float = 100.) -> int:
-    """Pixels de texte clairs dans un rectangle : preuve que la ligne est peinte."""
+    """Light text pixels in a rectangle: proof that the line is painted."""
     from PIL import Image
 
     with Image.open(chemin) as image:
@@ -532,7 +534,7 @@ def pixels_lumineux(chemin, rect, seuil: float = 100.) -> int:
 
 
 def colonnes_texte(chemin, rect, seuil: float = 100.) -> list[int]:
-    """Colonnes peintes du libellé : la dernière ne doit pas toucher le bord."""
+    """Painted columns of the label: the last one must not touch the edge."""
     from PIL import Image
 
     with Image.open(chemin) as image:
@@ -553,7 +555,7 @@ def colonnes_texte(chemin, rect, seuil: float = 100.) -> list[int]:
 
 
 def send(fixture, payload: dict) -> None:
-    """Un seul canal, remplacement atomique, consommation attendue."""
+    """A single channel, atomic replacement, consumption awaited."""
     assert payload["demo"] in {
         "models",
         "generated",
@@ -578,8 +580,9 @@ def trace(fixture) -> dict:
 
 
 def capturer(fixture, name: str):
-    """Capture après un focus réel : sous Xvfb, `import` peut relire le tampon
-    de la première présentation tant que la fenêtre n'a pas reçu de damage."""
+    """Capture after a real focus: under Xvfb, `import` may read the buffer of the
+    first presentation again as long as the window has received no damage.
+    """
     try:
         fixture.xdo("windowfocus", fixture.window)
     except Exception:
@@ -589,7 +592,7 @@ def capturer(fixture, name: str):
 
 
 def attendre_trace(fixture, predicat, message: str, seconds: float = 8.0) -> dict:
-    """Attend une condition sur la trace DÉMO, sans supposer un état peint."""
+    """Waits for a condition on the DEMO trace, without assuming a painted state."""
     dernier = None
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
@@ -604,10 +607,10 @@ def attendre_trace(fixture, predicat, message: str, seconds: float = 8.0) -> dic
 
 
 def reference_tone(path: Path, seconds: float = 4.0, rate: int = 24_000) -> Path:
-    """Extrait synthétique audible de 4 s : deux hauteurs alternées.
+    """Audible synthetic 4 s excerpt: two alternating pitches.
 
-    Le fichier est public (aucune capture privée) et sert uniquement à faire
-    traverser le vrai décodeur et le vrai lecteur PCM par le harnais.
+    The file is public (no private recording) and only serves to send the
+    harness through the real decoder and the real PCM player.
     """
     frames = int(seconds * rate)
     with wave.open(str(path), "wb") as out:
@@ -646,17 +649,17 @@ def exercise(window, process, log, destination) -> None:
     wav = tone(f.profile / "flow.wav")
     locale = "en" if log.stem.endswith("-en") else "fr"
 
-    # 1. La fixture démarre sur Sons : attendre son état, cliquer Voix, puis
-    #    attendre la galerie avant de cliquer une carte.
+    # 1. The fixture starts on Sounds: wait for its state, click Voice, then
+    #    wait for the gallery before clicking a card.
     f.wait(lambda: "board-sounds-tab" in f.load("preview-layout.json"), "panneau Sons")
     f.click("board-voices-tab")
     f.wait(lambda: "voice-library-viewport" in f.load("preview-layout.json"), "galerie Voix")
     ouvrir_voix(f, VOICE_CARD)
     f.wait(lambda: "voice-form" in f.load("preview-layout.json"), "formulaire inline")
 
-    # 2. Catalogue exact de la capture, livré APRÈS l'ouverture : le champ
-    #    fermé doit choisir le premier installé (Qwen, 3e entrée), pas
-    #    « chatterbox » qui n'est pas installé. Aucune mention ici.
+    # 2. Exact catalog of the capture, delivered AFTER the opening: the closed
+    #    field must choose the first installed one (Qwen, third entry), not
+    #    "chatterbox", which is not installed. No mention here.
     send(f, {"demo": "models", "data": models_utilisateur()})
     layout = attendre_cles(
         f,
@@ -670,16 +673,16 @@ def exercise(window, process, log, destination) -> None:
         "un modèle installé ne doit pas porter la mention non installé"
     )
     assert layout["voice-model"][2] > 0, "modèle sélectionné non peint"
-    # Voix déjà renseignée + modèle exigeant : aucun champ de transcription
-    # ouvert, seulement l'accès secondaire discret.
+    # Voice already filled in + demanding model: no transcription field open,
+    # only the discreet secondary access.
     assert "voice-transcription" not in layout, (
         "la transcription enregistrée est ouverte par défaut"
     )
     assert "voice-transcription-toggle" in layout, (
         "l'accès « Modifier la transcription » manque sur une voix renseignée"
     )
-    # Le libellé fermé porte le nom ET la taille : la dernière colonne peinte
-    # ne touche pas le bord, donc aucune ellipse ne remplace « 4.1 Go ».
+    # The closed label carries the name AND the size: the last painted column
+    # does not touch the edge, so no ellipsis replaces "4.1 GB".
     libelle = layout["voice-model-label"]
     assert libelle[2] >= 180, ("Libellé modèle trop étroit", libelle)
     capture = f.capture(f"voix-modele-initial-qwen-{locale}")
@@ -690,13 +693,14 @@ def exercise(window, process, log, destination) -> None:
     )
     f.capture("voix-formulaire-inline")
 
-    # 3. Choix manuel d'un NON installé, menu fermé : la mention est une ligne
-    #    d'état dédiée sous le champ, peinte en entier, et le pied ne la
-    #    répète pas. Le choix reste possible ; « Générer » reste bloqué.
+    # 3. Manual choice of one that is NOT installed, menu closed: the mention is
+    #    a dedicated status line under the field, painted whole, and the footer
+    #    does not repeat it. The choice stays possible; "Generate" stays
+    #    blocked.
     choisir_modele(f, "chatterbox", "choix manuel du modèle non installé")
-    # Le popover se referme sur une frame différée sous Lavapipe : attendre le
-    # repaint du champ avant de lire la géométrie et de capturer, sinon la
-    # preuve visuelle montre encore le menu et l'ancien modèle.
+    # The popover closes on a deferred frame under Lavapipe: wait for the field
+    # to be repainted before reading the geometry and capturing, or the visual
+    # proof still shows the menu and the old model.
     time.sleep(1.0)
     layout = attendre_cles(
         f,
@@ -719,7 +723,7 @@ def exercise(window, process, log, destination) -> None:
     assert "voice-reason" not in layout, (
         "la mention d'installation est répétée en pied de formulaire"
     )
-    # Modèle sans exigence de transcription : ni champ, ni contrôle.
+    # Model that needs no transcription: neither a field nor a control.
     attendre_absence(
         f,
         "voice-transcription",
@@ -732,8 +736,8 @@ def exercise(window, process, log, destination) -> None:
         "un modèle sans transcription garde le contrôle",
         ("voice-form", "voice-model", "voice-panel-modele-chatterbox"),
     )
-    # « Générer » désactivé garde le gabarit plein largeur du bouton
-    # d'installation (36 px de haut, marges de 16 px identiques).
+    # Disabled "Generate" keeps the full width size of the installation button
+    # (36 px high, identical 16 px margins).
     generateur = layout["voice-generate"]
     formulaire = layout["voice-form"]
     assert abs(generateur[0] - (formulaire[0] + 16)) <= 1, (
@@ -760,8 +764,8 @@ def exercise(window, process, log, destination) -> None:
         "« Générer » a compté une génération avec un modèle non installé"
     )
 
-    # 4. La réponse du catalogue ne remplace pas un choix manuel encore
-    #    valide (chatterbox reste dans la liste), même non installé.
+    # 4. The answer of the catalog does not replace a manual choice that is
+    #    still valid (chatterbox stays in the list), even when not installed.
     send(f, {"demo": "models", "data": models_aucun_installe()})
     attendre_cles(
         f,
@@ -769,8 +773,8 @@ def exercise(window, process, log, destination) -> None:
         "la réponse catalogue a écrasé un choix manuel encore valide",
     )
 
-    # 5. Réouverture sans aucun installé : première entrée du catalogue
-    #    (higgs_v3 ici), avec son état explicite ; rien d'inventé.
+    # 5. Opened again with none installed: first entry of the catalog (higgs_v3
+    #    here), with its explicit state; nothing invented.
     avant_retour = trace(f).get("closed", 0)
     cliquer_stable(f, "voice-back")
     f.wait(lambda: trace(f).get("closed", 0) == avant_retour + 1, "Retour non reçu")
@@ -786,8 +790,8 @@ def exercise(window, process, log, destination) -> None:
     assert "voice-reason" not in layout, "mention répétée en pied sans installé"
     f.capture(f"voix-modele-aucun-installe-{locale}")
 
-    # 6. Retour au catalogue d'origine (chatterbox installé) : à la
-    #    réouverture, l'installé reprend la main et la mention disparaît.
+    # 6. Back to the original catalog (chatterbox installed): when opened again,
+    #    the installed one takes over and the mention disappears.
     send(f, {"demo": "models", "data": models()})
     attendre_cle(
         f, "voice-panel-modele-higgs_v3",
@@ -800,11 +804,11 @@ def exercise(window, process, log, destination) -> None:
     f.wait(lambda: "voice-form" in f.load("preview-layout.json"), "formulaire rouvert")
     layout = attendre_cle(f, "voice-panel-modele-chatterbox", "modèle installé non repris")
     assert "voice-model-notice" not in layout, "mention sur un modèle installé"
-    # Le bloc transcription du modèle précédent disparaît : laisser le corps
-    # republier ses rectangles avant de viser le champ texte.
+    # The transcription block of the previous model disappears: let the body
+    # publish its rectangles again before aiming at the text field.
     time.sleep(.6)
 
-    # 3. Texte réel au clavier, puis requête figée.
+    # 3. Real text on the keyboard, then frozen request.
     saisir_champ(
         f, "voice-text", "Bonjour depuis le flux", "texte du flux non saisi"
     )
@@ -820,14 +824,15 @@ def exercise(window, process, log, destination) -> None:
     assert champs["language"] == "fr"
     request = trace(f)["last_request"]
 
-    # 4. Résultat local préécoutable, injecté comme une réponse du moteur.
+    # 4. Local result that can be listened to, injected as an answer of the
+    #    engine.
     send(f, {"demo": "generated", "request": request, "local_audio": str(wav)})
     f.wait(lambda: "voice-result" in f.load("preview-layout.json"), "résultat")
     layout = f.load("preview-layout.json")
     assert "voice-listen" in layout and "voice-publish" in layout
     f.capture("voix-resultat-local")
 
-    # 5. Deuxième demande, compteur exact, puis Retour : annulation comptée.
+    # 5. Second request, exact counter, then Back: cancellation counted.
     avant = trace(f)["opened"]
     cliquer_stable(f, "voice-generate")
     f.wait(lambda: trace(f)["opened"] == avant + 1, "seconde génération")
@@ -839,8 +844,8 @@ def exercise(window, process, log, destination) -> None:
     attendre_absence(f, "voice-form", "formulaire encore peint")
     assert second in trace(f)["cancel"], "la génération remplacée doit être annulée"
 
-    # 6a. Progression tardive de la génération annulée : elle entre par
-    #     `receive`, n'affiche rien et ne consomme pas l'id retiré.
+    # 6a. Late progress of the cancelled generation: it enters through
+    # `receive`, shows nothing and does not consume the removed id.
     avant_progress = trace(f)["progress"]
     send(f, {"demo": "progress", "request": second, "percent": 42})
     f.wait(
@@ -851,8 +856,8 @@ def exercise(window, process, log, destination) -> None:
         "la progression tardive affiche une erreur globale"
     )
 
-    # 6. Échec terminal d'une génération annulée : il entre par `receive` et
-    #    doit être consommé par l'id retiré, sans bandeau d'erreur global.
+    # 6. Final failure of a cancelled generation: it enters through `receive`
+    #    and must be consumed by the removed id, without a global error banner.
     avant_failed = trace(f)["failed"]
     send(f, {"demo": "failed", "request": second, "message": "annulée par retour"})
     f.wait(lambda: trace(f)["failed"] == avant_failed + 1, "échec tardif non traité")
@@ -860,8 +865,8 @@ def exercise(window, process, log, destination) -> None:
         "l'échec d'une génération annulée affiche une erreur globale"
     )
 
-    # 7. Réponse tardive : on referme une troisième génération, puis on livre
-    #    son résultat. Le hook le compte, le volet ne doit rien réafficher.
+    # 7. Late answer: a third generation is closed, then its result is
+    #    delivered. The hook counts it, the panel must show nothing again.
     ouvrir_voix(f, VOICE_CARD)
     f.wait(lambda: "voice-form" in f.load("preview-layout.json"), "formulaire rouvert")
     avant = trace(f)["opened"]
@@ -876,10 +881,10 @@ def exercise(window, process, log, destination) -> None:
     f.wait(lambda: trace(f)["late"] == avant_late + 1, "tardif non traité")
     assert "voice-result" not in f.load("preview-layout.json"), "tardif accepté"
 
-    # 8. Préécoute : dernier geste, car le lecteur s'ouvre en overlay et
-    #    masquerait les clics suivants. On rouvre la voix (le texte saisi est
-    #    conservé par `openVoice`), on régénère, puis on clique « Écouter » :
-    #    le compteur `player` prouve l'ouverture du vrai lecteur sur le WAV.
+    # 8. Listening: last action, because the player opens as an overlay and
+    #    would hide the next clicks. The voice is opened again (the typed text
+    #    is kept), generated again, then "Listen" is clicked: the `player`
+    #    counter proves that the real player opened on the WAV.
     ouvrir_voix(f, VOICE_CARD)
     f.wait(lambda: "voice-form" in f.load("preview-layout.json"), "formulaire rouvert")
     avant = trace(f)["opened"]
@@ -900,7 +905,7 @@ def exercise(window, process, log, destination) -> None:
 
 
 def exercise_install(window, process, log, destination) -> None:
-    """Clic réel d'installation, sans réseau : payload, progrès, succès, erreur."""
+    """Real installation click, without a network: payload, progress, success, error."""
     from importlib.machinery import SourceFileLoader
 
     feedback = SourceFileLoader(
@@ -931,7 +936,8 @@ def exercise_install(window, process, log, destination) -> None:
     assert "voice-install" not in layout, "modèle installé avec bouton d'installation"
     f.capture(f"voix-moteur-absent-{locale}")
 
-    # 1. Installation du moteur : clic réel, payload vide, progrès, succès.
+    # 1. Installation of the engine: real click, empty payload, progress,
+    #    success.
     avant = trace(f).get("install_request")
     cliquer_stable(f, "voice-install-engine")
     f.wait(
@@ -958,9 +964,9 @@ def exercise_install(window, process, log, destination) -> None:
         ("voice-form", "voice-model"),
     )
 
-    # 2. Choix manuel de higgs (2e entrée), puis bouton plein largeur.
+    # 2. Manual choice of higgs (second entry), then full width button.
     choisir_modele_par_ordre(f, "higgs_v3", 1, "choix manuel de higgs")
-    time.sleep(1.0)  # fermeture différée du popover avant capture
+    time.sleep(1.0)  # deferred closing of the popover before the capture
     layout = attendre_cles(
         f,
         ("voice-panel-modele-higgs_v3", "voice-model-notice", "voice-install",
@@ -974,8 +980,8 @@ def exercise_install(window, process, log, destination) -> None:
     assert bouton[0] + bouton[2] <= form[0] + form[2] - 16 + 1, (
         "bouton hors marge droite", bouton, form
     )
-    # « Générer » (désactivé ici) et « Installer le modèle » partagent le
-    # même gabarit : largeur, position et hauteur identiques.
+    # "Generate" (disabled here) and "Install the model" share the same size:
+    # identical width, position and height.
     generateur = layout["voice-generate"]
     assert abs(generateur[0] - bouton[0]) <= 1, (
         "Générer et Installer ne partagent pas la marge gauche", generateur, bouton
@@ -989,8 +995,8 @@ def exercise_install(window, process, log, destination) -> None:
     assert generateur[3] >= 36, ("bouton Générer trop bas", generateur)
     f.capture(f"voix-modele-installable-{locale}")
 
-    # 3. Installation du modèle : payload exact, progrès, succès, sélection
-    #    manuelle conservée malgré chatterbox toujours premier installé.
+    # 3. Installation of the model: exact payload, progress, success, manual
+    #    selection kept although chatterbox is still the first installed.
     avant = len(trace(f)["native"])
     avant_id = trace(f).get("install_request")
     cliquer_stable(f, "voice-install")
@@ -1022,8 +1028,8 @@ def exercise_install(window, process, log, destination) -> None:
     assert "voice-error" not in f.load("preview-layout.json")
     f.capture(f"voix-modele-installe-{locale}")
 
-    # 4. Échec d'une installation lancée sur une autre voix : l'erreur est
-    #    consommée par l'id, jamais peinte sur la voix courante.
+    # 4. Failure of an installation started on another voice: the error is
+    #    consumed by its id, never painted on the current voice.
     choisir_modele_par_ordre(f, "qwen3_tts", 2, "choix manuel de qwen")
     attendre_cle(f, "voice-install", "bouton qwen absent")
     avant_id = trace(f).get("install_request")
@@ -1046,10 +1052,11 @@ def exercise_install(window, process, log, destination) -> None:
     seconde = cards[0]
     evenement = seconde[len("voice-card-"):]
     attendre_cle(f, f"voice-panel-voix-{evenement}", "seconde voix non identifiée")
-    # La cible Qwen et son bouton sont peints avant l'échec : si l'erreur de
-    # l'autre voix était mal filtrée, elle pourrait donc apparaître ici.
+    # The Qwen target and its button are painted before the failure: if the
+    # error of the other voice were badly filtered, it could therefore appear
+    # here.
     choisir_modele_par_ordre(f, "qwen3_tts", 2, "choix qwen sur la seconde voix")
-    time.sleep(1.0)  # fermeture différée du popover
+    time.sleep(1.0)  # deferred closing of the popover
     attendre_cles(
         f,
         ("voice-panel-modele-qwen3_tts", "voice-install", "voice-model-notice"),
@@ -1065,8 +1072,8 @@ def exercise_install(window, process, log, destination) -> None:
     )
     f.capture(f"voix-installation-erreur-ignoree-{locale}")
 
-    # 5. Même cible sur la voix courante : l'erreur est visible, le retry
-    #    repart avec un nouvel id et un payload exact, puis le succès nettoie.
+    # 5. Same target on the current voice: the error is visible, the new attempt
+    #    leaves with a new id and an exact payload, then the success cleans up.
     attendre_cle(f, "voice-install", "bouton qwen retry absent")
     ancien = trace(f)["install_request"]
     cliquer_stable(f, "voice-install")
@@ -1105,11 +1112,11 @@ def exercise_install(window, process, log, destination) -> None:
 
 
 def exercise_reference(window, process, log, destination) -> None:
-    """Transcription repliée, correction explicite, extrait manquant.
+    """Folded transcription, explicit correction, missing excerpt.
 
-    Profil isolé : voix 1 porte « Bonjour », voix 3 « Bonsoir », voix 6 aucune
-    transcription. Aucune synthèse réelle : seules les réponses du moteur sont
-    simulées par le canal DÉMO (5 commandes au total, plafond 9).
+    Isolated profile: voice 1 carries "Bonjour", voice 3 "Bonsoir", voice 6 no
+    transcription. No real synthesis: only the answers of the engine are
+    simulated through the DEMO channel (5 commands in all, limit 9).
     """
     from importlib.machinery import SourceFileLoader
 
@@ -1129,9 +1136,9 @@ def exercise_reference(window, process, log, destination) -> None:
     ouvrir_voix(f, VOICE_CARD)
     f.wait(lambda: "voice-form" in f.load("preview-layout.json"), "formulaire inline")
 
-    # 1. Qwen sélectionné automatiquement (seul installé) sur la voix 1, qui
-    #    porte déjà « Bonjour » : champ et avertissement repliés, accès discret
-    #    présent, bouton Générer actif au gabarit plein.
+    # 1. Qwen selected automatically (the only installed one) on voice 1, which
+    #    already carries "Bonjour": field and warning folded, discreet access
+    #    present, Generate button active at full size.
     send(f, {"demo": "models", "data": models_utilisateur()})
     layout = attendre_cles(
         f,
@@ -1157,13 +1164,13 @@ def exercise_reference(window, process, log, destination) -> None:
     )
     f.capture(f"voix-reference-repliee-{locale}")
 
-    # 2. Vrai clic avec texte : le payload Qwen porte la transcription
-    #    enregistrée, sans que l'utilisateur l'ait vue.
+    # 2. Real click with a text: the Qwen payload carries the saved
+    #    transcription, without the user having seen it.
     saisir_champ(
         f, "voice-text", "Bonjour depuis la reference", "texte non saisi"
     )
-    # Bouton actif (accent) une fois le texte présent, avant l'envoi ; le
-    # payload ci-dessous prouve que l'action est réellement disponible.
+    # Active button (accent) once the text is there, before the sending; the
+    # payload below proves that the action is really available.
     f.capture(f"voix-generate-actif-{locale}")
     champs = generer_et_lire("payload tts-generate Qwen absent", actif)
     assert champs["model"] == "qwen3_tts", champs
@@ -1171,8 +1178,8 @@ def exercise_reference(window, process, log, destination) -> None:
     assert champs["reference_mxc"] == "mxc://sion.test/voice-1", champs
     assert champs["text"] == "Bonjour depuis la reference", champs
     premier = trace(f)["last_request"]
-    # Génération en cours : même géométrie, libellé « Génération… » centré.
-    # La ligne de progression est déjà peinte : le pied ne la répète pas.
+    # Generation running: same geometry, centred "Generating…" label. The
+    # progress line is already painted: the footer does not repeat it.
     en_cours = attendre_cles(
         f, ("voice-generate", "voice-progress"), "état de génération en cours"
     )
@@ -1190,8 +1197,8 @@ def exercise_reference(window, process, log, destination) -> None:
     send(f, {"demo": "generated", "request": premier, "local_audio": str(wav)})
     f.wait(lambda: "voice-result" in f.load("preview-layout.json"), "résultat Qwen")
 
-    # 3. Correction explicite : le champ apparaît avant le texte, avec la
-    #    valeur enregistrée, et reste peint pendant la saisie.
+    # 3. Explicit correction: the field appears before the text, with the saved
+    #    value, and stays painted while typing.
     cliquer_stable(f, "voice-transcription-toggle")
     layout = attendre_au_dessus(
         f, "voice-transcription", "voice-text",
@@ -1222,8 +1229,8 @@ def exercise_reference(window, process, log, destination) -> None:
     send(f, {"demo": "generated", "request": second, "local_audio": str(wav)})
     f.wait(lambda: "voice-result" in f.load("preview-layout.json"), "résultat corrigé")
 
-    # 4. Changement de voix : l'ouverture est réinitialisée. La voix 3 porte
-    #    « Bonsoir » ; la correction précédente n'est pas réutilisée.
+    # 4. Change of voice: the opening is reset. Voice 3 carries "Bonsoir"; the
+    #    previous correction is not reused.
     cliquer_stable(f, "voice-back")
     attendre_cle(f, "voice-library-viewport", "galerie absente après Retour")
     attendre_absence(f, "voice-form", "formulaire refermé")
@@ -1253,9 +1260,9 @@ def exercise_reference(window, process, log, destination) -> None:
     send(f, {"demo": "generated", "request": troisieme, "local_audio": str(wav)})
     f.wait(lambda: "voice-result" in f.load("preview-layout.json"), "résultat voix 3")
 
-    # 5. Voix 6 sans transcription : le champ est exposé avant le texte,
-    #    « Générer » reste bloqué jusqu'à la saisie, puis l'affichage reste
-    #    stable pendant qu'on continue à taper.
+    # 5. Voice 6 without a transcription: the field is exposed before the text,
+    #    "Generate" stays blocked until it is filled in, then the display stays
+    #    stable while typing goes on.
     cliquer_stable(f, "voice-back")
     attendre_cle(f, "voice-library-viewport", "galerie absente après Retour")
     attendre_absence(f, "voice-form", "formulaire refermé")
@@ -1294,7 +1301,7 @@ def exercise_reference(window, process, log, destination) -> None:
     quatrieme = trace(f)["last_request"]
     send(f, {"demo": "generated", "request": quatrieme, "local_audio": str(wav)})
     f.wait(lambda: "voice-result" in f.load("preview-layout.json"), "résultat voix 6")
-    # Saisie supplémentaire : l'éditeur reste peint et stable.
+    # More typing: the editor stays painted and stable.
     saisir_champ(
         f, "voice-transcription", "Bonjour encore", "saisie supplémentaire perdue"
     )
@@ -1310,13 +1317,13 @@ def exercise_reference(window, process, log, destination) -> None:
 
 
 def exercise_extrait(window, process, log, destination) -> None:
-    """Écoute réelle de la référence, sans génération ni publication.
+    """Real listening of the reference, without generation or publication.
 
-    Frontière remplacée : le téléchargement Matrix de `mxc://sion.test/voice-1`
-    est servi par un WAV synthétique public (`SION_GPUI_TEST_VOICE_REFERENCE`).
-    Le décodage, le `Player`, la position PCM et le puits de test
-    (`SION_GPUI_TEST_AUDIO_SINK`) sont ceux du binaire. Aucun périphérique ni
-    profil utilisateur n'est touché.
+    Replaced border: the Matrix download of `mxc://sion.test/voice-1` is served
+    by a public synthetic WAV (`SION_GPUI_TEST_VOICE_REFERENCE`). The decoding,
+    the `Player`, the PCM position and the test sink
+    (`SION_GPUI_TEST_AUDIO_SINK`) are those of the binary. No device or user
+    profile is touched.
     """
     from importlib.machinery import SourceFileLoader
 
@@ -1360,7 +1367,7 @@ def exercise_extrait(window, process, log, destination) -> None:
     attendre_presente(f)
     capturer(f, f"voix-apres-texte-vide-{locale}")
 
-    # Génération toujours bloquée sans texte : aucun dispatch.
+    # Generation still blocked without a text: no dispatch.
     avant_native = len(trace(f).get("native", []))
     avant_ouvertes = trace(f).get("opened", 0)
     cliquer_stable(f, "voice-generate")
@@ -1372,8 +1379,8 @@ def exercise_extrait(window, process, log, destination) -> None:
         "« Générer » a compté une génération avec un texte vide"
     )
 
-    # 1. Clic réel sur l'extrait AVANT toute génération. La position vient du
-    #    PCM consommé, pas d'un chrono de démonstration.
+    # 1. Real click on the excerpt BEFORE any generation. The position comes
+    #    from the consumed PCM, not from a demonstration timer.
     cliquer_stable(f, "voice-reference-play")
     lecture = attendre_trace(
         f,
@@ -1395,7 +1402,7 @@ def exercise_extrait(window, process, log, destination) -> None:
     )
     assert suite["reference_position"] >= position1 + 250, (position1, suite)
 
-    # 2. Pause stable, puis reprise sans saut correspondant à la pause.
+    # 2. Stable pause, then playback resumes without a jump matching the pause.
     cliquer_stable(f, "voice-reference-play")
     pause = attendre_trace(
         f, lambda t: t.get("reference_paused") is True, "pause non reflétée", 4.0
@@ -1422,7 +1429,7 @@ def exercise_extrait(window, process, log, destination) -> None:
         "la reprise saute la durée de la pause", position_pause, reprise
     )
 
-    # 3. Fin réelle, puis relecture depuis le début.
+    # 3. Real end, then played again from the start.
     fin = attendre_trace(
         f, lambda t: t.get("reference_ended") is True, "fin de l'extrait absente", 10.0
     )
@@ -1445,8 +1452,8 @@ def exercise_extrait(window, process, log, destination) -> None:
         4.0,
     )
 
-    # 4. Éditeur de transcription ouvert : le lecteur reste visible et avance
-    #    pendant la saisie.
+    # 4. Transcription editor open: the player stays visible and moves on while
+    #    typing.
     cliquer_stable(f, "voice-transcription-toggle")
     attendre_cle(f, "voice-transcription", "éditeur de transcription absent")
     time.sleep(.4)
@@ -1464,7 +1471,7 @@ def exercise_extrait(window, process, log, destination) -> None:
     ), ("le lecteur ne progresse pas pendant l'édition", avant_saisie, apres_saisie)
     f.capture(f"voix-reference-transcription-{locale}")
 
-    # 5. Retour pendant la lecture : arrêt du seul lecteur de référence.
+    # 5. Back during the playback: only the reference player stops.
     if apres_saisie.get("reference_state") != "lecture":
         cliquer_stable(f, "voice-reference-play")
         attendre_trace(
@@ -1482,8 +1489,8 @@ def exercise_extrait(window, process, log, destination) -> None:
         5.0,
     )
 
-    # 6. Réponses périmées : un fichier et un échec de lecteur arrivés après
-    #    la fermeture sont consommés, sans son ni erreur globale.
+    # 6. Stale answers: a file and a player failure that arrive after the
+    #    closing are consumed, without a sound or a global error.
     reference = trace(f)
     request = reference.get("reference_request")
     lecteur = reference.get("reference_player")
@@ -1507,8 +1514,8 @@ def exercise_extrait(window, process, log, destination) -> None:
         "un PlayerFailed périmé fuit en erreur globale"
     )
 
-    # 7. Autre voix sans fixture réseau : erreur locale et relance, pas de
-    #    sortie globale ni d'état de lecture fictif.
+    # 7. Another voice without a network fixture: local error and new attempt,
+    #    no global output nor fictitious playback state.
     ouvrir_voix(f, "voice-card-$voice-3", "voix 3 non ouverte")
     attendre_cle(f, "voice-panel-voix-$voice-3", "voix 3 non identifiée")
     cliquer_stable(f, "voice-reference-play")
@@ -1555,31 +1562,32 @@ def run() -> None:
     install.mkdir(exist_ok=True)
     reference.mkdir(exist_ok=True)
     extrait.mkdir(exist_ok=True)
-    # WAV public de 4 s : seule la frontière réseau est remplacée ; le vrai
-    # décodeur, le vrai `Player` et ses positions PCM restent dans le binaire.
+    # Public 4 s WAV: only the network border is replaced; the real decoder, the
+    # real `Player` and its PCM positions stay in the binary.
     reference_tone(REFERENCE_FIXTURE)
     os.environ["SION_GPUI_TEST_AUDIO_SINK"] = "1"
     os.environ["SION_GPUI_TEST_VOICE_REFERENCE"] = (
         f"mxc://sion.test/voice-1={REFERENCE_FIXTURE.resolve()}"
     )
-    # Capture « avant » de la réduction du libellé : l'artefact du binaire
-    # précédent (texte vide, Qwen installé, doublon en pied) est conservé à
-    # côté de la capture « après » du même état.
+    # "Before" capture of the shortened label: the artifact of the previous
+    # binary (empty text, Qwen installed, duplicate in the footer) is kept next
+    # to the "after" capture of the same state.
     avant_source = reference / "voix-reference-repliee-fr.png"
     avant_cible = extrait / "voix-avant-reduction-fr.png"
     if avant_source.is_file() and not avant_cible.is_file():
         shutil.copyfile(avant_source, avant_cible)
-    # Les quatre flows ont le même scénario : dossiers distincts pour ne pas
-    # écraser le journal, la capture de scénario ni les preuves de l'autre.
+    # The four flows have the same scenario: separate folders, so that the log,
+    # the scenario capture and the proofs of the others are not overwritten.
     for scenario in ("parity-board-voices-280", "parity-board-voices-280-en"):
         ui.run_scenario(BINAIRE, flow, scenario, exercise=exercise)
-        # Flow de référence : transcription repliée/corrigée et extrait sans
-        # référence. Aucune synthèse réelle.
+        # Reference flow: folded/corrected transcription and excerpt without a
+        # reference. No real synthesis.
         ui.run_scenario(BINAIRE, reference, scenario, exercise=exercise_reference)
-        # Flow d'installation séparé : mêmes scénarios, profil neuf, aucune
-        # commande de téléchargement réelle.
+        # Separate installation flow: same scenarios, new profile, no real
+        # download command.
         ui.run_scenario(BINAIRE, install, scenario, exercise=exercise_install)
-        # Flow d'écoute isolé : vrai décodage et position PCM de l'extrait.
+        # Isolated listening flow: real decoding and PCM position of the
+        # excerpt.
         ui.run_scenario(BINAIRE, extrait, scenario, exercise=exercise_extrait)
     assert set(PREUVES) == {"fr", "en"}, ("Preuves FR/EN incomplètes", PREUVES)
     notice_fr, pixels_fr = PREUVES["fr"]

@@ -12,49 +12,50 @@ use audio_trim::{
     DragEnd, DragMode, Lane, NUDGE_FAST_SECONDS, NUDGE_SECONDS, Peak, PeakEnvelope, PlaySpan,
     Trimmer, View, ZOOM_STEP, decode_bounds, format_time, gain_percent, quantize_gain,
 };
-use gpui_component::menu::{DropdownMenu, PopupMenuItem};
+use gpui_component::menu::DropdownMenu;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// Une adresse de téléchargement doit être HTTP(S) avec un hôte : le clic
-/// direct ne lance pas yt-dlp sur un chemin local ou un schéma exotique.
+/// A download address must be HTTP(S) with a host: the direct click does not
+/// start yt-dlp on a local path or an exotic scheme.
 fn is_http_url(url: &str) -> bool {
     reqwest::Url::parse(url).is_ok_and(|parsed| {
         matches!(parsed.scheme(), "http" | "https") && parsed.host_str().is_some()
     })
 }
 
-/// Le choix du navigateur reste affiché tant que la connexion n'a rien
-/// analysé ou qu'une erreur est à lire. Une fois l'analyse réussie, la liste
-/// des qualités le remplace, comme dans l'import vidéo du chat.
+/// The choice of the browser stays displayed until the sign-in has analysed
+/// something or while an error is to be read. Once the analysis succeeded, the
+/// list of the qualities replaces it, as in the video import of the chat.
 fn browser_panel_visible(login_required: bool, analysed: bool, error: bool) -> bool {
     login_required && (!analysed || error)
 }
 
-/// Préécoute locale d'une plage du découpeur (jamais un envoi vocal ou Matrix).
+/// Local listening of a range of the trimmer (never sent to the voice or to
+/// Matrix).
 pub(super) struct ImportAudition {
     pub span: PlaySpan,
     pub started: Instant,
-    /// Armé à Pause, au changement de source et à la fermeture : la boucle de
-    /// sortie de `media::play_short_audio` s'arrête en moins de 10 ms.
+    /// Raised at Pause, when the source changes and at the closing: the output
+    /// loop of `media::play_short_audio` stops in less than 10 ms.
     pub stop: Arc<AtomicBool>,
     pub seq: u64,
-    /// Mème : la vidéo source jouée de la même plage, son compris.
+    /// Meme: the source video played over the same range, with its sound.
     pub video: Option<Arc<crate::media::Player>>,
-    /// Mème hors aperçu : la lecture attend sa vidéo, dont l'horloge (le son)
-    /// mène ensuite le curseur.
+    /// Meme outside the preview: the playback waits for its video, whose clock
+    /// (the sound) then drives the cursor.
     pub wants_video: bool,
 }
 
 
-/// Écran vidéo du découpeur de mème (16:9) et largeur de sa fenêtre, qui
-/// place nom et catégorie à côté de l'écran.
+/// Video screen of the meme trimmer (16:9) and width of its window, which
+/// places the name and the category next to the screen.
 const MEME_SCREEN_WIDTH: f32 = 384.;
 const MEME_DIALOG_WIDTH: f32 = 780.;
 
 impl ImportAudition {
-    /// Temps joué depuis le début de la plage. Une vidéo donne sa vraie
-    /// position (ouverture et recherche comprises) : le curseur ne court pas
-    /// devant l'image, et la plage ne s'arrête pas avant d'avoir été vue.
+    /// Time played since the start of the range. A video gives its real
+    /// position (opening and seek included): the cursor does not run ahead of
+    /// the picture, and the range does not stop before it was seen.
     pub fn elapsed(&self) -> f64 {
         match &self.video {
             Some(player) => (player.position_ms() as f64 / 1000.0 - self.span.start).max(0.0),
@@ -64,23 +65,22 @@ impl ImportAudition {
     }
 }
 
-/// Borne texte du payload : millisecondes, jamais une valeur binaire longue
-/// qui ne correspondrait pas au readout.
+/// Text bound of the payload: milliseconds, never a long binary value that
+/// would not match the readout.
 fn trim_seconds(seconds: f64) -> String {
     format!("{:.3}", (seconds * 1000.0).round() / 1000.0)
 }
 
-/// Piste à peindre : fenêtre, pics, sélection et curseur.
-/// Clés de tracé des pistes du découpeur (et du harnais).
+/// Drawing keys of the tracks of the trimmer (and of the harness).
 const TRIM_TRACK: &str = "board-trim-lane";
 const TRIM_MINIMAP: &str = "board-trim-overview";
-/// Hauteur de la piste principale et de la mini-carte.
+/// Height of the main track and of the mini-map.
 const TRIM_TRACK_HEIGHT: f32 = 88.;
 const TRIM_MINIMAP_HEIGHT: f32 = 28.;
-/// Maintien d'une poignée avant que la loupe s'ouvre.
+/// How long a handle is held before the loupe opens.
 const TRIM_LOUPE_DELAY_MS: u64 = 380;
 
-/// Peint des pics min/max en barres dans `bounds`.
+/// Paints min/max peaks as bars in `bounds`.
 fn paint_peaks(bounds: Bounds<Pixels>, peaks: &[Peak], color: Hsla, window: &mut Window) {
     let width = f32::from(bounds.size.width);
     let height = f32::from(bounds.size.height);
@@ -106,7 +106,7 @@ fn paint_peaks(bounds: Bounds<Pixels>, peaks: &[Peak], color: Hsla, window: &mut
     }
 }
 
-/// Graduation de la piste : « m:ss », ou « m:ss.d » sous la seconde.
+/// Graduation of the track: "m:ss", or "m:ss.d" under a second.
 fn tick_label(seconds: f64, fine: bool) -> String {
     if fine {
         format_time(seconds)
@@ -123,40 +123,21 @@ enum TrimTone {
     Neutral,
 }
 
-/// WAV PCM 16 bits mono 8 kHz de contrôle (aperçu uniquement) : le découpeur
-/// décode une vraie forme d'onde au lieu d'octets factices.
+/// Sound of the preview: a real wave whose loudness varies, for the trimmer.
 #[cfg(debug_assertions)]
 fn preview_wav(seconds: f64) -> Vec<u8> {
-    const RATE: u32 = 8_000;
-    let frames = (seconds.max(0.5) * f64::from(RATE)) as u32;
-    let data = frames * 2;
-    let mut bytes = Vec::with_capacity(44 + data as usize);
-    bytes.extend_from_slice(b"RIFF");
-    bytes.extend_from_slice(&(36 + data).to_le_bytes());
-    bytes.extend_from_slice(b"WAVEfmt ");
-    bytes.extend_from_slice(&16u32.to_le_bytes());
-    bytes.extend_from_slice(&1u16.to_le_bytes());
-    bytes.extend_from_slice(&1u16.to_le_bytes());
-    bytes.extend_from_slice(&RATE.to_le_bytes());
-    bytes.extend_from_slice(&(RATE * 2).to_le_bytes());
-    bytes.extend_from_slice(&2u16.to_le_bytes());
-    bytes.extend_from_slice(&16u16.to_le_bytes());
-    bytes.extend_from_slice(b"data");
-    bytes.extend_from_slice(&data.to_le_bytes());
-    for index in 0..frames {
-        let time = index as f32 / RATE as f32;
-        let envelope = 0.25 + 0.7 * (std::f32::consts::PI * time / 2.0).sin().abs();
-        let sample = (envelope * (std::f32::consts::TAU * 440.0 * time).sin() * 28_000.0) as i16;
-        bytes.extend_from_slice(&sample.to_le_bytes());
-    }
-    bytes
+    use crate::test_support::{tone, wav};
+    wav(8_000, 1, seconds.max(0.5), |time, _| {
+        let envelope = 0.25 + 0.7 * (std::f64::consts::PI * time / 2.).sin().abs();
+        tone(440., envelope * 0.85, time)
+    })
 }
 
 impl SionApp {
-    /// Bouton neutre de l'import : `control()` fournit le survol `p.high`
-    /// lisible sur un libellé `p.text`. Ne jamais lui poser ensuite un fond
-    /// accent (le libellé `on_accent` deviendrait illisible au survol) — les
-    /// actions pleines passent par `import_filled_button`.
+    /// Neutral button of the import: `control()` provides the `p.high` hover,
+    /// readable on a `p.text` label. Never give it an accent background
+    /// afterwards (the `on_accent` label would become unreadable on hover): the
+    /// filled actions go through `import_filled_button`.
     fn import_button(
         &self,
         id: &'static str,
@@ -180,8 +161,8 @@ impl SionApp {
             .child(self.record_bounds(id))
     }
 
-    /// Bouton neutre inerte : même gabarit qu'`import_button`, sans survol ni
-    /// clic. Tauri le peint à 0,5 d'opacité (bouton désactivé).
+    /// Inert neutral button: same template as `import_button`, without a hover
+    /// or a click, at an opacity of 0.5.
     fn import_button_disabled(
         &self,
         id: &'static str,
@@ -205,9 +186,9 @@ impl SionApp {
             .child(self.record_bounds(id))
     }
 
-    /// Action pleine (accent) de l'import : `filled_control` assombrit sa
-    /// propre teinte au survol au lieu de basculer en gris. Désactivée, elle
-    /// garde la teinte Tauri mais perd tout survol et tout clic.
+    /// Filled (accent) action of the import: `filled_control` darkens its own
+    /// tint on hover instead of turning grey. When disabled, it keeps the tint
+    /// but loses any hover and click.
     fn import_filled_button(
         &self,
         id: &'static str,
@@ -243,14 +224,14 @@ impl SionApp {
             .is_some_and(|o| matches!(o.kind, OverlayKind::Form(FormKind::ImportMeme)))
     }
 
-    /// Le découpeur montre une vidéo : mème des boards ou vidéo du chat
-    /// importée par lien (même écran, mêmes images, même lecture).
+    /// The trimmer shows a video: meme of the boards or video of the chat
+    /// imported from a link (same screen, same frames, same playback).
     fn trim_video(&self) -> bool {
         self.import_meme() || self.chat_video_trimming()
     }
 
-    /// Une requête de l'hôte du découpeur est en vol (préparation d'un clip
-    /// des boards, découpe d'une vidéo du chat) : les gestes attendent.
+    /// A request of the host of the trimmer is in flight (preparing a clip of
+    /// the boards, cutting a video of the chat): the gestures wait.
     fn trim_busy(&self) -> bool {
         self.overlay.as_ref().is_some_and(|overlay| overlay.request.is_some())
             || self.chat_video.as_ref().is_some_and(|video| video.request.is_some())
@@ -263,17 +244,17 @@ impl SionApp {
             .unwrap_or_default()
     }
 
-    /// Le brouillon appartient au compte et au salon de boards ouverts : un
-    /// changement de compte ou de board invalide l'analyse et les téléchargements.
+    /// The draft belongs to the open account and board room: a change of account
+    /// or board invalidates the analysis and the downloads.
     pub(super) fn import_scope_valid(&self) -> bool {
         if self.overlay.is_none() {
             return false;
         }
         let draft = self.import_draft();
         let account_ok = draft.account.is_empty() || draft.account == self.user_id();
-        // Le board n'est pas toujours connu à l'ouverture (aperçu) : un
-        // brouillon sans board reste valide, mais un board mémorisé doit être
-        // celui affiché maintenant.
+        // The board is not always known at the opening (preview): a draft
+        // without a board stays valid, but a remembered board must be the one
+        // displayed now.
         let board_ok = draft.board.is_empty()
             || self
                 .board
@@ -307,8 +288,8 @@ impl SionApp {
         }
     }
 
-    /// Détection yt-dlp à l'ouverture : elle ne bloque pas le mode fichier et
-    /// son résultat n'écrase aucun job en cours.
+    /// yt-dlp detection at the opening: it does not block the file mode and its
+    /// result overwrites no job in progress.
     pub(super) fn start_import_url_detect(&mut self) {
         if self.overlay.as_ref().is_none_or(|overlay| {
             !matches!(
@@ -318,8 +299,8 @@ impl SionApp {
         }) {
             return;
         }
-        // Nouvelle session d'ajout : aucune préécoute ni enveloppe de la
-        // précédente ne survit à la réouverture de la modale.
+        // New adding session: no listening nor envelope of the previous one
+        // survives the reopening of the dialog.
         self.stop_import_audition("open");
         self.clear_import_trim();
         let id = self.next_request();
@@ -344,8 +325,8 @@ impl SionApp {
         Some(id)
     }
 
-    /// Réserve l'identifiant et l'état « occupé » d'une étape URL. Utilisé par
-    /// l'aperçu pour l'installation simulée, sans requête réseau.
+    /// Reserves the identifier and the "busy" state of a URL step. Used by the
+    /// preview for the simulated installation, without a network request.
     fn begin_board_url(&mut self, phase: ImportPhase) -> Option<u64> {
         let overlay = self.overlay.as_ref()?;
         if overlay.request.is_some() || !self.import_scope_valid() {
@@ -366,9 +347,9 @@ impl SionApp {
         Some(id)
     }
 
-    /// Nouvelle sonde : l'adresse devient la source affichée et toute
-    /// métadonnée de l'ancienne disparaît, y compris une intention de
-    /// téléchargement direct restée en attente.
+    /// New probe: the address becomes the displayed source and all the metadata
+    /// of the old one disappears, including a direct download intent left
+    /// waiting.
     fn prepare_url_probe(&mut self, url: &str) {
         let mut draft = self.import_draft();
         draft.url = Some(url.to_owned());
@@ -388,10 +369,10 @@ impl SionApp {
         self.clear_import_bounds();
     }
 
-    /// Son ou mème depuis un lien : l'analyse puis le téléchargement partent
-    /// seuls dès qu'un lien est collé, ou 700 ms après la dernière frappe (un
-    /// mème dans la meilleure qualité sous la limite, comme le clic direct).
-    /// Le bouton « Télécharger » reste pour relancer à la main.
+    /// Sound or meme from a link: the analysis then the download start by
+    /// themselves as soon as a link is pasted, or 700 ms after the last
+    /// keystroke (a meme in the best quality under the limit, like the direct
+    /// click). The "Download" button stays to start again by hand.
     fn schedule_board_auto_download(
         &mut self,
         url: String,
@@ -412,10 +393,10 @@ impl SionApp {
         .detach();
     }
 
-    /// Ne part que si rien n'a bougé : même lien affiché, yt-dlp détecté,
-    /// aucune analyse, aucun job, aucune erreur ni refus à lire d'abord.
+    /// Only starts when nothing moved: same displayed link, yt-dlp detected, no
+    /// analysis, no job, no error nor refusal to read first.
     fn board_auto_download(&mut self, url: &str, cx: &mut Context<Self>) {
-        // Parcours d'essai historiques : ils cliquent « Télécharger » eux-mêmes.
+        // Older test paths: they click "Download" themselves.
         #[cfg(debug_assertions)]
         if std::env::var_os("SION_GPUI_TEST_BOARD_MANUAL").is_some() {
             return;
@@ -436,10 +417,10 @@ impl SionApp {
         self.import_url_download(cx);
     }
 
-    /// Clic sur un navigateur quand le site demande une connexion : relance
-    /// aussitôt avec lui (profil saisi, seul profil ou aucun de lisible), ou
-    /// affiche la liste de ses profils. Pour l'URL affichée seulement (même
-    /// règle que l'import vidéo du chat).
+    /// Click on a browser when the site asks for a sign-in: tries again with it
+    /// at once (typed profile, only profile or none readable), or shows the
+    /// list of its profiles. Only for the displayed URL (same rule as the video
+    /// import of the chat).
     pub(super) fn import_url_browser(
         &mut self,
         browser: crate::ytdlp::Browser,
@@ -478,7 +459,7 @@ impl SionApp {
         }
     }
 
-    /// Clic sur un profil de la liste.
+    /// Click on a profile of the list.
     pub(super) fn import_url_browser_profile(
         &mut self,
         browser: crate::ytdlp::Browser,
@@ -504,17 +485,16 @@ impl SionApp {
         let mut draft = self.import_draft();
         draft.browser_always = !draft.browser_always;
         self.store_import_draft(&draft);
-        // Cochée après une analyse réussie : le choix vaut tout de suite.
-        if draft.browser_verified {
-            if let Some(access) = self.import_consented_access(&draft, cx) {
+        // Ticked after a successful analysis: the choice holds at once.
+        if draft.browser_verified
+            && let Some(access) = self.import_consented_access(&draft, cx) {
                 self.remember_video_site(&access, draft.browser_always);
             }
-        }
         cx.notify();
     }
 
-    /// « Changer » : l'analyse obtenue avec ce profil est oubliée et le choix
-    /// du navigateur revient, sans rien relancer.
+    /// "Change": the analysis obtained with this profile is forgotten and the
+    /// choice of the browser comes back, without starting anything.
     pub(super) fn import_url_browser_change(&mut self, cx: &mut Context<Self>) {
         if self.overlay.as_ref().is_none_or(|overlay| overlay.request.is_some()) {
             return;
@@ -535,7 +515,7 @@ impl SionApp {
         cx.notify();
     }
 
-    /// Relance consentie avec cette source, pour l'URL affichée et son site.
+    /// Allowed retry with this source, for the displayed URL and its site.
     fn import_url_browser_launch(
         &mut self,
         access: crate::ytdlp::BrowserAccess,
@@ -584,7 +564,7 @@ impl SionApp {
         self.store_import_draft(&draft);
     }
 
-    /// Met yt-dlp à jour dans le profil puis relance la sonde du lien.
+    /// Updates yt-dlp in the profile then runs the probe of the link again.
     pub(super) fn import_url_update_ytdlp(&mut self, cx: &mut Context<Self>) {
         let url = self.import_field("url", cx).trim().to_owned();
         if url.is_empty() {
@@ -602,7 +582,8 @@ impl SionApp {
         cx.notify();
     }
 
-    /// Accès navigateur consenti et vérifié pour l'URL affichée, sinon `None`.
+    /// Browser access allowed and checked for the displayed URL, otherwise
+    /// `None`.
     fn import_browser_access(&self, cx: &App) -> Option<crate::ytdlp::BrowserAccess> {
         let draft = self.import_draft();
         if !draft.browser_verified {
@@ -611,8 +592,8 @@ impl SionApp {
         self.import_consented_access(&draft, cx)
     }
 
-    /// Source consentie pour l'URL affichée (vérifiée ou non) : exactement le
-    /// navigateur et le profil de la sonde, jamais le champ retapé depuis.
+    /// Source allowed for the displayed URL (checked or not): exactly the
+    /// browser and the profile of the probe, never the field typed since then.
     fn import_consented_access(
         &self,
         draft: &ImportDraft,
@@ -637,9 +618,9 @@ impl SionApp {
         cx.notify();
     }
 
-    /// Réserve l'identifiant de la sonde et écrit l'intention **avant**
-    /// l'envoi : la réponse ne peut pas la précéder, et elle porte l'adresse
-    /// exacte demandée par le clic.
+    /// Reserves the identifier of the probe and writes the intent **before**
+    /// the sending: the answer cannot come before it, and it carries the exact
+    /// address requested by the click.
     fn dispatch_url_download_probe(&mut self, url: String) -> Option<u64> {
         let id = self.begin_board_url(ImportPhase::Analyzing)?;
         let mut draft = self.import_draft();
@@ -656,9 +637,9 @@ impl SionApp {
         Some(id)
     }
 
-    /// Profil « Toujours » retenu pour ce site : la sonde part d'office avec
-    /// lui, sans essai anonyme, et le téléchargement suit comme après une
-    /// sonde anonyme (même intention, même adresse affichée).
+    /// "Always" profile remembered for this site: the probe starts at once with
+    /// it, without an anonymous attempt, and the download follows as after an
+    /// anonymous probe (same intent, same displayed address).
     fn dispatch_always_probe(
         &mut self,
         url: String,
@@ -689,10 +670,10 @@ impl SionApp {
         Some(id)
     }
 
-    /// Téléchargement en **un clic** : sans analyse, le clic lance la sonde et
-    /// sa réponse enchaîne le téléchargement par défaut `Info::preferred`
-    /// (mêmes gardes 40 Mo/plage que la voie analysée) ; avec une analyse déjà
-    /// présente, il télécharge la sélection courante.
+    /// **One-click** download: without an analysis, the click starts the probe
+    /// and its answer chains the default download `Info::preferred` (same 40
+    /// MB/range guards as the analysed path); with an analysis already there,
+    /// it downloads the current selection.
     pub(super) fn import_url_download(&mut self, cx: &mut Context<Self>) {
         if !self.import_scope_valid()
             || self.overlay.as_ref().is_none_or(|overlay| overlay.request.is_some())
@@ -731,11 +712,11 @@ impl SionApp {
         cx.notify();
     }
 
-    /// Vérifie les gardes puis lance le téléchargement de la sélection
-    /// courante. Seul chemin de départ, partagé par le clic direct (`surface`
-    /// vrai : un refus écrit son message) et par la reprise automatique après
-    /// sonde (`surface` faux : la carte montre déjà la plage obligatoire ou la
-    /// garde 40 Mo). Un refus ne laisse aucune intention derrière lui.
+    /// Checks the guards then starts the download of the current selection. The
+    /// only way to start, shared by the direct click (`surface` true: a refusal
+    /// writes its message) and by the automatic resumption after a probe
+    /// (`surface` false: the card already shows the mandatory range or the 40
+    /// MB guard). A refusal leaves no intent behind.
     fn start_url_download(
         &mut self,
         info: &crate::chat_video::Info,
@@ -805,8 +786,8 @@ impl SionApp {
         self.dispatch_board_url(step, ImportPhase::Downloading).is_some()
     }
 
-    /// Retour au mode fichier : annule le job lien, oublie l'analyse et les
-    /// deux bornes de téléchargement ; rien de périmé ne reste pour Préparer.
+    /// Back to the file mode: cancels the link job, forgets the analysis and
+    /// both download bounds; nothing stale is left for the preparation.
     pub(super) fn import_url_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(id) = self.overlay.as_ref().and_then(|overlay| overlay.request) {
             self.backend.dispatch(Action::CancelOperation(id));
@@ -838,17 +819,18 @@ impl SionApp {
         cx.notify();
     }
 
-    /// Une URL modifiée annule la sonde/téléchargement et efface titre, durée,
-    /// formats et plage : aucune métadonnée de l'ancienne adresse ne survit.
-    /// La frappe simple ne repeint pas tout le brouillon (sinon les caractères
-    /// se perdent sous le rendu), elle met seulement l'adresse à jour.
+    /// A changed URL cancels the probe/download and erases title, duration,
+    /// formats and range: no metadata of the old address survives. A plain
+    /// keystroke does not repaint the whole draft (the characters would be lost
+    /// under the render), it only updates the address.
     pub(super) fn import_url_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let mut draft = self.import_draft();
         if draft.mode != SourceMode::Url {
             return;
         }
         let url = self.import_field("url", cx).trim().to_owned();
-        // Un lien arrivé d'un bloc (collage) part sans attendre la frappe.
+        // A link that arrives in one go (paste) starts without waiting for the
+        // typing.
         let previous = draft.url.as_deref().map_or(0, |url| url.chars().count());
         let pasted = url.chars().count() >= previous + 8;
         self.schedule_board_auto_download(url.clone(), pasted, window, cx);
@@ -928,7 +910,7 @@ impl SionApp {
             )
         });
         if !import_open || !self.import_scope_valid() {
-            // `BoardSource` non adoptée : son Drop supprime la source stagée.
+            // `BoardSource` not adopted: its Drop deletes the staged source.
             return;
         }
         let mut draft = self.import_draft();
@@ -947,18 +929,18 @@ impl SionApp {
                         .filter(|_| probing && !browser_probe)
                         .and_then(|url| crate::video_browser::site_login_required(url, &message));
                     let refusal = refused_site.is_some();
-                    // Une relance navigateur rend déjà un message localisé et
-                    // sans détail ; le refus anonyme ouvre le choix du
-                    // navigateur, présélectionné sur le profil retenu pour ce
-                    // site ; le reste perd le jargon de yt-dlp.
+                    // A browser retry already returns a localised message
+                    // without details; the anonymous refusal opens the choice
+                    // of the browser, preselected on the profile remembered for
+                    // this site; the rest loses the jargon of yt-dlp.
                     let shown = if browser_probe || draft.phase == ImportPhase::Installing {
                         if browser_probe && draft.browser_auto {
-                            // Le profil « Toujours » a échoué : le choix
-                            // s'affiche, avec la raison.
+                            // The "Always" profile failed: the choice is
+                            // displayed, with the reason.
                             draft.login_required = true;
                             draft.browser_auto = false;
                         }
-                        Some(message.clone())
+                        Some(message)
                     } else if let Some(site) = refused_site {
                         draft.login_required = true;
                         draft.login_hidden = crate::video_browser::maybe_hidden(site, &message);
@@ -986,8 +968,8 @@ impl SionApp {
                     draft.progress = None;
                     draft.job = None;
                     draft.cancel = None;
-                    // Une sonde en échec ne prolonge aucun téléchargement : le
-                    // clic suivant repart d'une adresse propre.
+                    // A failed probe extends no download: the next click starts
+                    // from a clean address.
                     draft.download_intent = None;
                     self.store_import_draft(&draft);
                     cx.notify();
@@ -1017,9 +999,9 @@ impl SionApp {
                 };
                 self.store_import_draft(&draft);
                 self.clear_import_bounds();
-                // yt-dlp à jour : le téléchargement qui avait échoué repart de
-                // lui-même. Sinon, un lien saisi pendant la détection part
-                // maintenant qu'elle a répondu.
+                // yt-dlp up to date: the download that had failed starts again
+                // by itself. Otherwise, a link typed during the detection
+                // starts now that it has answered.
                 if retry.is_some() {
                     self.import_url_download(cx);
                 } else if let (true, Some(url)) = (installed, draft.url.clone()) {
@@ -1054,10 +1036,10 @@ impl SionApp {
                 } else {
                     None
                 };
-                // Un clic « Télécharger » en attente de cette sonde enchaîne
-                // maintenant ; une analyse manuelle n'a rien écrit, donc rien
-                // ne part. L'intention est consommée même si les gardes
-                // refusent : elle ne resservira jamais.
+                // A "Download" click waiting for this probe chains now; a
+                // manual analysis wrote nothing, so nothing starts. The intent
+                // is consumed even when the guards refuse: it will never serve
+                // again.
                 let current_url = draft.url.clone();
                 let automatic = draft
                     .take_download_intent(id, current_url.as_deref())
@@ -1069,8 +1051,8 @@ impl SionApp {
                 self.store_import_draft(&draft);
                 self.clear_import_bounds();
                 if automatic {
-                    // 40 Mo ou plage obligatoire : refus silencieux, la carte
-                    // affiche déjà l'info, les champs et la raison.
+                    // 40 MB or mandatory range: silent refusal, the card
+                    // already shows the information, the fields and the reason.
                     self.start_url_download(&info, false, cx);
                 }
                 cx.notify();
@@ -1090,15 +1072,15 @@ impl SionApp {
                     "source_size": source.size,
                     "source_mime": source.mime,
                     "duration": source.duration,
-                    // Origine d'affichage, pas une seconde source : le mode
-                    // technique reste `File` (source stagée, URL vide).
+                    // Display origin, not a second source: the technical mode
+                    // stays `File` (staged source, empty URL).
                     "origin": "link",
                     "origin_url": source.url,
                     "origin_title": source.title,
                 });
                 self.apply_import_metadata(&metadata, window, cx);
-                // La source stagée est déjà la fenêtre téléchargée : la plage
-                // grossière ne doit pas être revalidée contre elle.
+                // The staged source is already the downloaded window: the
+                // coarse range must not be validated against it again.
                 let mut draft = self.import_draft();
                 draft.download_range = None;
                 draft.info = None;
@@ -1118,10 +1100,10 @@ impl SionApp {
         }
     }
 
-    /// Les sondes de l'ajout ne sont pas volatiles pendant que la modale est
-    /// ouverte (le harnais lit leurs rectangles entre deux frames) ; elles
-    /// sont purgées à l'ouverture, au changement de mode et à la fermeture,
-    /// sinon un contrôle démonté garderait son ancien rectangle.
+    /// The probes of the addition are not volatile while the dialog is open
+    /// (the harness reads their rectangles between two frames); they are purged
+    /// at the opening, when the mode changes and at the closing, otherwise a
+    /// removed control would keep its old rectangle.
     pub(super) fn clear_import_bounds(&self) {
         self.module_bounds.borrow_mut().retain(|key, _| {
             !key.starts_with("board-import-")
@@ -1153,10 +1135,10 @@ impl SionApp {
         }
     }
 
-    /// Fichiers temporaires de l'ajout courant : source stagée, clip préparé,
-    /// vignette. L'original choisi par l'utilisateur n'y figure jamais. Le
-    /// brouillon peut vivre dans `previous_overlay` pendant l'écoute d'un
-    /// mème (`listen_import`), donc les deux surfaces sont lues.
+    /// Temporary files of the current addition: staged source, prepared clip,
+    /// thumbnail. The original chosen by the user is never among them. The
+    /// draft may live in `previous_overlay` while a meme is played
+    /// (`listen_import`), so both surfaces are read.
     pub(super) fn import_temp_paths(&self) -> Vec<String> {
         let mut paths = Vec::new();
         for overlay in self.overlay.iter().chain(self.previous_overlay.iter()) {
@@ -1233,8 +1215,8 @@ impl SionApp {
             .as_ref()
             .and_then(|o| o.fields.iter().find(|f| f.key == "url"))
         {
-            // Le mode lien s'ouvre prêt à coller l'adresse ; revenir au
-            // fichier vide le champ.
+            // The link mode opens ready to paste the address; going back to the
+            // file empties the field.
             match mode {
                 SourceMode::Url => field.input.focus(window, cx),
                 SourceMode::File => field.input.set_value("", window, cx),
@@ -1250,8 +1232,8 @@ impl SionApp {
         cx: &mut Context<Self>,
     ) {
         let meme = self.import_meme();
-        // Une source qui change arrête la préécoute et jette l'enveloppe de
-        // l'ancienne : aucune lecture ni forme d'onde périmée ne reste.
+        // A source that changes stops the listening and throws the envelope of
+        // the old one away: no stale playback nor waveform stays.
         self.stop_import_audition("source");
         self.clear_import_trim();
         let mut draft = self.import_draft();
@@ -1284,9 +1266,9 @@ impl SionApp {
             draft.duration = metadata["duration"].as_f64();
             draft.url = None;
             draft.title = None;
-            // Une source téléchargée garde son origine lien (titre + adresse
-            // pour l'affichage) sans devenir une seconde source : le payload
-            // ne porte que la copie stagée.
+            // A downloaded source keeps its link origin (title + address for
+            // the display) without becoming a second source: the payload only
+            // carries the staged copy.
             draft.origin = match metadata["origin"].as_str() {
                 Some("link") => ImportOrigin::Link,
                 _ => ImportOrigin::File,
@@ -1310,37 +1292,37 @@ impl SionApp {
             overlay.data["import_preview"] = Value::Null;
             overlay.error = None;
         }
-        // Nom : un fichier local le préremplit (vide seulement, tronqué à la
-        // limite de la board : 60 son / 40 mème). Le titre d'une vidéo en
-        // ligne, souvent long et criard, n'est jamais repris : le champ reste
-        // vide et prend le focus, le nom est à choisir.
+        // Name: a local file prefills it (only when empty, truncated to the
+        // limit of the board: 60 sound / 40 meme). The title of an online
+        // video, often long and loud, is never taken: the field stays empty and
+        // takes the focus, the name is to be chosen.
         let field = self
             .overlay
             .as_ref()
             .and_then(|o| o.fields.iter().find(|f| f.key == "name"))
             .map(|field| field.input.line_state().clone());
-        // Le nom n'est jamais déduit du fichier ni du titre du lien : il est
-        // obligatoire et laissé vide pour que l'utilisateur le choisisse.
-        if let Some(field) = field {
-            if field.read(cx).value().trim().is_empty() {
+        // The name is never deduced from the file nor from the title of the
+        // link: it is mandatory and left empty so that the user chooses it.
+        if let Some(field) = field
+            && field.read(cx).value().trim().is_empty() {
                 field.update(cx, |input, cx| input.focus(window, cx));
             }
-        }
-        // Son comme mème : le découpeur visuel. Sans durée connue, il n'y en
-        // a pas et les bornes texte du mème restent le recours.
+        // For a sound as for a meme: the visual trimmer. Without a known
+        // duration, there is none and the text bounds of the meme stay the
+        // fallback.
         self.open_import_trimmer(window, cx);
-        if meme && self.import_trim.is_none() {
-            if let Some(duration) = draft.duration {
+        if meme && self.import_trim.is_none()
+            && let Some(duration) = draft.duration {
                 let end = self.clip_end(duration);
                 self.set_import_bounds(window, cx, "0", &end);
             }
-        }
         cx.notify();
     }
 
-    /// Crée le découpeur de la source stagée courante, synchronise les bornes
-    /// texte (miroir du payload) et lance le calcul de l'enveloppe hors thread
-    /// UI. Un fichier sans durée ou sans copie stagée n'a pas de découpeur.
+    /// Creates the trimmer of the current staged source, synchronises the text
+    /// bounds (mirror of the payload) and starts computing the envelope outside
+    /// the UI thread. A file without a duration or without a staged copy has no
+    /// trimmer.
     fn open_import_trimmer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let draft = self.import_draft();
         let (Some(path), Some(duration)) = (draft.source_staged.clone(), draft.duration) else {
@@ -1364,8 +1346,8 @@ impl SionApp {
         }
     }
 
-    /// Image suivante de la vidéo du mème, peinte à son rythme (événement
-    /// du lecteur) en réutilisant la même texture, comme le lecteur du chat.
+    /// Next frame of the video of the meme, painted at its own pace (event of
+    /// the player) by reusing the same texture, like the player of the chat.
     pub(super) fn import_video_tick(&mut self, id: u64, window: &mut Window) {
         let Some(player) = self
             .import_audition
@@ -1378,17 +1360,16 @@ impl SionApp {
         let Some(mut next) = player.take_frame() else {
             return;
         };
-        if let Some(old) = &self.import_video_image {
-            if !Arc::get_mut(&mut next).is_some_and(|next| window.reuse_image(old, next)) {
+        if let Some(old) = &self.import_video_image
+            && !Arc::get_mut(&mut next).is_some_and(|next| window.reuse_image(old, next)) {
                 let _ = window.drop_image(old.clone());
             }
-        }
         self.import_video_image = Some(next);
     }
 
-    /// Mème au repos : l'image au curseur, sinon au début de la sélection,
-    /// extraite 150 ms après le dernier geste (un glisser n'en demande
-    /// qu'une). Rien pendant une lecture, qui peint ses propres images.
+    /// Meme at rest: the frame at the cursor, otherwise at the start of the
+    /// selection, extracted 150 ms after the last gesture (a drag only asks for
+    /// one). Nothing during a playback, which paints its own frames.
     pub(super) fn refresh_meme_still(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.trim_video() || self.import_audition.is_some() {
             return;
@@ -1439,8 +1420,9 @@ impl SionApp {
         .detach();
     }
 
-    /// Huit images réparties sur la vidéo, décodées hors du fil de l'interface
-    /// avec le même arrêt que l'enveloppe : changer de source les abandonne.
+    /// Eight frames spread over the video, decoded outside the thread of the
+    /// interface with the same stop as the envelope: changing the source gives
+    /// them up.
     pub(super) fn start_import_trim_frames(
         &mut self,
         path: PathBuf,
@@ -1491,7 +1473,8 @@ impl SionApp {
         .detach();
     }
 
-    /// Jette un résultat de préparation refusé (jamais adopté, jamais publié).
+    /// Throws a refused preparation result away (never adopted, never
+    /// published).
     fn discard_import_preview(&self, data: &Value) {
         for path in [
             data["import_preview"]["file"].as_str(),
@@ -1512,13 +1495,13 @@ impl SionApp {
         cx: &mut Context<Self>,
     ) {
         let meme = self.import_meme();
-        // Le résultat doit être celui de la préparation demandée…
+        // The result must be that of the requested preparation…
         if self.import_draft().job != Some(job) {
             self.discard_import_preview(data);
             return;
         }
-        // …et décrire exactement la source et la plage visibles. Un écho
-        // d'une autre sélection (glisser pendant l'encodage) est jeté.
+        // …and describe exactly the visible source and range. An echo of
+        // another selection (drag during the encoding) is thrown away.
         let Some(echoed) = import_fields_fingerprint(meme, &data["import_fields"]) else {
             self.discard_import_preview(data);
             return;
@@ -1537,8 +1520,8 @@ impl SionApp {
             .and_then(|(start, end)| clip_range(start, end, meme).ok())
             .unwrap_or((0., 0.));
         let mut draft = self.import_draft();
-        // L'intention de ce job est consommée une seule fois ; une empreinte
-        // différente ne reprend pas ce résultat.
+        // The intent of this job is consumed only once; a different fingerprint
+        // does not take this result.
         let pending = match draft.take_pending(job) {
             Some(pending) if pending.fingerprint == echoed => Some(pending),
             Some(_) => {
@@ -1560,8 +1543,8 @@ impl SionApp {
             overlay.data["import_preview"] = data["import_preview"].clone();
             overlay.data["import_fields"] = data["import_fields"].clone();
         }
-        // Reprise de l'intention, une seule fois : Envoyer publie ce clip,
-        // Tester l'écoute en local. Aucun second clic, aucune annonce.
+        // The intent is resumed, only once: Send publishes this clip, Try plays
+        // it locally. No second click, no announcement.
         match pending.map(|pending| pending.intent) {
             Some(ImportIntent::Send) => self.publish_board_import(window, cx),
             Some(ImportIntent::Test) => self.play_import_preview(window, cx),
@@ -1574,14 +1557,14 @@ impl SionApp {
         draft.phase = ImportPhase::Idle;
         draft.progress = None;
         draft.job = None;
-        // Une préparation qui échoue ne doit jamais publier plus tard.
+        // A preparation that fails must never publish later.
         draft.pending = None;
         self.store_import_draft(&draft);
         cx.notify();
     }
 
-    /// Ferme la modale seulement après un succès réel et supprime les
-    /// temporaires. Un échec laisse la source stagée et le clip pour réessayer.
+    /// Only closes the dialog after a real success and deletes the temporary
+    /// files. A failure leaves the staged source and the clip to try again.
     pub(super) fn finish_import_success(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let meme = self.import_meme();
         self.stop_import_audition("publish");
@@ -1612,8 +1595,9 @@ impl SionApp {
         cx.notify();
     }
 
-    /// Nettoyage à la fermeture ou à la déconnexion : annule le job, supprime
-    /// source stagée, clip et vignette, sans jamais toucher à l'original.
+    /// Cleanup at the closing or at the sign-out: cancels the job, deletes the
+    /// staged source, the clip and the thumbnail, without ever touching the
+    /// original.
     pub(super) fn cleanup_import_temps(&mut self) {
         self.stop_import_audition("close");
         self.clear_import_trim();
@@ -1633,27 +1617,26 @@ impl SionApp {
         for path in self.import_temp_paths() {
             self.backend.dispatch(Action::DiscardImport(path.into()));
         }
-        if let Some(overlay) = &mut self.overlay {
-            if matches!(
+        if let Some(overlay) = &mut self.overlay
+            && matches!(
                 overlay.kind,
                 OverlayKind::Form(FormKind::ImportSound | FormKind::ImportMeme)
             ) {
                 overlay.data["draft"] = Value::Null;
             }
-        }
     }
 
-    // ── Découpeur audio (lot 3B) ──────────────────────────────────────────
+    // --- Sound trimmer ---
     //
-    // La région du `Trimmer` est la source de vérité : les champs texte
-    // `start`/`end` du formulaire n'en sont qu'un miroir, resynchronisé à
-    // chaque geste et juste avant la construction du payload. La préécoute
-    // passe par `media::play_short_audio`, dont `output()` route vers le
-    // registre de rendu local quand un appel tourne (référence AEC) et vers
-    // CPAL sinon : jamais le micro ni Matrix. `play_clip` est exclu (il
-    // supprime son fichier d'entrée et ne prend pas de plage).
+    // The region of the `Trimmer` is the source of truth: the `start`/`end`
+    // text fields of the form are only its mirror, synchronised again at each
+    // gesture and right before the payload is built. The listening goes through
+    // `media::play_short_audio`, whose `output()` routes to the local render
+    // registry when a call is running (AEC reference) and to CPAL otherwise:
+    // never the microphone nor Matrix. `play_clip` is ruled out (it deletes its
+    // input file and takes no range).
 
-    /// Repart d'une source neuve : enveloppe, erreur et découpeur oubliés.
+    /// Starts from a new source: envelope, error and trimmer forgotten.
     pub(super) fn clear_import_trim(&mut self) {
         if let Some(stop) = self.import_trim_stop.take() {
             stop.store(true, Ordering::Release);
@@ -1669,9 +1652,8 @@ impl SionApp {
         self.import_trim_press += 1;
     }
 
-    /// Coupe la préécoute : le drapeau d'arrêt est armé et le curseur reste là
-    /// où la lecture s'est arrêtée (c'est lui que « Fixer le début/la fin »
-    /// utilisera).
+    /// Cuts the listening: the stop flag is raised and the cursor stays where
+    /// the playback stopped ("Start here/End here" will use it).
     pub(super) fn stop_import_audition(&mut self, reason: &str) {
         let Some(audition) = self.import_audition.take() else {
             return;
@@ -1700,10 +1682,10 @@ impl SionApp {
         let _ = (reason, at);
     }
 
-    /// Recopie la région du découpeur dans les champs `start`/`end` du
-    /// formulaire, seuls lus par la requête de préparation et par
-    /// `apply_import_preview`. Arrondi au milliseconde : une valeur visible
-    /// n'est jamais remplacée par un arrondi différent.
+    /// Copies the region of the trimmer into the `start`/`end` fields of the
+    /// form, the only ones read by the preparation request and by
+    /// `apply_import_preview`. Rounded to the millisecond: a visible value is
+    /// never replaced by a different rounding.
     pub(super) fn sync_import_trim_fields(
         &mut self,
         window: &mut Window,
@@ -1722,13 +1704,13 @@ impl SionApp {
         for (key, value) in values {
             if let Some(field) = overlay.fields.iter().find(|field| field.key == key) {
                 field
-                    .input.set_value(value.clone(), window, cx);
+                    .input.set_value(value, window, cx);
             }
         }
     }
 
-    /// Décodage de l'enveloppe de pics, hors thread UI et annulable. Le
-    /// résultat n'est adopté que si la source est toujours celle du découpeur.
+    /// Decoding of the peak envelope, outside the UI thread and cancellable.
+    /// The result is only adopted when the source is still that of the trimmer.
     pub(super) fn start_import_trim_peaks(
         &mut self,
         path: PathBuf,
@@ -1758,8 +1740,8 @@ impl SionApp {
                 let mut envelope = PeakEnvelope::new(8_000);
                 module
                     .decode_audio(&path, 0, max_ms, 2, 8_000, &decoder_stop, |pcm, _| {
-                        // Le décodeur coupe ses tranches sur des trames
-                        // entières : `push` accumule la cellule en cours.
+                        // The decoder cuts its slices on whole frames: `push`
+                        // accumulates the current cell.
                         envelope.push(pcm, 2);
                         true
                     })
@@ -1769,8 +1751,8 @@ impl SionApp {
             let _ = sender.send_blocking(result);
         });
         let view = cx.entity().downgrade();
-        let wanted = key.clone();
-        let cancelled = stop.clone();
+        let wanted = key;
+        let cancelled = stop;
         cx.spawn_in(window, async move |_, cx| {
             let Ok(result) = receiver.recv().await else {
                 return;
@@ -1791,11 +1773,11 @@ impl SionApp {
                         this.import_trim_error = None;
                     }
                     Ok(_) => {
-                        this.import_trim_error = Some(t("gpui.trimDecodeFailed").to_owned());
+                        this.import_trim_error = Some(t("soundboard.decodeFailed").to_owned());
                     }
                     Err(error) => {
                         log::warn!("Forme d'onde du découpage : {error}");
-                        this.import_trim_error = Some(t("gpui.trimDecodeFailed").to_owned());
+                        this.import_trim_error = Some(t("soundboard.decodeFailed").to_owned());
                     }
                 }
                 cx.notify();
@@ -1804,8 +1786,8 @@ impl SionApp {
         .detach();
     }
 
-    /// Pics de la piste demandée ; silencieux tant que l'enveloppe n'est pas là
-    /// ou qu'elle appartient à une autre source.
+    /// Peaks of the requested track; silent as long as the envelope is not
+    /// there or belongs to another source.
     fn import_peaks(&self, start: f64, end: f64, zoomed: bool) -> Vec<Peak> {
         let Some((key, envelope)) = &self.import_trim_peaks else {
             return vec![Peak::SILENT; audio_trim::PEAK_BUCKETS];
@@ -1820,8 +1802,8 @@ impl SionApp {
         }
     }
 
-    /// Champs « Début » et « Fin » du relevé : un temps tapé (secondes ou
-    /// m:ss) s'applique à Entrée ou en quittant le champ.
+    /// "Start" and "End" fields of the readout: a typed time (seconds or m:ss)
+    /// applies at Enter or when leaving the field.
     pub(super) fn ensure_trim_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.import_trim_inputs.is_some() {
             return;
@@ -1843,8 +1825,8 @@ impl SionApp {
         self.sync_trim_inputs(window, cx);
     }
 
-    /// Recopie la sélection dans les champs du relevé, sauf dans celui qu'on
-    /// est en train de taper.
+    /// Copies the selection into the fields of the readout, except the one
+    /// being typed.
     fn sync_trim_inputs(&self, window: &mut Window, cx: &mut Context<Self>) {
         let (Some(trim), Some((start, end))) = (&self.import_trim, &self.import_trim_inputs) else {
             return;
@@ -1871,7 +1853,7 @@ impl SionApp {
         let input = if is_end { end } else { start };
         let text = input.read(cx).value().to_string();
         if enter {
-            // Entrée rend le clavier du découpeur (Espace, I, O).
+            // Enter gives back the keyboard of the trimmer (Space, I, O).
             self.focus.focus(window, cx);
         }
         let parsed = crate::imports::parse_seconds(&text).filter(|_| !self.trim_busy());
@@ -1892,20 +1874,20 @@ impl SionApp {
             self.stop_import_audition("typed");
             self.import_trim_changed(window, cx);
         } else {
-            // Valeur illisible ou inchangée : le champ reprend la sélection.
+            // Unreadable or unchanged value: the field takes the selection
+            // again.
             let focused = input.focus_handle(cx).is_focused(window);
-            if let Some(trim) = &self.import_trim {
-                if !focused || enter {
+            if let Some(trim) = &self.import_trim
+                && (!focused || enter) {
                     let region = trim.region();
                     let text = format_time(if is_end { region.end } else { region.start });
                     input.update(cx, |input, cx| input.set_value(text, window, cx));
                 }
-            }
             cx.notify();
         }
     }
 
-    /// Rectangle peint d'une piste du découpeur : origine x et largeur.
+    /// Painted rectangle of a track of the trimmer: x origin and width.
     fn trim_bounds(&self, key: &str) -> Option<(f32, f32)> {
         self.module_bounds
             .borrow()
@@ -1914,9 +1896,9 @@ impl SionApp {
             .filter(|(_, width)| *width > 1.0)
     }
 
-    /// Piste principale (la vue courante) projetée sur sa largeur peinte, et
-    /// l'abscisse locale du pointeur. Hors de la piste, `x` déborde : le temps
-    /// est borné à la vue.
+    /// Main track (the current view) projected on its painted width, and the
+    /// local abscissa of the pointer. Outside the track, `x` overflows: the
+    /// time is bounded by the view.
     fn trim_track_point(&self, position: Point<Pixels>) -> Option<(f32, Lane)> {
         let trim = self.import_trim.as_ref()?;
         let (origin, width) = self
@@ -1933,9 +1915,8 @@ impl SionApp {
         Some(Lane::new(0.0, trim.duration(), width).time_at(f32::from(position.x) - origin))
     }
 
-    /// Appui dans la piste : poignée, sélection ou nouvelle sélection ; un
-    /// appui sans déplacement pose le curseur au relâché. Maintenir une
-    /// poignée ouvre la loupe.
+    /// Press in the track: handle, selection or new selection; a press without
+    /// a move sets the cursor at the release. Holding a handle opens the loupe.
     fn import_trim_down(
         &mut self,
         position: Point<Pixels>,
@@ -1949,7 +1930,7 @@ impl SionApp {
             return;
         };
         self.stop_import_audition("seek");
-        // Le clavier du découpeur (Espace, I, O, flèches) vise la fenêtre.
+        // The keyboard of the trimmer (Space, I, O, arrows) targets the window.
         self.focus.focus(window, cx);
         let Some(trim) = &mut self.import_trim else {
             return;
@@ -2000,8 +1981,8 @@ impl SionApp {
         }
     }
 
-    /// Mouvement dans la zone du découpeur : le geste en cours (piste) ou la
-    /// navigation (mini-carte) suit le pointeur, même hors de sa piste.
+    /// Move in the area of the trimmer: the gesture in progress (track) or the
+    /// navigation (mini-map) follows the pointer, even outside its track.
     fn import_trim_move(
         &mut self,
         position: Point<Pixels>,
@@ -2035,7 +2016,7 @@ impl SionApp {
     }
 
     fn import_trim_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // Un relâché annule la loupe en attente.
+        // A release cancels the waiting loupe.
         self.import_trim_press += 1;
         let Some(trim) = &mut self.import_trim else {
             return;
@@ -2053,8 +2034,8 @@ impl SionApp {
         cx.notify();
     }
 
-    /// Molette : zoom autour du pointeur (vers le haut : plus près), Maj ou
-    /// défilement horizontal : déplacement de la vue.
+    /// Wheel: zoom around the pointer (up: closer), Shift or horizontal scroll:
+    /// moves the view.
     fn import_trim_wheel(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
         let Some((x, lane)) = self.trim_track_point(event.position) else {
             return;
@@ -2074,8 +2055,8 @@ impl SionApp {
         cx.notify();
     }
 
-    /// Boutons et touches de zoom : `Some(facteur)` autour du curseur, `None`
-    /// pour toute la source.
+    /// Zoom buttons and keys: `Some(factor)` around the cursor, `None` for the
+    /// whole source.
     pub(super) fn import_trim_zoom(&mut self, step: i8, cx: &mut Context<Self>) {
         let Some(trim) = &mut self.import_trim else {
             return;
@@ -2094,8 +2075,8 @@ impl SionApp {
         cx.notify();
     }
 
-    /// Flèches : le curseur avance ou recule (en dixièmes de seconde) ; une
-    /// lecture en cours repart du nouveau curseur.
+    /// Arrows: the cursor moves forwards or backwards (in tenths of a second);
+    /// a playback in progress starts again from the new cursor.
     pub(super) fn import_trim_nudge(
         &mut self,
         tenths: i32,
@@ -2136,8 +2117,8 @@ impl SionApp {
         }
     }
 
-    /// Après un geste : bornes texte resynchronisées, clip préparé invalidé et
-    /// plage du brouillon alignée sur la sélection visible.
+    /// After a gesture: text bounds synchronised again, prepared clip
+    /// invalidated and range of the draft aligned with the visible selection.
     fn import_trim_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.sync_import_trim_fields(window, cx);
         self.invalidate_import_prepared(window, cx);
@@ -2166,9 +2147,9 @@ impl SionApp {
         cx.notify();
     }
 
-    /// Bornes texte d'un mème modifiées : l'extrait déjà préparé ne
-    /// correspond plus, il est jeté et refait au prochain « Tester » ou
-    /// « Envoyer ». (Le son a son découpeur, qui invalide lui-même.)
+    /// Text bounds of a meme changed: the excerpt already prepared no longer
+    /// matches, it is thrown away and made again at the next "Try" or "Send".
+    /// (A sound has its trimmer, which invalidates by itself.)
     pub(super) fn import_range_edited(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.import_meme() {
             self.invalidate_import_prepared(window, cx);
@@ -2176,9 +2157,9 @@ impl SionApp {
         }
     }
 
-    /// Un clip déjà préparé ne correspond plus à la fenêtre visible : il est
-    /// supprimé (jamais publié sous une autre sélection) et la requête en
-    /// cours est annulée.
+    /// A clip already prepared no longer matches the visible window: it is
+    /// deleted (never published under another selection) and the request in
+    /// progress is cancelled.
     fn invalidate_import_prepared(&mut self, _window: &mut Window, _cx: &mut Context<Self>) {
         let Some(overlay) = &self.overlay else { return };
         let draft = ImportDraft::from_value(&overlay.data["draft"]);
@@ -2188,7 +2169,7 @@ impl SionApp {
         if let Some(id) = overlay.request {
             self.backend.dispatch(Action::CancelOperation(id));
         }
-        let prepared = draft.prepared_key.clone();
+        let prepared = draft.prepared_key;
         let thumbnail = overlay.data["import_preview"]["thumbnail"]
             .as_str()
             .map(str::to_owned);
@@ -2210,8 +2191,8 @@ impl SionApp {
             });
         }
         self.store_import_draft(&draft);
-        // Les contrôles du pied qui disparaissent (Envoyer, Tester) ne doivent
-        // pas laisser leur ancien rectangle dans la trace du harnais.
+        // The controls of the footer that disappear (Send, Try) must not leave
+        // their old rectangle in the trace of the harness.
         self.clear_import_bounds();
     }
 
@@ -2251,8 +2232,8 @@ impl SionApp {
         self.start_import_audition(span, window, cx);
     }
 
-    /// « Tester » : auditionne la sélection avec le volume courant, avant tout
-    /// encodage ; un second clic arrête la préécoute.
+    /// "Try": plays the selection with the current volume, before any encoding;
+    /// a second click stops it.
     pub(super) fn import_trim_test(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.import_audition.is_some() {
             self.stop_import_audition("pause");
@@ -2294,9 +2275,9 @@ impl SionApp {
         self.import_trim_changed(window, cx);
     }
 
-    /// Décode la plage demandée puis la joue en local. Le décodage est borné
-    /// (`decode_bounds`) et bloquant : il vit sur le pool bloquant du runtime,
-    /// jamais sur le thread UI.
+    /// Decodes the requested range then plays it locally. The decoding is
+    /// bounded (`decode_bounds`) and blocking: it lives on the blocking pool of
+    /// the runtime, never on the UI thread.
     fn start_import_audition(
         &mut self,
         span: PlaySpan,
@@ -2306,8 +2287,8 @@ impl SionApp {
         if !span.is_playable() {
             return;
         }
-        // La source que le découpeur montre (brouillon des boards ou vidéo
-        // du chat), posée par `start_import_trim_peaks`.
+        // The source that the trimmer shows (draft of the boards or video of
+        // the chat), set by `start_import_trim_peaks`.
         let Some(path) = self.import_trim_source.clone() else {
             return;
         };
@@ -2327,9 +2308,9 @@ impl SionApp {
             video: None,
             wants_video: self.trim_video() && !self.preview_mode,
         });
-        // Mème : la vidéo elle-même (image et son) depuis le début de la
-        // plage, ouverte hors du fil de l'interface. L'horloge du curseur en
-        // tire les images et l'arrête à la fin de la plage.
+        // Meme: the video itself (picture and sound) from the start of the
+        // range, opened outside the thread of the interface. The clock of the
+        // cursor takes its frames and stops it at the end of the range.
         if self.trim_video() && !self.preview_mode {
             let source = PathBuf::from(&path);
             let offset = (span.start.max(0.0) * 1000.0) as u64;
@@ -2374,8 +2355,8 @@ impl SionApp {
         }
         #[cfg(debug_assertions)]
         if self.preview_mode {
-            // Aucun périphérique sous Xvfb : la preuve est l'intention locale
-            // exacte (plage, gain, source), pas un son capturé.
+            // No device under Xvfb: the proof is the exact local intent (range,
+            // gain, source), not a captured sound.
             let _ = std::fs::write(
                 self.backend.directory.join("preview-sound-audition.json"),
                 json!({
@@ -2389,11 +2370,10 @@ impl SionApp {
                 .to_string(),
             );
         }
-        #[cfg(feature = "native-voice")]
         if !self.preview_mode {
             let bounds = decode_bounds(span);
             let audio_path = PathBuf::from(&path);
-            let keep = stop.clone();
+            let keep = stop;
             self.backend.runtime.spawn_blocking(move || {
                 let Some(module) = crate::video_loader::available() else {
                     log::warn!("Préécoute du découpage : module vidéo natif absent");
@@ -2422,10 +2402,10 @@ impl SionApp {
                     log::warn!("Préécoute du découpage : {error:#}");
                     return;
                 }
-                // `play_short_audio` applique le gain une seule fois, dans la
-                // couche de lecture (`Stream::new(gain)`), et sa sortie reste
-                // locale : registre de rendu de l'appel quand il tourne, CPAL
-                // sinon.
+                // `play_short_audio` applies the gain only once, in the
+                // playback layer (`Stream::new(gain)`), and its output stays
+                // local: render registry of the call when it runs, CPAL
+                // otherwise.
                 if keep.load(Ordering::Acquire) {
                     return;
                 }
@@ -2437,17 +2417,12 @@ impl SionApp {
                 }
             });
         }
-        #[cfg(not(feature = "native-voice"))]
-        {
-            let _ = (&path, stop);
-            log::warn!("Préécoute du découpage indisponible sans native-voice");
-        }
         self.spawn_import_audition_tick(seq, window, cx);
         cx.notify();
     }
 
-    /// Horloge du curseur (50 ms), indépendante de la sortie audio : Pause et
-    /// fermeture arrêtent la boucle par le drapeau de l'audition.
+    /// Clock of the cursor (50 ms), independent of the audio output: Pause and
+    /// closing stop the loop through the flag of the listening.
     fn spawn_import_audition_tick(
         &mut self,
         seq: u64,
@@ -2469,14 +2444,14 @@ impl SionApp {
                         };
                         let elapsed = audition.elapsed();
                         let span = audition.span;
-                        // Une vidéo repeint déjà l'écran à chacune de ses
-                        // images : le curseur suit sans repeint de plus.
+                        // A video already repaints the screen at each of its
+                        // frames: the cursor follows without another repaint.
                         let painted = audition.wants_video;
                         let ended = audition.video.as_ref().is_some_and(|player| player.ended());
                         if ended || span.exhausted(elapsed) {
                             this.stop_import_audition("end");
-                            // Le curseur revient au départ de la lecture :
-                            // Espace la rejoue.
+                            // The cursor goes back to where the playback
+                            // started: Space plays it again.
                             if let Some(trim) = &mut this.import_trim {
                                 trim.set_cursor(span.start);
                                 trim.show(span.start);
@@ -2507,8 +2482,8 @@ impl SionApp {
         .detach();
     }
 
-    /// État du découpeur pour `preview-interactions.json` : bornes, curseur,
-    /// readout, enveloppe et lecture, lus par le harnais.
+    /// State of the trimmer for `preview-interactions.json`: bounds, cursor,
+    /// readout, envelope and playback, read by the harness.
     #[cfg(debug_assertions)]
     pub(super) fn import_trim_status(&self, cx: &App) -> Value {
         let Some(trim) = &self.import_trim else {
@@ -2564,11 +2539,10 @@ impl SionApp {
         })
     }
 
-    /// Bouton d'origine (fichier / lien) de la première page. Tauri en fait
-    /// deux actions neutres ; quand une source est réellement choisie, le port
-    /// marque son origine en accent. Actif ou non, un bouton plein utilise la
-    /// teinte de survol de `filled_control` — jamais `control()` + `bg(accent)`
-    /// (libellé `on_accent` sur fond gris).
+    /// Origin button (file / link) of the first page: two neutral actions; when
+    /// a source is really chosen, its origin is marked in accent. Active or
+    /// not, a filled button uses the hover tint of `filled_control`, never
+    /// `control()` + `bg(accent)` (`on_accent` label on a grey background).
     fn import_mode_button(
         &self,
         id: &'static str,
@@ -2603,9 +2577,9 @@ impl SionApp {
             .child(self.record_bounds(id))
     }
 
-    /// Un site demande une connexion : même panneau que l'import vidéo du
-    /// chat ; un clic sur un navigateur (ou sur l'un de ses profils) relance
-    /// l'analyse avec lui.
+    /// A site asks for a sign-in: same panel as the video import of the chat; a
+    /// click on a browser (or on one of its profiles) runs the analysis again
+    /// with it.
     fn render_board_browser_panel(
         &self,
         draft: &ImportDraft,
@@ -2674,9 +2648,9 @@ impl SionApp {
         .into_any_element()
     }
 
-    /// Carte « Depuis un lien » (500 px, comme les deux modales URL de Tauri) :
-    /// installation, analyse, formats/qualités, plage source, progression.
-    /// Elle remplace la carte fichier ; Annuler revient au mode fichier.
+    /// "From a link" card (500 px): installation, analysis, formats/qualities,
+    /// source range, progress. It replaces the file card; Cancel goes back to
+    /// the file mode.
     pub(super) fn render_board_url_card(
         &mut self,
         window: &mut Window,
@@ -2690,20 +2664,13 @@ impl SionApp {
         let busy = overlay.request.is_some();
         let draft = ImportDraft::from_value(&overlay.data["draft"]);
         let phase = draft.phase;
-        let percent = draft.progress;
+        let percent = draft.progress.map(u64::from);
         let installed = draft.installed;
         let info = draft.info.clone();
         let error = overlay.error.clone();
-        let fields: HashMap<_, _> = overlay
-            .fields
-            .iter()
-            .map(|f| (f.key, f.input.line_state().clone()))
-            .collect();
+        let fields = overlay.inputs();
         let value = |key: &str| {
-            fields
-                .get(key)
-                .map(|f| f.read(cx).value().to_string())
-                .unwrap_or_default()
+            fields.get(key).map(|f| f.read(cx).value().to_string()).unwrap_or_default()
         };
         let url = value("url");
         let download_start = value("download_start");
@@ -2722,9 +2689,9 @@ impl SionApp {
             || info
                 .as_ref()
                 .is_none_or(|info| info.audio_size == 0 || url_sound_size_allowed(info.audio_size));
-        // Sans analyse, le bouton est actif : un seul clic lance la sonde puis
-        // le téléchargement par défaut. Une fois l'info là, les gardes 40 Mo et
-        // plage obligatoire reprennent la main exactement comme avant.
+        // Without an analysis, the button is active: a single click starts the
+        // probe then the default download. Once the information is there, the
+        // 40 MB and mandatory range guards take over.
         let analysed_ready = info.as_ref().is_none_or(|_| {
             range_ok && audio_allowed && (!meme || draft.height.is_some())
         });
@@ -2733,24 +2700,7 @@ impl SionApp {
             && !url.trim().is_empty()
             && analysed_ready;
         let field = |key: &'static str, id: &'static str, locked: bool| {
-            div()
-                .relative()
-                .flex_1()
-                .min_w_0()
-                .px(px(10.))
-                .py(px(4.))
-                .rounded(px(10.))
-                .border_1()
-                .border_color(p.border)
-                .bg(p.card)
-                .child(
-                    Input::new(&fields[key])
-                        .appearance(false)
-                        .bordered(false)
-                        .disabled(busy || locked)
-                        .text_size(px(13.)),
-                )
-                .child(self.record_bounds(id))
+            self.board_field(&fields[key], id, busy || locked).flex_1()
         };
         let mut body = div()
             .flex()
@@ -2771,20 +2721,7 @@ impl SionApp {
             body = body.child(self.caption(t("extAudio.notInstalled")));
             if phase == ImportPhase::Installing {
                 body = body.child(
-                    div()
-                        .relative()
-                        .h(px(8.))
-                        .rounded_full()
-                        .overflow_hidden()
-                        .bg(p.highest)
-                        .child(
-                            div()
-                                .h_full()
-                                .w(relative(percent.unwrap_or(0) as f32 / 100.))
-                                .rounded_full()
-                                .bg(p.accent),
-                        )
-                        .child(self.record_bounds("board-url-progress")),
+                    self.progress_bar("board-url-progress", percent)
                 );
             }
             body = body.child(self.import_button(
@@ -2805,10 +2742,10 @@ impl SionApp {
                 cx,
             ));
         } else {
-            // Le lien collé est sondé puis téléchargé de lui-même dans la
-            // qualité par défaut : aucun geste de choix avant la sonde. Les
-            // qualités ne s'affichent que si l'analyse s'arrête avant le
-            // téléchargement (plage obligatoire, connexion par navigateur).
+            // The pasted link is probed then downloaded by itself in the
+            // default quality: nothing to choose before the probe. The
+            // qualities only show when the analysis stops before the download
+            // (mandatory range, sign-in through a browser).
             body = body.child(
                 div()
                     .flex()
@@ -2818,9 +2755,9 @@ impl SionApp {
             if installed.is_none() {
                 body = body.child(self.caption("…"));
             }
-            // Sonde partie d'office avec le profil « Toujours » du site.
-            if let (None, true, true) = (&info, draft.browser_auto, busy) {
-                if let Some(access) = self.import_consented_access(&draft, cx) {
+            // Probe started at once with the "Always" profile of the site.
+            if let (None, true, true) = (&info, draft.browser_auto, busy)
+                && let Some(access) = self.import_consented_access(&draft, cx) {
                     body = body.child(self.render_browser_using(
                         BrowserFlow::Board,
                         "board-url-browser-using",
@@ -2830,7 +2767,6 @@ impl SionApp {
                         cx,
                     ));
                 }
-            }
             if let Some(info) = &info {
                 body = body.child(self.caption(format!(
                     "{} · {}",
@@ -2978,39 +2914,14 @@ impl SionApp {
                     "extAudio.installing",
                     &[("pct", percent.unwrap_or(0).to_string())],
                 ),
-                ImportPhase::Downloading => t("extAudio.downloading").to_owned(),
+                ImportPhase::Downloading => t("common.downloading").to_owned(),
                 ImportPhase::Cutting => t("gpui.importCutting").to_owned(),
-                _ => t("gpui.importPreparing").to_owned(),
+                _ => t("common.preparing").to_owned(),
             };
-            let ratio = percent.unwrap_or(0) as f32 / 100.;
             body = body
+                .child(progress_label(label, percent))
                 .child(
-                    div()
-                        .flex()
-                        .justify_between()
-                        .text_size(px(12.))
-                        .child(label)
-                        .child(
-                            percent
-                                .map(|p| format!("{p}%"))
-                                .unwrap_or_else(|| "…".into()),
-                        ),
-                )
-                .child(
-                    div()
-                        .relative()
-                        .h(px(8.))
-                        .rounded_full()
-                        .overflow_hidden()
-                        .bg(p.highest)
-                        .child(
-                            div()
-                                .h_full()
-                                .w(relative(ratio.clamp(0., 1.)))
-                                .rounded_full()
-                                .bg(p.accent),
-                        )
-                        .child(self.record_bounds("board-url-progress")),
+                    self.progress_bar("board-url-progress", percent)
                 );
         }
         if browser_panel_visible(draft.login_required, info.is_some(), error.is_some()) {
@@ -3067,23 +2978,23 @@ impl SionApp {
             .gap(px(8.))
             .child(self.import_button(
                 "board-url-cancel",
-                t("poll.cancel"),
+                t("common.cancel"),
                 UiAction::ImportUrlBack,
                 cx,
             ))
-            // Connexion demandée : le choix du navigateur relance l'analyse,
-            // un « Télécharger » anonyme ne ferait que reprendre le refus.
+            // Sign-in required: the choice of the browser runs the analysis
+            // again, an anonymous "Download" would only get the same refusal.
             .when(installed != Some(false) && !(draft.login_required && info.is_none()), |d| {
                 d.child(self.import_filled_button(
                     "board-url-download",
                     if busy {
-                        // Étape exacte : la sonde s'annonce comme telle, sans
-                        // pourcentage fictif ; le téléchargement suit.
+                        // Exact step: the probe is announced as such, without a
+                        // made-up percentage; the download follows.
                         match phase {
                             ImportPhase::Analyzing => t("extAudio.analyzing"),
                             ImportPhase::Cutting => t("gpui.importCutting"),
                             _ if meme => t("extVideo.downloading"),
-                            _ => t("extAudio.downloading"),
+                            _ => t("common.downloading"),
                         }
                     } else if meme {
                         t("extVideo.download")
@@ -3115,9 +3026,10 @@ impl SionApp {
                     .shadow_lg()
                     .border_1()
                     .border_color(p.border)
-                    // Le corps seul défile : il prend la place restante sous le
-                    // plafond de la carte (`min_h_0` pour que le défilement
-                    // puisse rétrécir au petit viewport) et le pied reste peint.
+                    // Only the body scrolls: it takes the room left under the
+                    // maximum height of the card (`min_h_0` so that the
+                    // scrolling area can shrink in a small viewport) and the
+                    // footer stays painted.
                     .child(
                         div()
                             .relative()
@@ -3137,8 +3049,9 @@ impl SionApp {
                             ))
                             .child(self.record_bounds("board-url-body")),
                     )
-                    // Séparation corps/pied : 14 px réservés dans la hauteur de
-                    // la carte, jamais une marge qui rogne la fin du corps.
+                    // Separation between body and footer: 14 px reserved in the
+                    // height of the card, never a margin that cuts the end of
+                    // the body.
                     .child(div().flex_shrink_0().h(px(14.)))
                     .child(footer)
                     .child(self.record_bounds("board-import-url-dialog")),
@@ -3146,12 +3059,9 @@ impl SionApp {
             .into_any_element()
     }
 
-    /// Une piste du découpeur : forme d'onde peinte au canvas, parties hors
-    /// sélection assombries, bordure et poignées, curseur ambre. La piste du
-    /// zoom place le curseur au clic ; celle d'ensemble déplace la zone.
-    /// Piste principale : la vue courante (toute la source ou un zoom), les
-    /// silences quand l'aimant est actif, la sélection, ses poignées et le
-    /// curseur. Un seul gestionnaire d'appui : `Trimmer::hit` choisit le geste.
+    /// Main track: the current view (the whole source or a zoom), the silences
+    /// when the magnet is on, the selection, its handles and the cursor. A
+    /// single press handler: `Trimmer::hit` chooses the gesture.
     fn trim_track(&self, trim: &Trimmer, busy: bool, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
         let view = trim.view();
@@ -3217,7 +3127,7 @@ impl SionApp {
                 this.import_trim_wheel(event, cx);
             }))
             .child(canvas(|_, _, _| {}, paint).absolute().inset_0());
-        // Hors de la sélection, la piste s'assombrit.
+        // Outside the selection, the track gets darker.
         if left > 0.0 {
             lane = lane.child(
                 div()
@@ -3277,7 +3187,7 @@ impl SionApp {
                 continue;
             }
             let at = at.clamp(0.0, 1.0);
-            // Aux bords, la poignée se cale entièrement dans la piste.
+            // At the edges, the handle settles entirely within the track.
             let margin = if at <= 0.005 {
                 0.0
             } else if at >= 0.995 {
@@ -3307,8 +3217,9 @@ impl SionApp {
         lane.child(self.record_bounds(TRIM_TRACK)).into_any_element()
     }
 
-    /// Mini-carte : toute la source, la sélection, le curseur et le cadre de
-    /// la vue quand la piste est zoomée. Cliquer ou glisser y amène la piste.
+    /// Mini-map: the whole source, the selection, the cursor and the frame of
+    /// the view when the track is zoomed. Clicking or dragging there moves the
+    /// track.
     fn trim_minimap(&self, trim: &Trimmer, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
         let duration = trim.duration().max(0.001);
@@ -3375,8 +3286,8 @@ impl SionApp {
         map.child(self.record_bounds(TRIM_MINIMAP)).into_any_element()
     }
 
-    /// Graduation sous la piste : un repère tous les ~84 px, en secondes
-    /// rondes (dixièmes quand on zoome fort).
+    /// Graduation under the track: a mark every ~84 px, in round seconds
+    /// (tenths when zoomed in a lot).
     fn trim_ticks(&self, view: View) -> Div {
         const STEPS: [f64; 15] = [
             0.1, 0.2, 0.5, 1., 2., 5., 10., 15., 30., 60., 120., 300., 600., 1800., 3600.,
@@ -3421,10 +3332,8 @@ impl SionApp {
         row
     }
 
-    /// Bouton compact (zoom, aimant, longueur fixe) : largeur à son texte,
-    /// accentué quand l'option est active.
-    /// Petite touche dans un bouton du découpeur, dans la couleur de son texte
-    /// (lisible sur le bouton principal comme sur les autres).
+    /// Small key in a button of the trimmer, in the colour of its text
+    /// (readable on the main button as on the others).
     fn trim_keycap(key: &str, color: Hsla) -> Div {
         div()
             .flex_shrink_0()
@@ -3441,8 +3350,8 @@ impl SionApp {
             .child(crate::shortcuts::display(key))
     }
 
-    /// Segment du groupe de vue (−, +, Tout voir) : un fond commun, le
-    /// segment actif en couleur, les bords extérieurs arrondis.
+    /// Segment of the view group (−, +, See all): a shared background, the
+    /// active segment coloured, the outer edges rounded.
     #[allow(clippy::too_many_arguments)]
     fn trim_segment(
         &self,
@@ -3482,7 +3391,7 @@ impl SionApp {
             .child(self.record_bounds(id))
     }
 
-    /// Option du découpeur en case à cocher : se distingue des boutons d'action.
+    /// Option of the trimmer as a box: stands out from the action buttons.
     fn trim_toggle(
         &self,
         id: &'static str,
@@ -3572,13 +3481,15 @@ impl SionApp {
             .child(self.record_bounds(id))
     }
 
-    /// Écran du mème, à gauche du nom et de la catégorie : la vidéo lue par
-    /// « Lire » / « Sélection », figée au curseur le reste du temps.
+    /// Screen of the meme, on the left of the name and the category: the video
+    /// played by "Play" / "Selection", frozen at the cursor the rest of the
+    /// time.
     fn render_meme_screen(&self) -> Div {
         self.render_trim_screen(px(MEME_SCREEN_WIDTH), px(MEME_SCREEN_WIDTH * 9. / 16.), "board-meme-video")
     }
 
-    /// Écran du découpeur vidéo : l'image au curseur, ou la lecture en cours.
+    /// Screen of the video trimmer: the frame at the cursor, or the playback in
+    /// progress.
     pub(super) fn render_trim_screen(
         &self,
         width: impl Into<Length> + Clone,
@@ -3602,9 +3513,9 @@ impl SionApp {
         screen.child(self.record_bounds(key))
     }
 
-    /// Découpeur partagé (sons, mèmes, vidéo du chat) : une piste zoomable
-    /// sous une mini-carte, le relevé où l'on tape Début et Fin, le transport
-    /// et ses touches, puis le volume et « Tester » pour un son.
+    /// Shared trimmer (sounds, memes, video of the chat): a track that can be
+    /// zoomed under a mini-map, the readout where Start and End are typed, the
+    /// transport and its keys, then the volume and "Try" for a sound.
     pub(super) fn render_sound_trimmer(&self, busy: bool, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
         let Some(trim) = &self.import_trim else {
@@ -3614,8 +3525,8 @@ impl SionApp {
         let playing = self.import_audition.is_some();
         let gain = self.import_gain_value(cx);
         let amber = Hsla::from(rgb(0xfbbf24));
-        // Le geste suit le pointeur dans toute la zone : relâcher sous la
-        // piste termine le glisser.
+        // The gesture follows the pointer in the whole area: releasing under
+        // the track ends the drag.
         let mut zone = div()
             .id("board-sound-trimmer")
             .relative()
@@ -3650,10 +3561,10 @@ impl SionApp {
                 None => zone = zone.child(self.caption(t("chat.audioDecoding"))),
             }
         }
-        // Mème : une frise d'images au-dessus de la mini-carte, pour voir
-        // quelle partie de la vidéo la sélection couvre.
-        if let Some((key, frames)) = &self.import_trim_frames {
-            if self.import_trim_source.as_deref() == Some(key.as_str()) {
+        // Meme: a strip of frames above the mini-map, to see which part of the
+        // video the selection covers.
+        if let Some((key, frames)) = &self.import_trim_frames
+            && self.import_trim_source.as_deref() == Some(key.as_str()) {
                 let mut strip = div()
                     .relative()
                     .w_full()
@@ -3672,7 +3583,6 @@ impl SionApp {
                 }
                 zone = zone.child(strip.child(self.record_bounds("board-trim-frames")));
             }
-        }
         zone = zone
             .child(self.trim_minimap(trim, cx))
             .child(
@@ -3684,7 +3594,7 @@ impl SionApp {
                     .child(self.trim_ticks(trim.view())),
             );
 
-        // Relevé : Début et Fin se tapent, la longueur, puis le curseur.
+        // Readout: Start and End can be typed, the length, then the cursor.
         let mut readout = div()
             .w_full()
             .flex()
@@ -3694,8 +3604,8 @@ impl SionApp {
             .text_size(px(12.));
         if let Some((start_input, end_input)) = &self.import_trim_inputs {
             for (label, input, key) in [
-                (t("gpui.trimStartLabel"), start_input, "board-trim-start-input"),
-                (t("gpui.trimEndLabel"), end_input, "board-trim-end-input"),
+                (t("extAudio.start"), start_input, "board-trim-start-input"),
+                (t("extAudio.end"), end_input, "board-trim-end-input"),
             ] {
                 readout = readout.child(
                     div()
@@ -3727,7 +3637,7 @@ impl SionApp {
                 );
             }
         }
-        // Une vidéo du chat n'a pas de maximum : seule sa durée.
+        // A video of the chat has no maximum: only its duration.
         let length = if self.chat_video_trimming() {
             format_time(region.length())
         } else {
@@ -3757,7 +3667,7 @@ impl SionApp {
                 gpui_component::tooltip::Tooltip::new(t(text)).build(window, cx)
             }
         };
-        // Lecture et bornes sur leur propre ligne, chaque bouton avec sa touche.
+        // Playback and bounds on their own line, each button with its key.
         let transport = div()
             .w_full()
             .flex()
@@ -3806,7 +3716,7 @@ impl SionApp {
                 )
                 .tooltip(tip("gpui.trimSetEndHint")),
             );
-        // Vue : un seul groupe −, +, Tout voir (case active = toute la source).
+        // View: a single group −, +, See all (active box = the whole source).
         let zoom_group = div()
             .flex_shrink_0()
             .h(px(30.))
@@ -3901,8 +3811,8 @@ impl SionApp {
                     .text_color(p.muted)
                     .child(t("gpui.trimKeysHint")),
             );
-        // Le volume et son essai sont propres aux sons : un mème garde
-        // « Tester chez moi » au pied, qui joue l'extrait vidéo préparé.
+        // The volume and its trial belong to the sounds: a meme keeps "Try it
+        // here" in the footer, which plays the prepared video excerpt.
         if !self.trim_video() {
             zone = zone
                 .child(
@@ -3952,16 +3862,9 @@ impl SionApp {
         let prepared = draft.prepared_key.is_some();
         let error = overlay.error.clone();
         let info = overlay.data["import_preview"].clone();
-        let fields: HashMap<_, _> = overlay
-            .fields
-            .iter()
-            .map(|f| (f.key, f.input.line_state().clone()))
-            .collect();
+        let fields = overlay.inputs();
         let value = |key: &str| {
-            fields
-                .get(key)
-                .map(|f| f.read(cx).value().to_string())
-                .unwrap_or_default()
+            fields.get(key).map(|f| f.read(cx).value().to_string()).unwrap_or_default()
         };
         let name = value("name");
         let emoji = value("emoji");
@@ -3973,9 +3876,9 @@ impl SionApp {
         let inside_source = draft
             .duration
             .is_none_or(|total| clip_range(&start, &end, meme).is_ok_and(|(_, end)| end <= total + 0.1));
-        // Une vraie source choisie (fichier local ou lien téléchargé) : seule
-        // une origine affichée avec sa copie stagée ouvre les champs. Le mode
-        // technique ne suffit plus (`File` par défaut à la réouverture).
+        // A really chosen source (local file or downloaded link): only a
+        // displayed origin with its staged copy opens the fields. The technical
+        // mode is not enough (`File` by default when reopening).
         let source_ready = draft.origin != ImportOrigin::None && draft.source_staged.is_some();
         #[cfg(debug_assertions)]
         let can_prepare = !busy && valid_range && inside_source && source_ready;
@@ -3997,23 +3900,7 @@ impl SionApp {
             window,
         );
         let field = |key: &'static str, locked: bool| {
-            div()
-                .relative()
-                .min_w_0()
-                .px(px(10.))
-                .py(px(4.))
-                .rounded(px(10.))
-                .border_1()
-                .border_color(p.border)
-                .bg(p.card)
-                .child(
-                    Input::new(&fields[key])
-                        .appearance(false)
-                        .bordered(false)
-                        .disabled(busy || locked)
-                        .text_size(px(13.)),
-                )
-                .child(self.record_bounds(&format!("board-import-{key}")))
+            self.board_field(&fields[key], &format!("board-import-{key}"), busy || locked)
         };
         let categories: std::collections::BTreeSet<String> = if meme {
             self.memes
@@ -4041,24 +3928,7 @@ impl SionApp {
                         .size(px(24.))
                         .rounded(px(6.))
                         .disabled(busy)
-                        .dropdown_menu(move |mut menu, _, _| {
-                            for category in &categories {
-                                let view = view.clone();
-                                let category = category.clone();
-                                menu = menu.item(PopupMenuItem::new(category.clone()).on_click(
-                                    move |_, window, cx| {
-                                        let _ = view.update(cx, |this, cx| {
-                                            this.act(
-                                                UiAction::BoardCategoryValue(category.clone()),
-                                                window,
-                                                cx,
-                                            )
-                                        });
-                                    },
-                                ));
-                            }
-                            menu
-                        }),
+                        .dropdown_menu(actions_menu(category_choices(categories), view)),
                 ),
             );
         }
@@ -4091,11 +3961,7 @@ impl SionApp {
             .gap(px(8.))
             .child(self.import_mode_button(
                 "import-mode-file",
-                t(if meme {
-                    "memeboard.fromFile"
-                } else {
-                    "soundboard.modeFile"
-                }),
+                t("soundboard.modeFile"),
                 if busy {
                     UiAction::Noop
                 } else {
@@ -4107,11 +3973,7 @@ impl SionApp {
             ))
             .child(self.import_mode_button(
                 "import-mode-url",
-                t(if meme {
-                    "memeboard.fromLink"
-                } else {
-                    "soundboard.modeUrl"
-                }),
+                t("soundboard.modeUrl"),
                 if busy {
                     UiAction::Noop
                 } else {
@@ -4122,9 +3984,9 @@ impl SionApp {
                 cx,
             ));
         if has_source && !source_label.is_empty() {
-            // Titre du lien (ou nom du fichier) sur la même ligne que les deux
-            // actions, comme Tauri. L'infobulle porte le titre entier et
-            // l'adresse du lien — jamais le chemin de la copie cache.
+            // Title of the link (or name of the file) on the same line as both
+            // actions. The tooltip carries the whole title and the address of
+            // the link, never the path of the cached copy.
             let tooltip_text = source_tooltip.clone();
             #[cfg(debug_assertions)]
             let trace = self.preview_mode.then(|| {
@@ -4168,7 +4030,7 @@ impl SionApp {
                     .text_size(px(16.))
                     .font_weight(FontWeight::BOLD)
                     .child(t(if meme {
-                        "memeboard.importTitle"
+                        "memeboard.add"
                     } else {
                         "soundboard.uploadTitle"
                     })),
@@ -4194,8 +4056,7 @@ impl SionApp {
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                // Le compteur suit le champ qu'il compte (il
-                                // était sur la ligne « Catégorie »).
+                                // The counter follows the field it counts.
                                 .child(
                                     div()
                                         .flex()
@@ -4208,9 +4069,8 @@ impl SionApp {
                                         ))),
                                 )
                                 .child(field("name", false))
-                                // Le nom n'est jamais prérempli : il est
-                                // obligatoire, et l'indication dit pourquoi
-                                // Envoyer reste grisé.
+                                // The name is never prefilled: it is mandatory,
+                                // and the hint tells why Send stays greyed out.
                                 .when(name.trim().is_empty(), |d| {
                                     d.child(
                                         div()
@@ -4230,7 +4090,7 @@ impl SionApp {
                                 .flex_col()
                                 .gap(px(4.))
                                 .child(self.caption(t(if meme {
-                                    "memeboard.emoji"
+                                    "chat.emojiTab"
                                 } else {
                                     "soundboard.emoji"
                                 })))
@@ -4298,7 +4158,8 @@ impl SionApp {
                         )
                         .child(category),
                 );
-            // Mème : l'écran vidéo à gauche, nom et catégorie à droite.
+            // Meme: the video screen on the left, name and category on the
+            // right.
             body = body.child(if meme && self.import_trim.is_some() {
                 div()
                     .flex()
@@ -4333,13 +4194,14 @@ impl SionApp {
                         ),
                 );
             } else {
-                // Le son n'a plus de champs numériques ni d'étape « Modifier
-                // l'extrait » : deux pistes Tauri et le gain vivent ici.
+                // The sound has neither numeric fields nor an "Edit the
+                // excerpt" step: the tracks and the gain live here.
                 body = body.child(self.render_sound_trimmer(busy, cx));
             }
         }
-        // L'écran du découpeur montre déjà la vidéo : la vignette du clip
-        // préparé ne reste que pour le mème sans découpeur (durée inconnue).
+        // The screen of the trimmer already shows the video: the thumbnail of
+        // the prepared clip only stays for a meme without a trimmer (unknown
+        // duration).
         if has_source && prepared && meme && self.import_trim.is_none() {
             let mut preview = self.settings_card().bg(self.palette.card).gap(px(8.));
             if let Some(thumbnail) = info["thumbnail"].as_str() {
@@ -4371,9 +4233,9 @@ impl SionApp {
                     );
                 }
             }
-            // Plus d'annonce « extrait prêt » : l'envoi ne s'arrête plus sur
-            // une étape intermédiaire. La vignette ne sert qu'au mème, pour
-            // l'aperçu local.
+            // No "excerpt ready" announcement: the sending does not stop at an
+            // intermediate step. The thumbnail only serves the meme, for the
+            // local preview.
             body = body.child(preview);
         }
         if let Some(error) = error {
@@ -4387,9 +4249,10 @@ impl SionApp {
                 .gap(px(8.))
                 .child(self.import_button(
                     "cancel-board-import",
-                    t("camera.cancel"),
-                    // Une publication partie ne s'annule pas : le bouton ne
-                    // promet pas un geste que le réseau a déjà engagé.
+                    t("common.cancel"),
+                    // A publication that has left cannot be cancelled: the
+                    // button does not promise what the network has already
+                    // started.
                     if draft.phase == ImportPhase::Publishing {
                         UiAction::Noop
                     } else {
@@ -4398,9 +4261,8 @@ impl SionApp {
                     cx,
                 ));
         if !has_source {
-            // Première page Tauri : aucune action de préparation tant qu'il
-            // n'y a pas de source ; le pied montre Envoyer désactivé (et
-            // Tester pour un mème).
+            // First page: no preparation action until there is a source; the
+            // footer shows Send disabled (and Try for a meme).
             if meme {
                 footer = footer.child(self.import_button_disabled(
                     "listen-import-empty",
@@ -4410,23 +4272,19 @@ impl SionApp {
             }
             footer = footer.child(self.import_filled_button(
                 "publish-import-empty",
-                t(if meme {
-                    "memeboard.send"
-                } else {
-                    "soundboard.uploadBtn"
-                }),
+                t("common.send"),
                 UiAction::Noop,
                 false,
                 cx,
             ));
         } else {
-            // Un seul geste : « Envoyer » prépare (si nécessaire) puis publie
-            // dans le même clic, comme `handleSubmit`/`envoyer` de Tauri.
+            // A single gesture: "Send" prepares (when needed) then publishes in
+            // the same click.
             if meme {
-                // Plus de « Modifier l'extrait » : les bornes restent
-                // modifiables, et les changer jette l'extrait préparé.
-                // « Tester chez moi » reste au pied : prépare ou réutilise le
-                // clip puis l'écoute en local, sans rien publier.
+                // The bounds stay editable, and changing them throws the
+                // prepared excerpt away. "Try it here" stays in the footer:
+                // prepares or reuses the clip then plays it locally, without
+                // publishing anything.
                 footer = footer.child(self.import_button(
                     "listen-import",
                     t("memeboard.test"),
@@ -4443,23 +4301,19 @@ impl SionApp {
                 "publish-import",
                 if busy {
                     if sending {
-                        t("gpui.importPublishing")
+                        t("common.sending")
                     } else {
-                        t("gpui.importPreparing")
+                        t("common.preparing")
                     }
                 } else {
-                    t(if meme {
-                        "memeboard.send"
-                    } else {
-                        "soundboard.uploadBtn"
-                    })
+                    t("common.send")
                 },
                 UiAction::ImportPublish,
                 can_send,
                 cx,
             ));
-            // Voie technique d'aperçu seulement : préparer sans envoyer pour
-            // exercer le découpeur et l'invalidation. Jamais en production.
+            // Technical preview path only: prepare without sending to exercise
+            // the trimmer and the invalidation. Never in production.
             #[cfg(debug_assertions)]
             if self.preview_mode {
                 footer = footer.child(self.import_button(
@@ -4504,8 +4358,8 @@ impl SionApp {
                                 .id("board-import-content")
                                 .max_h(window.viewport_size().height - px(76.))
                                 .overflow_y_scroll()
-                                // Gouttière de la barre de défilement : elle
-                                // ne recouvre plus l'emoji ni la catégorie.
+                                // Gutter of the scrollbar, so that it covers
+                                // neither the emoji nor the category.
                                 .pr(px(12.))
                                 .child(body),
                         ),
@@ -4515,8 +4369,8 @@ impl SionApp {
             .into_any_element()
     }
 
-    /// Empreinte de la sélection visible : découpeur pour le son (source de
-    /// vérité), champs texte pour le mème. `None` si la plage est invalide.
+    /// Fingerprint of the visible selection: trimmer for the sound (source of
+    /// truth), text fields for the meme. `None` when the range is invalid.
     fn current_import_fingerprint(&self, cx: &App) -> Option<String> {
         let meme = self.import_meme();
         let draft = self.import_draft();
@@ -4545,8 +4399,8 @@ impl SionApp {
         ))
     }
 
-    /// Un clip préparé ne vaut que pour la source et la plage visibles : un
-    /// résultat obtenu sur une autre sélection n'est jamais réutilisé.
+    /// A prepared clip only holds for the visible source and range: a result
+    /// obtained on another selection is never reused.
     fn prepared_clip_matches(&self, cx: &App) -> bool {
         let draft = self.import_draft();
         let (Some(_), Some(clip)) = (draft.prepared_key.as_ref(), draft.clip_range) else {
@@ -4561,10 +4415,9 @@ impl SionApp {
         self.current_import_fingerprint(cx).as_deref() == Some(prepared.as_str())
     }
 
-    /// Nom, gain et plage valides : les mêmes règles que Tauri avant d'envoyer.
-    /// Formulaire prêt pour une préparation. Le nom n'est exigé que pour
-    /// publier (`require_name`) : « Tester chez moi » écoute un mème encore
-    /// sans nom.
+    /// Valid name, gain and range: form ready for a preparation. The name is
+    /// only required to publish (`require_name`): "Try it here" plays a meme
+    /// that has no name yet.
     fn import_form_valid(&self, require_name: bool, cx: &App) -> bool {
         let meme = self.import_meme();
         let name = self.import_field("name", cx);
@@ -4587,9 +4440,9 @@ impl SionApp {
             && self.current_import_fingerprint(cx).is_some()
     }
 
-    /// Construit et envoie une étape d'import (`choose`, `inspect-url`,
-    /// `prepare`). Retourne le job retenu pour que l'appelant y corrèle son
-    /// intention ; jamais deux jobs à la fois.
+    /// Builds and sends an import step (`choose`, `inspect-url`, `prepare`).
+    /// Returns the chosen job so that the caller matches its intent to it;
+    /// never two jobs at once.
     pub(super) fn dispatch_import_stage(
         &mut self,
         stage: &'static str,
@@ -4602,8 +4455,8 @@ impl SionApp {
             return None;
         }
         let meme = matches!(overlay.kind, OverlayKind::Form(FormKind::ImportMeme));
-        // Le découpeur est la source de vérité : les bornes texte sont
-        // resynchronisées juste avant de construire la requête.
+        // The trimmer is the source of truth: the text bounds are synchronised
+        // again right before the request is built.
         if !meme {
             self.sync_import_trim_fields(window, cx);
         }
@@ -4616,8 +4469,8 @@ impl SionApp {
                 json!(field.input.value(cx).to_string()),
             );
         }
-        // Une seule source part avec la requête : le mode décide, et
-        // l'autre champ est explicitement vide.
+        // A single source leaves with the request: the mode decides, and the
+        // other field is explicitly empty.
         let url = fields
             .get("url")
             .and_then(Value::as_str)
@@ -4631,7 +4484,7 @@ impl SionApp {
             }
             SourceMode::Url => {
                 fields.insert("source_staged".into(), json!(""));
-                fields.insert("url".into(), json!(url.clone()));
+                fields.insert("url".into(), json!(url));
                 draft.url = (!url.is_empty()).then_some(url);
             }
         }
@@ -4661,8 +4514,9 @@ impl SionApp {
         }
         draft.job = Some(id);
         draft.cancel = Some(id);
-        // L'intention est écrite avant l'envoi : la réponse peut arriver dans
-        // le même tour (aperçu synchrone) et doit déjà savoir quoi reprendre.
+        // The intent is written before the sending: the answer may arrive in
+        // the same turn (synchronous preview) and must already know what to
+        // resume.
         if let Some((intent, fingerprint)) = intent {
             draft.pending = Some(ImportPending {
                 intent,
@@ -4690,9 +4544,9 @@ impl SionApp {
         Some(id)
     }
 
-    /// Un seul clic « Envoyer » (Tauri) : réutilise le clip qui correspond à
-    /// la sélection, sinon lance exactement une préparation dont la fin
-    /// publie dans la même action — sans second geste ni annonce « prêt ».
+    /// A single "Send" click: reuses the clip that matches the selection,
+    /// otherwise starts exactly one preparation whose end publishes in the same
+    /// action, without a second gesture nor a "ready" announcement.
     pub(super) fn send_board_import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.begin_import_intent(ImportIntent::Send, window, cx);
     }
@@ -4729,8 +4583,8 @@ impl SionApp {
         let Some(fingerprint) = self.current_import_fingerprint(cx) else {
             return;
         };
-        // L'intention part avec la requête : une seule préparation, dont la
-        // fin reprend l'action demandée.
+        // The intent leaves with the request: a single preparation, whose end
+        // resumes the requested action.
         let _ = self.dispatch_import_stage(
             "prepare",
             Some((intent, fingerprint)),
@@ -4741,26 +4595,26 @@ impl SionApp {
 
     pub(super) fn listen_import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.import_meme() {
-            // Le son s'auditionne depuis la source, avant tout encodage.
+            // The sound is played from the source, before any encoding.
             self.import_trim_play_selection(window, cx);
             return;
         }
         if !self.prepared_clip_matches(cx) {
-            // Tauri « Tester chez moi » : prépare (ou réutilise) le clip puis
-            // l'écoute en local. Aucune requête Matrix, aucune publication.
+            // "Try it here": prepares (or reuses) the clip then plays it
+            // locally. No Matrix request, no publication.
             self.begin_import_intent(ImportIntent::Test, window, cx);
             return;
         }
         self.play_import_preview(window, cx);
     }
 
-    /// « Tester chez moi » : le clip préparé passe par l'overlay natif des
-    /// mèmes, exactement comme le salon le verra, sans rien envoyer. La
-    /// fenêtre d'ajout reste ouverte (plus de lecteur plein écran à la place).
+    /// "Try it here": the prepared clip goes through the native overlay of the
+    /// memes, exactly as the room will see it, without sending anything. The
+    /// adding window stays open.
     pub(super) fn play_import_preview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(overlay) = &self.overlay else { return };
         let draft = ImportDraft::from_value(&overlay.data["draft"]);
-        let file = draft.prepared_key.clone().or_else(|| {
+        let file = draft.prepared_key.or_else(|| {
             overlay.data["import_preview"]["file"]
                 .as_str()
                 .map(str::to_owned)
@@ -4783,10 +4637,10 @@ impl SionApp {
         }
         let _ = window;
         self.stop_import_audition("test");
-        #[cfg(feature = "native-voice")]
         {
             let Some(request) = crate::meme_overlay::Requete::prendre() else {
-                // Un mème occupe déjà l'écran : même consigne qu'au salon.
+                // A meme already takes the screen: same instruction as in the
+                // room.
                 self.set_error(t("gpui.ui.wait_a_few_seconds_before_playing_another_meme").into());
                 cx.notify();
                 return;
@@ -4794,8 +4648,8 @@ impl SionApp {
             let volume = (gain * self.preferences.meme_volume.clamp(0., 1.)).clamp(0., 3.);
             let events = self.backend.events.clone();
             self.backend.runtime.spawn_blocking(move || {
-                // `memes::play` efface le fichier qu'il a joué : il reçoit une
-                // copie, le clip préparé reste là pour « Envoyer ».
+                // `memes::play` erases the file it played: it receives a copy,
+                // the prepared clip stays there for "Send".
                 let extension = file
                     .extension()
                     .map(|extension| extension.to_string_lossy().into_owned())
@@ -4818,8 +4672,6 @@ impl SionApp {
                 }
             });
         }
-        #[cfg(not(feature = "native-voice"))]
-        self.set_error(t("gpui.ui.this_build_does_not_include_the_voice_engine").into());
         cx.notify();
     }
 
@@ -4830,11 +4682,11 @@ impl SionApp {
         }
         let meme = matches!(overlay.kind, OverlayKind::Form(FormKind::ImportMeme));
         if !meme {
-            // Les bornes publiées sont celles du découpeur visible.
+            // The published bounds are those of the visible trimmer.
             self.sync_import_trim_fields(window, cx);
         }
-        // Le clip publié doit être celui de la sélection courante : un
-        // résultat périmé n'est jamais envoyé sous une autre plage.
+        // The published clip must be that of the current selection: a stale
+        // result is never sent under another range.
         if !self.prepared_clip_matches(cx) {
             return;
         }
@@ -4850,13 +4702,12 @@ impl SionApp {
                 json!(field.input.value(cx).to_string()),
             );
         }
-        if !meme {
-            if let Some(trim) = &self.import_trim {
+        if !meme
+            && let Some(trim) = &self.import_trim {
                 let region = trim.region();
                 fields.insert("start".into(), json!(trim_seconds(region.start)));
                 fields.insert("end".into(), json!(trim_seconds(region.end)));
             }
-        }
         let name = fields["name"].as_str().unwrap_or_default().to_owned();
         if published_name(meme, &name).is_err() {
             return;
@@ -4927,10 +4778,10 @@ impl SionApp {
         }
     }
 
-    /// Aperçu : l'installation elle-même est réseau, donc simulée. Le fichier
-    /// binaire vient d'une fixture locale et remplace celui du profil, comme
-    /// le ferait l'installateur géré ; l'analyse suivante utilise le vrai
-    /// chemin yt-dlp/backend.
+    /// Preview: the installation itself needs the network, so it is simulated.
+    /// The binary file comes from a local fixture and replaces that of the
+    /// profile, as the managed installer would; the next analysis uses the real
+    /// yt-dlp/backend path.
     #[cfg(debug_assertions)]
     pub(super) fn preview_import_install(
         &mut self,
@@ -5016,9 +4867,9 @@ impl SionApp {
         let data = if stage == "choose" {
             #[cfg(debug_assertions)]
             if std::env::var_os("SION_GPUI_TEST_IMPORT_CANCEL").is_some() {
-                // Fixture d'annulation : le sélecteur réel rend la main sans
-                // source. L'interface ne doit ni changer d'origine ni peindre
-                // de champs.
+                // Cancellation fixture: the real picker returns without a
+                // source. The interface must neither change the origin nor
+                // paint fields.
                 self.receive(
                     Event::Completed {
                         id,
@@ -5035,11 +4886,11 @@ impl SionApp {
             let extension = if meme { "mp4" } else { "wav" };
             let suffix = if replacing { "-2" } else { "" };
             let staged = folder.join(format!("source-preview{suffix}.{extension}"));
-            // Le découpeur a besoin d'un vrai fichier audio : la fixture peut
-            // fournir une source réelle (WAV généré par le check), l'original
-            // restant intact hors de la copie privée.
-            // Un mème a lui aussi son découpeur : une vraie vidéo de fixture
-            // (`SION_GPUI_TEST_IMPORT_VIDEO`) donne frise et enveloppe.
+            // The trimmer needs a real audio file: the fixture can provide a
+            // real source (WAV generated by the check), the original staying
+            // intact outside the private copy. A meme has its trimmer too: a
+            // real fixture video (`SION_GPUI_TEST_IMPORT_VIDEO`) gives the
+            // strip and the envelope.
             let original = std::env::var_os(if meme {
                 "SION_GPUI_TEST_IMPORT_VIDEO"
             } else {
@@ -5067,9 +4918,9 @@ impl SionApp {
                     bytes.len() as u64,
                 )
             } else {
-                // Une forme d'onde nulle ne prouverait rien : la fixture son
-                // stage un vrai WAV court (25 s), le mème garde ses octets
-                // factices (son découpeur vidéo est un autre lot).
+                // An empty waveform would prove nothing: the sound fixture
+                // stages a real short WAV (25 s), the meme keeps its fake
+                // bytes.
                 let bytes = if meme {
                     b"fixture".to_vec()
                 } else {
@@ -5142,8 +4993,8 @@ impl SionApp {
             } else {
                 "preview-clip.ogg"
             });
-            // La fixture applique la même règle pure que l'encodeur :
-            // une fenêtre complète ≤ 20 s et ≤ 1 Mio garde ses octets.
+            // The fixture applies the same pure rule as the encoder: a complete
+            // window ≤ 20 s and ≤ 1 MiB keeps its bytes.
             let staged = fields["source_staged"].as_str().map(PathBuf::from);
             let source_bytes = staged
                 .as_ref()
@@ -5205,14 +5056,15 @@ mod tests {
 
     #[test]
     fn the_browser_choice_gives_way_to_the_qualities_once_analysed() {
-        // Sans refus d'Instagram, jamais de panneau.
+        // Without a refusal from Instagram, never a panel.
         assert!(!browser_panel_visible(false, false, false));
         assert!(!browser_panel_visible(false, true, true));
-        // Refus anonyme : on choisit le navigateur.
+        // Anonymous refusal: choose the browser.
         assert!(browser_panel_visible(true, false, false));
-        // Analyse réussie avec le navigateur : seules les qualités restent.
+        // Successful analysis with the browser: only the qualities stay.
         assert!(!browser_panel_visible(true, true, false));
-        // Un échec ensuite (import refusé) redonne le choix du navigateur.
+        // A failure afterwards (refused import) gives the choice of the browser
+        // again.
         assert!(browser_panel_visible(true, true, true));
     }
 }

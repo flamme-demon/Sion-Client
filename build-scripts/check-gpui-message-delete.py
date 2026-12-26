@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Menu de message : confirmation de suppression dans le même menu (Tauri).
+"""Message menu: deletion confirmed in the same menu.
 
-Le premier clic sur « Supprimer le message » ne doit rien envoyer ; la même
-ancre peint « Supprimer ce message ? » / « Annuler », et seule la confirmation
-émet exactement un `{room, event}`. Les preuves viennent des sondes de
+The first click on "Delete the message" must send nothing; the same anchor
+paints "Delete this message?" / "Cancel", and only the confirmation emits
+exactly one `{room, event}`. The proofs come from the probes of
 `message_menu.rs` (`preview-message-menu-phase.json`,
-`preview-message-delete.jsonl`) et de gestes X11 réels.
+`preview-message-delete.jsonl`) and from real X11 actions.
 """
 import importlib.util
 import json
@@ -116,8 +116,8 @@ def exercise(window, process, log, destination):
         f.wait(lambda: "message-preview-2" in layout(), "Le fil n'est pas peint")
         time.sleep(0.8)
         set_power(0)
-        # Message tiers sans droit : aucune entrée de suppression. Son propre
-        # message la garde (règle auteur OR niveau de suppression).
+        # Someone else's message without the right: no delete entry. One's own
+        # message keeps it (rule: author OR deletion level).
         right_click("message-preview-1")
         data = wait_phase(1, "$preview-1")
         assert data["power"]["moi"] == 0, data
@@ -142,7 +142,7 @@ def exercise(window, process, log, destination):
     time.sleep(0.8)
     set_power(100)
 
-    # 1. Le premier clic arme la confirmation, sans envoyer.
+    # 1. The first click arms the confirmation, without sending.
     right_click("message-preview-2")
     data = wait_phase(1, "$preview-2")
     assert data["power"]["moi"] == 100, data
@@ -167,7 +167,7 @@ def exercise(window, process, log, destination):
     assert len(armed()) == 1, ("Armement manquant", trace())
     assert_sends(0)
 
-    # 2. Entrée seule : aucune destruction pré-sélectionnée.
+    # 2. Enter alone: no destruction preselected.
     f.key("Return")
     time.sleep(0.4)
     assert phase()["phase"] == 2, "Entrée a fermé la confirmation"
@@ -177,7 +177,7 @@ def exercise(window, process, log, destination):
     assert len(cancellations()) == 1, ("Annulation non tracée", trace())
     assert_sends(0)
 
-    # 3. « Annuler » à la souris.
+    # 3. "Cancel" with the mouse.
     right_click("message-preview-2")
     wait_phase(1, "$preview-2")
     click_entry("message-menu-delete")
@@ -187,7 +187,7 @@ def exercise(window, process, log, destination):
     assert len(cancellations()) == 2, trace()
     assert_sends(0)
 
-    # 4. Clic hors du menu : il ferme sans rien activer derrière.
+    # 4. Click outside the menu: it closes without activating anything behind.
     right_click("message-preview-2")
     wait_phase(1, "$preview-2")
     click_entry("message-menu-delete")
@@ -199,7 +199,7 @@ def exercise(window, process, log, destination):
     assert active_room() == "!preview-0:sion.test", "Le clic hors menu a changé de salon"
     assert_sends(0)
 
-    # 5. Réouverture : la phase de confirmation n'est pas restée armée.
+    # 5. Opened again: the confirmation phase did not stay armed.
     right_click("message-preview-2")
     labels = wait_phase(1, "$preview-2")["labels"]
     assert DELETE_LABEL in labels and CONFIRM_LABEL not in labels, labels
@@ -208,7 +208,7 @@ def exercise(window, process, log, destination):
     wait_closed()
     assert_sends(0)
 
-    # 6. Confirmation au clavier : exactement un envoi, la bonne cible.
+    # 6. Confirmation with the keyboard: exactly one sending, the right target.
     right_click("message-preview-2")
     wait_phase(1, "$preview-2")
     click_entry("message-menu-delete")
@@ -227,11 +227,11 @@ def exercise(window, process, log, destination):
     assert "message-preview-2" in layout(), "Le message a disparu sans serveur"
     assert_sends(1)
 
-    # 7. Contrôle positif du droit : avec `moi = 100 >= niveau_suppression`,
-    # un message tiers propose bien la suppression (le scénario `-norights`
-    # peut donc prouver son absence par la permission, pas par un détail
-    # manquant). Puis la permission est retirée entre l'armement et le clic
-    # final : rien ne doit partir.
+    # 7. Positive check of the right: with `moi = 100 >= niveau_suppression`,
+    #    someone else's message does offer the deletion (so the `-norights`
+    #    scenario proves its absence by the permission, not by a missing
+    #    detail). Then the permission is removed between arming and the final
+    #    click: nothing may be sent.
     right_click("message-preview-1")
     labels = wait_phase(1, "$preview-1")["labels"]
     assert DELETE_LABEL in labels, ("Un modérateur ne peut plus supprimer un tiers", labels)

@@ -1,10 +1,10 @@
-//! Connexion et inscription, le serveur d'abord : Sion lui demande comment on
-//! y entre, puis ne montre que ce qui sert (mot de passe, page du serveur,
-//! fournisseur, token, e-mail, captcha, conditions). Les règles viennent de
-//! `sion_matrix::entree`, communes avec Android ; l'affichage est dans `view`.
+//! Sign-in and sign-up, the server first: Sion asks it how to get in, then only
+//! shows what is needed (password, page of the server, provider, token, e-mail,
+//! captcha, terms). The rules come from `sion_matrix::entree`, shared with
+//! Android; the display is in `view`.
 //!
-//! Un compte suspendu à l'inscription (validation par un admin) reste sur un
-//! écran d'attente tant qu'il n'est pas accepté, même après un redémarrage.
+//! An account suspended at the sign-up (approval by an admin) stays on a
+//! waiting screen as long as it is not accepted, even after a restart.
 use super::*;
 use gpui_component::input::OtpState;
 use sion_matrix::{
@@ -15,7 +15,7 @@ use sion_matrix::{
 mod qr;
 mod view;
 
-/// Étape de l'inscription remplie dans Sion.
+/// Step of the sign-up filled in Sion.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 pub(super) enum Step {
     #[default]
@@ -31,99 +31,99 @@ pub(super) enum TokenCheck {
     Invalid,
 }
 
-/// Gestes propres à ces écrans.
+/// Gestures of these screens.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum EntryAction {
-    /// Redemande au serveur comment on y entre.
+    /// Asks the server again how to get in.
     Retry,
-    /// Choisit une des portes proposées.
+    /// Chooses one of the offered doors.
     Door(usize),
-    /// Entre par le fournisseur à cette place.
+    /// Enters through the provider at this place.
     Provider(usize),
     ShowPassword,
     Terms,
-    /// Ouvre un des documents à accepter.
+    /// Opens one of the documents to accept.
     Document(String),
-    /// Rouvre la page en attente.
+    /// Opens the waiting page again.
     Reopen,
     ResendMail,
-    /// Abandonne l'attente et revient au formulaire.
+    /// Gives the wait up and goes back to the form.
     Cancel,
-    /// Affiche un QR code à scanner avec un téléphone déjà connecté.
+    /// Shows a QR code to scan with a phone that is already connected.
     Qr,
-    /// Envoie le code lu sur le téléphone.
+    /// Sends the code read on the phone.
     QrCode,
-    /// Quitte l'écran d'arrivée ; `true` : crée une clé de récupération.
+    /// Leaves the arrival screen; `true`: creates a recovery key.
     QrDone(bool),
 }
 
-/// Compte créé en attente de validation par un admin.
+/// Created account waiting for the approval of an admin.
 pub(super) struct Pending {
-    /// Compte créé à l'instant, ou retrouvé à la connexion.
+    /// Account created just now, or found again at the sign-in.
     fresh: bool,
     checking: bool,
-    /// Heure de la dernière vérification terminée (ms).
+    /// Time of the last finished check (ms).
     checked_at: Option<i64>,
     error: Option<String>,
 }
 
-/// Identifiant demandé au serveur (« est-il libre ? »).
+/// Identifier asked about to the server ("is it free?").
 #[derive(Default)]
 struct NameCheck {
     target: Option<(String, String)>,
-    /// `None` : réponse attendue.
+    /// `None`: answer expected.
     result: Option<Disponibilite>,
     generation: u64,
 }
 
 pub(super) struct LoginState {
     pub step: Step,
-    /// Serveur sondé (ou en attente de sonde) ; `entries` vaut `None` pendant
-    /// la sonde.
+    /// Probed server (or waiting for the probe); `entries` is `None` during the
+    /// probe.
     probe_target: Option<String>,
     entries: Option<Entrees>,
     probe_generation: u64,
     /// Porte choisie parmi `entries.portes`.
     door: usize,
     token_check: TokenCheck,
-    /// Dès que le serveur a répondu, vérifier le token et passer au compte :
-    /// invitation ouverte par un lien, ou collée sur un serveur fermé.
+    /// As soon as the server has answered, check the token and go to the
+    /// account: invitation opened through a link, or pasted on a closed server.
     resume: bool,
-    /// L'invitation reçue ne vaut plus.
+    /// The received invitation is no longer valid.
     spent: bool,
     name: NameCheck,
     pub email: Entity<InputState>,
-    /// La personne a quitté le champ : une adresse incomplète se signale.
+    /// The field was left: an incomplete address is reported.
     email_seen: bool,
     show_password: bool,
     terms: bool,
-    /// Entrée demandée au moteur, pas encore aboutie ni refusée.
+    /// Entry asked to the engine, neither successful nor refused yet.
     entering: bool,
-    /// Connexion par QR code en cours, ou tout juste aboutie.
+    /// QR code sign-in in progress, or just finished.
     qr: Option<qr::QrEntry>,
-    /// Le dernier refus vient du QR code : il s'affiche sous son bouton.
+    /// The last refusal comes from the QR code: it shows under its button.
     qr_refused: bool,
-    /// Code à deux chiffres lu sur le téléphone.
+    /// Two-digit code read on the phone.
     pub code: Entity<OtpState>,
-    /// Ce que l'entrée attend de la personne (page, e-mail).
+    /// What the entry expects from the person (page, e-mail).
     progress: SuiviEntree,
     error: Option<String>,
     pending: Option<Pending>,
     pending_generation: u64,
-    /// Le compte vient d'être créé : l'écran attend de savoir s'il est
-    /// suspendu avant d'ouvrir l'espace.
+    /// The account has just been created: the screen waits to know whether it
+    /// is suspended before it opens the workspace.
     awaiting_check: bool,
-    /// La suspension a été lue pour cette session (une seule fois).
+    /// The suspension was read for this session (only once).
     suspension_checked: bool,
-    /// Assistant d'accueil (mot de passe) gardé jusqu'à la validation.
+    /// Welcome assistant (password) kept until the approval.
     held_onboarding: Option<onboarding::HeldPassword>,
-    /// Même chose pour un compte créé dans le navigateur, sans mot de passe.
+    /// Same thing for an account created in the browser, without a password.
     held_setup: bool,
-    /// Invitation reçue par lien. Elle ne vaut que tant que le champ du
-    /// serveur la désigne encore.
+    /// Invitation received through a link. It only holds as long as the server
+    /// field still designates it.
     invitation: Option<sion_matrix::Invitation>,
-    /// Invitation reçue pendant la reprise de la session : on ne sait pas
-    /// encore si un compte est ouvert sur cet appareil.
+    /// Invitation received while the session is being resumed: it is not known
+    /// yet whether an account is open on this device.
     deferred_invitation: Option<sion_matrix::Invitation>,
 }
 
@@ -161,13 +161,13 @@ impl LoginState {
         }
     }
 
-    /// L'écran de connexion reste affiché malgré une session ouverte : compte
-    /// en attente, ou verdict de suspension attendu après l'inscription.
+    /// The sign-in screen stays displayed despite an open session: waiting
+    /// account, or suspension verdict expected after the sign-up.
     pub(super) fn holds_screen(&self) -> bool {
         self.pending.is_some() || self.awaiting_check || self.qr.as_ref().is_some_and(qr::QrEntry::arrived)
     }
 
-    /// Session fermée : rien de l'attente ne survit.
+    /// Closed session: nothing of the wait survives.
     pub(super) fn reset_session(&mut self) {
         self.pending = None;
         self.pending_generation += 1;
@@ -180,7 +180,7 @@ impl LoginState {
         }
     }
 
-    /// Une entrée demandée attend sa réponse : un échec est le sien.
+    /// A requested entry waits for its answer: a failure is its own.
     pub(super) fn entering(&self) -> bool {
         self.entering
     }
@@ -189,8 +189,8 @@ impl LoginState {
         self.entries.as_ref()?.portes.get(self.door).copied()
     }
 
-    /// Le token se saisit : la porte en demande un, ou il n'y a pas de porte
-    /// et seule une nouvelle invitation peut en ouvrir une.
+    /// The token is typed: the door asks for one, or there is no door and only
+    /// a new invitation can open one.
     fn wants_token(&self) -> bool {
         match (&self.entries, self.porte()) {
             (_, Some(porte)) => porte.exigences.jeton,
@@ -252,15 +252,15 @@ impl LoginState {
     }
 }
 
-/// Code Matrix d'un refus (« M_USER_IN_USE … »).
+/// Matrix code of a refusal ("M_USER_IN_USE …").
 fn error_code(message: &str) -> Option<&str> {
     message
         .split(|c: char| !(c.is_ascii_uppercase() || c == '_'))
         .find(|word| word.starts_with("M_") && word.len() > 2)
 }
 
-/// Refus du serveur ou du navigateur : le code devient une phrase. Un autre
-/// message reste tel quel.
+/// Refusal of the server or of the browser: the code becomes a sentence. Any
+/// other message stays as it is.
 fn entry_error(message: &str, server: &str, register: bool) -> String {
     let server_args = [("server", server.to_owned())];
     let key = match error_code(message) {
@@ -297,8 +297,7 @@ fn entry_error(message: &str, server: &str, register: bool) -> String {
     t(key).to_owned()
 }
 
-/// Refus d'un nouveau mot de passe, en une phrase (fenêtre « Changer le mot
-/// de passe »).
+/// Refusal of a new password, in one sentence ("Change the password" window).
 pub(super) fn password_error(message: String) -> String {
     match error_code(&message) {
         Some(code) if code.starts_with("M_PASSWORD_") || code == "M_WEAK_PASSWORD" => entry_error(&message, "", false),
@@ -306,7 +305,7 @@ pub(super) fn password_error(message: String) -> String {
     }
 }
 
-/// Nom du serveur tel qu'on le montre : sans schéma ni barre finale.
+/// Name of the server as it is shown: without a scheme nor a final slash.
 pub(super) fn server_label(raw: &str) -> String {
     raw.trim()
         .trim_start_matches("https://")
@@ -315,14 +314,14 @@ pub(super) fn server_label(raw: &str) -> String {
         .to_owned()
 }
 
-/// Texte du champ Serveur pour une adresse enregistrée : « https:// » va sans
-/// dire, « http:// » reste visible (serveur local, sans chiffrement).
+/// Text of the Server field for a saved address: "https://" goes without
+/// saying, "http://" stays visible (local server, without encryption).
 pub(super) fn server_field_text(raw: &str) -> String {
     let raw = raw.trim();
     if raw.starts_with("http://") { raw.to_owned() } else { server_label(raw) }
 }
 
-/// Échéance d'une invitation, en jour et mois (« 25 déc. »).
+/// Expiry of an invitation, as day and month ("25 Dec").
 pub(super) fn invitation_date(seconds: i64) -> Option<String> {
     use chrono::Datelike;
     let date = chrono::DateTime::from_timestamp(seconds, 0)?.with_timezone(&chrono::Local);
@@ -330,7 +329,7 @@ pub(super) fn invitation_date(seconds: i64) -> Option<String> {
     Some(t_args("gpui.login.invitationDate", &[("day", date.day().to_string()), ("month", month)]))
 }
 
-/// Une règle de mot de passe, telle qu'on la lit dans une liste.
+/// A password rule, as read in a list.
 fn password_rule(rule: RegleMotDePasse, policy: &PolitiqueMotDePasse) -> String {
     match rule {
         RegleMotDePasse::Longueur => t_args("entry.ruleLength", &[("count", policy.longueur.to_string())]),
@@ -341,8 +340,8 @@ fn password_rule(rule: RegleMotDePasse, policy: &PolitiqueMotDePasse) -> String 
     }
 }
 
-/// « 12 caractères au moins, un chiffre » ; avec `password`, seulement ce qui
-/// lui manque (vide : il convient).
+/// "at least 12 characters, a digit"; with `password`, only what it lacks
+/// (empty: it is fine).
 pub(super) fn password_rules(policy: &PolitiqueMotDePasse, password: Option<&str>) -> String {
     policy
         .verifier(password.unwrap_or_default())
@@ -353,17 +352,17 @@ pub(super) fn password_rules(policy: &PolitiqueMotDePasse, password: Option<&str
         .join(", ")
 }
 
-/// Ce que l'on sait de l'identifiant saisi.
+/// What is known about the typed identifier.
 #[derive(Debug, PartialEq)]
 enum NameState {
     Empty,
-    /// Caractères que Matrix n'accepte pas.
+    /// Characters that Matrix does not accept.
     Forbidden(Vec<char>),
     Checking,
     Free,
     Taken,
     Refused(String),
-    /// Le serveur ne sait pas répondre avant la création.
+    /// The server cannot answer before the creation.
     Unknown,
 }
 
@@ -374,7 +373,7 @@ impl NameState {
 }
 
 impl SionApp {
-    /// Champs du formulaire vus par le harnais (aperçu).
+    /// Fields of the form seen by the harness (preview).
     #[cfg(debug_assertions)]
     pub(super) fn login_fields_status(&self, cx: &App) -> Value {
         json!({
@@ -388,9 +387,9 @@ impl SionApp {
         })
     }
 
-    /// Un compte OAuth se gère sur la page de son serveur : ces formulaires,
-    /// qui demandent un mot de passe, laissent la place au navigateur. `true`
-    /// si c'est le cas.
+    /// An OAuth account is managed on the page of its server: these forms,
+    /// which ask for a password, give way to the browser. `true` when this is
+    /// the case.
     pub(super) fn browser_account_form(&mut self, kind: &FormKind, target: &str) -> bool {
         if !self.browser_account {
             if matches!(kind, FormKind::Password) && !self.preview_mode {
@@ -418,24 +417,24 @@ impl SionApp {
         true
     }
 
-    /// Nom du serveur saisi, pour les textes.
+    /// Name of the typed server, for the texts.
     fn login_server(&self, cx: &App) -> String {
         server_label(&self.server.read(cx).value())
     }
 
-    /// Adresse du serveur saisi, pour le moteur : un « http:// » y reste, sans
-    /// quoi un serveur local serait interrogé en https.
+    /// Address of the typed server, for the engine: an "http://" stays in it,
+    /// otherwise a local server would be asked in https.
     fn login_address(&self, cx: &App) -> String {
         server_field_text(&self.server.read(cx).value())
     }
 
-    /// Une entrée est en route : rien ne se modifie ni ne se renvoie.
+    /// An entry is on its way: nothing can be changed nor sent again.
     fn login_working(&self) -> bool {
         self.login_busy || self.restoring || self.login.entering || self.login.awaiting_check
     }
 
-    /// La reprise de la session est terminée : l'invitation reçue entre-temps
-    /// est ouverte, ou signalée si un compte est déjà ouvert.
+    /// The session has been resumed: the invitation received in the meantime
+    /// opens, or is reported when an account is already open.
     pub(super) fn open_deferred_invitation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.restoring
             && let Some(invitation) = self.login.deferred_invitation.take()
@@ -444,10 +443,9 @@ impl SionApp {
         }
     }
 
-    /// Lien d'invitation reçu : l'inscription s'ouvre, serveur et token
-    /// remplis, et va droit au compte si l'invitation vaut encore. Une session
-    /// déjà ouverte n'est pas quittée : le lien est fait pour quelqu'un
-    /// d'autre.
+    /// Invitation link received: the sign-up opens, server and token filled in,
+    /// and goes straight to the account when the invitation is still valid. A
+    /// session already open is not left: the link is meant for someone else.
     pub(super) fn open_invitation(
         &mut self,
         invitation: sion_matrix::Invitation,
@@ -478,15 +476,15 @@ impl SionApp {
         cx.notify();
     }
 
-    /// Oublie ce qu'on savait du serveur et le redemande.
+    /// Forgets what was known about the server and asks it again.
     fn probe_again(&mut self, cx: &mut Context<Self>) {
         self.login.step = Step::Server;
         self.login.probe_target = None;
         self.ensure_server_probe(cx);
     }
 
-    /// Demande au serveur saisi comment on y entre, une fois la frappe posée
-    /// (450 ms).
+    /// Asks the typed server how to get in, once the typing has settled (450
+    /// ms).
     fn ensure_server_probe(&mut self, cx: &mut Context<Self>) {
         let server = self.login_address(cx);
         if self.login.probe_target.as_deref() == Some(server.as_str()) {
@@ -525,7 +523,7 @@ impl SionApp {
         .detach();
     }
 
-    /// Demande si l'identifiant est libre, une fois la frappe posée.
+    /// Asks whether the identifier is free, once the typing has settled.
     fn ensure_name_check(&mut self, cx: &mut Context<Self>) {
         let target = (self.login_address(cx), nom_inscription(&self.username.read(cx).value()));
         if self.login.name.target.as_ref() == Some(&target) {
@@ -581,7 +579,7 @@ impl SionApp {
         }
     }
 
-    /// Tout ce que la porte demande est rempli et accepté.
+    /// Everything that the door asks for is filled in and accepted.
     fn can_create(&self, cx: &App) -> bool {
         let (Some(entries), Some(porte)) = (&self.login.entries, self.login.porte()) else {
             return false;
@@ -592,7 +590,7 @@ impl SionApp {
             && (!porte.exigences.conditions || self.login.terms)
     }
 
-    /// Événements de la connexion ; `true` si l'événement est traité.
+    /// Events of the sign-in; `true` when the event is handled.
     pub(super) fn login_event(&mut self, event: &Event, window: &mut Window, cx: &mut Context<Self>) -> bool {
         match event {
             Event::ServerProbe { server, entries } => {
@@ -611,8 +609,8 @@ impl SionApp {
                 }
                 match valid {
                     Ok(false) => self.token_refused(window, cx),
-                    // `Err` : le serveur ne sait pas vérifier un token à part ;
-                    // l'inscription tranchera.
+                    // `Err`: the server cannot check a token separately; the
+                    // sign-up will decide.
                     Ok(true) | Err(_) => {
                         if let Err(error) = valid {
                             log::info!("[Sion][inscription] token non vérifiable à l'avance : {error}");
@@ -647,8 +645,8 @@ impl SionApp {
         true
     }
 
-    /// Ouvre une page du serveur dans le navigateur de la personne. Son
-    /// adresse porte un secret : elle n'est pas journalisée.
+    /// Opens a page of the server in the browser of the person. Its address
+    /// carries a secret: it is not logged.
     fn open_entry_page(&mut self, url: &str) {
         #[cfg(debug_assertions)]
         if self.preview_mode {
@@ -661,14 +659,14 @@ impl SionApp {
         }
     }
 
-    /// Le serveur a répondu : une invitation ouverte par un lien (ou recollée)
-    /// se vérifie sans attendre un clic.
+    /// The server has answered: an invitation opened through a link (or pasted
+    /// again) is checked without waiting for a click.
     fn resume_invitation(&mut self, cx: &mut Context<Self>) {
         if !std::mem::take(&mut self.login.resume) {
             return;
         }
         let Some(entries) = self.login.entries.as_ref().filter(|entries| entries.joignable) else {
-            // Injoignable : l'invitation reste en place pour « Réessayer ».
+            // Unreachable: the invitation stays in place for "Retry".
             self.login.resume = true;
             return;
         };
@@ -698,7 +696,7 @@ impl SionApp {
         self.login.token_check = TokenCheck::Checking;
         #[cfg(debug_assertions)]
         if self.preview_mode {
-            // Aperçu : « invalide » est refusé, tout autre token est accepté.
+            // Preview: "invalide" is refused, any other token is accepted.
             let valid = Ok(token != "invalide");
             self.backend.inject(Event::RegistrationToken { server, token, valid });
             return;
@@ -706,8 +704,8 @@ impl SionApp {
         self.backend.dispatch(Action::CheckRegistrationToken { server, token });
     }
 
-    /// Token refusé : celui d'un lien vaut pour toute l'invitation, qui n'est
-    /// plus à corriger mais à redemander.
+    /// Refused token: that of a link holds for the whole invitation, which is
+    /// no longer to be corrected but to be asked for again.
     fn token_refused(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.login.step = Step::Server;
         self.login.token_check = TokenCheck::Invalid;
@@ -726,7 +724,7 @@ impl SionApp {
         self.username.update(cx, |input, cx| input.focus(window, cx));
     }
 
-    /// Frappe dans le champ du token : un lien collé remplit aussi le serveur.
+    /// Typing in the token field: a pasted link also fills the server.
     pub(super) fn login_token_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let value = self.registration_token.read(cx).value().trim().to_owned();
         self.login.token_check = TokenCheck::Idle;
@@ -736,7 +734,7 @@ impl SionApp {
         if !sion_matrix::est_invitation(&value) {
             return;
         }
-        // Tapé lettre à lettre, un lien se lit déjà avant sa fin.
+        // Typed letter by letter, a link can already be read before its end.
         cx.spawn_in(window, async move |view, cx| {
             cx.background_executor().timer(Duration::from_millis(250)).await;
             let _ = view.update_in(cx, |this, window, cx| {
@@ -750,8 +748,8 @@ impl SionApp {
         .detach();
     }
 
-    /// Champ de l'identifiant quitté : il montre l'identifiant retenu
-    /// (« @Neo:serveur » → « neo »).
+    /// Identifier field left: it shows the identifier retained ("@Neo:server" →
+    /// "neo").
     pub(super) fn login_username_left(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.register || self.login.step != Step::Account {
             return;
@@ -767,8 +765,8 @@ impl SionApp {
         self.login.email_seen = true;
     }
 
-    /// Session ouverte (connexion, inscription ou reprise). Le compte peut
-    /// attendre la validation d'un admin : on le lit une fois par session.
+    /// Open session (sign-in, sign-up or resumption). The account may be
+    /// waiting for the approval of an admin: it is read once per session.
     pub(super) fn login_connected(
         &mut self,
         onboarding: Option<onboarding::HeldPassword>,
@@ -781,7 +779,7 @@ impl SionApp {
         self.login.error = None;
         self.qr_arrived(window);
         if by_page {
-            // La personne est dans son navigateur : Sion repasse devant.
+            // The person is in their browser: Sion comes back to the front.
             window.activate_window();
         }
         if self.login.suspension_checked {
@@ -792,8 +790,8 @@ impl SionApp {
         }
         self.login.suspension_checked = true;
         if self.register {
-            // Inscription : l'espace attend le verdict, l'assistant d'accueil
-            // attend la validation du compte.
+            // Sign-up: the workspace waits for the verdict, the welcome
+            // assistant waits for the approval of the account.
             self.login.awaiting_check = true;
             self.login.held_setup = onboarding.is_none();
             self.login.held_onboarding = onboarding;
@@ -804,9 +802,9 @@ impl SionApp {
         self.request_suspension_check(window, cx);
     }
 
-    /// Compte créé par une invitation qui mène à un espace : l'espace
-    /// devient le lien en attente, ouvert (rejoint, ou demandé) une fois le
-    /// compte validé. Un admin l'y a peut-être déjà fait entrer.
+    /// Account created through an invitation that leads to a space: the space
+    /// becomes the waiting link, opened (joined, or requested) once the account
+    /// is approved. An admin may already have let it in.
     fn keep_invitation_space(&mut self) {
         let Some(invitation) = &self.login.invitation else {
             return;
@@ -829,8 +827,8 @@ impl SionApp {
     fn request_suspension_check(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         #[cfg(debug_assertions)]
         if self.preview_mode {
-            // Aperçu : le compte reste en attente tant que le harnais n'a pas
-            // posé `preview-login-approved` dans le profil.
+            // Preview: the account keeps waiting as long as the harness has not
+            // put `preview-login-approved` in the profile.
             let approved = self.backend.directory.join("preview-login-approved").exists();
             self.suspension_verdict(Ok(!approved), window, cx);
             return;
@@ -870,8 +868,7 @@ impl SionApp {
                     pending.error = Some(error);
                 }
             }
-            // Validé, ou verdict illisible juste après l'inscription : on
-            // entre (Tauri fait de même, `catch(() => false)`).
+            // Approved, or verdict unreadable right after the sign-up: go in.
             verdict => {
                 if let Err(error) = &verdict {
                     log::warn!("[Sion][inscription] suspension illisible : {error}");
@@ -884,19 +881,20 @@ impl SionApp {
                 if let Some(password) = self.login.held_onboarding.take() {
                     self.open_onboarding(Some(password), window, cx);
                 } else if std::mem::take(&mut self.login.held_setup) {
-                    // Compte créé dans le navigateur : il existait peut-être
-                    // déjà. L'assistant ne s'ouvre que si rien n'est en place.
+                    // Account created in the browser: it may already have
+                    // existed. The assistant only opens when nothing is in
+                    // place.
                     self.backend.dispatch(Action::CheckNewAccount);
                 }
-                // Compte accepté : un lien d'invitation reçu avant peut s'ouvrir
-                // (après l'assistant d'accueil s'il s'ouvre).
+                // Accepted account: an invitation link received earlier can open
+                // (after the welcome assistant when it opens).
                 self.open_pending_link(window, cx);
             }
         }
         cx.notify();
     }
 
-    /// Revérifie l'attente chaque minute, tant que l'écran d'attente reste.
+    /// Checks the wait again every minute, as long as the waiting screen stays.
     fn schedule_pending_checks(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.login.pending_generation += 1;
         let generation = self.login.pending_generation;
@@ -928,8 +926,8 @@ impl SionApp {
         .detach();
     }
 
-    /// L'entrée demandée a échoué : retour au formulaire, là où la personne
-    /// peut corriger.
+    /// The requested entry failed: back to the form, where the person can
+    /// correct.
     pub(super) fn login_failed(&mut self, message: String, window: &mut Window, cx: &mut Context<Self>) {
         self.login.entering = false;
         self.login.progress = SuiviEntree::Repos;
@@ -945,7 +943,7 @@ impl SionApp {
                 return;
             }
             Some("M_INVALID_TOKEN") if self.register => {
-                // Le serveur n'offre peut-être plus d'inscription du tout.
+                // The server may no longer offer any sign-up at all.
                 let had_link = self.login.invitation.take().is_some();
                 self.probe_again(cx);
                 self.login.spent = had_link;
@@ -958,7 +956,7 @@ impl SionApp {
         }
         log::warn!("[Sion][connexion] refusée : {}", error_code(&message).unwrap_or("sans code"));
         if self.login.qr_refused {
-            // Le détail n'aide pas la personne ; il ne contient aucun secret.
+            // The detail does not help the person; it contains no secret.
             log::warn!("[Sion][connexion] QR code : {message}");
         }
         self.login.error = Some(entry_error(&message, &server, self.register));
@@ -1103,7 +1101,7 @@ impl SionApp {
         server
     }
 
-    /// Bouton principal de la connexion.
+    /// Main button of the sign-in.
     pub(super) fn sign_in(&mut self, cx: &mut Context<Self>) {
         if self.login_working() {
             return;
@@ -1126,7 +1124,7 @@ impl SionApp {
         self.login.entering = true;
         #[cfg(debug_assertions)]
         if self.preview_mode {
-            // Aperçu : pas de serveur, la connexion est refusée.
+            // Preview: no server, the sign-in is refused.
             let message = "M_FORBIDDEN Invalid username or password".to_owned();
             self.backend.inject(Event::Failed { id: None, message });
             return;
@@ -1149,7 +1147,7 @@ impl SionApp {
             return;
         }
         match self.login.porte() {
-            // Serveur fermé : un token collé a pu rouvrir l'inscription.
+            // Closed server: a pasted token may have opened the sign-up again.
             None => {
                 if !self.registration_token.read(cx).value().trim().is_empty() {
                     self.probe_again(cx);
@@ -1158,7 +1156,7 @@ impl SionApp {
             }
             Some(porte) => match porte.genre {
                 GenrePorte::Navigateur => self.enter_by_browser(EntreeNavigateur::Serveur { creer: true }, cx),
-                // Un bouton par fournisseur.
+                // One button per provider.
                 GenrePorte::Fournisseur => {}
                 _ if porte.exigences.jeton => self.check_token(cx),
                 _ => self.open_account_step(window, cx),
@@ -1188,8 +1186,8 @@ impl SionApp {
         let _ = window;
         self.login_busy = true;
         self.login.entering = true;
-        // L'assistant d'accueil (clé de récupération) s'ouvrira avec ce mot
-        // de passe, une fois le compte accepté.
+        // The welcome assistant (recovery key) will open with this password,
+        // once the account is accepted.
         self.pending_onboarding = Some(onboarding::HeldPassword::new(password.clone()));
         let request = DemandeInscription {
             identifiant: username,
@@ -1201,8 +1199,8 @@ impl SionApp {
         self.backend.dispatch(Action::Register { server, request });
     }
 
-    /// Aperçu : compte créé sur le serveur fictif, sans réseau ; l'e-mail et
-    /// le captcha s'arrêtent sur leur écran d'attente.
+    /// Preview: account created on the made-up server, without a network; the
+    /// e-mail and the captcha stop at their waiting screen.
     #[cfg(debug_assertions)]
     fn preview_registration(
         &mut self,
@@ -1237,7 +1235,7 @@ impl SionApp {
     }
 }
 
-/// Serveurs fictifs de l'aperçu : un par façon d'entrer.
+/// Made-up servers of the preview: one per way to get in.
 #[cfg(debug_assertions)]
 fn preview_entries(server: &str) -> Entrees {
     use sion_matrix::{Document, EntreeConnexion, Exigences, Fournisseur, TexteDocument};

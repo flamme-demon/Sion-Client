@@ -9,7 +9,7 @@ import { boutonInvitation, type LienCree } from "./invitationStyle";
 type Duree = DureeInvitation;
 
 
-/** Lien prêt : QR code, échéance, Partager (menu d'Android) et Copier. */
+/** Link ready: QR code, expiry, Share (Android menu) and Copy. */
 export function CarteLien({ creee, titre, pied, onAutre }: { creee: LienCree; titre: string; pied?: string; onAutre?: () => void }) {
   const { t } = useTranslation();
   const [copie, setCopie] = useState(false);
@@ -18,7 +18,7 @@ export function CarteLien({ creee, titre, pied, onAutre }: { creee: LienCree; ti
     await navigator.clipboard.writeText(creee.lien).then(() => setCopie(true), () => {});
   };
   const partager = async () => {
-    // Appelé depuis le clic : le menu Partager d'Android garde l'activation.
+    // Called from the click: the Share menu of Android keeps the activation.
     if (window.__SION_PARTAGE__?.partagerLien(titrePartage, creee.lien)) return;
     if (navigator.share) {
       await navigator.share({ title: titrePartage, url: creee.lien }).catch(() => {});
@@ -47,10 +47,10 @@ export function CarteLien({ creee, titre, pied, onAutre }: { creee: LienCree; ti
 }
 
 /**
- * « Inviter quelqu'un » (Administration, Android) : un token à usage unique
- * dans un lien de la page Sion et un QR code. Le lien part par le menu
- * Partager d'Android ; le QR code se scanne depuis l'écran d'inscription de
- * Sion sur un autre téléphone.
+ * "Invite someone" (Administration, Android): a single-use token in a link of
+ * the Sion page and a QR code. The link leaves through the Share menu of
+ * Android; the QR code is scanned from the sign-up screen of Sion on another
+ * phone.
  */
 export function InviterQuelquun({ onCree }: { onCree?: () => void }) {
   const { t } = useTranslation();

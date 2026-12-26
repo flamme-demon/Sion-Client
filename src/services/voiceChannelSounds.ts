@@ -158,12 +158,13 @@ export function noteConnectionLost(identity: string, lost: boolean) {
   else lostPeers.delete(identity);
 }
 
-/** Raison d'un départ donnée par le serveur (moteur natif), qui prime sur la
- *  dernière qualité de connexion connue : le retrait de la piste d'un pair
- *  qui raccroche fait passer sa qualité à « perdue » juste avant son départ,
- *  et sonnait « connexion perdue » (téléphone de flamme, 01/10). `null` :
- *  la raison ne tranche pas, la qualité reste le repli. Consommée par le
- *  départ qui suit. */
+/**
+ * Reason of a departure given by the server (native engine), which wins over
+ * the last known connection quality: removing the track of a peer who hangs up
+ * turns their quality to "lost" just before they leave, which played the
+ * "connection lost" sound. `null`: the reason does not decide, the quality
+ * stays the fallback. Consumed by the departure that follows.
+ */
 const raisonsDepart = new Map<string, boolean>();
 export function noteRaisonDepart(identity: string, perdu: boolean | null) {
   if (perdu == null) raisonsDepart.delete(identity);
@@ -230,10 +231,6 @@ export async function primeActionCues(): Promise<void> {
   }));
 }
 
-export function playJoinCue() {
-  play("join");
-}
-
 /** You received a poke. Always plays (customizable), independent of the
  *  join/leave cue toggle. */
 export function playPokeCue() {
@@ -271,52 +268,54 @@ export function previewCue(cue: Cue) {
   play(cue);
 }
 
-// ── Anti-clignotement des reconnexions ─────────────────────────────────────
-// Une reconnexion d'un pair se présente comme : piste dépubliée → « parti »
-// (raison UnknownReason) → « rejoint » → piste republiée, le tout dans la même
-// seconde (constaté en log le 12/09). Annoncer un départ ET un retour pour ça,
-// c'est sonoriser un événement qui n'a pas eu lieu. Le départ est donc RETARDÉ
-// de `LEAVE_GRACE_MS` : si le pair revient pendant la fenêtre, les deux cues
-// sont annulés — il n'a jamais semblé absent.
+// --- Reconnections must not flicker ---
+//
+// A peer who reconnects shows up as: track unpublished → "left" (UnknownReason)
+// → "joined" → track published again, all within the same second. Announcing a
+// departure AND a return would play an event that did not happen. The departure
+// is therefore DELAYED by `LEAVE_GRACE_MS`: when the peer comes back within the
+// window, both cues are cancelled, as if they had never been away.
 const LEAVE_GRACE_MS = 1800;
 const pendingLeaves = new Map<string, ReturnType<typeof setTimeout>>();
-/** Pairs revenus pendant leur fenêtre de grâce, et quand. Une annonce de
- *  retour en double, juste après, ne sonne pas ; passé `BOUNCE_DUP_MS`, la
- *  marque est périmée. Sans limite, elle taisait la VRAIE arrivée suivante,
- *  même des minutes plus tard (téléphone de flamme, 01/10). */
+/**
+ * Peers who came back within their grace window, and when. A duplicate return
+ * announcement, just after, plays nothing; after `BOUNCE_DUP_MS`, the mark is
+ * stale. Without a limit, it silenced the next REAL arrival, even minutes
+ * later.
+ */
 const bouncedBack = new Map<string, number>();
 const BOUNCE_DUP_MS = 3000;
 
-/** Lecture d'un son ; remplaçable par les tests (décisions sans audio). */
+/** Playback of a sound; the tests can replace it (decisions without audio). */
 let jouer: (cue: Cue, participant?: ParticipantCue) => void = play;
 export function remplacerLecturePourTests(f: ((cue: Cue) => void) | null): void {
   jouer = f ?? play;
 }
 
-/** Tests : oublie les sons embarqués déjà décodés. */
+/** Tests: forgets the embedded sounds already decoded. */
 export function viderSonsDecodesPourTests(): void {
   nativePcmCache.clear();
 }
 
-/** Un pair vient d'apparaître dans la liste des participants. */
+/** A peer has just appeared in the list of the participants. */
 export function onParticipantJoined(identity: string) {
   const version = (participantVersions.get(identity) ?? 0) + 1;
   participantVersions.set(identity, version);
   const now = Date.now();
-  // Revenu : son prochain départ est un nouveau départ, pas le doublon du
-  // précédent. Sans cela, un vrai départ moins de 2,5 s après une
-  // reconnexion était avalé.
+  // Back: their next departure is a new one, not the duplicate of the previous
+  // one. Otherwise, a real departure less than 2.5 s after a reconnection would
+  // be swallowed.
   recentLeaves.delete(identity);
   const pending = pendingLeaves.get(identity);
   if (pending != null) {
-    // Clignotement : on annule le départ en attente ET on tait le retour.
+    // Flicker: the pending departure is cancelled AND the return silenced.
     clearTimeout(pending);
     pendingLeaves.delete(identity);
     bouncedBack.set(identity, now);
     return;
   }
-  // Une annonce de retour en double, juste après un clignotement, ne sonne
-  // pas ; une marque plus ancienne ne compte plus.
+  // A duplicate return announcement, just after a flicker, plays nothing; an
+  // older mark no longer counts.
   const rebond = bouncedBack.get(identity);
   bouncedBack.delete(identity);
   if (rebond != null && now - rebond < BOUNCE_DUP_MS) return;

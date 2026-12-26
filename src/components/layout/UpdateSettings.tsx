@@ -1,6 +1,5 @@
 import type { CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
-import { isMissingUpdaterCommand } from "../../utils/updateError";
 import { useSettingsStore } from "../../stores/useSettingsStore";
 import { useUpdateStore } from "../../stores/useUpdateStore";
 
@@ -31,10 +30,10 @@ export function UpdateSettings({ toggleStyle, toggleDotStyle }: Props) {
     </div>
     <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap", fontSize: 12, color: "var(--color-on-surface-variant)" }}>
       <span>{t("update.current", { version: __APP_VERSION__ })}</span>
-      <button style={{ padding: "8px 14px", borderRadius: 10, border: "none", background: "var(--color-surface-container-high)", color: "var(--color-on-surface)", font: "inherit", cursor: busy ? "default" : "pointer", opacity: busy ? 0.6 : 1 }} disabled={busy} onClick={() => void check(true)}>{status === "checking" ? t("update.checking") : t("update.check")}</button>
+      <button style={{ padding: "8px 14px", borderRadius: 10, border: "none", background: "var(--color-surface-container-high)", color: "var(--color-on-surface)", font: "inherit", cursor: busy ? "default" : "pointer", opacity: busy ? 0.6 : 1 }} disabled={busy} onClick={() => void check(true)}>{status === "checking" ? t("common.checking") : t("update.check")}</button>
       {status === "idle" && <span role="status">{t("update.upToDate")}</span>}
       {update && <span>{t("update.available", { version: update.version })}</span>}
     </div>
-    {status === "error" && <p role="alert" style={{ fontSize: 12, color: "var(--color-error)" }}>{isMissingUpdaterCommand(error) ? t("update.restartRequired") : <>{t("update.failed")} {error}</>}</p>}
+    {status === "error" && <p role="alert" style={{ fontSize: 12, color: "var(--color-error)" }}>{t("update.failed")} {error}</p>}
   </div>;
 }

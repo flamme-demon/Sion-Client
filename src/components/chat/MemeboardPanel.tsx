@@ -3,12 +3,12 @@ import { useCompteurPanneau } from "../layout/panneauxCompteurs";
 import { MemeboardIcon } from "../icons";
 import { ActionsCarteBoard } from "./ActionsCarteBoard";
 import { ConfirmationSuppressionBoard } from "./ConfirmationSuppressionBoard";
-// Memeboard : la grille des memes du salon. Les memes s'importent depuis le
-// client bureau (GPUI), qui les découpe et les réencode.
+// Memeboard: the grid of the memes of the room. The memes are imported from the
+// desktop client (GPUI), which cuts and re-encodes them.
 //
-// Un clic fait surgir le meme chez tout le salon vocal ; ici, dans Sion, au
-// premier plan (`useMemePopStore`). Le panneau ne montre que des aperçus : des
-// WebP animés.
+// A click makes the meme pop up for the whole voice room; here, inside Sion, in
+// the foreground (`useMemePopStore`). The panel only shows previews: animated
+// WebP.
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
@@ -16,11 +16,8 @@ import { useSettingsStore } from "../../stores/useSettingsStore";
 import {
   canSendMessage,
   findSoundboardRoom,
-  getMatrixClient,
   getMemberPowerLevel,
-  mxcToHttp,
 } from "../../services/matrixService";
-import { moteurRust } from "../../services/moteur";
 import { useMatrixStore } from "../../stores/useMatrixStore";
 import {
   declencherMeme,
@@ -41,18 +38,20 @@ import {
   styleBoutonImportBoard as styleBouton,
 } from "./boardImportStyles";
 import "./BoardPanel.css";
+import { useContenuBoard } from "../../hooks/useContenuBoard";
 
-
-/** Hauteur du sélecteur d'emoji, et marge qui le sépare du bouton — les
- *  mêmes que dans l'envoi d'un son. */
+/**
+ * Height of the emoji picker, and margin between it and the button: the same as
+ * when sending a sound.
+ */
 const EMOJI_PANNEAU_H = 300;
 const EMOJI_PANNEAU_L = 320;
 const EMOJI_ECART = 8;
 
-/** Supprimer un meme d'un autre : réservé aux modérateurs, comme ailleurs. */
+/** Deleting someone else's meme: reserved to moderators, as elsewhere. */
 const NIVEAU_MODERATION = 50;
 
-/** Nom et emoji d'un meme, à l'import comme à l'édition. */
+/** Name and emoji of a meme, for the import as well as the edition. */
 function ChampsNomEmoji({ nom, onNom, emoji, onEmoji }: {
   nom: string;
   onNom: (nom: string) => void;
@@ -63,9 +62,9 @@ function ChampsNomEmoji({ nom, onNom, emoji, onEmoji }: {
   const boutonEmoji = useRef<HTMLButtonElement>(null);
   const [selecteur, setSelecteur] = useState<{ left: number; top: number } | null>(null);
 
-  // Même principe que l'envoi d'un son : le sélecteur est en position fixe,
-  // sans quoi la fenêtre, qui défile, le rognerait. Il s'ouvre sous le
-  // bouton, ou au-dessus quand la place manque.
+  // Same principle as when sending a sound: the picker has a fixed position, or
+  // the scrolling window would crop it. It opens under the button, or above it
+  // when room is short.
   const placerSelecteur = useCallback(() => {
     const r = boutonEmoji.current?.getBoundingClientRect();
     if (!r) return;
@@ -89,17 +88,17 @@ function ChampsNomEmoji({ nom, onNom, emoji, onEmoji }: {
   return (
     <div style={{ display: 'flex', gap: 8 }}>
       <label style={{ flex: 1, fontSize: 12 }}>
-        {t("memeboard.name")}
+        {t("channels.editName")}
         <input value={nom} maxLength={40} onChange={(e) => onNom(e.target.value)} style={CHAMP} />
       </label>
       <div style={{ fontSize: 12, display: 'flex', flexDirection: 'column' }}>
-        {t("memeboard.emoji")}
+        {t("chat.emojiTab")}
         <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
           <button
             ref={boutonEmoji}
             type="button"
             onClick={() => (selecteurOuvert ? setSelecteur(null) : placerSelecteur())}
-            title={t("memeboard.emoji")}
+            title={t("chat.emojiTab")}
             style={{
               width: 38, height: 36, borderRadius: 10, border: '1px solid var(--color-outline-variant)',
               background: 'var(--color-surface-container)', color: 'var(--color-on-surface)',
@@ -134,15 +133,17 @@ function ChampsNomEmoji({ nom, onNom, emoji, onEmoji }: {
   );
 }
 
-/** Édition d'un meme du salon : son nom et son emoji. La vidéo ne bouge pas,
- *  l'identifiant non plus — un `m.replace`, comme pour un son. */
+/**
+ * Editing a meme of the room: its name and its emoji. Neither the video nor the
+ * identifier moves: an `m.replace`, as for a sound.
+ */
 function ChampCategorie({ valeur, onChange, categories }: { valeur: string; onChange: (v: string) => void; categories: string[] }) {
   const { t } = useTranslation();
   const suggestions = useId();
   return <label style={{ display: 'block', fontSize: 12 }}>
-    {t("memeboard.category", { defaultValue: "Catégorie" })}
+    {t("soundboard.category")}
     <input value={valeur} onChange={(e) => onChange(e.target.value)} list={suggestions}
-      placeholder={t("memeboard.categoryPlaceholder", { defaultValue: "Films/Kaamelott" })}
+      placeholder={t("memeboard.categoryPlaceholder")}
       style={{ ...CHAMP, marginTop: 4 }} />
     <datalist id={suggestions}>{categories.map((cat) => <option key={cat} value={cat} />)}</datalist>
   </label>;
@@ -179,9 +180,9 @@ function MemeEditModal({ meme, categories, onClose, onModifie }: { meme: MemeEnt
         <ChampCategorie valeur={categorie} onChange={setCategorie} categories={categories} />
         {erreur && <div style={{ fontSize: 12, color: 'var(--color-error)' }}>{erreur}</div>}
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-          <button type="button" style={styleBouton(false)} onClick={onClose}>{t("memeboard.cancel")}</button>
+          <button type="button" style={styleBouton(false)} onClick={onClose}>{t("common.cancel")}</button>
           <button type="button" style={styleBouton(true, pret)} disabled={!pret} onClick={() => void enregistrer()}>
-            {occupe ? t("memeboard.saving") : t("memeboard.save")}
+            {occupe ? t("common.saving") : t("common.save")}
           </button>
         </div>
       </div>
@@ -192,9 +193,8 @@ function MemeEditModal({ meme, categories, onClose, onModifie }: { meme: MemeEnt
 
 export function MemeboardPanel() {
   const { t } = useTranslation();
-  const [memes, setMemes] = useState<MemeEntry[]>([]);
+  const { elements: memes, salon: roomId, relire } = useContenuBoard(() => findSoundboardRoom("vocal"), listMemes, "memeboard");
   const [survolee, setSurvolee] = useState<string | null>(null);
-  const [roomId, setRoomId] = useState<string | null>(null);
   const [recherche, setRecherche] = useState("");
   const [aModifier, setAModifier] = useState<MemeEntry | null>(null);
   const [aSupprimer, setASupprimer] = useState<MemeEntry | null>(null);
@@ -209,91 +209,15 @@ export function MemeboardPanel() {
   const incrementerLecture = useSettingsStore((s) => s.incrementMemeboardPlay);
   const categorie = useSettingsStore((s) => s.memeboardCategory);
   const setCategorie = useSettingsStore((s) => s.setMemeboardCategory);
-  const rafraichirRef = useRef<() => void>(() => {});
 
   const annoncer = useCallback((texte: string) => {
     setMessage(texte);
     window.setTimeout(() => setMessage((m) => (m === texte ? null : m)), 4000);
   }, []);
 
-  // Même rafraîchissement que la soundboard : sur le salon, et regroupé, sans
-  // quoi un salon actif relancerait la pagination à chaque message.
-  useEffect(() => {
-    let annule = false;
-    let minuterie: ReturnType<typeof setTimeout> | null = null;
-    let salon: string | null = null;
-    let chargement = false;
-    let demande = false;
-    const rafraichir = async () => {
-      if (annule) return;
-      if (chargement) { demande = true; return; }
-      chargement = true;
-      try {
-        salon = await findSoundboardRoom("vocal");
-        if (annule) return;
-        setRoomId(salon);
-        const liste = await listMemes();
-        if (!annule) setMemes(liste);
-      } catch (err) {
-        if (!annule) console.warn("[Sion][memeboard] rafraîchissement impossible", err);
-      } finally {
-        chargement = false;
-        if (demande && !annule) { demande = false; void rafraichir(); }
-      }
-    };
-    rafraichirRef.current = () => { void rafraichir(); };
-    void rafraichir();
-    if (moteurRust()) {
-      let arreter: (() => void) | null = null;
-      void import("../../services/matrixCore").then(({ surMessages }) =>
-        surMessages((fil) => {
-          if (!salon || fil.salon !== salon) return;
-          if (minuterie) clearTimeout(minuterie);
-          minuterie = setTimeout(() => { void rafraichir(); }, 200);
-        }).then((stop) => {
-          if (annule) stop();
-          else arreter = stop;
-        }),
-      );
-      return () => {
-        annule = true;
-        if (minuterie) clearTimeout(minuterie);
-        arreter?.();
-      };
-    }
-    const client = getMatrixClient();
-    if (!client) return () => { annule = true; };
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const surEvenement = (ev: any, room: any) => {
-      const id = room?.roomId ?? ev?.getRoomId?.();
-      if (!salon || id !== salon) return;
-      if (minuterie) clearTimeout(minuterie);
-      minuterie = setTimeout(() => { void rafraichir(); }, 200);
-    };
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const cl = client as any;
-    cl.on("Room.timeline", surEvenement);
-    cl.on("Room.redaction", surEvenement);
-    return () => {
-      annule = true;
-      if (minuterie) clearTimeout(minuterie);
-      cl.off("Room.timeline", surEvenement);
-      cl.off("Room.redaction", surEvenement);
-    };
-  }, []);
-
-  // Salon pas encore connu au montage (sync en cours) : on retente.
-  useEffect(() => {
-    if (roomId) return;
-    const id = setInterval(() => rafraichirRef.current(), 2000);
-    return () => clearInterval(id);
-  }, [roomId]);
-
-  // Moteur Rust : les aperçus passent par le cœur (URL sion-media), résolus
-  // une fois par meme.
+  // The previews go through the core (sion-media URL), resolved once per meme.
   const [apercusRust, setApercusRust] = useState<Record<string, string>>({});
   useEffect(() => {
-    if (!moteurRust()) return;
     const manquants = memes.map((m) => m.apercuMxc).filter((x): x is string => !!x && !(x in apercusRust));
     if (manquants.length === 0) return;
     let vivant = true;
@@ -305,15 +229,13 @@ export function MemeboardPanel() {
     return () => { vivant = false; };
   }, [memes, apercusRust]);
 
-  const client = getMatrixClient();
   const currentUserId = useMatrixStore((s) => s.currentUserId);
-  const moi = client?.getUserId() || currentUserId || "";
+  const moi = currentUserId || "";
   const peutEnvoyer = roomId ? canSendMessage(roomId) : false;
   const peutModerer = roomId && moi ? getMemberPowerLevel(roomId, moi) >= NIVEAU_MODERATION : false;
-  // Mêmes droits que l'édition d'un son : quiconque peut écrire dans le
-  // salon. Pas de nouvelle fenêtre ici, donc possible aussi sur téléphone ;
-  // le cœur Rust seul sait éditer un meme.
-  const peutModifier = peutEnvoyer && moteurRust();
+  // Same rights as editing a sound: whoever can write in the room. No new
+  // window here, so it works on a phone too.
+  const peutModifier = peutEnvoyer;
 
   const categories = useMemo(() => Array.from(new Set(memes.map((m) => m.category))).sort((a, b) => a.localeCompare(b)), [memes]);
   const arbre = useMemo(() => buildTree(categories), [categories]);
@@ -349,7 +271,7 @@ export function MemeboardPanel() {
 
   const supprimer = async (meme: MemeEntry) => {
     await supprimerMeme(meme.eventId);
-    rafraichirRef.current();
+    relire.current();
   };
 
   const bascule = (
@@ -416,19 +338,19 @@ export function MemeboardPanel() {
 
       {roomId && (
         <div className="sb-pills sion-board-filtres-larges" style={ligneFiltres} onWheel={defilerFiltres}>
-          {filtre("top", <><span aria-hidden="true">🔥</span>{t("memeboard.top", { defaultValue: "Top" })}</>, vue === "top",
-            () => { setVue("top"); setCategorie(null); }, t("memeboard.topHint", { defaultValue: "Les mèmes que tu lances le plus" }))}
-          {filtre("all", t("memeboard.all", { defaultValue: "Tous" }), vue === "all" && categorie === null, () => choisirCategorie(null))}
+          {filtre("top", <><span aria-hidden="true">🔥</span>{t("soundboard.top")}</>, vue === "top",
+            () => { setVue("top"); setCategorie(null); }, t("memeboard.topHint"))}
+          {filtre("all", t("common.all"), vue === "all" && categorie === null, () => choisirCategorie(null))}
           {racines.map((cat) => filtre(cat.fullPath, cat.name, vue === "all" && !!categorie && (categorie === cat.fullPath || categorie.startsWith(cat.fullPath + "/")), () => choisirCategorie(cat.fullPath)))}
         </div>
       )}
       {roomId && montrerSousCategories && <div className="sb-pills sion-board-filtres-larges" style={ligneFiltres} onWheel={defilerFiltres}>
-        {filtre("back", "‹", false, () => choisirCategorie(parentPath(ancre.fullPath)), t("soundboard.back", { defaultValue: "Retour" }))}
-        {filtre("category-all", t("memeboard.allOf", { defaultValue: "Tout {{name}}", name: ancre.name }), categorie === ancre.fullPath, () => choisirCategorie(ancre.fullPath))}
+        {filtre("back", "‹", false, () => choisirCategorie(parentPath(ancre.fullPath)), t("common.back"))}
+        {filtre("category-all", t("soundboard.allOf", { name: ancre.name }), categorie === ancre.fullPath, () => choisirCategorie(ancre.fullPath))}
         {enfants.map((cat) => filtre(cat.fullPath, cat.name, categorie === cat.fullPath, () => choisirCategorie(cat.fullPath)))}
       </div>}
       {roomId && <FiltreBoardCompact arbre={arbre} mode={vue} categorie={categorie}
-        toutes={t("memeboard.all")} libelle={t("memeboard.category")}
+        toutes={t("common.all")} libelle={t("soundboard.category")}
         onChange={(mode, cat) => { setVue(mode); setCategorie(cat); }} />}
       </div>
 
@@ -439,12 +361,12 @@ export function MemeboardPanel() {
       )}
 
       {!roomId ? (
-        <div className="sion-board-vide" style={{ padding: 20, fontSize: 12, color: 'var(--color-outline)', textAlign: 'center' }}>{t("memeboard.noRoom")}</div>
+        <div className="sion-board-vide" style={{ padding: 20, fontSize: 12, color: 'var(--color-outline)', textAlign: 'center' }}>{t("soundboard.notCreated")}</div>
       ) : visibles.length === 0 ? (
         <div className="sion-board-vide" style={{ padding: 20, fontSize: 12, color: 'var(--color-outline)', textAlign: 'center' }}>
           {memes.length === 0 ? t("memeboard.empty")
             : vue === "top" && !recherche.trim()
-              ? t("memeboard.noTop", { defaultValue: "Ton TOP se remplira avec les mèmes que tu lances." })
+              ? t("memeboard.noTop")
               : t("memeboard.noMatch")}
         </div>
       ) : (
@@ -452,7 +374,7 @@ export function MemeboardPanel() {
           if (getComputedStyle(e.currentTarget).overflowY === "hidden") defilerFiltres(e);
         }}>
           {visibles.map((m) => {
-            const apercu = m.apercuMxc ? (moteurRust() ? (apercusRust[m.apercuMxc] ?? null) : mxcToHttp(m.apercuMxc)) : null;
+            const apercu = m.apercuMxc ? ((apercusRust[m.apercuMxc] ?? null)) : null;
             const peutSupprimer = m.senderId === moi || peutModerer;
             return (
               <div
@@ -489,7 +411,7 @@ export function MemeboardPanel() {
                 </div>
                 <ActionsCarteBoard
                   modifier={peutModifier ? { libelle: t("memeboard.edit"), onClick: () => setAModifier(m) } : undefined}
-                  supprimer={peutSupprimer ? { libelle: t("memeboard.delete"), onClick: () => setASupprimer(m) } : undefined}
+                  supprimer={peutSupprimer ? { libelle: t("common.delete"), onClick: () => setASupprimer(m) } : undefined}
                 />
               </div>
             );
@@ -508,7 +430,7 @@ export function MemeboardPanel() {
 
       {aSupprimer && (
         <ConfirmationSuppressionBoard
-          titre={t("memeboard.deleteTitle", { defaultValue: "Supprimer ce mème ?" })}
+          titre={t("memeboard.deleteTitle")}
           description={t("memeboard.deleteConfirm", { label: aSupprimer.label })}
           messageErreur={t("memeboard.deleteError")}
           onConfirmer={() => supprimer(aSupprimer)}
@@ -521,7 +443,7 @@ export function MemeboardPanel() {
           meme={aModifier}
           categories={categories}
           onClose={() => setAModifier(null)}
-          onModifie={() => { setAModifier(null); rafraichirRef.current(); }}
+          onModifie={() => { setAModifier(null); relire.current(); }}
         />
       )}
     </div>

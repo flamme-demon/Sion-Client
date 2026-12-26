@@ -16,7 +16,6 @@ mod board_shortcuts;
 mod boards;
 mod camera_effects_ui;
 mod camera_preview;
-#[cfg(feature = "native-voice")]
 mod camera_strip;
 mod chat;
 mod chat_albums;
@@ -42,7 +41,6 @@ mod layout_settings;
 mod link_preview;
 mod login;
 mod matrix_html;
-#[cfg(feature = "native-voice")]
 mod meeting;
 mod member_menu;
 mod message_menu;
@@ -57,7 +55,6 @@ mod popout;
 mod preview;
 #[cfg(debug_assertions)]
 mod showcase_preview;
-#[cfg(feature = "native-voice")]
 mod reconnection_card;
 mod rich_text;
 mod room_settings;
@@ -67,9 +64,9 @@ mod settings_parity;
 mod settings_kit;
 mod settings_window;
 mod share_options;
-#[cfg(all(debug_assertions, feature = "native-voice"))]
+#[cfg(debug_assertions)]
 mod share_preview;
-#[cfg(all(debug_assertions, feature = "native-voice"))]
+#[cfg(debug_assertions)]
 mod camera_strip_preview;
 mod shares;
 mod space_entry;
@@ -85,6 +82,8 @@ mod incoming_links;
 mod verification_banner;
 mod voice_panel;
 
+use settings_window::fold_search;
+use components::{actions_menu, category_choices, dragged_rect, knock_tooltip, progress_label};
 use crate::sync_ext::LockExt;
 use std::{
     cell::RefCell,
@@ -197,11 +196,6 @@ enum FormKind {
     DeleteAccount,
     CueUrl,
     CreateRoom,
-    /// Ancien formulaire générique de création d'Espace : le « + » du rail
-    /// ouvre désormais `add_space`, mais la variante reste acceptée par
-    /// `open_form` pour les surfaces historiques.
-    #[allow(dead_code)]
-    CreateSpace,
     JoinRoom,
     DirectMessage,
     Password,
@@ -241,7 +235,7 @@ enum OverlayKind {
     Form(FormKind),
     Image {
         image: Arc<RenderImage>,
-        // Lu par le rapport d'aperçu seulement (debug).
+        // Read by the preview report only (debug).
         #[cfg_attr(not(debug_assertions), allow(dead_code))]
         name: String,
     },
@@ -249,14 +243,14 @@ enum OverlayKind {
 }
 
 impl OverlayKind {
-    /// Vrai si cette surface recouvre le chat et doit donc couper ses gestes.
+    /// True when this surface covers the chat and must therefore cut its gestures.
     ///
-    /// Le panneau Compte (`dialogs.rs:18`) est une colonne rendue **à côté**
-    /// du chat, pas une modale : le chat reste utilisable panneau ouvert (dépôt
-    /// de fichier, collage d'image, menu contextuel des messages). Toute autre
-    /// variante (`Form`, `Image`, `Player`, aperçus, fenêtre Paramètres, page
-    /// modale) est une vraie modale et bloque le chat. Match exhaustif volontaire : une
-    /// nouvelle variante d'overlay doit décider explicitement de son camp.
+    /// The Account panel is a column rendered **next to** the chat, not a dialog: the
+    /// chat stays usable with the panel open (dropping a file, pasting a picture,
+    /// context menu of the messages). Any other variant (`Form`, `Image`, `Player`,
+    /// previews, Settings window, modal page) is a real dialog and blocks the chat.
+    /// Exhaustive match on purpose: a new overlay variant must choose its side
+    /// explicitly.
     fn blocks_chat(&self) -> bool {
         match self {
             Self::Page(page) => !page.account_panel(),
@@ -282,6 +276,13 @@ struct Overlay {
     success: Option<String>,
 }
 
+impl Overlay {
+    /// Single-line inputs of the form, by field.
+    fn inputs(&self) -> HashMap<&'static str, Entity<InputState>> {
+        self.fields.iter().map(|f| (f.key, f.input.line_state().clone())).collect()
+    }
+}
+
 #[derive(Clone)]
 enum UiAction {
     ChatVideo,
@@ -289,18 +290,18 @@ enum UiAction {
     VideoAutoImport,
     VideoInstall,
     VideoDownload,
-    /// Joindre l'extrait choisi dans le découpeur de la vidéo du chat.
+    /// Attach the excerpt chosen in the trimmer of the video of the chat.
     VideoAttach,
     VideoQuality(u32),
     VideoBrowser(crate::ytdlp::Browser),
     VideoBrowserAdvanced,
-    /// Ligne d'un profil dans le choix du navigateur (dossier trouvé).
+    /// Line of a profile in the choice of the browser (folder found).
     BrowserProfile(video_sites::BrowserFlow, crate::ytdlp::Browser, std::path::PathBuf),
-    /// Case « Toujours utiliser ce profil pour ce site ».
+    /// "Always use this profile for this site" box.
     BrowserAlways(video_sites::BrowserFlow),
-    /// « Changer » : rouvre le choix du navigateur.
+    /// "Change": opens the choice of the browser again.
     BrowserChange(video_sites::BrowserFlow),
-    /// Paramètres → Outils : « Toujours » et « Oublier » d'un site.
+    /// Settings → Tools: "Always" and "Forget" of a site.
     VideoSiteAlways(crate::video_browser::Site),
     VideoSiteForget(crate::video_browser::Site),
     VideoAttachLocal,
@@ -313,27 +314,27 @@ enum UiAction {
     ImportUrlBack,
     AdminSection(admin_menu::AdminSection),
     AdminAccountFilter(admin_menu::AccountFilter),
-    /// Ouvre le salon d'administration et ferme la fenêtre.
+    /// Opens the administration room and closes the window.
     AdminOpenRoom(String),
-    /// Ouvre ou referme le formulaire de token d'inscription.
+    /// Opens or closes the registration token form.
     AdminTokenForm,
     AdminTokenSubmit,
-    /// « Inviter quelqu'un » : carte, durée, création, copie, mail, autre.
+    /// "Invite someone": card, duration, creation, copy, mail, another.
     AdminInvite,
     AdminInviteDuration(admin_menu::InviteDuration),
     AdminInviteCreate,
     AdminInviteCopy,
     AdminInviteMail,
     AdminInviteNew,
-    /// Demandes d'invitation des membres : relire, créer le lien, refuser.
+    /// Invitation requests of the members: read again, create the link, refuse.
     AdminAsksRefresh,
     AdminAskLink(String),
     AdminAskRefuse(String),
     AdminAskRefuseCancel,
     AdminAskRefuseConfirm,
-    /// Fenêtre d'un espace, « Pas encore de compte ? » : lien créé par un
-    /// admin (créer, copier, mail, autre), ou demande d'un membre (envoyer,
-    /// copier et envoyer le lien revenu, refaire une demande).
+    /// Window of a space, "No account yet?": link created by an admin (create,
+    /// copy, mail, another), or request of a member (send, copy and send the
+    /// link that came back, ask again).
     SpaceInviteCreate,
     SpaceInviteCopy,
     SpaceInviteMail,
@@ -342,13 +343,13 @@ enum UiAction {
     SpaceAskCopy,
     SpaceAskMail,
     SpaceAskAgain,
-    /// Formulaire de validation : coche ou décoche un espace.
+    /// Approval form: ticks or unticks a space.
     AdminApproveSpace(String),
-    /// Déplie ou replie la liste des salons d'un espace coché.
+    /// Unfolds or folds the list of the rooms of a ticked space.
     AdmissionUnfold(String),
-    /// Coche ou décoche un salon.
+    /// Ticks or unticks a room.
     AdmissionRoom(String),
-    /// Coche (`true`) ou décoche les salons affichés d'un espace.
+    /// Ticks (`true`) or unticks the displayed rooms of a space.
     AdmissionAll(String, bool),
     AdminForm(FormKind, String),
     AdminRefresh,
@@ -363,7 +364,7 @@ enum UiAction {
         attachment: String,
         url: String,
         name: String,
-        /// Son seul : lu dans la carte du message.
+        /// Sound alone: played in the card of the message.
         audio: bool,
     },
     InlinePause,
@@ -395,37 +396,37 @@ enum UiAction {
     Submit,
     RegenerateLoginQr,
     Login,
-    /// Onglet Connexion (`false`) ou Inscription (`true`).
+    /// Sign-in (`false`) or Sign-up (`true`) tab.
     LoginTab(bool),
-    /// Gestes propres aux écrans d'entrée.
+    /// Gestures of the entry screens.
     Entry(login::EntryAction),
     RegisterNext,
     RegisterBack,
-    /// Écran d'attente : revérifier la validation du compte.
+    /// Waiting screen: check the approval of the account again.
     PendingCheck,
     PendingLogout,
     Send,
-    /// Renvoi manuel d'un message en échec, avec sa transaction d'origine.
+    /// Manual resending of a failed message, with its original transaction.
     RetryPending(String),
     Reply(String),
-    /// Ouvre le fil lancé par ce message à la place du salon.
+    /// Opens the thread started by this message in place of the room.
     OpenThread(String),
-    /// Fil ouvert : retour au salon.
+    /// Open thread: back to the room.
     CloseThread,
-    /// Bouton Fils de l'en-tête : ouvre ou ferme la liste des fils.
+    /// Threads button of the header: opens or closes the list of the threads.
     ThreadsMenu,
-    /// Onglet de la liste des fils : « all », « followed » ou « unread ».
+    /// Tab of the list of the threads: "all", "followed" or "unread".
     ThreadFilter(&'static str),
-    /// Suivre (`true`) ou ne plus suivre un fil, par son départ.
+    /// Follow (`true`) or stop following a thread, by its root.
     FollowThread(String, bool),
-    /// Bandeau d'éjection du vocal : rejoindre le salon quitté.
+    /// Banner shown after a kick from the voice: join the room again.
     KickReconnect,
-    /// Bandeau d'éjection du vocal : le fermer.
+    /// Banner shown after a kick from the voice: close it.
     KickDismiss,
     Edit(String),
     CancelReply,
-    /// Flèche « aller tout en bas » : recolle la vue au dernier message, marque
-    /// le salon lu et éteint le point rouge (Tauri `MessageList.tsx`, clic).
+    /// "Go to the bottom" arrow: sticks the view to the last message again,
+    /// marks the room as read and turns the red dot off.
     ScrollChatToBottom,
     Jump(String),
     PreviewMessageClose,
@@ -446,50 +447,50 @@ enum UiAction {
     Font(f32),
     Logout,
     Avatar,
-    /// Valider le recadrage en cours (avatar, logo d'espace ou de salon).
+    /// Confirm the crop in progress (avatar, logo of a space or a room).
     CropConfirm,
-    /// Fermer l'éditeur de recadrage sans rien envoyer.
+    /// Close the cropping editor without sending anything.
     CropCancel,
-    /// Enregistrer l'image d'un salon (paramètres du salon).
+    /// Save the picture of a room (room settings).
     RoomAvatar(String),
     DismissVerification,
-    /// Fermer le bandeau d'erreur global sans toucher aux autres surfaces.
+    /// Close the global error banner without touching the other surfaces.
     DismissError,
     Mute,
     Deafen,
     LeaveVoice,
-    /// Abandonne la reprise vocale automatique sans quitter le salon.
+    /// Gives up the automatic voice resumption without leaving the room.
     CancelVoiceReprise,
     JoinVoice(String),
     Share,
-    /// Ouvre la fenêtre d'options de partage : `false` avant de démarrer,
-    /// `true` en édition pendant un partage (⚙ ou menu ⋯).
+    /// Opens the share options window: `false` before starting, `true` to edit
+    /// during a share (⚙ or ⋯ menu).
     ShareOptions(bool),
-    /// Replier / déplier « Réglages avancés » dans la fenêtre d'options.
+    /// Fold / unfold "Advanced settings" in the options window.
     ShareOptionsAdvanced,
-    /// Ouvrir une rubrique de la fenêtre Paramètres.
+    /// Open a section of the Settings window.
     SettingsSection(settings_window::SettingsSection),
-    /// Fond de panneau dont la fenêtre Paramètres montre le détail.
+    /// Panel background whose detail the Settings window shows.
     BackgroundScope(&'static str),
-    /// Ouvrir la liste des salons du « Canal au démarrage ».
+    /// Open the list of the rooms of "Room at startup".
     DefaultChannelPicker,
-    /// Fermer la fenêtre d'options (Annuler, clic dehors, Échap).
+    /// Close the options window (Cancel, outside click, Escape).
     ShareOptionsClose,
-    /// « Démarrer le partage » ou « Appliquer » selon le mode d'ouverture.
+    /// "Start the share" or "Apply" following the opening mode.
     ShareOptionsConfirm,
-    /// Écran choisi dans la fenêtre d'options (Windows seulement).
+    /// Screen chosen in the options window (Windows only).
     ShareMonitor(usize),
     Camera,
     CameraDevice(String),
     CameraActivate,
     CameraRetry,
     CameraModalClose,
-    /// Ouvre/referme le panneau d'effets dans l'aperçu (bouton ✦).
+    /// Opens/closes the effects panel in the preview (✦ button).
     CameraEffectsToggle,
-    /// Entrée ✦ d'une tuile locale publiée : même modale, panneau ouvert.
+    /// ✦ entry of a published local tile: same dialog, panel open.
     CameraEffectsOpen,
     CameraEffectTab(u8),
-    /// Pas de 2 sur l'intensité du flou (4–24), clavier et boutons.
+    /// Step of 2 on the strength of the blur (4–24), keyboard and buttons.
     CameraBlurStep(i8),
     CameraEffectsReset,
     Sound(String),
@@ -501,9 +502,9 @@ enum UiAction {
     BoardVolume(bool, f32),
     BoardEnabled(bool),
     RecordShortcut(&'static str),
-    /// Retire la touche d'une bascule de board (`toggle-sound`, `toggle-meme`).
+    /// Removes the key of a board toggle (`toggle-sound`, `toggle-meme`).
     ClearShortcut(&'static str),
-    /// Raccourci d'un son (`false`) ou d'un mème (`true`), board_shortcuts.rs.
+    /// Shortcut of a sound (`false`) or a meme (`true`), board_shortcuts.rs.
     BoardShortcutOpen(bool, String),
     BoardShortcutClear(bool, String),
     BoardShortcutRetry,
@@ -521,12 +522,12 @@ enum UiAction {
     AudioTestSpeaker,
     MemberMenu(member_menu::MemberAction),
     BoardTab(bool),
-    /// Volet Voix inline : une seule variante pour que le branchement reste
-    /// d'une ligne dans `act`.
+    /// Inline Voice pane: a single variant so that the wiring stays one line in
+    /// `act`.
     VoicePanel(voice_panel::Commande),
     Preview(String, String),
     Save(String, String),
-    /// Copie l'image affichée dans le presse-papiers système (url de média).
+    /// Copies the displayed picture to the system clipboard (media url).
     CopyImage(String),
     OpenChatImage(String, String),
     ImageNavigate(i32),
@@ -537,38 +538,38 @@ enum UiAction {
     ImportPreferences,
     PlayerPause,
     PlayerSeek(i64),
-    /// Ouvre Paramètres → Audio sur la carte de transcription (le modèle se
-    /// choisit et se télécharge là, jamais par un sélecteur dans le panneau).
+    /// Opens Settings → Audio on the transcription card (the model is chosen
+    /// and downloaded there, never through a selector in the panel).
     OpenTranscriptionSettings,
-    /// Onglet du module Transcription : `false` = Direct, `true` = Historique.
+    /// Tab of the Transcription module: `false` = Live, `true` = History.
     TranscriptTab(bool),
-    /// Ouvre un détail historique (`Some(id)`, id vide = anciennes lignes sans
-    /// session) ou revient à la liste (`None`).
+    /// Opens a history detail (`Some(id)`, empty id = older lines without a
+    /// session) or goes back to the list (`None`).
     TranscriptView(Option<String>),
-    /// Relance la demande d'historique après un échec, avec un nouvel id.
+    /// Sends the history request again after a failure, with a new id.
     TranscriptRetry,
-    /// « Terminer » : ouvre la confirmation, qui fige la session visée.
+    /// "End": opens the confirmation, which freezes the target session.
     TranscriptEndAsk,
-    /// Referme la confirmation sans rien envoyer.
+    /// Closes the confirmation without sending anything.
     TranscriptEndCancel,
-    /// « Terminer pour tous » confirmé : fin de session pour tous les
-    /// participants, revérifiée au clic.
+    /// "End for everyone" confirmed: end of the session for all the
+    /// participants, checked again at the click.
     TranscriptEndForAll,
-    /// Mises à jour du client (update_banner.rs).
+    /// Updates of the client (update_banner.rs).
     UpdateCheck,
     UpdateInstall,
     UpdateLater,
-    /// Modale des notes de la version proposée.
+    /// Dialog of the notes of the offered version.
     UpdateNotes,
     UpdateNotesClose,
-    /// Croix de la bulle d'annonce d'une nouvelle version.
+    /// Cross of the bubble that announces a new version.
     UpdateBubbleClose,
-    /// Oublie le lien d'invitation qui attend la connexion.
+    /// Forgets the invitation link that waits for the connection.
     PendingLinkForget,
-    /// Page GitHub de la release, dans le navigateur.
+    /// GitHub page of the release, in the browser.
     UpdateReleasePage,
     UpdateBeta(bool),
-    /// Centre de téléchargements (downloads.rs).
+    /// Download centre (downloads.rs).
     DownloadsToggle,
     DownloadsClose,
     DownloadsFilter(downloads::DownloadFilter),
@@ -581,40 +582,43 @@ enum UiAction {
     DownloadCancel(u64),
     DownloadRetry(u64),
     DownloadRemove(u64),
-    /// « Enregistrer sous… » : dialogue natif, puis la ligne du centre.
+    /// "Save as…": native dialog, then the line of the centre.
     SaveAs(String, String),
-    /// Intention micro du module Transcription, revérifiée au clic.
+    /// Microphone intent of the Transcription module, checked again at the
+    /// click.
     TranscriptMic(bool),
-    /// « Rejoindre » du ruban du chat : la cible est revérifiée avant
-    /// d'ouvrir le module et d'armer le micro.
+    /// "Join" of the ribbon of the chat: the target is checked again before the
+    /// module opens and the microphone is armed.
     TranscriptBannerJoin {
         room: String,
         session: Option<String>,
     },
-    /// Ferme le ruban localement jusqu'à la prochaine invitation/session.
+    /// Closes the ribbon locally until the next invitation/session.
     TranscriptBannerDismiss(String),
-    /// Relance le compte-rendu après un échec, sur la cible conservée au clic.
+    /// Runs the summary again after a failure, on the target kept at the click.
     TranscriptSummaryRetry,
-    /// Republication d'un résumé local dont l'envoi dans le salon de session
-    /// a échoué (le résultat local reste lisible).
+    /// Publishes again a local summary whose sending to the session room failed
+    /// (the local result stays readable).
     TranscriptSummaryRepublish,
-    /// Ouvre ou referme la carte du compte-rendu lié à la session regardée.
+    /// Opens or closes the card of the summary tied to the session being looked
+    /// at.
     TranscriptSummaryView(bool),
-    /// Copie le vrai résultat ; sans résultat réel, l'action ne fait rien.
+    /// Copies the real result; without a real result, the action does nothing.
     TranscriptSummaryCopy,
-    /// Enregistre la session affichée en Markdown local, résumé inclus.
+    /// Saves the displayed session as local Markdown, summary included.
     TranscriptExport,
-    /// « Retirer ma participation » : confirmation puis file de mes ids.
+    /// "Remove my participation": confirmation then queue of the user's own
+    /// ids.
     TranscriptDeleteMine,
-    /// « Supprimer la session » (starter, PL 100 seulement).
+    /// "Delete the session" (starter, PL 100 only).
     TranscriptDeleteAll,
-    /// Confirme le mode en attente de confirmation.
+    /// Confirms the mode waiting for a confirmation.
     TranscriptDeleteConfirm,
-    /// Referme la confirmation sans rien supprimer.
+    /// Closes the confirmation without deleting anything.
     TranscriptDeleteCancel,
-    /// Reprend une file arrêtée (403 ou échec d'étape), après relecture.
+    /// Resumes a stopped queue (403 or failed step), after reading again.
     TranscriptDeleteResume,
-    /// Referme la carte ; pendant une génération, l'abandon l'annule.
+    /// Closes the card; during a generation, giving up cancels it.
     TranscriptSummaryClose,
     MovePanel(String, String),
     Native(&'static str, Value),
@@ -644,153 +648,132 @@ enum UiAction {
     ImportMode(crate::imports::SourceMode),
     ImportListen,
     ImportPublish,
-    /// Découpeur audio du formulaire d'ajout de son (lot 3B).
+    /// Audio trimmer of the form that adds a sound.
     ImportTrimPlay,
-    /// Zoom du découpeur : 1 plus près, −1 plus loin, 0 toute la source.
+    /// Zoom of the trimmer: 1 closer, −1 further, 0 the whole source.
     ImportTrimZoom(i8),
-    /// Curseur du découpeur, en dixièmes de seconde (±1, ±10 avec Maj).
+    /// Cursor of the trimmer, in tenths of a second (±1, ±10 with Shift).
     ImportTrimNudge(i32),
     ImportTrimSnap,
     ImportTrimLock,
     ImportTrimFixStart,
     ImportTrimFixEnd,
     ImportTrimTest,
-    #[cfg(all(debug_assertions, feature = "native-voice"))]
+    #[cfg(debug_assertions)]
     Popout(String),
-    /// Partage affiché seul, sur fond noir, avec `None` pour refermer.
-    #[cfg(feature = "native-voice")]
+    /// Share displayed alone, on a black background, with `None` to close.
     ShareFullscreen(String),
-    /// Partage dans une petite fenêtre toujours au-dessus.
-    #[cfg(feature = "native-voice")]
+    /// Share in a small window always on top.
     Pip(String),
-    /// Incrustation système de plusieurs partages (mode mosaïque, ou réunion).
-    #[cfg(feature = "native-voice")]
+    /// System overlay of several shares (mosaic mode, or meeting).
     PipMany(Vec<String>),
-    /// Incrustation système de plusieurs flux avec un focus explicite :
-    /// une seule fenêtre, resynchronisée quand la sélection change.
-    #[cfg(feature = "native-voice")]
+    /// System overlay of several streams with an explicit focus: a single
+    /// window, synchronised again when the selection changes.
     PipManyFocus {
         keys: Vec<String>,
         focus: Option<String>,
     },
-    /// Afficher la réunion caméras + partages dans Sion (carte interne),
-    /// éventuellement en agrandissant un flux.
-    #[cfg(feature = "native-voice")]
+    /// Show the meeting with cameras and shares in Sion (internal card),
+    /// possibly enlarging a stream.
     MeetingShow(Option<String>),
-    /// Passer la réunion dans le PiP système (même fenêtre ensuite).
-    #[cfg(feature = "native-voice")]
+    /// Move the meeting to the system PiP (same window afterwards).
     MeetingSystem,
-    /// Revenir de la réunion système vers la carte interne.
-    #[cfg(feature = "native-voice")]
+    /// Come back from the system meeting to the internal card.
     MeetingInternal,
-    /// Fermer la réunion et rendre les flux au chat.
-    #[cfg(feature = "native-voice")]
+    /// Close the meeting and give the streams back to the chat.
     MeetingClose,
-    /// Depuis un panneau : ouvrir la carte interne, ou refermer la réunion.
-    #[cfg(feature = "native-voice")]
+    /// From a panel: open the internal card, or close the meeting.
     MeetingToggleMode,
-    /// Cocher/décocher un flux sans jamais vider la sélection.
-    #[cfg(feature = "native-voice")]
+    /// Tick/untick a stream without ever emptying the selection.
     MeetingToggle(String),
-    /// Ne garder qu'un flux, agrandi.
-    #[cfg(feature = "native-voice")]
+    /// Keep only one stream, enlarged.
     MeetingOnly(String),
-    /// Basculer « tous les flux (suivre les arrivées) ».
-    #[cfg(feature = "native-voice")]
+    /// Toggle "all the streams (follow the arrivals)".
     MeetingAll,
-    /// Agrandir un flux, ou `""` pour la grille explicite.
-    #[cfg(feature = "native-voice")]
+    /// Enlarge a stream, or `""` for the explicit grid.
     MeetingFocus(String),
-    /// Ouvrir/fermer le sélecteur de flux.
-    #[cfg(feature = "native-voice")]
+    /// Open/close the stream selector.
     MeetingPick,
-    /// Agrandir une caméra dans sa surface dédiée.
-    #[cfg(feature = "native-voice")]
+    /// Enlarge a camera in its dedicated surface.
     CameraEnlarge(String),
-    /// Refermer la caméra agrandie (croix, voile, Échap).
-    #[cfg(feature = "native-voice")]
+    /// Close the enlarged camera (cross, veil, Escape).
     CameraCloseEnlarged,
-    /// Masquer l'image d'un partage en gardant son son.
-    #[cfg(feature = "native-voice")]
+    /// Hide the picture of a share while keeping its sound.
     HideShare(String),
-    /// Fermer la fenêtre d'espace ouverte.
+    /// Close the open space window.
     CloseSpaceDialog,
-    /// Ouvrir la modale « Ajouter un Espace ».
+    /// Open the "Add a space" dialog.
     AddSpace,
-    /// Basculer entre « Rejoindre » (`false`) et « Créer » (`true`).
+    /// Switch between "Join" (`false`) and "Create" (`true`).
     AddSpaceTab(bool),
-    /// Cocher/décocher un réglage de la modale (public, migrations).
+    /// Tick/untick a setting of the dialog (public, migrations).
     AddSpaceFlag(&'static str),
-    /// Cocher/décocher un salon à rattacher.
+    /// Tick/untick a room to attach.
     AddSpaceRoom(String),
-    /// Choisir/remplacer le logo en brouillon.
+    /// Choose/replace the draft logo.
     AddSpaceLogo,
-    /// Rejoindre ou créer l'Espace de l'onglet actif.
+    /// Join or create the space of the active tab.
     AddSpaceSubmit,
-    /// Rejoindre les salons cochés dans « Choisir des salons ».
+    /// Join the rooms ticked in "Choose rooms".
     JoinSelected,
-    /// Ouvrir la fenêtre d'espace sur l'onglet demandé : (espace, onglet).
+    /// Open the space window on the requested tab: (space, tab).
     SpaceDialog(String, String),
-    /// « Inviter quelqu'un sans compte » : onglet Membres, bloc en tête.
+    /// "Invite someone without an account": Members tab, block at the top.
     SpaceNewcomer(String),
-    /// Ouvrir « Choisir des salons » pour cet espace.
+    /// Open "Choose rooms" for this space.
     SpaceBrowse(String),
-    /// Cocher/décocher un réglage de création de salon d'espace.
+    /// Tick/untick a setting for creating a room in a space.
     SpaceRoomFlag(&'static str),
-    /// Quitter avec les salons (`true`) ou seulement l'espace (`false`).
+    /// Leave with the rooms (`true`) or only the space (`false`).
     SpaceLeaveMode(bool),
-    /// Conservation illimitée dans l'onglet.
+    /// Unlimited retention in the tab.
     SpaceConservationUnlimited,
-    /// Bannir au lieu d'expulser un membre de la bibliothèque.
+    /// Ban instead of kicking a member of the library.
     SpaceLibraryBan,
-    /// Copier le lien d'invitation d'un espace.
+    /// Copy the invitation link of a space.
     CopyInvite(String),
-    /// Partage précédent / suivant en vue unique.
-    #[cfg(feature = "native-voice")]
+    /// Previous / next share in single view.
     ShareStep(i32),
-    /// Afficher le panneau de partage en flottant dans Sion.
-    #[cfg(feature = "native-voice")]
+    /// Show the share panel floating in Sion.
     ShareFloat,
-    /// Couper le son d'un partage spécifique.
-    #[cfg(feature = "native-voice")]
+    /// Mute a given share.
     SetShareMute(String, bool),
-    /// Régler le volume d'un partage spécifique.
-    #[cfg(feature = "native-voice")]
+    /// Set the volume of a given share.
     SetShareVolume(String, f32),
-    /// Ouvrir les paramètres d'un salon sur l'onglet demandé : (salon, onglet).
+    /// Open the settings of a room on the requested tab: (room, tab).
     RoomDialog(String, String),
-    /// Ouvrir la confirmation de départ du salon (menu contextuel).
+    /// Open the confirmation to leave the room (context menu).
     RoomLeavePrompt(String),
-    /// Marquer un salon comme lu depuis son menu contextuel.
+    /// Mark a room as read from its context menu.
     MarkRoomRead(String),
-    /// Copier le lien d'un salon et l'enregistrer pour le vérificateur.
+    /// Copy the link of a room and record it for the checker.
     RoomCopyLink(String),
-    /// Règle d'accès choisie : `public`, `restricted` ou `invite`.
+    /// Chosen join rule: `public`, `restricted` or `invite`.
     RoomAccessChoice(&'static str),
-    /// Visibilité de l'historique choisie.
+    /// Chosen visibility of the history.
     RoomHistoryChoice(&'static str),
-    /// Seuil de permission modifié : (clé, niveau).
+    /// Changed permission threshold: (key, level).
     RoomThreshold(&'static str, i64),
-    /// Niveau d'un membre modifié : (identifiant, niveau).
+    /// Changed level of a member: (identifier, level).
     RoomMemberRole(String, i64),
-    /// Conservation illimitée dans l'onglet Conservation du salon.
+    /// Unlimited retention in the Retention tab of the room.
     RoomConservationUnlimited,
-    /// Afficher ou refermer la confirmation de départ (onglet Avancé).
+    /// Show or close the confirmation to leave (Advanced tab).
     RoomLeaveConfirm(bool),
-    /// Afficher ou refermer la confirmation d'activation du chiffrement.
+    /// Show or close the confirmation to enable the encryption.
     RoomEncryptionPrompt(bool),
-    /// Confirmer l'activation du chiffrement (irréversible).
+    /// Confirm enabling the encryption (irreversible).
     RoomEncryptionConfirm,
-    /// Retirer l'adresse publiée du salon (onglet Accès).
+    /// Remove the published address of the room (Access tab).
     RoomAliasRemove,
-    /// Ouvrir la confirmation de nettoyage des conversations privées vides.
+    /// Open the confirmation to clean the empty direct messages.
     CleanDms,
-    /// Confirmer le nettoyage, ou l'annuler.
+    /// Confirm the cleaning, or cancel it.
     CleanDmsConfirm,
     CleanDmsCancel,
 }
 
-/// État de glissement pour le déplacement de l'image agrandie.
+/// Drag state for moving the enlarged picture.
 struct ImagePanDrag {
     start_pos: Point<Pixels>,
     start_scroll: Point<Pixels>,
@@ -801,22 +784,22 @@ struct PendingMessage {
     room: String,
     transaction: String,
     text: String,
-    /// Message auquel celui-ci répond : conservé pour qu'un renvoi après
-    /// coupure garde exactement la même cible que l'envoi initial.
+    /// Message that this one replies to: kept so that a resending after a cut
+    /// has exactly the same target as the first sending.
     reply: Option<String>,
     edit: Option<String>,
-    /// Départ du fil où va le message (`m.thread`), connu à l'envoi : le
-    /// fil ouvert l'y affiche et le mode « Fils à part » le retire du
-    /// salon. Un renvoi garde le même fil.
+    /// Root of the thread where the message goes (`m.thread`), known when
+    /// sending: the open thread shows it there and the "Separate threads" mode
+    /// removes it from the room. A resending keeps the same thread.
     thread: Option<String>,
     error: Option<String>,
     server_event: Option<String>,
-    /// Heure de l'envoi (ms) : place et regroupe la bulle comme un message.
+    /// Time of the sending (ms): places and groups the bubble like a message.
     created: i64,
 }
 
-/// Champs d'un renvoi, identiques à l'envoi initial : (room, text, reply,
-/// edit, transaction). Pur, donc vérifiable sans fenêtre GPUI.
+/// Fields of a resending, identical to the first sending: (room, text, reply,
+/// edit, transaction). Pure, so it can be checked without a GPUI window.
 fn retry_fields(
     pending: &PendingMessage,
 ) -> Option<(&str, &str, Option<&str>, Option<&str>, &str)> {
@@ -830,9 +813,9 @@ fn retry_fields(
     ))
 }
 
-/// Renvoi d'un message en échec : même transaction (le moteur est idempotent,
-/// un doublon éventuel est fusionné), donc jamais de seconde ligne.
-/// Texte du bandeau d'éjection, comme Tauri : « Kick par Camille — raison ».
+/// Resends a failed message: same transaction (the engine is idempotent, a
+/// possible duplicate is merged), so never a second line. Text of the kick
+/// banner: "Kicked by Camille — reason".
 fn kick_label(by: &str, reason: Option<&str>) -> String {
     let label = t_args("gpui.voiceKickedBy", &[("name", by.to_owned())]);
     match reason {
@@ -853,28 +836,28 @@ fn retry_action(pending: &PendingMessage) -> Option<Action> {
     })
 }
 
-/// Taille d'un cran de `charger_historique`. Un fil plus court ne remplit
-/// pas la vue : il n'y a rien à faire défiler, donc le défilement vers le
-/// haut ne demandera jamais la suite. Un MP qui ne connaissait que son
-/// dernier poke restait ainsi figé dessus, les précédents jamais chargés.
+/// Size of one step of `charger_historique`. A shorter timeline does not fill
+/// the view: there is nothing to scroll, so scrolling up will never ask for
+/// more. A direct message that only knew its last poke would stay stuck on it,
+/// the earlier ones never loaded.
 const HISTORY_FILL: usize = 30;
 
-/// Le salon ouvert doit-il remonter son historique sans attendre de
-/// défilement ? Oui s'il n'a pas encore de fil, ou s'il a moins d'un cran de
-/// messages alors que le serveur en a d'autres.
+/// Should the open room load its history without waiting for a scroll? Yes when
+/// it has no timeline yet, or when it has less than one step of messages while
+/// the server has others.
 fn wants_history(timeline: Option<&FilSalon>) -> bool {
     timeline.is_none_or(|t| t.a_plus && t.messages.len() < HISTORY_FILL)
 }
 
-/// Le plus ancien message du fil : repère de la remontée automatique.
+/// The oldest message of the timeline: reference of the automatic loading.
 fn oldest_message(timeline: Option<&FilSalon>) -> Option<String> {
     timeline
         .and_then(|timeline| timeline.messages.first())
         .map(|message| message.event_id.clone())
 }
 
-/// La remontée précédente de ce salon a-t-elle ajouté un message plus
-/// ancien ? Vrai aussi quand rien n'a encore été demandé pour ce salon.
+/// Did the previous loading of this room add an older message? Also true when
+/// nothing was asked for this room yet.
 fn history_fill_progressed(
     last: Option<&(String, Option<String>)>,
     room: &str,
@@ -883,8 +866,8 @@ fn history_fill_progressed(
     last.is_none_or(|(filled, from)| filled != room || from != oldest)
 }
 
-/// Marque le message en échec sans jamais dupliquer sa ligne : `true` quand un
-/// envoi en cours correspondait (sinon l'erreur reste globale).
+/// Marks the message as failed without ever duplicating its line: `true` when a
+/// sending in progress matched (otherwise the error stays global).
 fn note_send_failed(
     pending: &mut [PendingMessage],
     room: &str,
@@ -901,11 +884,11 @@ fn note_send_failed(
     true
 }
 
-/// Effet d'un `Event::Connection` sur le formulaire de connexion : renvoie
-/// `(restoring, restauration)`. Une reprise de session garde `restoring` vrai
-/// pendant « Connexion » (`restauration` alimente le bandeau de reconnexion) ;
-/// le `Deconnecte` initial du watch, identique à celui d'un profil vierge, ne
-/// l'éteint pas — c'est `Event::RestoreFinished` qui tranche.
+/// Effect of an `Event::Connection` on the sign-in form: returns `(restoring,
+/// restauration)`. A session being resumed keeps `restoring` true during
+/// "Connexion" (`restauration` feeds the reconnection banner); the initial
+/// `Deconnecte` of the watch, identical to that of an empty profile, does not
+/// turn it off: `Event::RestoreFinished` decides.
 pub(crate) fn restoring_connexion(
     restoring: bool,
     login_avant: bool,
@@ -923,15 +906,15 @@ pub(crate) fn restoring_connexion(
     (restoring, restauration)
 }
 
-/// Une session qui passe à « Connecté » existait-elle déjà ? Oui si Sion la
-/// reprend au lancement ou retrouve le réseau ; non si l'on vient d'entrer.
+/// Did a session that becomes "Connecté" already exist? Yes when Sion resumes
+/// it at startup or finds the network again; no right after a sign-in.
 pub(crate) fn session_connue(reprise_avant: bool, session_avant: bool) -> bool {
     reprise_avant || session_avant
 }
 
-/// Fin de `Action::Restore` : sans session reprise (profil vierge) le
-/// formulaire redevient actif. Avec session, `restoring` reste au `watch` :
-/// ses `Connexion`/`Connecte` peuvent arriver avant ou après cet événement.
+/// End of `Action::Restore`: without a resumed session (empty profile) the form
+/// becomes active again. With a session, `restoring` stays with the `watch`:
+/// its `Connexion`/`Connecte` may arrive before or after this event.
 pub(crate) fn reprise_terminee(restoring: bool, resumed: bool) -> bool {
     restoring && resumed
 }
@@ -940,7 +923,7 @@ pub struct SionApp {
     admin: admin_menu::AdminState,
     #[cfg(debug_assertions)]
     preview_render_count: u64,
-    /// Aperçu : actions de raccourcis de boards exécutées (harnais).
+    /// Preview: actions of board shortcuts that were run (harness).
     #[cfg(debug_assertions)]
     preview_board_shortcut_log: Vec<String>,
     #[cfg(debug_assertions)]
@@ -949,66 +932,62 @@ pub struct SionApp {
     preview_texture_reuses: u64,
     accent_picker: Entity<gpui_component::color_picker::ColorPickerState>,
     background_players: HashMap<String, Arc<crate::media::Player>>,
-    /// Écran verrouillé ou éteint d'après `screen_state` : le fond animé
-    /// s'y arrête.
+    /// Screen locked or off according to `screen_state`: the animated
+    /// background stops there.
     screen_away: bool,
-    /// Dernier état appliqué aux fonds animés, pour ne journaliser que les
-    /// changements.
+    /// Last state applied to the animated backgrounds, so as to log only the
+    /// changes.
     backgrounds_playing: bool,
     background_frames: HashMap<String, Arc<RenderImage>>,
     background_requests: HashSet<String>,
     background_seen: HashSet<String>,
     resizing: Option<desktop::ResizeSession>,
     share_gesture: Option<shares::ShareGesture>,
-    /// Réunion caméras + partages : état unique, catalogue et carte interne.
-    #[cfg(feature = "native-voice")]
+    /// Meeting with cameras and shares: single state, catalogue and internal
+    /// card.
     meeting: meeting::MeetingState,
-    #[cfg(feature = "native-voice")]
     meeting_gesture: Option<meeting::MeetingGesture>,
-    #[cfg(feature = "native-voice")]
     meeting_focus: FocusHandle,
-    /// Flux suspendus par le budget réseau : les pixels sont partis, le flux
-    /// reste au catalogue et dans la sélection. Effacé à la première frame
-    /// reçue (reprise) ou au retrait réel.
-    #[cfg(feature = "native-voice")]
+    /// Streams suspended by the network budget: the pixels are gone, the stream
+    /// stays in the catalogue and in the selection. Erased at the first
+    /// received frame (resumption) or at the real removal.
     suspended_streams: HashSet<String>,
-    /// Dernière demande `set_video_view` poussée au moteur : (salon, focus,
-    /// visibles). Comparée avant envoi, la demande n'est jamais recalculée et
-    /// renvoyée à chaque trame.
-    #[cfg(feature = "native-voice")]
+    /// Last `set_video_view` demand pushed to the engine: (room, focus, visible
+    /// ones). Compared before sending, the demand is never computed and sent
+    /// again at each frame.
     video_view_sent: RefCell<Option<(String, Option<String>, Option<Vec<String>>)>>,
-    /// Nombre d'envois réels, pour que le harnais prouve l'absence de renvoi
-    /// par frame.
-    #[cfg(all(debug_assertions, feature = "native-voice"))]
+    /// Number of real sendings, so that the harness proves that nothing is sent
+    /// again per frame.
+    #[cfg(debug_assertions)]
     video_view_pushes: std::cell::Cell<u32>,
     hovered_voice: Option<(String, Bounds<Pixels>)>,
     member_menu: Option<member_menu::MemberMenu>,
-    /// Menu de message, phases « liste » puis « confirmation de suppression »
-    /// ancrées au même point du clic droit (Tauri `Message.tsx`).
+    /// Message menu, "list" then "confirmation of the deletion" phases anchored
+    /// to the same point of the right click.
     message_menu: Option<message_menu::MessageMenu>,
     member_volume: Entity<SliderState>,
     audio_sliders: [Entity<SliderState>; 2],
     background_sliders: [Entity<SliderState>; 7],
     startup_room_applied: bool,
     hover_epoch: u64,
-    /// Fin de la pulsation autour des invitations d'Espace en attente.
+    /// End of the pulse around the waiting space invitations.
     invite_pulse_until: Option<std::time::Instant>,
-    /// La première liste de la session a déjà fait pulser les invitations.
+    /// The first list of the session has already made the invitations pulse.
     invite_pulse_primed: bool,
     hover_closing: bool,
     hover_pointer: Point<Pixels>,
     recording_shortcut: Option<&'static str>,
-    /// Fenêtre de capture du raccourci d'un son ou d'un mème.
+    /// Capture window of the shortcut of a sound or a meme.
     board_shortcut_capture: Option<board_shortcuts::Capture>,
-    /// Actions refusées par le système (touche prise ailleurs).
+    /// Actions refused by the system (key taken elsewhere).
     refused_shortcuts: Vec<String>,
-    /// Son ou mème dont la suppression est demandée : son raccourci part
-    /// quand la board relue ne le contient plus.
+    /// Sound or meme whose deletion is requested: its shortcut goes when the
+    /// board read again no longer contains it.
     board_delete_pending: Option<(Option<String>, String)>,
     account_subscription: Option<Subscription>,
     module_bounds: Rc<RefCell<HashMap<String, Bounds<Pixels>>>>,
     drop_target: Option<desktop::DropTarget>,
-    /// Geste de disposition, focus des modules et carte de glisser.
+    /// Layout gesture, focus of the modules and dragging card.
     disposition: desktop::DispositionState,
     backend: Arc<Backend>,
     preferences: Preferences,
@@ -1017,84 +996,84 @@ pub struct SionApp {
     rooms: Vec<Salon>,
     server_navigation: Option<sion_matrix::NavigationAdministration>,
     timelines: HashMap<String, FilSalon>,
-    /// Partage actuellement affiché en plein écran, s'il y en a un.
+    /// Share currently displayed in full screen, if any.
     fullscreen_share: Option<String>,
-    /// Caméra agrandie dans sa surface dédiée, refermée par Échap.
-    #[cfg(feature = "native-voice")]
+    /// Camera enlarged in its dedicated surface, closed by Escape.
     camera_expanded: Option<String>,
-    /// Glissement en cours pour déplacer l'image agrandie dans la visionneuse.
+    /// Drag in progress to move the enlarged picture in the viewer.
     image_drag: Option<ImagePanDrag>,
-    /// Menu contextuel d'un espace : identifiant et position du clic droit.
+    /// Context menu of a space: identifier and position of the right click.
     space_menu: Option<(String, gpui::Point<gpui::Pixels>)>,
-    /// Menu contextuel d'un salon : identifiant (« @dm » pour l'onglet MP) et
-    /// position du clic droit.
+    /// Context menu of a room: identifier ("@dm" for the direct messages tab)
+    /// and position of the right click.
     room_menu: Option<(String, gpui::Point<gpui::Pixels>)>,
-    /// Fenêtre « Paramètres du salon » : salon visé et onglet ouvert.
+    /// "Room settings" window: target room and open tab.
     room_dialog: Option<room_settings::RoomDialog>,
-    /// Conversations privées vides proposées au départ (onglet MP).
+    /// Empty direct messages offered for leaving (direct messages tab).
     clean_dms: Option<Vec<serde_json::Value>>,
-    /// Requête en vol pour cette liste.
+    /// Request in flight for this list.
     clean_dms_request: Option<u64>,
-    /// Fenêtre « Gérer l'Espace » : espace visé et onglet ouvert.
+    /// "Manage the space" window: target space and open tab.
     space_dialog: Option<spaces::SpaceDialog>,
-    /// Modale « Ajouter un Espace » (bouton + du rail).
+    /// "Add a space" dialog (+ button of the rail).
     add_space: Option<add_space::AddSpaceDialog>,
-    /// Annuaire et champ « Rejoindre » de Découvrir et de l'assistant.
+    /// Directory and "Join" field of Discover and of the assistant.
     directory: Option<directory::Directory>,
-    /// Fenêtre d'options de partage d'écran (modal Tauri) : ouverte avant de
-    /// démarrer, ou pendant un partage via ⚙ / le menu ⋯ avec « Appliquer ».
+    /// Screen share options window: opened before starting, or during a share
+    /// through ⚙ / the ⋯ menu with "Apply".
     share_options: Option<share_options::ShareOptions>,
-    /// Compteurs d'aperçu : « Démarrer » et « Appliquer » réellement cliqués.
+    /// Preview counters: "Start" and "Apply" really clicked.
     share_confirmed: u32,
     share_applied: u32,
-    /// Fenêtre « Choisir des salons », ouverte depuis l'onglet Salons.
+    /// "Choose rooms" window, opened from the Rooms tab.
     space_browse: Option<String>,
-    /// Salons découverts pour la fenêtre de sélection, et sélection en cours.
+    /// Rooms discovered for the selection window, and selection in progress.
     space_rooms: Option<(String, serde_json::Value)>,
     space_pending: bool,
     space_request: Option<(u64, String)>,
     space_selection: std::collections::HashSet<String>,
-    /// Entrées dans un Espace en cours (salons communs rejoints d'office).
+    /// Entries into a space in progress (common rooms joined at once).
     space_entries: Vec<space_entry::SpaceEntry>,
-    /// Adhésions à un Espace dont la réussite lance cette entrée.
+    /// Memberships to a space whose success starts this entry.
     space_entry_after: HashMap<u64, String>,
-    /// Demandes d'accès envoyées depuis « Choisir des salons » : requête et
-    /// salon, pour le libellé « Envoi… ».
+    /// Requests to join sent from "Choose rooms": request and room, for the
+    /// "Sending…" label.
     space_knock_requests: HashMap<u64, String>,
-    /// Adhésion groupée en cours : requête et état du bouton.
+    /// Grouped joining in progress: request and state of the button.
     space_join_request: Option<u64>,
     space_join_pending: bool,
-    /// Erreurs par salon renvoyées par le moteur, une ligne chacune.
+    /// Errors per room returned by the engine, one line each.
     space_join_error: Option<String>,
-    /// Salons rejoints par cette fenêtre, pour « Déjà rejoint » avant synchro.
+    /// Rooms joined through this window, for "Already joined" before the
+    /// synchronisation.
     space_joined_rooms: std::collections::HashSet<String>,
-    /// Champ de recherche de la fenêtre « Choisir des salons ».
+    /// Search field of the "Choose rooms" window.
     space_search: Entity<InputState>,
-    /// Partages dont on a masqué l'image en gardant le son.
+    /// Shares whose picture was hidden while keeping the sound.
     hidden_shares: std::collections::HashSet<String>,
-    /// Partage affiché quand on n'est pas en mosaïque.
+    /// Share displayed when not in mosaic.
     share_index: usize,
-    /// Incrustations (PiP) ouvertes, distinctes des fenêtres détachées : sans
-    /// ça les deux boutons se disputaient la même entrée et le second clic se
-    /// contentait de ramener la première fenêtre.
+    /// Open overlays (PiP), distinct from the detached windows: otherwise both
+    /// buttons would fight for the same entry and the second click would just
+    /// bring the first window back.
     pips: HashMap<String, gpui::WindowHandle<popout::VideoPopout>>,
-    /// Flux focalisé par un double-clic dans une incrustation : la demande de
-    /// vue le porte au budget pour qu'un flux suspendu choisi dans le PiP
-    /// puisse être réadmis, sans boucle de rendu.
+    /// Stream focused by a double click in an overlay: the view demand carries
+    /// it to the budget so that a suspended stream chosen in the PiP can be
+    /// admitted again, without a render loop.
     pip_focus: Option<String>,
-    /// Rectangle à l'écran de chaque tuile de partage, relevé au rendu : c'est
-    /// lui qui convertit la position de la souris en coordonnées normalisées.
+    /// Rectangle on screen of each share tile, recorded at render: it converts
+    /// the position of the mouse into normalised coordinates.
     share_bounds:
         std::cell::RefCell<HashMap<String, Rc<std::cell::RefCell<Option<Bounds<Pixels>>>>>>,
-    /// Dernier envoi de position : on plafonne à ~20 par seconde, un partage
-    /// n'a pas besoin de mieux et le canal n'aime pas les rafales.
+    /// Last sending of the position: limited to ~20 per second, a share needs
+    /// no more and the channel does not like bursts.
     cursor_sent: std::cell::Cell<Option<Instant>>,
-    /// Un handle de défilement par surface, gardé d'un rendu à l'autre : un
-    /// handle neuf à chaque frame perdrait l'offset et ferait sauter la barre.
-    /// En `RefCell` pour que la barre se pose depuis un rendu `&self`.
+    /// One scroll handle per surface, kept from one render to the next: a new
+    /// handle at each frame would lose the offset and make the bar jump. In a
+    /// `RefCell` so that the bar can be placed from a `&self` render.
     scrolls: std::cell::RefCell<HashMap<String, ScrollHandle>>,
-    /// Horodatage du lancement : sans repère de lecture persisté, on ne compte
-    /// que ce qui arrive après, jamais tout l'historique rechargé.
+    /// Timestamp of the start: without a persisted read marker, only what
+    /// arrives afterwards counts, never the whole reloaded history.
     started_at: i64,
     details: HashMap<String, Arc<DetailsSalon>>,
     selecting_rooms: HashSet<String>,
@@ -1102,59 +1081,59 @@ pub struct SionApp {
     pins: HashMap<String, Arc<Vec<pins::PinRow>>>,
     pin_ui: pins::PinUi,
     transcripts: HashMap<String, Vec<sion_matrix::EvenementSion>>,
-    /// État d'interface du module Transcription, réinitialisé au changement de
-    /// salon vocal : onglet, détail regardé et confirmation de fin.
+    /// Interface state of the Transcription module, reset when the voice room
+    /// changes: tab, detail being looked at and end confirmation.
     transcript_tab_history: bool,
     transcript_viewed: Option<String>,
     transcript_ui_room: Option<String>,
     transcript_end_confirm: bool,
     transcript_end_room: Option<String>,
     update: update_banner::UpdateState,
-    /// Liens d'invitation reçus du système (incoming_links.rs).
+    /// Invitation links received from the system (incoming_links.rs).
     incoming_links: incoming_links::IncomingLinks,
-    /// Centre de téléchargements (downloads.rs).
+    /// Download centre (downloads.rs).
     downloads: downloads::Downloads,
-    /// Session visée par « Terminer » : une fin ou un changement de session
-    /// referme la confirmation, même quand le salon vocal n'a pas changé.
+    /// Session targeted by "End": an end or a change of session closes the
+    /// confirmation, even when the voice room has not changed.
     transcript_end_session: Option<String>,
-    /// Invitation (ou session active) dont le ruban du chat a été fermé
-    /// localement ; une nouvelle clé le fait réapparaître.
+    /// Invitation (or active session) whose chat ribbon was closed locally; a
+    /// new key brings it back.
     transcript_banner_dismissed: Option<String>,
-    /// Disponibilité du modèle ASR, calculée par le même résolveur que les
-    /// Paramètres/le worker et mémorisée par (preset, chemin).
+    /// Availability of the ASR model, computed by the same resolver as the
+    /// Settings/the worker and remembered by (preset, path).
     transcription_ready: std::cell::RefCell<Option<(String, bool)>>,
     transcript_history: transcripts::TranscriptHistory,
-    /// Compte-rendu local : id réservé, cible (compte/salon/session) et
-    /// résultat lié à la session regardée.
+    /// Local summary: reserved id, target (account/room/session) and result
+    /// tied to the session being looked at.
     transcript_summary: transcript_summary::TranscriptSummary,
-    /// Retour visuel de l'export Markdown local de la session affichée.
+    /// Visual feedback of the local Markdown export of the displayed session.
     transcript_export: transcript_export::TranscriptExport,
-    /// Suppression de session : pouvoir, faits lus, file(s) persistée(s),
-    /// confirmation et attente de limite serveur.
+    /// Deletion of a session: power, facts read, persisted queue(s),
+    /// confirmation and wait for the limit of the server.
     transcript_delete: transcripts::TranscriptDelete,
-    /// Pouvoir simulé des fixtures de suppression (aperçu uniquement).
+    /// Simulated power of the deletion fixtures (preview only).
     #[cfg(debug_assertions)]
     preview_delete_power: i64,
-    /// Id dont la prochaine redaction simulée renvoie 429 une fois.
+    /// Id whose next simulated redaction returns 429 once.
     #[cfg(debug_assertions)]
     preview_delete_rate: Option<String>,
-    /// Salons de session tombstonés (vu ou supprimé par moi) : jamais
-    /// relistés dans l'historique, même avant le prochain `Event::Rooms`.
+    /// Session rooms with a tombstone (seen, or deleted by the user): never
+    /// listed in the history again, even before the next `Event::Rooms`.
     transcript_supprimes: HashSet<String>,
     typing: HashMap<String, Vec<String>>,
     message_documents: HashMap<String, (String, Arc<markdown::mdast::Node>)>,
-    /// Sondages dont la fermeture automatique est déjà planifiée.
+    /// Polls whose automatic closing is already scheduled.
     poll_deadlines: HashSet<String>,
-    /// Un glisser-déposer de fichiers survole la zone de conversation.
+    /// A drag and drop of files hovers the conversation area.
     drop_paths: bool,
     trust: Option<EtatVerification>,
     composer: Entity<TextareaState>,
-    /// Saisie du fil ouvert dans le module Fils.
-    /// Module Fils : liste des fils du salon ou fil ouvert.
+    /// Threads module: list of the threads of the room, or open thread with its
+    /// composer.
     thread_panel: threads::ThreadPanel,
-    /// Liste flottante de mentions et de smileys du composeur.
+    /// Floating list of mentions and emojis of the composer.
     autocomplete: autocomplete::Autocomplete,
-    /// Abonnement à l'interception des touches de cette liste.
+    /// Subscription to the interception of the keys of this list.
     autocomplete_keys: Option<Subscription>,
     files: composer_files::ComposerFiles,
     search: Entity<InputState>,
@@ -1163,9 +1142,9 @@ pub struct SionApp {
     members_fingerprint: u64,
     members_rows: Vec<panels::MemberRow>,
     members_list: ListState,
-    /// Handles bornés des quatre bandes horizontales et des quatre colonnes
-    /// verticales de membres. Un handle recréé à chaque rendu perdrait
-    /// l'offset, et une clé par filtre laisserait fuiter des entrées.
+    /// Bounded handles of the four horizontal strips and the four vertical
+    /// columns of members. A handle created again at each render would lose the
+    /// offset, and one key per filter would leak entries.
     members_band: [ScrollHandle; 4],
     members_columns: [UniformListScrollHandle; 4],
     board_search: [Entity<InputState>; 2],
@@ -1174,15 +1153,15 @@ pub struct SionApp {
     board_layout_keys: [u64; 2],
     emoji_search: Entity<InputState>,
     gif_search: Entity<InputState>,
-    /// Rubrique affichée dans la fenêtre Paramètres, gardée pour la session.
+    /// Section displayed in the Settings window, kept for the session.
     settings_section: settings_window::SettingsSection,
-    /// Fond de panneau détaillé sous les vignettes (Apparence).
+    /// Panel background detailed under the thumbnails (Appearance).
     settings_background_scope: &'static str,
-    /// Recherche de la navigation des Paramètres.
+    /// Search of the navigation of the Settings.
     settings_search: Entity<InputState>,
-    /// Liste des salons du « Canal au démarrage », ouverte par le champ.
+    /// List of the rooms of "Room at startup", opened by the field.
     default_channel_open: bool,
-    /// Recherche de cette liste, affichée au-delà de quinze salons.
+    /// Search of this list, displayed beyond fifteen rooms.
     default_channel_search: Entity<InputState>,
     emoji_picker: Option<emoji::EmojiPicker>,
     link_previews: HashMap<String, Option<crate::links::Preview>>,
@@ -1193,26 +1172,26 @@ pub struct SionApp {
     login: login::LoginState,
     register: bool,
     restoring: bool,
-    /// Une session était enregistrée au lancement : pendant sa reprise,
-    /// l'écran d'ouverture remplace le formulaire de connexion.
+    /// A session was saved at startup: while it is being resumed, the opening
+    /// screen replaces the sign-in form.
     saved_session: bool,
-    /// Une session Matrix existe (connectée, ou reprise hors ligne) : le
-    /// bandeau remplace alors le toast pour les erreurs de synchro.
+    /// A Matrix session exists (connected, or resumed offline): the banner then
+    /// replaces the toast for the synchronisation errors.
     session_ouverte: bool,
-    /// Identité (utilisateur, appareil) retenue quand `Connecte` n'est plus
-    /// vrai : l'espace de travail reste affiché pendant une coupure réseau.
+    /// Identity (user, device) kept when `Connecte` is no longer true: the
+    /// workspace stays displayed during a network cut.
     compte: Option<(String, String)>,
-    /// Compte géré sur la page de son serveur (OAuth) : Sion n'a pas de mot
-    /// de passe à changer ni à redemander.
+    /// Account managed on the page of its server (OAuth): Sion has no password
+    /// to change nor to ask for again.
     browser_account: bool,
-    /// Règles de mot de passe du serveur de la session.
+    /// Password rules of the server of the session.
     password_policy: sion_matrix::PolitiqueMotDePasse,
     login_busy: bool,
     focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
     form_subscriptions: Vec<Subscription>,
-    /// Abonnements des champs de la fenêtre « Paramètres du salon » : la
-    /// saisie doit rafraîchir l'état du bouton Enregistrer.
+    /// Subscriptions of the fields of the "Room settings" window: typing must
+    /// refresh the state of the Save button.
     room_subscriptions: Vec<Subscription>,
     list: ListState,
     chat_rows: Vec<std::ops::Range<usize>>,
@@ -1225,9 +1204,10 @@ pub struct SionApp {
     sounds: Vec<Son>,
     memes: Vec<Meme>,
     board: Option<String>,
-    /// Salon effectivement lu pour la board affichée, et rechargement déjà
-    /// programmé : un ajout ou une suppression faits ailleurs y arrivent par
-    /// la synchro (fil du salon), pas par l'événement Sion de l'ajout local.
+    /// Room really read for the displayed board, and reload already scheduled:
+    /// an addition or a deletion made elsewhere arrives through the
+    /// synchronisation (timeline of the room), not through the Sion event of
+    /// the local addition.
     board_room: Option<String>,
     board_reload_pending: bool,
     board_scope: Option<Option<String>>,
@@ -1241,171 +1221,163 @@ pub struct SionApp {
     image_budget: crate::image_cache::ImageBudget,
     image_load_count: u64,
     image_requests: HashSet<String>,
-    /// Médias en échec récents : redemandés après le cooldown du moteur, ou
-    /// immédiatement après un retour du réseau.
+    /// Media that failed recently: requested again after the cooldown of the
+    /// engine, or as soon as the network comes back.
     image_failed: crate::image_cache::Failures,
-    /// Aperçus de lien en échec récents (TTL court, comme Tauri).
+    /// Link previews that failed recently (short TTL).
     link_preview_failed: crate::image_cache::Failures,
     notice: Option<(String, Instant)>,
-    /// Éjection du vocal : (salon, « Kick par … — raison »), gardée jusqu'à
-    /// « Reconnecter », la croix ou un retour en vocal.
+    /// Kicked out of the voice: (room, "Kicked by … — reason"), kept until
+    /// "Reconnect", the cross or a return to the voice.
     voice_kick: Option<(String, String)>,
-    /// Bandeau d'erreur global. Le poser par `set_error`, qui ouvre une
-    /// nouvelle génération : le même message reposé relance son minuteur.
+    /// Global error banner. Set it with `set_error`, which opens a new
+    /// generation: the same message set again restarts its timer.
     error: Option<String>,
     error_generation: u64,
-    /// Génération et message que le minuteur de disparition suit déjà.
+    /// Generation and message that the disappearance timer already follows.
     error_timer: Option<(u64, String)>,
-    /// Souris sur la carte : la disparition est suspendue le temps de lire.
+    /// Mouse over the card: the disappearance is suspended while reading.
     error_hovered: bool,
-    /// Aperçu : la disparition n'a lieu que si le harnais fixe un délai.
+    /// Preview: it only disappears when the harness sets a delay.
     #[cfg(debug_assertions)]
     error_dismiss_ms: Option<u64>,
-    /// Notice dont le repaint de fin (5 s) est déjà programmé.
+    /// Notice whose end repaint (5 s) is already scheduled.
     notice_repaint: Option<Instant>,
     last_typing: Instant,
     opening_media: Option<u64>,
     player_gain: f32,
-    /// Titre de la fenêtre du lecteur : le nom du fichier, pas celui du cache.
+    /// Title of the player window: the name of the file, not that of the cache.
     player_title: Option<String>,
     player_image: Option<Arc<RenderImage>>,
     inline: Option<inline_player::InlinePlayer>,
     inline_drag: Option<inline_player::SeekDrag>,
     chat_width: f32,
-    /// Un message d'un autre est arrivé alors que la vue était remontée : le
-    /// point rouge de la flèche « aller tout en bas » (Tauri
-    /// `nonLusEnDessous`). Effacé en revenant en bas ou en cliquant la flèche.
+    /// A message of someone else arrived while the view was scrolled up: the
+    /// red dot of the "go to the bottom" arrow. Erased when going back to the
+    /// bottom or clicking the arrow.
     chat_new_below: bool,
     previous_overlay: Option<Overlay>,
     image_viewer_scroll: ScrollHandle,
     image_gallery: Option<image_viewer::Gallery>,
-    /// Copie d'image en cours ou confirmée : (requête, url, confirmée). La
-    /// confirmation expire après 1500 ms, comme la lightbox Tauri.
+    /// Picture copy in progress or confirmed: (request, url, confirmed). The
+    /// confirmation expires after 1500 ms.
     image_copy: Option<(u64, String, bool)>,
-    /// Éditeur de recadrage d'image (avatar, logo d'espace ou de salon).
+    /// Picture cropping editor (avatar, logo of a space or a room).
     crop: Option<image_cropper::CropSession>,
-    /// Curseur de zoom de l'éditeur de recadrage.
+    /// Zoom slider of the cropping editor.
     crop_zoom: Entity<SliderState>,
     preview_mode: bool,
-    /// Harnais L7b : applique la garde d'admission du moteur aux frames
-    /// synthétiques, pour prouver qu'une image suspendue est refusée.
+    /// Harness: applies the admission guard of the engine to the synthetic
+    /// frames, to prove that a suspended picture is refused.
     #[cfg(debug_assertions)]
     preview_engine_gate: bool,
     preview_label: bool,
     board_sliders: [Entity<SliderState>; 2],
     edit_gain: Entity<SliderState>,
-    /// Découpeur audio de l'ajout de son : région et curseur sont la source de
-    /// vérité des bornes publiées (les champs texte ne sont qu'un miroir).
+    /// Audio trimmer of a new sound: region and cursor are the source of truth
+    /// of the published bounds (the text fields are only a mirror).
     import_trim: Option<audio_trim::Trimmer>,
-    /// Enveloppe de pics de la source stagée courante et la clé qui la décrit.
+    /// Peak envelope of the current staged source and the key that describes
+    /// it.
     import_trim_peaks: Option<(String, Arc<audio_trim::PeakEnvelope>)>,
-    /// Clé de la source dont l'enveloppe est en cours de décodage.
+    /// Key of the source whose envelope is being decoded.
     import_trim_source: Option<String>,
-    /// Annulation du décodage des pics (armé au changement de source).
+    /// Cancels the decoding of the peaks (armed when the source changes).
     import_trim_stop: Option<Arc<std::sync::atomic::AtomicBool>>,
-    /// Erreur de décodage de la forme d'onde (l'audio reste publiable).
+    /// Decoding error of the waveform (the audio can still be published).
     import_trim_error: Option<String>,
-    /// Frise d'images d'une vidéo de mème (source, images à intervalles
-    /// réguliers), au-dessus de la vue d'ensemble du découpeur.
+    /// Strip of frames of a meme video (source, frames at regular intervals),
+    /// above the overview of the trimmer.
     import_trim_frames: Option<(String, Vec<Arc<RenderImage>>)>,
-    /// Écran du découpeur de mème : image au curseur au repos, image courante
-    /// pendant la lecture (même texture réutilisée), dernière image à l'arrêt.
+    /// Screen of the meme trimmer: frame at the cursor at rest, current frame
+    /// during the playback (same texture reused), last frame when stopped.
     import_video_image: Option<Arc<RenderImage>>,
     import_still_seq: u64,
-    /// Champs « Début » et « Fin » du relevé du découpeur, et leurs
-    /// abonnements (Entrée, sortie du champ).
+    /// "Start" and "End" fields of the readout of the trimmer, and their
+    /// subscriptions (Enter, leaving the field).
     import_trim_inputs: Option<(Entity<InputState>, Entity<InputState>)>,
     import_trim_input_subscriptions: Vec<Subscription>,
-    /// Appui en cours dans la piste : la loupe ne s'ouvre que s'il dure.
+    /// Press in progress in the track: the loupe only opens when it lasts.
     import_trim_press: u64,
-    /// Préécoute locale en cours : plage, horloge et drapeau d'arrêt.
+    /// Local listening in progress: range, clock and stop flag.
     import_audition: Option<board_import::ImportAudition>,
     import_audition_seq: u64,
     board_voice_tab: bool,
     board_can_upload: bool,
-    /// Formulaire Voix inline de la Soundboard (aucune modale).
+    /// Inline Voice form of the soundboard (no dialog).
     voice_panel: voice_panel::VoicePanel,
     shortcuts_active: bool,
     push_shortcut_held: bool,
     connected_at: i64,
     profile_name: Option<String>,
     profile_avatar: Option<String>,
-    /// Avatar en cours de préparation/téléversement (opacité + garde du clic).
+    /// Avatar being prepared/uploaded (opacity + guard of the click).
     avatar_uploading: bool,
     /// Nom d'affichage en cours d'enregistrement.
     name_saving: bool,
-    /// Bannière en cours de téléversement.
+    /// Banner being uploaded.
     banner_uploading: bool,
-    /// Message inline du panneau Compte : `(succès, texte)`.
+    /// Inline message of the Account panel: `(success, text)`.
     account_notice: Option<(bool, String)>,
-    /// Mot de passe conservé le temps de la fenêtre QR pour régénérer un code.
+    /// Password kept as long as the QR window is open, to create a new code.
     login_qr_password: Option<String>,
-    /// Assistant d'accueil après une inscription.
+    /// Welcome assistant after a sign-up.
     onboarding: Option<onboarding::Onboarding>,
-    /// Mot de passe d'une inscription en cours : il ouvre l'assistant dès
-    /// que la session est connectée, puis n'est plus gardé.
+    /// Password of a sign-up in progress: it opens the assistant as soon as the
+    /// session is connected, then is no longer kept.
     pending_onboarding: Option<onboarding::HeldPassword>,
-    /// Appareils présents avant le QR : la sonde cherche le nouveau téléphone.
+    /// Devices present before the QR code: the probe looks for the new phone.
     login_qr_baseline: Option<Vec<String>>,
-    /// Nom du téléphone détecté par la sonde (« “X” est connecté »).
+    /// Name of the phone detected by the probe ("“X” is connected").
     login_qr_connected: Option<String>,
-    /// La bannière de vérification est dépliée (demande entrante).
+    /// The verification banner is unfolded (incoming request).
     verification_expanded: bool,
-    /// L'utilisateur a masqué la bannière pour cette demande.
+    /// The user hid the banner for this request.
     verification_dismissed: bool,
     last_space: Option<String>,
     expanded_voice_rooms: HashSet<String>,
     history_loading: Option<String>,
-    /// Salon dont le dernier chargement d'historique a échoué : plus de
-    /// remontée automatique avant d'y revenir, sinon une boucle d'erreurs.
+    /// Room whose last history loading failed: no more automatic loading before
+    /// coming back to it, otherwise a loop of errors.
     history_failed: Option<String>,
-    /// Salon et plus ancien message connus à la dernière remontée
-    /// automatique. La suivante n'est demandée que si celle-ci a ajouté un
-    /// message plus ancien : un salon vocal fait de milliers d'événements
-    /// d'appel et de quelques messages était sinon remonté jusqu'à sa
-    /// création dès l'ouverture. Comme `demandeA` côté Tauri, mais les
-    /// messages reçus en direct ne relancent rien.
+    /// Room and oldest message known at the last automatic loading. The next
+    /// one is only requested when this one added an older message: otherwise a
+    /// voice room made of thousands of call events and a few messages would be
+    /// loaded back to its creation as soon as it opens. The messages received
+    /// live start nothing again.
     history_fill_from: Option<(String, Option<String>)>,
     qr_request: Option<u64>,
     verification_qr: Option<Arc<RenderImage>>,
     login_qr: Option<Arc<RenderImage>>,
-    #[cfg(feature = "native-voice")]
     voice: crate::voice::VoiceSnapshot,
-    #[cfg(feature = "native-voice")]
     videos: HashMap<String, Arc<RenderImage>>,
-    /// Modale d'aperçu privé : seule surface qui montre la capture locale.
-    #[cfg(feature = "native-voice")]
+    /// Private preview dialog: the only surface that shows the local capture.
     camera_modal: Option<camera_preview::CameraModal>,
-    /// Image convertie de la dernière `PreviewFrame`, jamais dans `videos`.
-    #[cfg(feature = "native-voice")]
+    /// Converted picture of the last `PreviewFrame`, never in `videos`.
     camera_image: Option<Arc<RenderImage>>,
-    #[cfg(feature = "native-voice")]
     camera_devices: Vec<crate::camera::CameraDevice>,
-    #[cfg(feature = "native-voice")]
     camera_devices_loading: bool,
-    /// Une seule logique d'effets pour l'aperçu et les Paramètres : version
-    /// croissante, configuration appliquée et édition en cours.
+    /// A single logic for the effects of the preview and the Settings: growing
+    /// version, applied configuration and edit in progress.
     camera_effects: crate::camera_effects_service::EffectsFlow,
-    /// Processeur d'effets : prêt, ou en préparation (message « Préparation
-    /// des effets… » comme Tauri).
+    /// Effects processor: ready, or being prepared ("Preparing the effects…"
+    /// message).
     camera_effects_ready: bool,
     camera_effects_status_error: Option<String>,
-    /// Dernier échec d'application d'un réglage (retour arrière affiché).
+    /// Last failure to apply a setting (displayed rollback).
     camera_effects_apply_error: Option<String>,
     camera_background_requests: crate::camera_import::Requests,
-    /// Une seule sonde d'état à la fois, arrêtée avec la modale.
+    /// A single state probe at a time, stopped with the dialog.
     camera_effects_polling: bool,
-    /// Une seule tâche de conversion d'aperçu à la fois.
+    /// A single preview conversion task at a time.
     camera_pump_running: bool,
-    /// Identité de la modale courante : une conversion lancée avant une
-    /// fermeture/réouverture ne peint pas sa frame dans la nouvelle.
+    /// Identity of the current dialog: a conversion started before a
+    /// closing/reopening does not paint its frame in the new one.
     camera_modal_token: u64,
-    /// Compteurs de la fixture (preuve de clic, jamais lus en production).
+    /// Counters of the fixture (proof of a click, never read in production).
     #[cfg(debug_assertions)]
     preview_camera_counts: [u32; 3],
-    #[cfg(feature = "native-voice")]
     popouts: HashMap<String, WindowHandle<popout::VideoPopout>>,
-    #[cfg(feature = "native-voice")]
     audio_devices: Value,
     audio_settings_active: bool,
     audio_level: f32,
@@ -1626,7 +1598,7 @@ impl SionApp {
                     InputEvent::Change => {
                         if let Some(room) = this.preferences.active_room.clone() {
                             let value = this.composer.read(cx).value().to_string();
-                            // Fil ouvert : son brouillon, le salon garde le sien.
+                            // Open thread: its draft, the room keeps its own.
                             match this.open_thread_root().map(str::to_owned) {
                                 Some(root) => {
                                     this.thread_panel.drafts.insert(root, value.clone());
@@ -1666,7 +1638,7 @@ impl SionApp {
                 if matches!(event, InputEvent::PressEnter { secondary: false, .. }) {
                     this.act(UiAction::Login, window, cx);
                 }
-                // Inscription : les règles se cochent au fil de la frappe.
+                // Sign-up: the rules get ticked while typing.
                 cx.notify();
             }),
             cx.observe(&login.code, |_, _, cx| cx.notify()),
@@ -1699,7 +1671,7 @@ impl SionApp {
                 this.sync_background_playback(window);
             }),
             cx.observe_window_activation(window, |this, window, cx| {
-                // Retour sur Sion : les invitations en attente se signalent.
+                // Back to Sion: the waiting invitations make themselves known.
                 if window.is_window_active() {
                     this.pulse_invitations(cx);
                 }
@@ -1713,9 +1685,9 @@ impl SionApp {
                 }
             }),
         ];
-        // Windows ne prévient pas une fenêtre qu'il masque sur un autre bureau
-        // virtuel : la question est reposée toutes les 2 s, et seulement
-        // quand un fond animé existe.
+        // Windows does not tell a window that it hides it on another virtual
+        // desktop: ask again every 2 s, and only when an animated background
+        // exists.
         #[cfg(windows)]
         cx.spawn_in(window, async move |view, cx| {
             loop {
@@ -1736,8 +1708,8 @@ impl SionApp {
                 if view
                     .update_in(cx, |this, window, cx| {
                         this.receive(event, window, cx);
-                        // Un lien d'invitation attend peut-être la session
-                        // que cet événement vient de rendre prête.
+                        // An invitation link may be waiting for the session
+                        // that this event has just made ready.
                         this.open_pending_link(window, cx);
                     })
                     .is_err()
@@ -1798,17 +1770,12 @@ impl SionApp {
             background_seen: HashSet::new(),
             resizing: None,
             share_gesture: None,
-            #[cfg(feature = "native-voice")]
             meeting: meeting::MeetingState::default(),
-            #[cfg(feature = "native-voice")]
             meeting_gesture: None,
-            #[cfg(feature = "native-voice")]
             meeting_focus: cx.focus_handle(),
-            #[cfg(feature = "native-voice")]
             suspended_streams: HashSet::new(),
-            #[cfg(feature = "native-voice")]
             video_view_sent: RefCell::new(None),
-            #[cfg(all(debug_assertions, feature = "native-voice"))]
+            #[cfg(debug_assertions)]
             video_view_pushes: std::cell::Cell::new(0),
             hovered_voice: None,
             member_menu: None,
@@ -1840,7 +1807,6 @@ impl SionApp {
             server_navigation: None,
             timelines: HashMap::new(),
             fullscreen_share: None,
-            #[cfg(feature = "native-voice")]
             camera_expanded: None,
             image_drag: None,
             hidden_shares: Default::default(),
@@ -1869,10 +1835,10 @@ impl SionApp {
             space_join_error: None,
             space_joined_rooms: Default::default(),
             space_search: {
-                let entite = cx.new(|cx| {
+
+                cx.new(|cx| {
                     InputState::new(window, cx).placeholder(t("spaces.searchRoomsPlaceholder"))
-                });
-                entite
+                })
             },
             pips: HashMap::new(),
             pip_focus: None,
@@ -2061,17 +2027,11 @@ impl SionApp {
             qr_request: None,
             verification_qr: None,
             login_qr: None,
-            #[cfg(feature = "native-voice")]
             voice: Default::default(),
-            #[cfg(feature = "native-voice")]
             videos: HashMap::new(),
-            #[cfg(feature = "native-voice")]
             camera_modal: None,
-            #[cfg(feature = "native-voice")]
             camera_image: None,
-            #[cfg(feature = "native-voice")]
             camera_devices: Vec::new(),
-            #[cfg(feature = "native-voice")]
             camera_devices_loading: false,
             camera_effects,
             camera_effects_ready: true,
@@ -2083,9 +2043,7 @@ impl SionApp {
             camera_modal_token: 0,
             #[cfg(debug_assertions)]
             preview_camera_counts: [0; 3],
-            #[cfg(feature = "native-voice")]
             popouts: HashMap::new(),
-            #[cfg(feature = "native-voice")]
             audio_devices: Value::Null,
         };
         app.focus.focus(window, cx);
@@ -2103,13 +2061,12 @@ impl SionApp {
         if self.receive_update(&event, cx) {
             return;
         }
-        // Fond animé : seule son image change. Ni le reste de l'état ni les
-        // écouteurs ne sont concernés, donc rien à redessiner.
-        if let Event::PlayerTick(id) = event {
-            if self.background_tick(id, window) {
+        // Animated background: only its picture changes. Neither the rest of
+        // the state nor the listeners are concerned, so nothing to draw again.
+        if let Event::PlayerTick(id) = event
+            && self.background_tick(id, window) {
                 return;
             }
-        }
         if let Event::Activate { link } = event {
             self.receive_activate(link, window, cx);
             return;
@@ -2117,9 +2074,9 @@ impl SionApp {
         if self.login_event(&event, window, cx) {
             return;
         }
-        // Volet Voix : ses requêtes (catalogue, génération, publication) sont
-        // routées avant toute logique d'overlay. Une génération n'ouvre aucun
-        // overlay ; sans ce routage sa réponse retomberait dans `Completed`.
+        // Voice pane: its requests (catalogue, generation, publication) are
+        // routed before any overlay logic. A generation opens no overlay;
+        // without this routing its answer would fall into `Completed`.
         match &event {
             Event::Completed { id, data } => {
                 if self.voice_panel_complete(*id, data, window, cx) {
@@ -2143,50 +2100,48 @@ impl SionApp {
             }
             _ => {}
         }
-        // Compte-rendu local : ses réponses sont corrélées par l'id réservé au
-        // clic. Interceptées ici, avant tout routage générique, elles ne
-        // peuvent ni écrire dans `self.error` ni remplir l'overlay courant.
+        // Local summary: its answers are matched by the id reserved at the
+        // click. Intercepted here, before any generic routing, they can neither
+        // write to `self.error` nor fill the current overlay.
         if self.transcript_summary_event(&event, cx) {
             cx.notify();
             return;
         }
-        // Copie d'image : réponse corrélée par requête, consommée avant le
-        // filtre d'aperçu (le mode fixture doit voir la confirmation).
+        // Picture copy: answer matched by request, consumed before the preview
+        // filter (the fixture mode must see the confirmation).
         if self.image_copied_event(&event, cx) {
             cx.notify();
             return;
         }
-        // Assistant d'accueil : clé de récupération et nom affiché.
+        // Welcome assistant: recovery key and displayed name.
         if self.onboarding_event(&event, cx) {
             return;
         }
-        // Alias d'un lien d'invitation résolu par le serveur.
+        // Alias of an invitation link resolved by the server.
         if self.link_target_event(&event, window, cx) {
             return;
         }
-        // Annuaire et champ « Rejoindre » (Découvrir, assistant d'accueil).
+        // Directory and "Join" field (Discover, welcome assistant).
         if self.directory_event(&event, cx) {
             return;
         }
-        // Entrée dans un Espace : salons communs rejoints d'office.
+        // Entry into a space: common rooms joined at once.
         if self.space_entry_event(&event, cx) {
             return;
         }
-        // Réponse de la hiérarchie d'espace demandée par « Choisir des salons ».
+        // Answer of the space hierarchy requested by "Choose rooms".
         if let (Some((attendu, espace)), Event::Completed { id, data }) =
             (self.space_request.clone(), &event)
-        {
-            if *id == attendu {
+            && *id == attendu {
                 self.space_request = None;
                 self.space_pending = false;
                 self.space_rooms = Some((espace, data.clone()));
                 cx.notify();
                 return;
             }
-        }
-        // Adhésion groupée de « Choisir des salons » : le moteur a rejoint les
-        // salons un par un et rend les échecs avec leur message. Les échecs
-        // restent sélectionnés, la liste est relue pour « Déjà rejoint ».
+        // Grouped joining of "Choose rooms": the engine joined the rooms one by
+        // one and returns the failures with their message. The failures stay
+        // selected, the list is read again for "Already joined".
         if let Some(request) = self.space_join_request {
             match &event {
                 Event::Completed { id, data } if *id == request => {
@@ -2234,8 +2189,8 @@ impl SionApp {
                                 .collect::<Vec<_>>()
                                 .join("\n"),
                         );
-                        // Relit la hiérarchie : les salons rejoints prennent
-                        // leur badge, les échecs restent proposés.
+                        // Reads the hierarchy again: the joined rooms take
+                        // their badge, the failures stay offered.
                         self.space_rooms = None;
                     }
                     cx.notify();
@@ -2259,18 +2214,18 @@ impl SionApp {
             cx.notify();
             return;
         }
-        // Réponse attendue par la fenêtre « Gérer l'Espace ».
+        // Answer expected by the "Manage the space" window.
         if self.space_event(&event) {
             cx.notify();
             return;
         }
-        // Réponse attendue par « Ajouter un Espace » (options ou mutation).
+        // Answer expected by "Add a space" (options or mutation).
         if self.add_space_event(&event, window, cx) {
             cx.notify();
             return;
         }
-        // Réponse attendue par les paramètres d'un salon, ou par le nettoyage
-        // des conversations privées vides.
+        // Answer expected by the settings of a room, or by the cleaning of the
+        // empty direct messages.
         if self.room_event(&event, window, cx) {
             cx.notify();
             return;
@@ -2293,8 +2248,8 @@ impl SionApp {
                 _ => false,
             };
         if admin_form_response && matches!(&event, Event::Completed { .. }) {
-            // Compte validé : l'invitation qu'il a utilisée n'est plus
-            // proposée (celle de l'espace proposé, s'il a été coché).
+            // Approved account: the invitation it used is no longer offered
+            // (that of the offered space, when it was ticked).
             if let Some((user, space)) = self
                 .overlay
                 .as_ref()
@@ -2335,9 +2290,9 @@ impl SionApp {
                     )
             })
         });
-        // Extrait de référence du volet Voix : ses retours passent avant le
-        // filtre des lecteurs locaux et avant le routage générique, y compris
-        // un `PlayerFailed` tardif d'un lecteur déjà arrêté.
+        // Reference excerpt of the Voice pane: its answers come before the
+        // filter of the local players and before the generic routing, a late
+        // `PlayerFailed` of a player already stopped included.
         if self.voice_panel_reference_event(&event, cx) {
             cx.notify();
             return;
@@ -2349,8 +2304,8 @@ impl SionApp {
                     .is_some_and(|p| p.request == Some(*request))
                     || (self.image_gallery.is_some() && self.opening_media == Some(*request))
             }
-            // Fenêtre du lecteur sur un fichier local : seul un lecteur déjà
-            // ouvert (ou son échec) revient, jamais une réponse réseau.
+            // Player window on a local file: only a player already open (or its
+            // failure) comes back, never a network answer.
             Event::PlayerOpened { request, .. } | Event::MediaFailed { request, .. } => {
                 self.inline
                     .as_ref()
@@ -2401,8 +2356,8 @@ impl SionApp {
                     | Event::AttachmentSent { .. }
                     | Event::DraftFinished { .. }
                     | Event::TranscriptHistory { .. }
-                    // Événement Sion synthétique du harnais Transcription :
-                    // même routage que le flux Matrix (segments, sessions).
+                    // Synthetic Sion event of the Transcription harness: same
+                    // routing as the Matrix stream (segments, sessions).
                     | Event::Sion(_)
             )
         {
@@ -2425,16 +2380,16 @@ impl SionApp {
                 self.persist();
                 self.notice = Some((report.banner_message(), Instant::now()));
             }
-            // Traité par `admin_event` avant ce filtre (icône choisie dans le
-            // formulaire de création de salon).
+            // Handled by `admin_event` before this filter (icon chosen in the
+            // room creation form).
             Event::AdminRoomAvatar { .. } => {}
             Event::ChatVideo { id, result } => self.chat_video_result(id, result, window, cx),
-            // Traités par receive_update et receive_activate avant ce match.
+            // Handled by receive_update and receive_activate before this match.
             Event::UpdateChecked { .. }
             | Event::UpdateProgress { .. }
             | Event::UpdateInstalled(_)
             | Event::Activate { .. } => {}
-            // Routés par `login_event` en tête de `receive`.
+            // Routed by `login_event` at the top of `receive`.
             Event::ServerProbe { .. }
             | Event::UsernameChecked { .. }
             | Event::RegistrationToken { .. }
@@ -2484,15 +2439,15 @@ impl SionApp {
                     self.account_notice = Some((false, t("account.bannerError").to_owned()));
                     self.set_error(error);
                 } else {
-                    // L'aperçu de l'assistant montre la bannière posée.
+                    // The preview of the assistant shows the banner that was
+                    // set.
                     if let Some(onboarding) = &mut self.onboarding {
                         onboarding.banner = banner.clone();
                     }
-                    if let Some(overlay) = &mut self.overlay {
-                        if matches!(overlay.kind, OverlayKind::Page(Page::Profile)) {
+                    if let Some(overlay) = &mut self.overlay
+                        && matches!(overlay.kind, OverlayKind::Page(Page::Profile)) {
                             overlay.data["banner"] = json!(banner);
                         }
-                    }
                 }
             }
             Event::AvatarPicked { target, bytes } => {
@@ -2505,8 +2460,8 @@ impl SionApp {
                     self.banner_uploading = false;
                 }
                 if let Err(message) = self.open_crop_bytes(target, &bytes, window, cx) {
-                    // Le fichier choisi n'est pas une image lisible : la
-                    // surface ouvrante porte le message, comme avant.
+                    // The chosen file is not a readable picture: the surface
+                    // that opened it carries the message.
                     if account {
                         self.account_notice =
                             Some((false, t("settings.errorProfile").to_owned()));
@@ -2569,8 +2524,8 @@ impl SionApp {
                     self.profile_name = Some(name);
                     self.profile_avatar = avatar;
                 } else {
-                    // Le profil d'un autre compte est arrivé : les brouillons
-                    // Voix de l'ancien compte ne doivent pas suivre.
+                    // The profile of another account has arrived: the Voice
+                    // drafts of the old account must not follow.
                     let fermeture = self.voice_panel_reinitialiser(window, cx);
                     self.voice_panel_fermeture(fermeture);
                 }
@@ -2644,11 +2599,10 @@ impl SionApp {
                     crate::backgrounds::key(&config.path, config.mode == "blur") == key
                 });
                 if current {
-                    if let Some(image) = image {
-                        if let Some(old) = self.background_frames.insert(key.clone(), image) {
+                    if let Some(image) = image
+                        && let Some(old) = self.background_frames.insert(key.clone(), image) {
                             let _ = window.drop_image(old);
                         }
-                    }
                     if let Some(player) = player {
                         // A visible window keeps animating even when another app
                         // has keyboard focus. Visibility is independent of focus.
@@ -2688,9 +2642,9 @@ impl SionApp {
                         self.login_qr = Some(image);
                         self.login_qr_baseline = Some(baseline);
                         self.login_qr_connected = None;
-                        // Décompte à la seconde (Tauri `setInterval`) et sonde
-                        // des appareils toutes les 3 s : le premier appareil
-                        // inconnu est le téléphone qui vient de scanner.
+                        // Countdown to the second and probe of the devices
+                        // every 3 s: the first unknown device is the phone that
+                        // has just scanned.
                         let baseline = self.login_qr_baseline.clone().unwrap_or_default();
                         cx.spawn_in(window, async move |view, cx| {
                             let mut ticks = 0u64;
@@ -2717,7 +2671,7 @@ impl SionApp {
                                 if !active {
                                     break;
                                 }
-                                if ticks % 3 == 0 {
+                                if ticks.is_multiple_of(3) {
                                     view.update_in(cx, |this, _window, _cx| {
                                         this.backend.dispatch(Action::ProbePhone {
                                             baseline: baseline.clone(),
@@ -2758,10 +2712,10 @@ impl SionApp {
                 }
             }
             Event::RestoreFinished { resumed } => {
-                // Profil vierge : `reprendre()` a répondu sans session, et le
-                // `Deconnecte` du watch ne se distingue pas de celui du
-                // démarrage. Sans cet événement, `restoring` restait vrai et
-                // le bouton affichait « Connexion en cours… » indéfiniment.
+                // Empty profile: `reprendre()` answered without a session, and
+                // the `Deconnecte` of the watch cannot be told from that of the
+                // startup. Without this event, `restoring` would stay true and
+                // the button would show "Signing in…" forever.
                 self.restoring = reprise_terminee(self.restoring, resumed);
                 if !resumed {
                     self.saved_session = false;
@@ -2769,11 +2723,11 @@ impl SionApp {
                 self.open_deferred_invitation(window, cx);
             }
             Event::Connection(state) => {
-                // Une reprise de session garde `restoring` vrai pendant
-                // « Connexion » : c'est elle qui affiche le bandeau de
-                // reconnexion. Le Deconnecte initial du watch (avant l'appel
-                // à `Action::Restore`) ne doit pas l'éteindre : c'est
-                // `Event::RestoreFinished` qui rend le formulaire.
+                // A session being resumed keeps `restoring` true during
+                // "Connexion": it shows the reconnection banner. The initial
+                // Deconnecte of the watch (before the call to
+                // `Action::Restore`) must not turn it off:
+                // `Event::RestoreFinished` gives the form back.
                 let login_avant = self.login_busy;
                 let deconnecte_avant = matches!(self.connection, EtatConnexion::Deconnecte);
                 let reprise_avant = self.restoring;
@@ -2793,13 +2747,13 @@ impl SionApp {
                     self.session_ouverte = false;
                 }
                 if matches!(state, EtatConnexion::Connexion) && restauration {
-                    // Une restauration qui aboutit à « Connexion » a trouvé
-                    // une session enregistrée, même si le serveur manque.
+                    // A resumption that reaches "Connexion" found a saved
+                    // session, even when the server is missing.
                     self.session_ouverte = true;
                 }
                 if matches!(state, EtatConnexion::Connexion) && login_avant {
-                    // Connexion demandée depuis le formulaire : la session
-                    // enregistrée (si elle existait) vient d'être effacée.
+                    // Sign-in requested from the form: the saved session (if
+                    // there was one) has just been erased.
                     self.session_ouverte = false;
                 }
                 self.open_deferred_invitation(window, cx);
@@ -2821,18 +2775,19 @@ impl SionApp {
                         cx,
                     );
                     self.browser_account = *navigateur;
-                    // Un compte peut attendre la validation d'un admin : la
-                    // connexion lit son état avant d'ouvrir l'assistant.
+                    // An account may be waiting for the approval of an admin:
+                    // the sign-in reads its state before it opens the
+                    // assistant.
                     let onboarding = self.pending_onboarding.take();
                     self.login_connected(onboarding, window, cx);
                     self.connected_at = chrono::Utc::now().timestamp_millis();
                     self.backend.dispatch(Action::LoadProfile);
                     self.password
                         .update(cx, |input, cx| input.set_value("", window, cx));
-                    // Retour du réseau : les médias et aperçus en échec sont
-                    // oubliés, et chaque message en erreur repart une seule
-                    // fois. Un nouvel échec attend la transition suivante,
-                    // donc pas de boucle de renvoi.
+                    // The network is back: the failed media and previews are
+                    // forgotten, and each message in error leaves again only
+                    // once. A new failure waits for the next transition, so no
+                    // resending loop.
                     self.image_failed.clear();
                     self.link_preview_failed.clear();
                     let retries: Vec<Action> = self
@@ -2851,15 +2806,15 @@ impl SionApp {
                     self.error = None;
                 }
                 if matches!(state, EtatConnexion::Deconnecte) {
-                    // L'identité du compte quitté ne doit pas survivre à une
-                    // déconnexion explicite.
+                    // The identity of the account that was left must not
+                    // survive an explicit sign-out.
                     self.compte = None;
-                    // Un ajout en cours ne survit pas à un changement de
-                    // compte : job annulé, copie stagée et clip supprimés.
+                    // An addition in progress does not survive a change of
+                    // account: job cancelled, staged copy and clip deleted.
                     self.cleanup_import_temps();
                     self.camera_background_requests.cancel();
-                    // Brouillons et génération Voix appartiennent au compte
-                    // précédent : rien ne les suit vers le suivant.
+                    // Voice drafts and generation belong to the previous
+                    // account: nothing follows to the next one.
                     let fermeture = self.voice_panel_reinitialiser(window, cx);
                     self.voice_panel_fermeture(fermeture);
                     if self.overlay.as_ref().is_some_and(|o| {
@@ -2888,9 +2843,9 @@ impl SionApp {
                     self.rooms.clear();
                     self.server_navigation = None;
                     self.timelines.clear();
-                    // Les transcriptions du compte précédent ne doivent ni
-                    // s'afficher ni répondre à une demande rouverte après la
-                    // reconnexion.
+                    // The transcriptions of the previous account must neither
+                    // show nor answer a request opened again after the
+                    // reconnection.
                     self.transcripts.clear();
                     self.transcript_history.clear();
                     self.transcript_delete.clear();
@@ -2933,15 +2888,16 @@ impl SionApp {
                     self.image_requests.clear();
                     self.image_budget = Default::default();
                     self.overlay = None;
-                    // Jeton refusé à la reprise : les réglages attendent la
-                    // reconnexion, un autre compte les videra.
+                    // Token refused when resuming: the settings wait for the
+                    // reconnection, another account will empty them.
                     if session_avant && !reprise_avant {
                         self.forget_account_preferences(window, cx);
                     }
                 }
                 if let EtatConnexion::Erreur { message } = &state {
-                    // Une session existe : le bandeau porte l'erreur, pas le
-                    // toast global (sinon il se répète à chaque synchro).
+                    // A session exists: the banner carries the error, not the
+                    // global toast (otherwise it would repeat at each
+                    // synchronisation).
                     if connection_banner::toast_erreur_connexion(
                         login_avant,
                         restauration,
@@ -2957,17 +2913,16 @@ impl SionApp {
             Event::Rooms(rooms) => {
                 self.rooms = rooms;
                 self.incoming_links.rooms_seen = true;
-                // Avant `accept_knock_invites`, qui vide `knocked`.
+                // Before `accept_knock_invites`, which empties `knocked`.
                 self.announce_space_invitations(cx);
-                // Une invitation qui répond à ma demande d'accès s'accepte
-                // d'office (les Espaces attendraient sinon un clic).
+                // An invitation that answers a request to join is accepted at
+                // once (the spaces would otherwise wait for a click).
                 self.accept_knock_invites();
-                // Reprise des suppressions persistées : une file interrompue
-                // repart à la première liste de salons du compte connecté.
+                // Resumes the persisted deletions: an interrupted queue leaves
+                // again at the first list of rooms of the connected account.
                 self.transcript_delete_resume_all(cx);
-                // Une invitation de transcription peut arriver pendant
-                // l'appel : GPUI applique la règle 3.4 quand la liste change.
-                #[cfg(feature = "native-voice")]
+                // A transcription invitation may arrive during the call: the
+                // rule is applied when the list changes.
                 if !self.preview_mode
                     && self.voice.connected
                     && self
@@ -2979,17 +2934,17 @@ impl SionApp {
                         .voice
                         .dispatch(crate::voice::VoiceCommand::TranscriptInvitesReevaluate);
                 }
-                // La synchro qui suit une mutation d'état est le moment où
-                // la fenêtre peut confirmer la valeur envoyée : on relit
-                // alors l'aperçu (borné à une fois toutes les deux secondes).
+                // The synchronisation that follows a state mutation is when the
+                // window can confirm the value sent: the preview is then read
+                // again (at most once every two seconds).
                 self.room_sync_refresh(window, cx);
-                // L'Accueil vient de perdre son dernier salon : on passe au
-                // premier Espace plutôt que d'afficher une liste vide.
+                // Home has just lost its last room: go to the first space
+                // rather than show an empty list.
                 if self.leave_empty_home(None) {
                     self.persist();
                 }
-                // Un fantôme dont la déclaration a expiré ou changé n'a plus
-                // besoin de son témoin local.
+                // A ghost whose declaration has expired or changed no longer
+                // needs its local witness.
                 let moi = self.user_id().to_owned();
                 if crate::call_witness::purger_disparus(
                     &mut self.preferences.call_witnesses,
@@ -3032,25 +2987,23 @@ impl SionApp {
                         {
                             self.select_room(room, window, cx);
                         }
-                    } else {
-                        if let Some(room) = self
-                            .rooms
-                            .iter()
-                            .filter(|r| !salon_masque(r) && !r.is_space && !r.is_soundboard && r.membership == "join")
-                            .max_by_key(|r| r.last_activity)
-                            .map(|r| r.id.clone())
-                        {
-                            self.select_room(room, window, cx);
-                        }
+                    } else if let Some(room) = self
+                        .rooms
+                        .iter()
+                        .filter(|r| !salon_masque(r) && !r.is_space && !r.is_soundboard && r.membership == "join")
+                        .max_by_key(|r| r.last_activity)
+                        .map(|r| r.id.clone())
+                    {
+                        self.select_room(room, window, cx);
                     }
                 }
             }
             Event::Timeline(timeline) => {
                 self.admin_notice(&timeline, window, cx);
-                // Son ou mème ajouté, modifié ou supprimé ailleurs (autre
-                // membre, autre appareil) : la board se relit, même panneau
-                // fermé. Sinon une carte supprimée restait dans la liste, et
-                // un clic la lançait encore pour tout l'appel.
+                // Sound or meme added, changed or deleted elsewhere (another
+                // member, another device): the board is read again, even with
+                // the panel closed. Otherwise a deleted card would stay in the
+                // list, and a click would still play it for the whole call.
                 if !self.preview_mode
                     && self.board_room.as_deref() == Some(timeline.salon.as_str())
                 {
@@ -3058,7 +3011,7 @@ impl SionApp {
                 }
                 if !self.preview_mode && self.preferences.active_room.as_deref()==Some(timeline.salon.as_str())
                     && self.preferences.panels.iter().any(|p|p=="pins")
-                    && (self.pins.get(&timeline.salon).is_none() || self.timelines.get(&timeline.salon).is_some_and(|t|t.epingles!=timeline.epingles)) {
+                    && (!self.pins.contains_key(&timeline.salon) || self.timelines.get(&timeline.salon).is_some_and(|t|t.epingles!=timeline.epingles)) {
                     self.backend.dispatch(Action::Pins(timeline.salon.clone()));
                 }
                 if self.image_gallery.as_ref().is_some_and(|g|g.room==timeline.salon && !g.current_exists(&timeline.messages)) {
@@ -3068,15 +3021,14 @@ impl SionApp {
                     self.stop_inline(window);
                 }
                 self.notify_new_message(&timeline, window);
-                #[cfg(feature = "native-voice")]
                 if !self.preview_mode
                     && (self.preferences.active_room.as_ref() == Some(&timeline.salon)
                         || self.voice.room.as_ref() == Some(&timeline.salon)
                         || self.rooms.iter().any(|r| r.id == timeline.salon && r.is_dm))
                 {
-                    // Son de message : même exclusion que l'alerte — rien dans
-                    // le salon d'administration, rien pour le robot ni dans une
-                    // salle où il répond (`sonnerNouveaux`, `isAdminRoom`).
+                    // Message sound: same exclusion as the alert: nothing in
+                    // the administration room, nothing for the bot nor in a
+                    // room where it answers.
                     let poke = timeline.messages.iter().find(|m| {
                         m.msgtype.as_deref() == Some("m.poke")
                             && m.sender_id != self.user_id()
@@ -3125,18 +3077,18 @@ impl SionApp {
                 });
                 let salon = timeline.salon.clone();
                 self.timelines.insert(salon.clone(), timeline);
-                // Avant que le repère du salon n'avance : un fil vu pour la
-                // première fois part du repère actuel du salon.
+                // Before the marker of the room moves: a thread seen for the
+                // first time starts from the current marker of the room.
                 self.init_thread_markers(&salon);
                 if active {
                     self.fill_history(&salon);
-                    // Le repère suit la vue : ce qui arrive dans le salon
-                    // ouvert n'est jamais compté comme non lu.
+                    // The marker follows the view: what arrives in the open
+                    // room is never counted as unread.
                     self.mark_room_read(&salon);
-                    // Message d'un autre alors qu'on lit l'historique plus
-                    // haut : la flèche « aller tout en bas » porte le point
-                    // rouge de Tauri (`nonLusEnDessous`). La vue, elle, ne
-                    // bouge pas (l'ancre ci-dessous la replace).
+                    // Message of someone else while the history is being read
+                    // further up: the "go to the bottom" arrow carries the red
+                    // dot. The view does not move (the anchor below puts it
+                    // back).
                     if !self.chat_at_bottom()
                         && self
                             .timelines
@@ -3202,7 +3154,6 @@ impl SionApp {
                                 .then(a.display_name.cmp(&b.display_name))
                         });
                         self.details.insert(room, Arc::new(details));
-                        #[cfg(feature = "native-voice")]
                         self.sync_voice_display_names();
                     }
                     Err(error) => self.set_error(error),
@@ -3242,7 +3193,6 @@ impl SionApp {
             }
             Event::MessageRead {request,room,event,result}=>self.message_read(request,room,event,result),
             Event::Sion(event) => {
-                #[cfg(feature = "native-voice")]
                 if event.type_ == "com.sion.voice_kick"
                     && self.voice.room.as_ref() == Some(&event.salon)
                 {
@@ -3251,13 +3201,13 @@ impl SionApp {
                         .dispatch(crate::voice::VoiceCommand::ModerationEvent(event.clone()));
                 }
                 if event.type_ == sion_matrix::TYPE_SUPPRIME {
-                    // Tombstone : quitter, oublier et retirer la session de
-                    // l'historique, en direct comme à la synchro.
+                    // Tombstone: leave, forget and remove the session from the
+                    // history, live as well as at the synchronisation.
                     self.transcript_session_deleted(&event, cx);
                 } else if event.type_ == crate::transcription::V2_MARKER_EVENT_TYPE {
-                    // Projection v2 -> marqueur v1 pour la bannière et
-                    // l'historique d'affichage. Le lien est la source
-                    // autoritaire ; le start v2 seul ne montre rien.
+                    // v2 projection -> v1 marker for the banner and the display
+                    // history. The link is the authoritative source; the v2
+                    // start alone shows nothing.
                     if let Some(mapped) = crate::transcription::marker_as_session_event(&event) {
                         let entries = self.transcripts.entry(event.salon.clone()).or_default();
                         if !entries.iter().any(|entry| entry.event_id == mapped.event_id) {
@@ -3278,10 +3228,9 @@ impl SionApp {
                     if entries.len() > 2000 {
                         entries.drain(..entries.len() - 2000);
                     }
-                } else if event.content.get("com.sion.soundboard").is_some()
-                    || event.content.get("com.sion.meme").is_some()
-                {
-                    if self
+                } else if (event.content.get("com.sion.soundboard").is_some()
+                    || event.content.get("com.sion.meme").is_some())
+                    && self
                         .preferences
                         .panels
                         .iter()
@@ -3294,23 +3243,22 @@ impl SionApp {
                             term: String::new(),
                         });
                     }
-                }
             }
             Event::TranscriptHistory {
                 request,
                 room,
                 result,
             } => {
-                // Seule la réponse de la demande en vol (même id, même salon)
-                // est acceptée : un autre salon, un ancien essai ou une
-                // réponse d'avant déconnexion ne lève pas le chargement
-                // courant et ne repeuple pas le cache.
+                // Only the answer to the request in flight (same id, same room)
+                // is accepted: another room, an older attempt or an answer from
+                // before a sign-out neither ends the current loading nor fills
+                // the cache again.
                 let Some(result) = self.transcript_history.resolve(request, &room, result) else {
                     return;
                 };
                 if let Ok(events) = result {
-                    // Les marqueurs v2 deviennent la projection v1 que la
-                    // bannière et l'historique savent lire (comme en direct).
+                    // The v2 markers become the v1 projection that the banner
+                    // and the history can read (as live).
                     let events: Vec<_> = events
                         .into_iter()
                         .flat_map(|event| {
@@ -3323,18 +3271,17 @@ impl SionApp {
                             }
                         })
                         .collect();
-                    // Fusion, pas remplacement : des segments live peuvent être
-                    // arrivés après la requête (et un id ne doit exister qu'une
-                    // fois).
+                    // Merge, not replacement: live segments may have arrived
+                    // after the request (and an id must only exist once).
                     let merged = transcripts::merge_history(
                         self.transcripts.remove(&room).unwrap_or_default(),
                         events,
                     );
                     self.transcripts.insert(room, merged);
                 }
-                // En échec, le cache reste intact ; l'état d'erreur local est
-                // déjà posé par `resolve` et le bouton Réessayer relance une
-                // demande neuve.
+                // On a failure, the cache stays intact; the local error state
+                // is already set by `resolve` and the Retry button sends a new
+                // request.
             }
             Event::TranscriptSummaryPublished {
                 request,
@@ -3342,9 +3289,9 @@ impl SionApp {
                 session,
                 result,
             } => {
-                // Succès : un événement local rejoint le cache du salon de
-                // session pour que la lecture n'attende pas l'écho. Échec : le
-                // résultat local reste, l'erreur propose « Réessayer ».
+                // Success: a local event joins the cache of the session room so
+                // that the reading does not wait for the echo. Failure: the
+                // local result stays, the error offers "Retry".
                 self.transcript_summary_published(request, &room, &session, result);
             }
             Event::TranscriptDeleteFacts {
@@ -3394,18 +3341,17 @@ impl SionApp {
                     }
                 }
                 let active = account_devices::verification_active(trust.etape);
-                // Une demande qui démarre déplie la bannière (hors du panneau
-                // Compte), comme VerificationBanner.tsx.
+                // A request that starts unfolds the banner (outside the Account
+                // panel).
                 if active && !was_active {
                     self.verification_expanded = true;
                     self.verification_dismissed = false;
                 }
-                // Le téléphone connecté demande sa vérification : la modale QR
-                // laisse place à la bannière.
+                // The connected phone asks for its verification: the QR dialog
+                // gives way to the banner.
                 if active && (self.login_qr.is_some() || self.login_qr_connected.is_some()) {
                     self.close_login_qr(window);
-                    // Comme Tauri : `toggleAccountPanel()` referme le panneau
-                    // pour laisser voir la bannière.
+                    // The panel closes to let the banner show.
                     self.overlay = None;
                     self.previous_overlay = None;
                     self.verification_expanded = true;
@@ -3424,8 +3370,8 @@ impl SionApp {
                 self.memes = memes;
                 self.board_can_upload = can_upload;
                 self.refresh_board_shortcuts();
-                // Droits ou galerie relus : le formulaire ne survit pas à une
-                // perte d'écriture ni à un changement de board.
+                // Rights or gallery read again: the form survives neither a
+                // loss of the writing right nor a change of board.
                 let fermeture = self.voice_panel_invalider(self.board_can_upload);
                 if fermeture.generation.is_some() || fermeture.reference.is_some() {
                     self.voice_panel_fermeture(fermeture);
@@ -3446,19 +3392,18 @@ impl SionApp {
                     *entry = preview;
                 }
                 if self.link_previews.get(&url).is_some_and(Option::is_none) {
-                    // Échec : l'entrée part (plus jamais « None = définitif »),
-                    // et la garde `ready` empêche toute nouvelle demande avant
-                    // le cooldown court d'un aperçu.
+                    // Failure: the entry goes (`None` never means "final"), and
+                    // the `ready` guard prevents any new request before the
+                    // short cooldown of a preview.
                     self.link_previews.remove(&url);
                     self.link_preview_failed.note(&url);
                 }
                 if self.preferences.link_previews {
                     for (i, message) in self.active_messages().iter().enumerate() {
-                        if crate::links::first_url(&message.text).as_deref() == Some(url.as_str()) {
-                            if let Some(row) = albums::row_for_message(&self.chat_rows, i) {
+                        if crate::links::first_url(&message.text).as_deref() == Some(url.as_str())
+                            && let Some(row) = albums::row_for_message(&self.chat_rows, i) {
                                 self.list.splice(row..row + 1, 1);
                             }
-                        }
                     }
                 }
             }
@@ -3477,16 +3422,15 @@ impl SionApp {
                 self.persist();
             }
             Event::BoardTested { request, result } => {
-                if let Some(overlay) = &mut self.overlay {
-                    if overlay.data["test_request"].as_u64() == Some(request) {
+                if let Some(overlay) = &mut self.overlay
+                    && overlay.data["test_request"].as_u64() == Some(request) {
                         overlay.data["testing"] = json!(false);
                         overlay.error = result.err();
                     }
-                }
             }
             Event::Gifs { request, result } => {
-                if let Some(picker) = &mut self.emoji_picker {
-                    if picker.request == request && picker.gif {
+                if let Some(picker) = &mut self.emoji_picker
+                    && picker.request == request && picker.gif {
                         picker.gif_loading = false;
                         picker.task_finished();
                         match result {
@@ -3494,7 +3438,6 @@ impl SionApp {
                             Err(error) => picker.gif_error = Some(error),
                         }
                     }
-                }
             }
             Event::Completed { id, data } => {
                 if data["media_cache_purged"] == true {
@@ -3506,21 +3449,19 @@ impl SionApp {
                     self.image_requests.clear();
                     self.image_budget = Default::default();
                 }
-                if let Some(file) = data["import_preview"]["file"].as_str() {
-                    if self.overlay.as_ref().and_then(|o| o.request) != Some(id) {
+                if let Some(file) = data["import_preview"]["file"].as_str()
+                    && self.overlay.as_ref().and_then(|o| o.request) != Some(id) {
                         self.backend.dispatch(Action::DiscardImport(file.into()));
                         return;
                     }
-                }
-                if let Some(menu) = &mut self.member_menu {
-                    if menu.request == id {
+                if let Some(menu) = &mut self.member_menu
+                    && menu.request == id {
                         menu.data = data;
                         cx.notify();
                         return;
                     }
-                }
-                // Une demande d'accès n'ouvre rien (on n'est pas encore
-                // entré) ; un Espace rejoint se choisit dans le rail.
+                // A request to join opens nothing (not in yet); a joined space
+                // is chosen in the rail.
                 let knocked = data["knocked"] == true;
                 let joined_space = data["space"] == true && !knocked;
                 let created_room = data
@@ -3528,17 +3469,15 @@ impl SionApp {
                     .and_then(Value::as_str)
                     .filter(|_| !knocked && !joined_space)
                     .map(str::to_owned);
-                if joined_space {
-                    if let Some(space) = data["room"].as_str() {
+                if joined_space
+                    && let Some(space) = data["room"].as_str() {
                         self.preferences.active_space = Some(space.into());
                         self.persist();
                     }
-                }
-                if knocked {
-                    if let Some(room) = data["room"].as_str() {
+                if knocked
+                    && let Some(room) = data["room"].as_str() {
                         self.remember_knock(room);
                     }
-                }
                 if let Some(space) = data.get("space").and_then(Value::as_str) {
                     self.preferences.active_space = Some(space.into());
                     self.persist();
@@ -3570,15 +3509,15 @@ impl SionApp {
                             )
                     });
                 let completed_data_is_null = data.is_null();
-                // « Débloquer » ne rend rien : la liste est relue, sinon la
-                // personne débloquée restait affichée jusqu'à « Rafraîchir ».
+                // "Unblock" returns nothing: the list is read again, otherwise
+                // the unblocked person would stay displayed until "Refresh".
                 let completed_unignore = data.is_null()
                     && self.overlay.as_ref().is_some_and(|overlay| {
                         overlay.request == Some(id)
                             && matches!(overlay.kind, OverlayKind::Page(Page::Ignored))
                     });
-                if let Some(overlay) = &mut self.overlay {
-                    if overlay.request == Some(id) {
+                if let Some(overlay) = &mut self.overlay
+                    && overlay.request == Some(id) {
                         overlay.request = None;
                         overlay.error = None;
                         if matches!(overlay.kind, OverlayKind::Form(_))
@@ -3618,8 +3557,8 @@ impl SionApp {
                                 overlay.success = Some(t("gpui.ui.changes_saved").into());
                             }
                         } else if data.get("import_preview").is_some() {
-                            // La préparation garde le brouillon (source,
-                            // plages) et n'écrase pas les métadonnées.
+                            // The preparation keeps the draft (source, ranges)
+                            // and does not overwrite the metadata.
                             overlay.data["import_preview"] = data["import_preview"].clone();
                             overlay.data["import_fields"] = data["import_fields"].clone();
                         } else if (matches!(
@@ -3644,7 +3583,6 @@ impl SionApp {
                             overlay.data = data;
                         }
                     }
-                }
                 if let Some(metadata) = import_metadata {
                     self.apply_import_metadata(&metadata, window, cx);
                 }
@@ -3675,8 +3613,8 @@ impl SionApp {
                 }
                 if completed_device_removal {
                     self.account_notice = Some((true, t("settings.sessionDeleted").to_owned()));
-                    // Tauri recharge explicitement `loadSessions()` après
-                    // `deleteDevice` : sans cela la ligne supprimée resterait.
+                    // Read the sessions again after a deletion: without this
+                    // the deleted line would stay.
                     if self
                         .overlay
                         .as_ref()
@@ -3698,7 +3636,7 @@ impl SionApp {
                     cx.notify();
                     return;
                 }
-                // Nouveau mot de passe refusé : la règle en cause, en clair.
+                // New password refused: the rule in question, in plain words.
                 let message = login::password_error(message);
                 self.restoring = false;
                 self.login_busy = false;
@@ -3774,10 +3712,10 @@ impl SionApp {
                 self.notice = Some((message, Instant::now()));
             }
             Event::Preferences(mut preferences) => {
-                // Un profil importé ne transporte pas les profils de
-                // navigateur : ceux de cet appareil restent.
+                // An imported profile does not carry the browser profiles:
+                // those of this device stay.
                 preferences.video_sites = std::mem::take(&mut self.preferences.video_sites);
-                self.preferences = preferences;
+                self.preferences = *preferences;
                 self.palette = Palette::new(&self.preferences);
                 self.transcription_ready.borrow_mut().take();
                 Theme::change(
@@ -3795,9 +3733,9 @@ impl SionApp {
                 self.refresh_language(window, cx);
             }
             Event::AsrInstalled { preset, path } => {
-                // Installation, sélection ou suppression : invalider même
-                // quand le preset ne change pas, sinon un modèle supprimé
-                // laisserait le bouton disponible sur un cache périmé.
+                // Installation, selection or deletion: invalidate even when the
+                // preset does not change, otherwise a deleted model would leave
+                // the button available on a stale cache.
                 self.transcription_ready.borrow_mut().take();
                 if self.preferences.transcription_preset == preset {
                     self.preferences.transcription_model = path;
@@ -3810,8 +3748,8 @@ impl SionApp {
                 self.persist();
             }
             Event::CameraBackground { request, result } => {
-                // Un résultat d'une demande remplacée, d'une modale fermée ou
-                // d'une ancienne session ne touche à rien.
+                // A result of a replaced request, a closed dialog or an older
+                // session touches nothing.
                 if !self.camera_background_requests.accept(request) {
                     return;
                 }
@@ -3820,9 +3758,9 @@ impl SionApp {
                         if let Some(modal) = self.camera_modal.as_mut() {
                             modal.local_error = None;
                         }
-                        // Même chemin versionné que le panneau : le fond importé
-                        // est appliqué et nommé en une seule version. Rien n'est
-                        // persisté avant l'ACK du moteur.
+                        // Same versioned path as the panel: the imported
+                        // background is applied and named in a single version.
+                        // Nothing is persisted before the ACK of the engine.
                         let next = crate::camera_effects_service::patch(
                             self.camera_effects.editing.clone(),
                             "background",
@@ -3856,8 +3794,8 @@ impl SionApp {
                 operation,
                 percent,
             } => {
-                if let Some(overlay) = &mut self.overlay {
-                    if overlay.request == Some(id) {
+                if let Some(overlay) = &mut self.overlay
+                    && overlay.request == Some(id) {
                         overlay.success =
                             Some(if matches!(overlay.kind, OverlayKind::Page(Page::About)) {
                                 format!("{} {percent} %", t("gpui.advanced.installing"))
@@ -3865,7 +3803,6 @@ impl SionApp {
                                 format!("{operation} : {percent} %")
                             });
                     }
-                }
             }
             Event::ShortcutsActive(generation, active) => {
                 if crate::shortcuts::is_current(generation) {
@@ -3910,7 +3847,7 @@ impl SionApp {
                 // Preserve the original filename rather than showing a cache key.
                 self.open_file(path, Some(name), window, cx);
             }
-            // Toujours consommé en amont par `image_copied_event`.
+            // Always consumed earlier by `image_copied_event`.
             Event::ImageCopied { .. } => {}
             Event::MediaFailed { request, message } => {
                 if self.inline_failed(request,message.clone()) { cx.notify();return }
@@ -3918,12 +3855,13 @@ impl SionApp {
                     return;
                 }
                 self.opening_media = None;
-                // Une galerie dont l'image échoue ne doit pas rester bloquée
-                // sur un voile sans contenu ni contrôle utile.
+                // A gallery whose picture fails must not stay stuck on a veil
+                // without content nor a useful control.
                 if self.image_gallery.is_some() {
                     self.image_gallery = None;
-                    // Aperçu détaché : rendre la surface d'origine au lieu de
-                    // laisser le fil sans la visionneuse qui l'avait ouvert.
+                    // Detached preview: give the original surface back instead
+                    // of leaving the timeline without the viewer that opened
+                    // it.
                     if self.overlay.is_none() {
                         self.overlay = self.previous_overlay.take();
                     }
@@ -3968,9 +3906,8 @@ impl SionApp {
                     kind: OverlayKind::Player(player),
                     ..
                 }) = &self.overlay
-                {
-                    if player.id == id {
-                        if let Some(mut image) = player.take_frame() {
+                    && player.id == id
+                        && let Some(mut image) = player.take_frame() {
                             if let Some(old) = &self.player_image {
                                 let reused = Arc::get_mut(&mut image)
                                     .is_some_and(|next| window.reuse_image(old, next));
@@ -3980,8 +3917,6 @@ impl SionApp {
                             }
                             self.player_image = Some(image);
                         }
-                    }
-                }
             }
             Event::PreviewImage {
                 request,
@@ -4008,9 +3943,10 @@ impl SionApp {
             }
             Event::Image { url, image } => {
                 if image.is_none() {
-                    // Échec : l'URL quitte les demandes en vol et n'est
-                    // redemandée qu'après le cooldown (ou à la reconnexion),
-                    // au lieu de rester bloquée jusqu'au redémarrage.
+                    // Failure: the URL leaves the requests in flight and is
+                    // only requested again after the cooldown (or at the
+                    // reconnection), instead of staying blocked until a
+                    // restart.
                     self.image_requests.remove(&url);
                     self.image_failed.note(&url);
                 }
@@ -4038,18 +3974,16 @@ impl SionApp {
                     );
                 }
             }
-            #[cfg(feature = "native-voice")]
-            Event::Voice(crate::voice::VoiceEvent::State(ref state)) if self.voice == *state => {
+            Event::Voice(crate::voice::VoiceEvent::State(ref state)) if self.voice == **state => {
                 return;
             }
-            #[cfg(feature = "native-voice")]
             Event::Voice(event) => self.receive_voice(event, window, cx),
         }
         cx.notify();
     }
 
-    /// Identité Matrix courante : celle de `Connecte`, sinon la dernière
-    /// connue — une coupure ou une reconnexion ne doit pas effacer l'espace.
+    /// Current Matrix identity: that of `Connecte`, otherwise the last known
+    /// one: a cut or a reconnection must not erase the workspace.
     fn compte(&self) -> Option<(&str, &str)> {
         match &self.connection {
             EtatConnexion::Connecte {
@@ -4068,11 +4002,9 @@ impl SionApp {
         self.compte().map_or("", |(utilisateur, _)| utilisateur)
     }
 
-    /// Ce qu'il faut savoir d'un message pour décider de l'annoncer : Tauri
-    /// n'alerte ni dans le salon d'administration, ni dans une salle où répond
-    /// le robot, ni pour un message du robot
-    /// (`useMatrixStore` : `botDansLaSalle || roomId === findAdminRoom()`,
-    /// puis `isAdminBot`).
+    /// What must be known about a message to decide whether to announce it: no
+    /// alert in the administration room, nor in a room where the bot answers,
+    /// nor for a message of the bot.
     fn message_context<'a>(
         &'a self,
         room: &'a str,
@@ -4091,10 +4023,9 @@ impl SionApp {
         }
     }
 
-    /// Le robot d'administration répond-il dans ce salon ? Tauri lit
-    /// `getJoinedMembers()` ; ici, les détails chargés du salon et son fil
-    /// suffisent, et reconnaissent la salle de commandes comme le MP du robot
-    /// avant même de l'avoir ouvert.
+    /// Does the administration bot answer in this room? The loaded details of
+    /// the room and its timeline are enough, and recognise the command room as
+    /// well as the direct message of the bot even before it was opened.
     fn admin_bot_in_room(&self, room: &str) -> bool {
         self.details.get(room).is_some_and(|details| {
             details
@@ -4145,8 +4076,8 @@ impl SionApp {
                 })
             })
         });
-        // Fils : une réponse dans un fil suivi notifie comme une réponse ; la
-        // citation de repli d'un fil non suivi n'en est pas une.
+        // Threads: a reply in a followed thread notifies like a reply; the
+        // fallback quote of a thread that is not followed is not one.
         let reply = match &message.thread {
             Some(thread) => {
                 let reads = self.thread_reads(&timeline.salon);
@@ -4155,10 +4086,7 @@ impl SionApp {
             }
             None => reply_to_me,
         };
-        #[cfg(feature = "native-voice")]
         let voice = self.voice.room.as_ref() == Some(&timeline.salon);
-        #[cfg(not(feature = "native-voice"))]
-        let voice = false;
         if !crate::notifications::should_alert(
             self.message_context(&timeline.salon, &message.sender_id),
             &self.preferences.notification_mode,
@@ -4218,19 +4146,18 @@ impl SionApp {
             .and_then(|id| self.details.get(id))
             .is_some_and(|details| details.peut_ecrire)
     }
-    /// Vrai seulement quand une modale recouvre réellement le chat.
+    /// True only when a dialog really covers the chat.
     ///
-    /// À utiliser partout où l'on désactive un geste du chat ou du composeur :
-    /// les panneaux latéraux Paramètres et Compte laissent le chat utilisable
-    /// chez Tauri, alors qu'une `Form` ou une page modale non.
-    #[cfg(feature = "native-voice")]
+    /// To use wherever a gesture of the chat or of the composer is disabled:
+    /// the Settings and Account side panels leave the chat usable, while a
+    /// `Form` or a modal page does not.
     fn blocking_overlay(&self) -> bool {
         if self.camera_modal.is_some() {
             return true;
         }
-        // Pendant un décodage intra-galerie, `overlay` est None mais le voile
-        // de la visionneuse possède déjà la fenêtre : composeur, collage et
-        // glisser doivent rester bloqués.
+        // During a decoding within the gallery, `overlay` is None but the veil
+        // of the viewer already owns the window: composer, pasting and dragging
+        // must stay blocked.
         if self.image_gallery.is_some() {
             return true;
         }
@@ -4239,15 +4166,6 @@ impl SionApp {
             .is_some_and(|overlay| overlay.kind.blocks_chat())
     }
 
-    #[cfg(not(feature = "native-voice"))]
-    fn blocking_overlay(&self) -> bool {
-        if self.image_gallery.is_some() {
-            return true;
-        }
-        self.overlay
-            .as_ref()
-            .is_some_and(|overlay| overlay.kind.blocks_chat())
-    }
     fn can_manage(&self) -> bool {
         self.preferences
             .active_room
@@ -4259,9 +4177,9 @@ impl SionApp {
         self.backend.save_preferences(&self.preferences);
     }
 
-    /// Une session s'ouvre pour `user` : les réglages d'un autre compte sont
-    /// vidés. Le salon et le vocal « au démarrage » ne valent que pour une
-    /// session reprise (`connue`), pas pour qui vient de se connecter.
+    /// A session opens for `user`: the settings of another account are emptied.
+    /// The room and the voice "at startup" only hold for a resumed session
+    /// (`connue`), not right after a sign-in.
     fn own_preferences(
         &mut self,
         user: &str,
@@ -4288,7 +4206,7 @@ impl SionApp {
         self.edit = None;
         self.composer.update(cx, |input, cx| input.set_value("", window, cx));
         self.backend
-            .dispatch(Action::Shortcuts(self.preferences.clone()));
+            .dispatch(Action::Shortcuts(Box::new(self.preferences.clone())));
         self.sync_voice_settings();
         self.persist();
     }
@@ -4299,9 +4217,9 @@ impl SionApp {
         self.list.reset(self.chat_rows.len() + self.active_pending_rows().count());
     }
 
-    /// Remonte l'historique du salon ouvert tant que son fil est trop court
-    /// pour défiler (voir `wants_history`) : à chaque fil reçu et après
-    /// chaque page chargée, jusqu'à remplir la vue ou atteindre le début.
+    /// Loads the history of the open room as long as its timeline is too short
+    /// to scroll (see `wants_history`): at each received timeline and after
+    /// each loaded page, until the view is filled or the start is reached.
     fn fill_history(&mut self, room: &str) {
         if self.preview_mode
             || self.history_loading.is_some()
@@ -4320,12 +4238,12 @@ impl SionApp {
         self.backend.dispatch(Action::More(room.to_owned()));
     }
 
-    /// Messages en attente qui ont leur propre ligne en bas du fil : les
-    /// nouveaux messages du salon ouvert. Une modification en attente
-    /// s'affiche sur le message qu'elle modifie.
+    /// Waiting messages that have their own line at the bottom of the timeline:
+    /// the new messages of the open room. A waiting edit shows on the message
+    /// it changes.
     fn active_pending_rows(&self) -> impl Iterator<Item = &PendingMessage> {
         let room = self.preferences.active_room.as_deref();
-        // Fils à part : un envoi dans un fil s'affiche dans son fil.
+        // Separate threads: a sending in a thread shows in its thread.
         let separate = self.threads_separate();
         self.pending.iter().filter(move |p| {
             Some(p.room.as_str()) == room && p.edit.is_none() && !(separate && p.thread.is_some())
@@ -4367,7 +4285,7 @@ impl SionApp {
             self.stop_inline(window);
         }
         if self.preferences.active_room.as_ref() != Some(&room) {
-            // Revenir dans un salon redonne sa chance à l'historique.
+            // Coming back to a room gives the history another chance.
             self.history_failed = None;
             self.history_fill_from = None;
         }
@@ -4384,15 +4302,15 @@ impl SionApp {
         {
             return;
         }
-        // Le texte en cours reste là où il a été écrit (salon ou fil) ; un
-        // fil ouvert se referme, le nouveau salon s'ouvre sur ses messages.
+        // The text in progress stays where it was written (room or thread); an
+        // open thread closes, the new room opens on its messages.
         self.stash_composer(cx);
         self.thread_panel.open = None;
         self.thread_panel.room_seen = None;
         self.thread_panel.menu = false;
         self.emoji_picker = None;
-        // Un menu de message ancré sur une autre conversation ne survit pas au
-        // changement de salon : sa cible a disparu de l'écran.
+        // A message menu anchored to another conversation does not survive a
+        // change of room: its target is gone from the screen.
         if self.message_menu.take().is_some() {
             self.after_message_menu_closed();
         }
@@ -4422,8 +4340,9 @@ impl SionApp {
         });
         self.chat_rows = self.chat_groups(self.active_messages());
         self.list = ListState::new(self.chat_rows.len(), ListAlignment::Bottom, px(600.));
-        // Salon neuf : la vue repart collée au bas, la flèche n'a rien à
-        // signaler et le point rouge du salon précédent ne la suit pas.
+        // New room: the view starts stuck to the bottom again, the arrow has
+        // nothing to report and the red dot of the previous room does not
+        // follow.
         self.chat_new_below = false;
         if self.selecting_rooms.insert(room.clone()) {
             self.backend.dispatch(Action::Select(room.clone()));
@@ -4455,8 +4374,8 @@ impl SionApp {
             self.sounds.clear();
             self.memes.clear();
             self.board_can_upload = false;
-            // Le board a changé : le formulaire Voix de l'ancien board est
-            // fermé et sa génération annulée avant toute nouvelle requête.
+            // The board changed: the Voice form of the old board is closed and
+            // its generation cancelled before any new request.
             let fermeture = self.voice_panel_invalider(false);
             self.voice_panel_fermeture(fermeture);
             self.backend.dispatch(Action::Query {
@@ -4468,9 +4387,9 @@ impl SionApp {
         }
     }
 
-    /// Relit la board affichée 400 ms plus tard : une rafale de changements
-    /// (plusieurs ajouts, une suppression et sa rédaction) ne coûte qu'une
-    /// lecture.
+    /// Reads the displayed board again 400 ms later: a burst of changes
+    /// (several additions, a deletion and its redaction) only costs one
+    /// reading.
     fn schedule_board_reload(&mut self, cx: &mut Context<Self>) {
         if self.board_reload_pending {
             return;
@@ -4532,10 +4451,10 @@ impl SionApp {
             .child(text.into())
     }
 
-    /// Ouvre Paramètres → Audio et amène la carte transcription dans la vue.
-    /// Le défilement est calculé après la frame qui vient de mesurer la page :
-    /// les bornes de la carte et celles de la zone défilante « settings »
-    /// sont alors à jour, sans dépendre d'un offset codé en dur.
+    /// Opens Settings → Audio and brings the transcription card into view. The
+    /// scroll is computed after the frame that has just measured the page: the
+    /// bounds of the card and those of the "settings" scrolling area are then
+    /// up to date, without a hard-coded offset.
     pub(super) fn open_transcription_settings(
         &mut self,
         window: &mut Window,
@@ -4574,11 +4493,11 @@ impl SionApp {
         if self.login_action(&action, window, cx) {
             return;
         }
-        // Les contrôles privés n'ont pas de session : le vote et la clôture
-        // sont journalisés puis court-circuités, comme les envois de formulaire.
+        // The private checks have no session: the vote and the closing are
+        // logged then short-circuited, like the form sendings.
         #[cfg(debug_assertions)]
-        if self.preview_mode {
-            if let UiAction::Mutate(
+        if self.preview_mode
+            && let UiAction::Mutate(
                 kind @ (Mutation::Poll | Mutation::Vote | Mutation::EndPoll),
                 target,
                 payload,
@@ -4597,7 +4516,6 @@ impl SionApp {
                 cx.notify();
                 return;
             }
-        }
         match action {
             UiAction::AdminSection(section) => self.open_admin_section(section, window, cx),
             UiAction::AdminAccountFilter(filter) => {
@@ -4647,11 +4565,10 @@ impl SionApp {
                 self.open_space_dialog(room, spaces::SpaceTab::General, window, cx);
             }
             UiAction::AdminChoice(k, v) => {
-                if let Some(o) = &mut self.overlay {
-                    if o.request.is_none() {
+                if let Some(o) = &mut self.overlay
+                    && o.request.is_none() {
                         o.flags.insert(k, v);
                     }
-                }
             }
             UiAction::InlinePlay {
                 room,
@@ -4729,8 +4646,8 @@ impl SionApp {
                         "account-banner",
                         if clear { "remove" } else { "pick" },
                     );
-                    // L'aperçu n'a pas de sélecteur de fichiers : l'éditeur
-                    // 3:1 s'ouvre sur une image déterministe (harnais).
+                    // The preview has no file picker: the 3:1 editor opens on a
+                    // deterministic picture (harness).
                     #[cfg(debug_assertions)]
                     if !clear {
                         self.open_crop(
@@ -4743,8 +4660,8 @@ impl SionApp {
                     }
                     self.banner_uploading = true;
                 } else {
-                    // Occupé pendant le sélecteur (pas de second sélecteur),
-                    // puis pendant le téléversement après recadrage.
+                    // Busy during the picker (no second picker), then during
+                    // the upload after the crop.
                     self.banner_uploading = true;
                     self.backend.dispatch(Action::ProfileBanner(clear));
                 }
@@ -4895,19 +4812,18 @@ impl SionApp {
                 self.preferences.notification_mode = mode;
                 self.persist();
             }
-            #[cfg(all(debug_assertions, feature = "native-voice"))]
+            #[cfg(debug_assertions)]
             UiAction::Popout(key) => {
                 self.backend.voice.net.lock_or_recover().insert(key.clone());
                 let frame = self.stream_frame(&key);
                 let suspended = self.stream_suspended(&key);
-                if let Some(handle) = self.popouts.get(&key) {
-                    if handle
+                if let Some(handle) = self.popouts.get(&key)
+                    && handle
                         .update(cx, |_, window, _| window.activate_window())
                         .is_ok()
                     {
                         return;
                     }
-                }
                 let bounds = Bounds::centered(None, size(px(800.), px(450.)), cx);
                 match cx.open_window(
                     WindowOptions {
@@ -4992,9 +4908,9 @@ impl SionApp {
                 self.space_join_error = None;
                 #[cfg(debug_assertions)]
                 if self.preview_mode {
-                    // Aperçu : le payload complet (serveurs `via` compris)
-                    // est écrit pour le harnais, puis la fenêtre se ferme
-                    // comme après une adhésion réussie.
+                    // Preview: the complete payload (`via` servers included) is
+                    // written for the harness, then the window closes as after
+                    // a successful joining.
                     let _ = std::fs::write(
                         self.backend.directory.join("preview-choose-join.json"),
                         json!({ "space": space, "rooms": fields["rooms"].clone() }).to_string(),
@@ -5087,8 +5003,8 @@ impl SionApp {
             UiAction::MarkRoomRead(room) => {
                 self.mark_room_read(&room);
                 #[cfg(debug_assertions)]
-                if self.preview_mode {
-                    if let Ok(mut file) = std::fs::OpenOptions::new()
+                if self.preview_mode
+                    && let Ok(mut file) = std::fs::OpenOptions::new()
                         .create(true)
                         .append(true)
                         .open(self.backend.directory.join("preview-room-actions.jsonl"))
@@ -5097,16 +5013,15 @@ impl SionApp {
                         let _ =
                             writeln!(file, "{}", json!({ "action": "mark-read", "room": room }));
                     }
-                }
                 cx.notify();
             }
             UiAction::RoomCopyLink(link) => {
                 cx.write_to_clipboard(ClipboardItem::new_string(link.clone()));
                 #[cfg(debug_assertions)]
                 if self.preview_mode {
-                    // Relecture par la même plateforme : le vérificateur voit
-                    // que l'écriture a bien atteint le presse-papiers, pas
-                    // seulement que l'action a été construite.
+                    // Read back through the same platform: the checker sees
+                    // that the write did reach the clipboard, not only that the
+                    // action was built.
                     let clipboard = cx
                         .read_from_clipboard()
                         .and_then(|item| item.text())
@@ -5278,15 +5193,13 @@ impl SionApp {
                 self.forget_preview_bounds("clean-dms");
                 cx.notify();
             }
-            #[cfg(feature = "native-voice")]
             UiAction::ShareFloat => {
                 self.preferences.layout.share_floating = true;
                 self.persist();
                 cx.notify();
             }
-            #[cfg(feature = "native-voice")]
             UiAction::ShareStep(pas) => {
-                // Mêmes partages que les onglets : ceux en fenêtre n'y sont pas.
+                // Same shares as the tabs: those in a window are not among them.
                 let total = self.share_keys().len();
                 if total > 0 {
                     let courant = self.share_index.min(total - 1) as i32;
@@ -5295,9 +5208,7 @@ impl SionApp {
                     cx.notify();
                 }
             }
-            #[cfg(feature = "native-voice")]
             UiAction::SetShareMute(key, muted) => self.set_share_mute(&key, muted, cx),
-            #[cfg(feature = "native-voice")]
             UiAction::SetShareVolume(key, volume) => {
                 self.preferences
                     .share_volumes
@@ -5312,10 +5223,9 @@ impl SionApp {
                     ));
                 cx.notify();
             }
-            #[cfg(feature = "native-voice")]
             UiAction::HideShare(key) => {
-                // Masquer coupe vraiment le flux (le SFU cesse de l'envoyer),
-                // pas seulement l'affichage.
+                // Hiding really cuts the stream (the SFU stops sending it), not
+                // only the display.
                 let visible = self.hidden_shares.remove(&key);
                 if !visible {
                     self.hidden_shares.insert(key.clone());
@@ -5326,7 +5236,6 @@ impl SionApp {
                 self.sync_video_view();
                 cx.notify();
             }
-            #[cfg(feature = "native-voice")]
             UiAction::ShareFullscreen(key) => {
                 let open = self.fullscreen_share.as_deref() != Some(key.as_str());
                 let mut net = self.backend.voice.net.lock_or_recover();
@@ -5337,25 +5246,21 @@ impl SionApp {
                 }
                 drop(net);
                 self.fullscreen_share = open.then_some(key);
-                // Plein écran du système, pas seulement de la fenêtre : le
-                // partage occupe l'écran entier, barre des tâches comprise.
+                // Full screen of the system, not only of the window: the share
+                // takes the whole screen, taskbar included.
                 window.toggle_fullscreen();
                 self.sync_video_view();
                 cx.notify();
             }
-            #[cfg(feature = "native-voice")]
             UiAction::Pip(key) => self.act(UiAction::PipMany(vec![key]), window, cx),
-            #[cfg(feature = "native-voice")]
             UiAction::PipMany(keys) => {
                 let focus = popout::default_focus(keys.iter());
                 self.act(UiAction::PipManyFocus { keys, focus }, window, cx);
             }
-            #[cfg(feature = "native-voice")]
             UiAction::PipManyFocus { keys, focus } => {
-                // Détacher une caméra agrandie referme l'agrandissement :
-                // `CameraStrip.tsx` fait `setSelected(null)` dans `detach`
-                // comme dans `detachSystem`, sinon la même caméra resterait
-                // peinte en grand derrière le PiP.
+                // Detaching an enlarged camera closes the enlargement,
+                // otherwise the same camera would stay painted large behind the
+                // PiP.
                 if self
                     .camera_expanded
                     .as_deref()
@@ -5376,12 +5281,12 @@ impl SionApp {
                 if tiles.is_empty() {
                     return;
                 }
-                // Une fenêtre existe déjà pour un des flux : c'est la même
-                // fenêtre qui est resynchronisée (tuiles, focus, routage par
-                // clé). Un flux ajouté n'est jamais abandonné au profit d'un
-                // simple « premier plan ».
-                if let Some(handle) = keys.iter().find_map(|key| self.pips.get(key)).copied() {
-                    if handle
+                // A window already exists for one of the streams: the same
+                // window is synchronised again (tiles, focus, routing by key).
+                // An added stream is never dropped in favour of a simple "bring
+                // to the front".
+                if let Some(handle) = keys.iter().find_map(|key| self.pips.get(key)).copied()
+                    && handle
                         .update(cx, |view, window, cx| {
                             view.sync_tiles(tiles.clone(), focus.clone(), window, cx);
                             window.activate_window();
@@ -5389,8 +5294,8 @@ impl SionApp {
                         .is_ok()
                     {
                         for key in &keys {
-                            if let Some(other) = self.pips.get(key).copied() {
-                                if other != handle {
+                            if let Some(other) = self.pips.get(key).copied()
+                                && other != handle {
                                     let key = key.clone();
                                     let _ = other.update(cx, |view, window, cx| {
                                         if view.remove(&key, window, cx) {
@@ -5398,18 +5303,15 @@ impl SionApp {
                                         }
                                     });
                                 }
-                            }
                             self.pips.insert(key.clone(), handle);
                         }
                         self.sync_video_view();
                         cx.notify();
                         return;
                     }
-                }
-                // Petite fenêtre au-dessus du reste : `WindowKind::PopUp` est
-                // le seul type que cette GPUI place au premier plan. Une
-                // seule tuile reprend la taille du PiP Tauri (480×270) ;
-                // plusieurs gardent les formats côte à côte / 2×2.
+                // Small window above the rest: `WindowKind::PopUp` is the only
+                // type that this GPUI puts in the foreground. A single tile
+                // takes 480×270; several keep the side by side / 2×2 formats.
                 let layout = self.preferences.layout.clone();
                 let saved_size = layout.pip_size.and_then(|sz| {
                     (sz[0].is_finite()
@@ -5431,8 +5333,9 @@ impl SionApp {
                 } else {
                     normal_size
                 };
-                // Position restaurée puis aimantée à un coin (seuil 48 px).
-                // Sous Wayland, le compositeur peut l'ignorer : sans recours.
+                // Position restored then snapped to a corner (48 px threshold).
+                // Under Wayland, the compositor may ignore it: nothing can be
+                // done.
                 let raw_origin = layout
                     .pip_origin
                     .map(|o| point(px(o[0]), px(o[1])))
@@ -5443,8 +5346,9 @@ impl SionApp {
                     }
                     None => raw_origin,
                 };
-                // Le PiP lit le son dans les préférences et publie le pointeur
-                // par le moteur voix, sans que `popout` en dépende.
+                // The PiP reads the sound from the preferences and publishes
+                // the pointer through the voice engine, without `popout`
+                // depending on it.
                 let voice = self.backend.voice.clone();
                 let publish: Arc<dyn Fn(String, String, f32, f32) + Send + Sync> = {
                     let voice = voice.clone();
@@ -5460,8 +5364,8 @@ impl SionApp {
                     .profile_name
                     .clone()
                     .unwrap_or_else(|| self.user_id().to_string());
-                // Son initial du flux focalisé : un rendu ne peut pas lire
-                // l'application (la fenêtre s'ouvre pendant son emprunt).
+                // Initial sound of the focused stream: a render cannot read the
+                // application (the window opens while it is borrowed).
                 let muted = focus
                     .clone()
                     .filter(|key| keys.iter().any(|wanted| wanted == key))
@@ -5498,8 +5402,8 @@ impl SionApp {
                     },
                 ) {
                     Ok(handle) => {
-                        // Une même fenêtre pour chaque partage de la grille :
-                        // les images de chacun y sont routées par clé.
+                        // A same window for each share of the grid: the
+                        // pictures of each one are routed there by key.
                         for key in keys {
                             self.pips.insert(key, handle);
                         }
@@ -5525,9 +5429,8 @@ impl SionApp {
                 }
                 self.select_room(room, window, cx);
             }
-            // Un Espace en invitation n'a rien à montrer avant d'être rejoint :
-            // sa carte d'invitation, sans quitter l'Espace en cours (Tauri
-            // ouvrait de même « gérer » sur l'invitation).
+            // A space on invitation has nothing to show before it is joined:
+            // its invitation card, without leaving the current space.
             UiAction::Space(Some(space)) if self.invited_space(&space) => {
                 self.open_space_dialog(space, spaces::SpaceTab::General, window, cx);
             }
@@ -5582,27 +5485,15 @@ impl SionApp {
                     "share-mosaic" => {
                         self.preferences.layout.share_mosaic = value == "on";
                         self.persist();
-                        #[cfg(feature = "native-voice")]
                         self.sync_video_view();
                     }
                     "share-cursor" => {
                         let enabled = value == "on";
                         self.preferences.layout.share_cursor = enabled;
                         self.persist();
-                        // Garde de publication et expire ciblé au passage OFF,
-                        // synchrones pour qu'un mouvement immédiat ne parte pas.
+                        // Publication guard and targeted expiry when turned OFF,
+                        // synchronous so that an immediate move does not leave.
                         self.backend.voice.set_share_cursor(enabled);
-                    }
-                    "share-mute" => {
-                        self.preferences.share_muted = value == "on";
-                        self.persist();
-                        // Applique tout de suite : le mélangeur reprend le
-                        // nouveau gain sur chaque piste de partage.
-                        self.backend.voice.dispatch(
-                            crate::voice::VoiceCommand::ParticipantVolumes(
-                                self.preferences.clone(),
-                            ),
-                        );
                     }
                     "share-height" => {
                         if let Ok(value) = value.parse::<f32>() {
@@ -5614,8 +5505,8 @@ impl SionApp {
                         self.preferences.layout = crate::layout::DesktopLayout::default();
                         self.preferences.layout.backgrounds = backgrounds;
                         self.preferences.panel_positions.clear();
-                        // Le layout par défaut réactive « souris partagée » :
-                        // la garde du moteur doit suivre la préférence.
+                        // The default layout turns "shared mouse" on again: the
+                        // guard of the engine must follow the preference.
                         self.backend
                             .voice
                             .set_share_cursor(self.preferences.layout.share_cursor);
@@ -5652,7 +5543,7 @@ impl SionApp {
                         } else {
                             "conversation".into()
                         };
-                        // Ce qui a été lu dans le salon l'a été dans ses fils.
+                        // What was read in the room was read in its threads.
                         self.catch_up_thread_markers();
                         self.refresh_list();
                     }
@@ -5684,9 +5575,9 @@ impl SionApp {
             UiAction::Panel(panel) => {
                 if self.preferences.panels.iter().any(|p| p == panel) {
                     self.preferences.panels.retain(|p| p != panel);
-                    // La croix du module détenait le focus : il retourne à
-                    // l'ouvreur, ou à l'application si rien n'était focalisé
-                    // (`PanneauLateral.tsx:46-50`).
+                    // The cross of the module held the focus: it goes back to
+                    // the opener, or to the application when nothing was
+                    // focused.
                     if self.panel_close_focused(panel, window) {
                         match self.disposition.return_focus.take() {
                             Some(handle) => handle.focus(window, cx),
@@ -5697,9 +5588,10 @@ impl SionApp {
                 } else {
                     self.preferences.panels.push(panel.into());
                     self.disposition.return_focus = window.focused(cx);
-                    // Le focus va à la croix du module ouvert dès maintenant :
-                    // attendre son rendu laissait la croix du module précédent
-                    // focalisée quand deux modules s'enchaînaient.
+                    // The focus goes to the cross of the open module right now:
+                    // waiting for its render would leave the cross of the
+                    // previous module focused when two modules follow each
+                    // other.
                     self.disposition.pending_focus = None;
                     let close = self.disposition_focus(&format!("close-{panel}"), cx);
                     close.focus(window, cx);
@@ -5711,15 +5603,15 @@ impl SionApp {
                         .iter()
                         .any(|open| open == "transcription")
                 {
-                    // Fermer le module abandonne la génération en vol, mais
-                    // garde les compte-rendus déjà obtenus : les rouvrir ne
-                    // relance jamais le modèle.
+                    // Closing the module gives the generation in flight up, but
+                    // keeps the summaries already obtained: opening them again
+                    // never runs the model again.
                     self.transcript_summary_panel_closed();
                 }
                 if panel == "soundboard" || panel == "memeboard" {
                     self.update_board();
-                    // Module refermé : plus aucune surface pour le formulaire
-                    // Voix, il est fermé (une génération en vol est annulée).
+                    // Module closed: no surface left for the Voice form, it is
+                    // closed (a generation in flight is cancelled).
                     let soundboard_open = self
                         .preferences
                         .panels
@@ -5729,29 +5621,26 @@ impl SionApp {
                         let fermeture = self.voice_panel.fermer();
                         self.voice_panel_fermeture(fermeture);
                         self.voice_panel_purger_sondes();
-                        cx.notify();
                     } else {
                         let fermeture = self.voice_panel_invalider(self.board_can_upload);
                         self.voice_panel_fermeture(fermeture);
-                        cx.notify();
                     }
+                    cx.notify();
                 }
                 if let Some(room) = &self.preferences.active_room {
-                    if panel == "pins" {
-                        if !self.preview_mode {
+                    if panel == "pins"
+                        && !self.preview_mode {
                             self.backend.dispatch(Action::Pins(room.clone()));
                         }
-                    }
                     if panel == "transcription" {
-                        // Le module suit le vocal *connecté*, pas le salon
-                        // texte actif : un salon différent ne doit jamais
-                        // fournir le corpus de la réunion. Une demande déjà en
-                        // vol pour ce salon n'est pas doublée.
-                        if let Some(voice_room) = self.transcript_voice_room() {
-                            if !self.preview_mode {
+                        // The module follows the *connected* voice, not the
+                        // active text room: a different room must never provide
+                        // the corpus of the meeting. A request already in
+                        // flight for this room is not doubled.
+                        if let Some(voice_room) = self.transcript_voice_room()
+                            && !self.preview_mode {
                                 self.request_transcript_history(voice_room);
                             }
-                        }
                     }
                 }
                 self.persist();
@@ -5814,8 +5703,8 @@ impl SionApp {
                 self.persist();
             }
             UiAction::Page(page) => {
-                // La liste du canal par défaut appartient à l'onglet Général :
-                // changer de page la referme, sans laisser un panneau orphelin.
+                // The list of the default room belongs to the General tab:
+                // changing the page closes it, without leaving an orphan panel.
                 self.default_channel_open = false;
                 self.open_page(page, window, cx)
             }
@@ -5827,8 +5716,9 @@ impl SionApp {
             }
             UiAction::ShareOptions(editing) => {
                 self.open_share_options(editing);
-                // Le popover du menu ⋯ garde le focus après son choix : la
-                // fenêtre le reprend pour qu'Échap et les raccourcis vivent.
+                // The popover of the ⋯ menu keeps the focus after its choice:
+                // the window takes it back so that Escape and the shortcuts
+                // work.
                 self.focus.focus(window, cx);
                 cx.notify();
             }
@@ -5864,8 +5754,8 @@ impl SionApp {
             UiAction::Close => {
                 self.default_channel_open = false;
                 if self.crop.is_some() {
-                    // L'éditeur de recadrage passe devant tout : Échap le
-                    // referme avant la surface qui l'a ouvert.
+                    // The cropping editor comes before everything: Escape
+                    // closes it before the surface that opened it.
                     self.crop_cancel(window, cx);
                     cx.notify();
                     return;
@@ -5887,9 +5777,9 @@ impl SionApp {
                     cx.notify();
                     return;
                 }
-                // L'assistant d'accueil ne se ferme que par « Terminer » :
-                // Échap ne doit pas non plus donner le focus au composeur
-                // caché derrière lui.
+                // The welcome assistant only closes through "Finish": Escape
+                // must not give the focus to the composer hidden behind it
+                // either.
                 if self.onboarding.is_some() && self.overlay.is_none() {
                     cx.notify();
                     return;
@@ -5906,9 +5796,9 @@ impl SionApp {
                     return;
                 }
                 if self.admin_close_level() {
-                    // Le champ de recherche du dialogue peut détenir le focus :
-                    // détruit avec lui, il laisse la fenêtre sans focus et
-                    // Échap ne ferme plus la surface suivante.
+                    // The search field of the dialog may hold the focus:
+                    // destroyed with it, it leaves the window without a focus
+                    // and Escape no longer closes the next surface.
                     self.focus.focus(window, cx);
                     cx.notify();
                     return;
@@ -5951,8 +5841,8 @@ impl SionApp {
                     self.close_board_library(window, cx);
                     return;
                 }
-                // Fil ouvert, sans modale ni réponse en cours : Échap
-                // revient au salon.
+                // Open thread, without a dialog nor a reply in progress: Escape
+                // goes back to the room.
                 if self.overlay.is_none()
                     && self.image_gallery.is_none()
                     && self.reply.is_none()
@@ -5974,8 +5864,8 @@ impl SionApp {
                 }
                 self.cancel_chat_video();
                 self.cancel_message_preview();
-                // Fermer la modale coupe la préécoute du découpeur : aucune
-                // lecture ne survit à la surface qui l'a lancée.
+                // Closing the dialog cuts the listening of the trimmer: no
+                // playback survives the surface that started it.
                 self.stop_import_audition("close");
                 self.clear_import_trim();
                 for path in self.import_temp_paths() {
@@ -6008,8 +5898,8 @@ impl SionApp {
                 }
             }
             UiAction::RegenerateLoginQr => {
-                // Le mot de passe est gardé le temps de la fenêtre : un nouveau
-                // code ne le redemande pas (ConnexionTelephoneModal.tsx).
+                // The password is kept as long as the window is open: a new
+                // code does not ask for it again.
                 let Some(password) = self.login_qr_password.clone() else {
                     return;
                 };
@@ -6064,7 +5954,7 @@ impl SionApp {
                 self.submit_form(window, cx);
             }
             UiAction::Login => {
-                // Inscription : le bouton principal mène l'étape en cours.
+                // Sign-up: the main button runs the current step.
                 if self.register {
                     self.act(UiAction::RegisterNext, window, cx);
                 } else {
@@ -6082,9 +5972,10 @@ impl SionApp {
                 }
                 let transaction = uuid::Uuid::new_v4().to_string();
                 let dive = self.open_thread_root().map(str::to_owned);
-                // Une réponse à un message de fil part dans ce fil (le moteur
-                // la route) : le fil est noté pour la vue du fil et le mode
-                // « Fils à part ». Fil ouvert : tout envoi y part.
+                // A reply to a message of a thread leaves in this thread (the
+                // engine routes it): the thread is noted for its view and for
+                // the "Separate threads" mode. Open thread: any sending leaves
+                // there.
                 let thread = match &dive {
                     Some(root) if self.edit.is_none() => Some(root.clone()),
                     _ => self
@@ -6118,18 +6009,18 @@ impl SionApp {
                 self.composer
                     .update(cx, |input, cx| input.set_value("", window, cx));
                 match &dive {
-                    // Dans un fil, le salon n'a pas été lu : son repère reste.
+                    // In a thread, the room was not read: its marker stays.
                     Some(root) => {
                         self.thread_panel.drafts.remove(root);
                     }
                     None => {
                         self.preferences.drafts.remove(&room);
-                        // Écrire vaut lecture, comme `markAsRead` de
-                        // `MessageList.tsx` (le dernier message, expéditeur
-                        // compris, hors envois en cours). Sans cet appel, le
-                        // repère n'avançait qu'à l'écho du fil : un changement
-                        // de salon dans l'intervalle le laissait en arrière et
-                        // rouvrait des non-lus déjà lus.
+                        // Writing counts as reading (the last message, sender
+                        // included, sendings in progress aside). Without this
+                        // call, the marker would only move at the echo of the
+                        // timeline: a change of room in between would leave it
+                        // behind and bring unread messages back that were
+                        // already read.
                         self.mark_room_read(&room);
                     }
                 }
@@ -6148,8 +6039,8 @@ impl SionApp {
                 else {
                     return;
                 };
-                // L'erreur disparaît avant le dispatch : un second clic pendant
-                // le vol ne peut pas relancer une deuxième requête.
+                // The error disappears before the dispatch: a second click
+                // during the flight cannot send a second request.
                 let Some(action) = retry_action(pending) else {
                     return;
                 };
@@ -6158,14 +6049,15 @@ impl SionApp {
                 cx.notify();
             }
             UiAction::Reply(event) if self.open_thread_root() == Some(event.as_str()) => {
-                // Dans le fil ouvert, répondre au départ, c'est écrire au fil.
+                // In the open thread, replying to the root is writing to the
+                // thread.
                 self.reply = None;
                 self.composer
                     .update(cx, |input, cx| input.focus(window, cx));
             }
             UiAction::Reply(event) if self.threads_separate() && self.open_thread_root().is_none() => {
-                // Fils à part : « Répondre » ouvre le fil du message, ou en
-                // lance un sur un message ordinaire.
+                // Separate threads: "Reply" opens the thread of the message, or
+                // starts one on an ordinary message.
                 let root = self
                     .active_messages()
                     .iter()
@@ -6252,9 +6144,9 @@ impl SionApp {
                 self.pin_ui.composer_target = None;
             }
             UiAction::ScrollChatToBottom => {
-                // Même geste que `MessageList.tsx` : on lâche l'ancre du
-                // bandeau des non-lus, on recolle au bas, on marque lu, et la
-                // flèche disparaît (l'état « en bas » est relu au rendu).
+                // Release the anchor of the unread banner, stick to the bottom
+                // again, mark as read, and the arrow disappears (the "at the
+                // bottom" state is read again at render).
                 let count = self.list.item_count();
                 self.list.scroll_to(ListOffset {
                     item_ix: count,
@@ -6270,7 +6162,8 @@ impl SionApp {
                 if self.open_thread_root().is_some()
                     && self.thread_panel.anchors.iter().any(|(_, id)| *id == event) =>
             {
-                // Message du fil ouvert : on y défile, le salon reste caché.
+                // Message of the open thread: scroll to it, the room stays
+                // hidden.
                 if let Some((item, _)) = self.thread_panel.anchors.iter().find(|(_, id)| *id == event) {
                     self.thread_panel.scroll.scroll_to_item(*item);
                 }
@@ -6285,7 +6178,8 @@ impl SionApp {
                     .position(|m| m.event_id == event)
                 {
                     if let Some(row) = albums::row_for_message(&self.chat_rows, index) {
-                        // Hors du fil ouvert : retour au salon, au message.
+                        // Outside the open thread: back to the room, to the
+                        // message.
                         if self.open_thread_root().is_some() {
                             self.close_thread(window, cx);
                         }
@@ -6297,8 +6191,8 @@ impl SionApp {
                         .as_ref()
                         .map(|thread| thread.root_id.clone())
                     {
-                        // Réponse de fil retirée du salon (Fils à part) : on
-                        // ouvre son fil.
+                        // Thread reply removed from the room (Separate
+                        // threads): open its thread.
                         self.open_thread(root, false, window, cx);
                     }
                 } else {
@@ -6387,8 +6281,8 @@ impl SionApp {
                     && self.overlay.is_none()
                     && self.preferences.panels.iter().any(|panel| panel == "transcription")
                 {
-                    // Frontière locale du bouton Copier du module : le texte
-                    // envoyé au presse-papiers est exactement le corpus affiché.
+                    // Local border of the Copy button of the module: the text
+                    // sent to the clipboard is exactly the displayed corpus.
                     let _ = std::fs::write(
                         self.backend.directory.join("preview-transcript-copy.json"),
                         json!({ "text": text }).to_string(),
@@ -6404,14 +6298,13 @@ impl SionApp {
             UiAction::VideoDownload => self.download_chat_video(cx),
             UiAction::VideoAttach => self.attach_chat_video(cx),
             UiAction::VideoQuality(height) => {
-                if let Some(video) = &mut self.chat_video {
-                    if video.request.is_none() {
+                if let Some(video) = &mut self.chat_video
+                    && video.request.is_none() {
                         video.height = Some(height);
                     }
-                }
             }
-            // Choisir un navigateur relance avec lui, sauf s'il a plusieurs
-            // profils : leur liste s'affiche, et une ligne relance.
+            // Choosing a browser tries again with it, unless it has several
+            // profiles: their list shows, and a line tries again.
             UiAction::VideoBrowser(browser) => self.pick_chat_video_browser(browser, cx),
             UiAction::VideoBrowserAdvanced => self.toggle_chat_video_browser_advanced(),
             UiAction::BrowserProfile(flow, browser, dir) => match flow {
@@ -6438,8 +6331,7 @@ impl SionApp {
                     input.insert(emoji, window, cx);
                     input.focus(window, cx);
                 });
-                // Le bouton « @ » insère le marqueur puis ouvre la liste, comme
-                // le client Tauri (`inserer("@")` passe par `handleChange`).
+                // The "@" button inserts the marker then opens the list.
                 self.sync_autocomplete(cx);
                 cx.notify();
             }
@@ -6488,8 +6380,8 @@ impl SionApp {
                 if !matches!(overlay.kind, OverlayKind::Form(FormKind::Poll)) {
                     return;
                 }
-                // Première clé libre : aucune réponse n'est jamais supprimée
-                // au milieu, donc l'ordre du formulaire reste celui du tableau.
+                // First free key: no answer is ever removed from the middle, so
+                // the order of the form stays that of the array.
                 let Some(key) = poll::POLL_ANSWER_KEYS
                     .iter()
                     .copied()
@@ -6517,8 +6409,7 @@ impl SionApp {
                         },
                     );
                 }
-                // Le texte d'invite suit le rang de la réponse, comme
-                // `Option ${i + 1}` dans la référence.
+                // The prompt text follows the rank of the answer.
                 let rank = poll::POLL_ANSWER_KEYS
                     .iter()
                     .position(|candidate| *candidate == key)
@@ -6541,7 +6432,7 @@ impl SionApp {
                     .iter()
                     .filter(|key| overlay.fields.iter().any(|field| field.key == **key))
                     .count();
-                // La référence garde toujours au moins deux réponses.
+                // There are always at least two answers.
                 if used <= 2 {
                     return;
                 }
@@ -6629,16 +6520,14 @@ impl SionApp {
             }
             UiAction::ToggleSetting(key) => {
                 self.toggle_setting(key, window, cx);
-                // Tauri : passer en qualité personnalisée déplie « Réglages
-                // avancés » dans la fenêtre d'options.
+                // Going to the custom quality unfolds "Advanced settings" in
+                // the options window.
                 if key == "share-auto-quality"
                     && self.preferences.share_quality_mode == "custom"
                     && self.share_options.is_some()
-                {
-                    if let Some(options) = &mut self.share_options {
+                    && let Some(options) = &mut self.share_options {
                         options.advanced_open = true;
                     }
-                }
             }
             UiAction::Accent(accent) => {
                 self.preferences.accent_custom = Some(accent);
@@ -6653,7 +6542,7 @@ impl SionApp {
                 self.persist();
             }
             UiAction::Logout => {
-                // Tauri demande confirmation avant de fermer la session.
+                // Asks for a confirmation before the session closes.
                 self.open_form(FormKind::LogoutConfirm, String::new(), window, cx);
             }
             UiAction::Avatar => {
@@ -6663,8 +6552,8 @@ impl SionApp {
                 self.account_notice = None;
                 #[cfg(debug_assertions)]
                 if self.preview_mode {
-                    // L'aperçu n'a pas de sélecteur de fichiers : l'éditeur
-                    // s'ouvre sur une image déterministe (harnais).
+                    // The preview has no file picker: the editor opens on a
+                    // deterministic picture (harness).
                     self.preview_settings_action("account-avatar", "");
                     self.open_crop(
                         crate::image_crop::Target::Account,
@@ -6736,8 +6625,8 @@ impl SionApp {
                     self.preferences.camera_device = value.as_str().unwrap_or_default().into();
                     self.apply_camera_settings();
                 } else {
-                    // Une seule logique d'effets, y compris depuis les
-                    // Paramètres : versionnée, succès seul persisté.
+                    // A single logic for the effects, from the Settings too:
+                    // versioned, only a success is persisted.
                     self.apply_camera_effect_patch(key, value, cx);
                 }
             }
@@ -6751,13 +6640,13 @@ impl SionApp {
             }
             UiAction::BoardTab(voices) => {
                 self.board_voice_tab = voices;
-                // Quitter l'onglet Voix referme le formulaire inline : sa
-                // surface n'est plus peinte. Une génération en vol est annulée.
+                // Leaving the Voice tab closes the inline form: its surface is
+                // no longer painted. A generation in flight is cancelled.
                 if !voices {
                     let fermeture = self.voice_panel.fermer();
                     self.voice_panel_fermeture(fermeture);
-                    // Le formulaire n'est plus peint : ses sondes ne doivent
-                    // pas rester dans la trace d'une frame précédente.
+                    // The form is no longer painted: its probes must not stay
+                    // in the trace of an earlier frame.
                     self.voice_panel_purger_sondes();
                     cx.notify();
                 }
@@ -6780,7 +6669,6 @@ impl SionApp {
                         self.preferences.sound_volume = value.clamp(0., 1.);
                     }
                     self.persist();
-                    #[cfg(feature = "native-voice")]
                     self.backend
                         .voice
                         .dispatch(crate::voice::VoiceCommand::Devices(
@@ -6795,7 +6683,6 @@ impl SionApp {
                     self.preferences.soundboard_enabled = !self.preferences.soundboard_enabled;
                 }
                 self.persist();
-                #[cfg(feature = "native-voice")]
                 self.backend
                     .voice
                     .dispatch(crate::voice::VoiceCommand::Devices(
@@ -6820,8 +6707,8 @@ impl SionApp {
                 self.request_media(url, name, window);
             }
             UiAction::Save(url, name) => {
-                // Aucun enregistrement tant que l'image courante n'est pas
-                // peinte (le bouton est absent, ceci couvre un chemin direct).
+                // No save as long as the current picture is not painted (the
+                // button is missing, this covers a direct path).
                 if self.image_gallery.is_some()
                     && !self
                         .overlay
@@ -6830,8 +6717,8 @@ impl SionApp {
                 {
                     return;
                 }
-                // Aperçu : on consigne aussi la cible réellement visée, que
-                // le harnais compare à l'image affichée.
+                // Preview: also record the target really aimed at, which the
+                // harness compares with the displayed picture.
                 #[cfg(debug_assertions)]
                 if self.preview_mode {
                     let _ = std::fs::write(
@@ -6839,14 +6726,14 @@ impl SionApp {
                         json!({"url": url, "name": name}).to_string(),
                     );
                 }
-                // Rangé sans question dans le dossier des téléchargements ;
-                // la ligne apparaît dans le centre (downloads.rs).
+                // Stored in the download folder without a question; the line
+                // appears in the centre (downloads.rs).
                 let dir = self.download_dir();
                 self.start_download(url, name, downloads::DownloadTarget::Folder(dir), cx);
             }
             UiAction::CopyImage(url) => {
-                // Même garde que `Save` : rien tant que l'image de la galerie
-                // n'est pas peinte (le bouton est alors absent).
+                // Same guard as `Save`: nothing as long as the picture of the
+                // gallery is not painted (the button is then missing).
                 if self.image_gallery.is_some()
                     && !self
                         .overlay
@@ -6857,9 +6744,9 @@ impl SionApp {
                 }
                 let request = self.next_request();
                 self.image_copy = Some((request, url.clone(), false));
-                // Aperçu : consigner la cible réellement visée ; l'action
-                // réelle part quand même, seul le presse-papiers du poste en
-                // est l'effet.
+                // Preview: record the target really aimed at; the real action
+                // leaves all the same, its only effect is the clipboard of the
+                // computer.
                 #[cfg(debug_assertions)]
                 if self.preview_mode {
                     let _ = std::fs::write(
@@ -6886,8 +6773,8 @@ impl SionApp {
                 {
                     return;
                 }
-                if matches!(command, "asr-select" | "asr-model") {
-                    if let Some(preset) = fields["model"].as_str() {
+                if matches!(command, "asr-select" | "asr-model")
+                    && let Some(preset) = fields["model"].as_str() {
                         if self.preferences.transcription_preset != preset {
                             self.preferences.transcription_model = None;
                         }
@@ -6895,7 +6782,6 @@ impl SionApp {
                         self.transcription_ready.borrow_mut().take();
                         self.persist();
                     }
-                }
                 if self.preview_mode {
                     self.preview_settings_action(
                         command,
@@ -6938,8 +6824,8 @@ impl SionApp {
                 });
             }
             UiAction::LocalPreview(path) => {
-                // Harnais DÉMO du volet Voix : compte la préécoute réelle du
-                // résultat (le chemin de lecture reste `open_file` ci-dessous).
+                // DEMO harness of the Voice pane: counts the real listening of
+                // the result (the playback path stays `open_file` below).
                 #[cfg(debug_assertions)]
                 if self.voice_panel_demo()
                     && self
@@ -7161,11 +7047,10 @@ impl SionApp {
                 }
             }
             UiAction::Share => {
-                // Tauri : le bouton partage ouvre la fenêtre d'options quand
-                // rien n'est publié ; pendant le partage il l'arrête, et
-                // pendant un démarrage il l'annule (comportement conservé).
+                // The share button opens the options window when nothing is
+                // published; during the share it stops it, and during a start
+                // it cancels it.
                 if self.voice.sharing || self.voice.share_starting {
-                    #[cfg(feature = "native-voice")]
                     self.backend
                         .voice
                         .dispatch(crate::voice::VoiceCommand::Share);
@@ -7173,15 +7058,10 @@ impl SionApp {
                     self.open_share_options(false);
                 }
             }
-            #[cfg(feature = "native-voice")]
             UiAction::MeetingShow(focus) => self.meeting_open_internal(focus, window, cx),
-            #[cfg(feature = "native-voice")]
             UiAction::MeetingSystem => self.meeting_open_system(window, cx),
-            #[cfg(feature = "native-voice")]
             UiAction::MeetingInternal => self.meeting_open_internal(None, window, cx),
-            #[cfg(feature = "native-voice")]
             UiAction::MeetingClose => self.meeting_close(window, cx),
-            #[cfg(feature = "native-voice")]
             UiAction::MeetingToggleMode => {
                 if self.meeting.mode == meeting::MeetingMode::Closed {
                     self.meeting_open_internal(None, window, cx);
@@ -7189,7 +7069,6 @@ impl SionApp {
                     self.meeting_close(window, cx);
                 }
             }
-            #[cfg(feature = "native-voice")]
             UiAction::MeetingToggle(key) => {
                 let catalog = self.meeting_catalog();
                 if meeting::toggle_selection(&mut self.meeting.selection, &catalog, &key) {
@@ -7199,26 +7078,22 @@ impl SionApp {
                     self.meeting_resync(window, cx);
                 }
             }
-            #[cfg(feature = "native-voice")]
             UiAction::MeetingOnly(key) => {
                 let catalog = self.meeting_catalog();
                 meeting::only_selection(&mut self.meeting.selection, &catalog, &key);
                 self.meeting.focus = Some(key);
                 self.meeting_resync(window, cx);
             }
-            #[cfg(feature = "native-voice")]
             UiAction::MeetingAll => {
                 let catalog = self.meeting_catalog();
                 meeting::toggle_all(&mut self.meeting.selection, &catalog);
                 self.meeting.focus = None;
                 self.meeting_resync(window, cx);
             }
-            #[cfg(feature = "native-voice")]
             UiAction::MeetingFocus(key) => {
                 self.meeting.focus = Some(key);
                 self.meeting_resync(window, cx);
             }
-            #[cfg(feature = "native-voice")]
             UiAction::MeetingPick => {
                 self.meeting.picking = !self.meeting.picking;
                 cx.notify();
@@ -7302,9 +7177,25 @@ impl SionApp {
         }
     }
 
-    /// Fenêtre du lecteur : même volume que les sons et vidéos du fil.
+    /// Player window: same volume as the sounds and videos of the timeline.
     fn start_player(&mut self, path: PathBuf, offset: u64) {
         self.start_player_gain(path, offset, self.preferences.video_volume);
+    }
+
+    /// Opens a sound or a video away from the interface thread; the answer
+    /// carries `request`.
+    fn open_player(&self, request: u64, path: PathBuf, offset: u64, gain: f32) {
+        let tx = self.backend.events.clone();
+        self.backend.runtime.spawn_blocking(move || {
+            let event = match crate::media::Player::open_with_state(path, offset, gain, true, tx.clone()) {
+                Ok(player) => Event::PlayerOpened { request, player },
+                Err(error) => Event::MediaFailed {
+                    request,
+                    message: error.to_string(),
+                },
+            };
+            let _ = tx.send_blocking(event);
+        });
     }
 
     fn start_player_gain(&mut self, path: PathBuf, offset: u64, gain: f32) {
@@ -7312,18 +7203,7 @@ impl SionApp {
         let request = self.next_request();
         self.opening_media = Some(request);
         self.notice = Some((t("gpui.ui.loading_media").into(), Instant::now()));
-        let tx = self.backend.events.clone();
-        self.backend.runtime.spawn_blocking(move || {
-            let event =
-                match crate::media::Player::open_with_state(path, offset, gain, true, tx.clone()) {
-                    Ok(player) => Event::PlayerOpened { request, player },
-                    Err(error) => Event::MediaFailed {
-                        request,
-                        message: error.to_string(),
-                    },
-                };
-            let _ = tx.send_blocking(event);
-        });
+        self.open_player(request, path, offset, gain);
     }
 
     fn stop_player(&mut self, window: &mut Window) {
@@ -7346,9 +7226,8 @@ impl SionApp {
         }
     }
 
-    /// Pousse les pseudos Matrix connus au moteur vocal : l'overlay des mèmes
-    /// affiche le nom du salon, jamais l'identifiant LiveKit.
-    #[cfg(feature = "native-voice")]
+    /// Pushes the known Matrix names to the voice engine: the overlay of the
+    /// memes shows the name of the room, never the LiveKit identifier.
     fn sync_voice_display_names(&self) {
         let mut names = HashMap::new();
         for details in self.details.values() {
@@ -7359,7 +7238,7 @@ impl SionApp {
                 }
             }
         }
-        // Le salon vocal courant passe en dernier : ses pseudos l'emportent.
+        // The current voice room comes last: its names win.
         if let Some(details) = self
             .voice
             .room
@@ -7376,11 +7255,59 @@ impl SionApp {
         self.backend.voice.set_display_names(names);
     }
 
+    /// The camera opens a dialog: these gestures need the window and are more
+    /// than a voice command. Gives back the action when it is not one of them.
+    fn camera_action(
+        &mut self,
+        action: UiAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<UiAction> {
+        match action {
+            UiAction::Camera => self.camera_button_action(window, cx),
+            UiAction::CameraDevice(id) => self.select_camera_device(id, window, cx),
+            UiAction::CameraActivate => self.activate_camera(window, cx),
+            UiAction::CameraRetry => self.retry_camera_preview(window, cx),
+            UiAction::CameraModalClose => self.close_camera_modal(window, cx),
+            UiAction::CameraEffectsToggle => {
+                if let Some(modal) = self.camera_modal.as_mut() {
+                    modal.effects_open = !modal.effects_open;
+                }
+                self.start_camera_effects_poll(window, cx);
+                cx.notify();
+            }
+            UiAction::CameraEffectsOpen => self.open_camera_effects(window, cx),
+            UiAction::CameraEffectTab(index) => {
+                if let Some(modal) = self.camera_modal.as_mut() {
+                    modal.effects_tab = index.min(3);
+                }
+                cx.notify();
+            }
+            UiAction::CameraBlurStep(delta) => self.adjust_camera_blur(delta, cx),
+            UiAction::CameraEffectsReset => self.reset_camera_effects(cx),
+            UiAction::CameraEnlarge(key) => {
+                self.camera_expanded = Some(key);
+                self.sync_video_view();
+                cx.notify();
+            }
+            UiAction::CameraCloseEnlarged => {
+                self.camera_expanded = None;
+                self.sync_video_view();
+                cx.notify();
+            }
+            other => return Some(other),
+        }
+        None
+    }
+
     fn voice_action(&mut self, action: UiAction, window: &mut Window, cx: &mut Context<Self>) {
         if let UiAction::Push(pressed) = &action {
             self.push_shortcut_held = self.preferences.push_to_talk && *pressed;
         }
-        #[cfg(all(debug_assertions, feature = "native-voice"))]
+        let Some(action) = self.camera_action(action, window, cx) else {
+            return;
+        };
+        #[cfg(debug_assertions)]
         if self.preview_mode {
             // Layout fixtures exercise the call controls without opening
             // microphones, a Matrix session or a LiveKit connection.
@@ -7399,165 +7326,58 @@ impl SionApp {
                 UiAction::Push(pressed) if self.preferences.push_to_talk => {
                     self.voice.muted = !pressed
                 }
-                UiAction::Camera => self.camera_button_action(window, cx),
-                UiAction::CameraDevice(id) => {
-                    self.select_camera_device(id.clone(), window, cx)
-                }
-                UiAction::CameraActivate => self.activate_camera(window, cx),
-                UiAction::CameraRetry => self.retry_camera_preview(window, cx),
-                UiAction::CameraModalClose => self.close_camera_modal(window, cx),
-                UiAction::CameraEffectsToggle => {
-                    if let Some(modal) = self.camera_modal.as_mut() {
-                        modal.effects_open = !modal.effects_open;
-                    }
-                    self.start_camera_effects_poll(window, cx);
-                    cx.notify();
-                }
-                UiAction::CameraEffectsOpen => self.open_camera_effects(window, cx),
-                UiAction::CameraEffectTab(index) => {
-                    if let Some(modal) = self.camera_modal.as_mut() {
-                        modal.effects_tab = index.min(3);
-                    }
-                    cx.notify();
-                }
-                UiAction::CameraBlurStep(delta) => self.adjust_camera_blur(delta, cx),
-                UiAction::CameraEffectsReset => self.reset_camera_effects(cx),
-                UiAction::CameraEnlarge(key) => {
-                    self.camera_expanded = Some(key);
-                    self.sync_video_view();
-                    cx.notify();
-                }
-                UiAction::CameraCloseEnlarged => {
-                    self.camera_expanded = None;
-                    self.sync_video_view();
-                    cx.notify();
-                }
                 _ => {}
             }
             return;
         }
-        #[cfg(feature = "native-voice")]
-        {
-            use crate::voice::VoiceCommand;
-            // La caméra ouvre une modale : ces gestes ont besoin de la
-            // fenêtre et ne se réduisent pas à une commande vocale.
-            match action {
-                UiAction::Camera => {
-                    self.camera_button_action(window, cx);
-                    return;
-                }
-                UiAction::CameraDevice(id) => {
-                    self.select_camera_device(id.clone(), window, cx);
-                    return;
-                }
-                UiAction::CameraActivate => {
-                    self.activate_camera(window, cx);
-                    return;
-                }
-                UiAction::CameraRetry => {
-                    self.retry_camera_preview(window, cx);
-                    return;
-                }
-                UiAction::CameraModalClose => {
-                    self.close_camera_modal(window, cx);
-                    return;
-                }
-                UiAction::CameraEffectsToggle => {
-                    if let Some(modal) = self.camera_modal.as_mut() {
-                        modal.effects_open = !modal.effects_open;
-                    }
-                    self.start_camera_effects_poll(window, cx);
-                    cx.notify();
-                    return;
-                }
-                UiAction::CameraEffectsOpen => {
-                    self.open_camera_effects(window, cx);
-                    return;
-                }
-                UiAction::CameraEffectTab(index) => {
-                    if let Some(modal) = self.camera_modal.as_mut() {
-                        modal.effects_tab = index.min(3);
-                    }
-                    cx.notify();
-                    return;
-                }
-                UiAction::CameraBlurStep(delta) => {
-                    self.adjust_camera_blur(delta, cx);
-                    return;
-                }
-                UiAction::CameraEffectsReset => {
-                    self.reset_camera_effects(cx);
-                    return;
-                }
-                UiAction::CameraEnlarge(key) => {
-                    self.camera_expanded = Some(key);
-                    self.sync_video_view();
-                    cx.notify();
-                    return;
-                }
-                UiAction::CameraCloseEnlarged => {
-                    self.camera_expanded = None;
-                    self.sync_video_view();
-                    cx.notify();
-                    return;
-                }
-                _ => {}
+        use crate::voice::VoiceCommand;
+        let command = match action {
+            UiAction::JoinVoice(room) => {
+                // New session: the engine starts again without a hidden video
+                // (a forced leave does not go through LeaveVoice).
+                self.hidden_shares.clear();
+                self.voice_kick = None;
+                VoiceCommand::Join(room)
             }
-            let command = match action {
-                UiAction::JoinVoice(room) => {
-                    // Nouvelle session : le moteur repart sans vidéo masquée
-                    // (un départ forcé ne passe pas par LeaveVoice).
-                    self.hidden_shares.clear();
-                    self.voice_kick = None;
-                    VoiceCommand::Join(room)
+            UiAction::LeaveVoice => {
+                // The engine forgets the hidden videos when leaving.
+                self.hidden_shares.clear();
+                VoiceCommand::Leave
+            }
+            UiAction::CancelVoiceReprise => VoiceCommand::CancelReprise,
+            UiAction::Mute => VoiceCommand::Mute(!self.voice.muted),
+            UiAction::Deafen => VoiceCommand::Deafen(!self.voice.deafened),
+            UiAction::Share => VoiceCommand::Share,
+            UiAction::Push(pressed) => VoiceCommand::Push(pressed),
+            UiAction::Device(kind, id) => {
+                self.select_audio_device(&kind, id);
+                VoiceCommand::Devices(self.preferences.clone())
+            }
+            UiAction::Sound(event) => {
+                if !self.preferences.soundboard_enabled {
+                    return;
                 }
-                UiAction::LeaveVoice => {
-                    // Le moteur oublie les vidéos masquées en quittant.
-                    self.hidden_shares.clear();
-                    VoiceCommand::Leave
+                if let Some(sound) = self.sounds.iter().find(|sound| sound.event_id == event) {
+                    VoiceCommand::Sound(sound.clone())
+                } else {
+                    return;
                 }
-                UiAction::CancelVoiceReprise => VoiceCommand::CancelReprise,
-                UiAction::Mute => VoiceCommand::Mute(!self.voice.muted),
-                UiAction::Deafen => VoiceCommand::Deafen(!self.voice.deafened),
-                UiAction::Share => VoiceCommand::Share,
-                UiAction::Camera => VoiceCommand::Camera,
-                UiAction::Push(pressed) => VoiceCommand::Push(pressed),
-                UiAction::Device(kind, id) => {
-                    self.select_audio_device(&kind, id);
-                    VoiceCommand::Devices(self.preferences.clone())
+            }
+            UiAction::Meme(event) => {
+                if !self.preferences.memeboard_enabled {
+                    return;
                 }
-                UiAction::Sound(event) => {
-                    if !self.preferences.soundboard_enabled {
-                        return;
-                    }
-                    if let Some(sound) = self.sounds.iter().find(|sound| sound.event_id == event) {
-                        VoiceCommand::Sound(sound.clone())
-                    } else {
-                        return;
-                    }
+                if let Some(meme) = self.memes.iter().find(|meme| meme.event_id == event) {
+                    VoiceCommand::Meme(meme.clone())
+                } else {
+                    return;
                 }
-                UiAction::Meme(event) => {
-                    if !self.preferences.memeboard_enabled {
-                        return;
-                    }
-                    if let Some(meme) = self.memes.iter().find(|meme| meme.event_id == event) {
-                        VoiceCommand::Meme(meme.clone())
-                    } else {
-                        return;
-                    }
-                }
-                _ => return,
-            };
-            self.backend.voice.dispatch(command);
-        }
-        #[cfg(not(feature = "native-voice"))]
-        {
-            let _ = action;
-            self.set_error(t("gpui.ui.this_build_does_not_include_the_voice_engine").into());
-        }
+            }
+            _ => return,
+        };
+        self.backend.voice.dispatch(command);
     }
 
-    #[cfg(feature = "native-voice")]
     fn receive_voice(
         &mut self,
         event: crate::voice::VoiceEvent,
@@ -7569,9 +7389,9 @@ impl SionApp {
             VoiceEvent::State(state) => {
                 let room_changed = self.voice.room != state.room;
                 if room_changed && self.camera_modal.is_some() {
-                    // Le moteur a invalidé la tentative avec la génération de
-                    // session : aucun arrêt à renvoyer, on libère seulement la
-                    // surface et son image.
+                    // The engine invalidated the attempt with the session
+                    // generation: no stop to send again, only the surface and
+                    // its picture are released.
                     self.abandon_camera_modal(window, cx);
                 }
                 let _ = self.sync_camera_state(&state, window, cx);
@@ -7582,35 +7402,34 @@ impl SionApp {
                     self.suspended_streams.clear();
                     for (_, handle) in self.popouts.drain().chain(self.pips.drain()) {
                         let _ = handle.update(cx, |view, window, cx| {
-                            // Retenir la géométrie du PiP avant de le fermer.
+                            // Keep the geometry of the PiP before it closes.
                             view.save_geometry(window, cx);
                             window.remove_window();
                         });
                     }
-                    // Quitter le vocal referme la réunion et oublie sa
-                    // sélection : rien ne reste à afficher.
+                    // Leaving the voice closes the meeting and forgets its
+                    // selection: nothing is left to show.
                     self.meeting = meeting::MeetingState::default();
                     self.meeting_gesture = None;
                 }
                 let room_changed = self.voice.room != state.room;
-                self.voice = state;
+                self.voice = *state;
                 if room_changed {
                     self.suspended_streams.clear();
                     self.sync_voice_display_names();
-                    // Le module Transcription repart sur Direct et referme son
-                    // menu ; un changement de vocal ne réutilise ni le détail
-                    // ni la session du précédent.
+                    // The Transcription module starts again on Live and closes
+                    // its menu; a change of voice room reuses neither the
+                    // detail nor the session of the previous one.
                     self.transcript_ui_room = None;
                     self.transcript_tab_history = false;
                     self.transcript_viewed = None;
                     self.cancel_transcript_end();
                     self.transcript_history.clear();
                     self.transcript_summary_reset();
-                    if let Some(room) = self.transcript_voice_room() {
-                        if !self.preview_mode {
+                    if let Some(room) = self.transcript_voice_room()
+                        && !self.preview_mode {
                             self.request_transcript_history(room);
                         }
-                    }
                 }
                 self.sync_video_view();
                 cx.notify();
@@ -7632,20 +7451,19 @@ impl SionApp {
                         reset_image = true;
                     }
                 }
-                if reset_image {
-                    if let Some(old) = self.camera_image.take() {
+                if reset_image
+                    && let Some(old) = self.camera_image.take() {
                         let _ = window.drop_image(old);
                     }
-                }
                 cx.notify();
             }
             VoiceEvent::CameraEffectsApplied { version, settings } => {
                 let value = serde_json::to_value(settings).unwrap_or_default();
                 if self.camera_effects.applied(version, value.clone()) {
                     self.preferences.camera_settings = value;
-                    // Un succès intermédiaire (une demande plus récente est
-                    // déjà partie) confirme le moteur et se persiste, mais il
-                    // ne doit pas effacer l'erreur de la dernière demande.
+                    // An intermediate success (a more recent request has
+                    // already left) confirms the engine and is persisted, but
+                    // must not erase the error of the last request.
                     if version == self.camera_effects.version {
                         self.camera_effects_apply_error = None;
                     }
@@ -7658,8 +7476,8 @@ impl SionApp {
             VoiceEvent::CameraEffectsFailed { version, error } => {
                 if self.camera_effects.failed(version, error.clone()).is_some() {
                     self.camera_effects_apply_error = Some(error);
-                    // rien n'est persisté : la dernière configuration confirmée
-                    // reste celle des préférences.
+                    // nothing is persisted: the last confirmed configuration
+                    // stays that of the preferences.
                 }
                 cx.notify();
             }
@@ -7673,11 +7491,11 @@ impl SionApp {
                     if self.voice.room.is_none() {
                         continue;
                     }
-                    // Production : le moteur fait foi sur l'admission d'une
-                    // frame distante (flux suspendu, piste remplacée, stream
-                    // retiré). La piste locale n'est pas dans son catalogue :
-                    // elle reste régie par la garde caméra L3 ci-dessous.
-                    // En aperçu, les frames synthétiques du harnais passent.
+                    // Production: the engine is authoritative on the admission
+                    // of a remote frame (suspended stream, replaced track,
+                    // removed stream). The local track is not in its catalogue:
+                    // the camera guard below governs it. In preview mode, the
+                    // synthetic frames of the harness pass.
                     let engine_gate = {
                         #[cfg(debug_assertions)]
                         {
@@ -7694,14 +7512,14 @@ impl SionApp {
                     {
                         continue;
                     }
-                    // Une caméra n'est peinte que si sa piste courante est
-                    // active et, pour la piste locale, réellement publiée :
-                    // une frame tardive ne repeint jamais l'ancienne image
-                    // dans la bande, le panneau ou le PiP.
+                    // A camera is only painted when its current track is active
+                    // and, for the local track, really published: a late frame
+                    // never paints the old picture again in the strip, the
+                    // panel or the PiP.
                     if key.starts_with("camera:") && !self.camera_key_admitted(&key) {
                         continue;
                     }
-                    // Une frame reçue est la reprise d'un flux suspendu.
+                    // A received frame is the resumption of a suspended stream.
                     self.suspended_streams.remove(&key);
                     if let Some(handle) = self.popouts.get(&key) {
                         let current = frame.clone();
@@ -7716,8 +7534,8 @@ impl SionApp {
                     }
                     if let Some(handle) = self.pips.get(&key) {
                         let current = frame.clone();
-                        // Le PiP ne lit pas les préférences au rendu : on lui
-                        // recopie l'état du son à chaque trame.
+                        // The PiP does not read the preferences at render: copy
+                        // the state of the sound to it at each frame.
                         let muted = self.share_audio(&key).0;
                         if handle
                             .update(cx, |view, window, cx| {
@@ -7735,9 +7553,9 @@ impl SionApp {
                 }
             }
             VoiceEvent::VideoSuspended(key) => {
-                // Budget réseau : les pixels partent, pas le flux. La clé
-                // reste au catalogue, dans la sélection et dans le PiP ; les
-                // images sont détruites dans tous les atlas concernés.
+                // Network budget: the pixels go, not the stream. The key stays
+                // in the catalogue, in the selection and in the PiP; the
+                // pictures are destroyed in all the atlases concerned.
                 self.suspended_streams.insert(key.clone());
                 if let Some(handle) = self.pips.get(&key) {
                     let _ = handle.update(cx, |view, window, cx| {
@@ -7755,20 +7573,18 @@ impl SionApp {
                 cx.notify();
             }
             VoiceEvent::RemoveVideo(key) => {
-                #[cfg(feature = "native-voice")]
                 let was_camera = key.starts_with("camera:");
                 self.suspended_streams.remove(&key);
-                // Fin ou mute : le flux quitte aussi le catalogue local en
-                // attendant le prochain instantané, sinon une tuile morte
-                // resterait sélectionnable jusqu'à lui.
+                // End or mute: the stream also leaves the local catalogue until
+                // the next snapshot, otherwise a dead tile could be selected
+                // until then.
                 self.voice.video_streams.retain(|info| info.key != key);
-                #[cfg(feature = "native-voice")]
                 if self.camera_expanded.as_deref() == Some(key.as_str()) {
                     self.camera_expanded = None;
                 }
                 if self.fullscreen_share.as_deref() == Some(key.as_str()) {
-                    // Fin réelle : le plein écran ne reste pas sur un
-                    // placeholder, contrairement à une suspension de budget.
+                    // Real end: the full screen does not stay on a placeholder,
+                    // unlike a budget suspension.
                     self.fullscreen_share = None;
                     if window.is_fullscreen() {
                         window.toggle_fullscreen();
@@ -7778,8 +7594,8 @@ impl SionApp {
                     let _ = handle.update(cx, |_, window, _| window.remove_window());
                 }
                 if let Some(handle) = self.pips.remove(&key) {
-                    // Incrustation en mosaïque : la fenêtre reste tant qu'un
-                    // autre partage y est affiché.
+                    // Mosaic overlay: the window stays as long as another share
+                    // is displayed in it.
                     let _ = handle.update(cx, |view, window, cx| {
                         if view.remove(&key, window, cx) {
                             window.remove_window();
@@ -7789,17 +7605,16 @@ impl SionApp {
                 if let Some(image) = self.videos.remove(&key) {
                     let _ = window.drop_image(image);
                 }
-                #[cfg(feature = "native-voice")]
                 if was_camera {
-                    // Un mute/retrait ne produit aucune frame suivante : la
-                    // bande et la tuile doivent disparaître sans l'attendre.
+                    // A mute/removal produces no further frame: the strip and
+                    // the tile must disappear without waiting for one.
                     cx.notify();
                 }
                 self.sync_video_view();
             }
             VoiceEvent::Devices(devices) => {
-                // Les réglages listent aussi les caméras ; la jonction à un
-                // salon vocal, seulement l'audio.
+                // The settings also list the cameras; joining a voice room,
+                // only the audio.
                 match (self.audio_devices.as_object_mut(), devices.as_object()) {
                     (Some(current), Some(update)) => current.extend(update.clone()),
                     _ => self.audio_devices = devices,
@@ -7830,9 +7645,9 @@ impl SionApp {
                 session,
                 ts,
             } => {
-                // Fin publiée et acquittée par le service vocal : le panneau
-                // montre l'état terminé sans attendre l'écho Matrix. L'écho
-                // garde le même id et ne rejoue rien.
+                // End published and acknowledged by the voice service: the
+                // panel shows the ended state without waiting for the Matrix
+                // echo. The echo keeps the same id and replays nothing.
                 self.transcript_session_ended_locally(&room, &session, ts);
                 cx.notify();
             }
@@ -7858,14 +7673,6 @@ impl SionApp {
     }
 }
 
-/// Sans le moteur voix, aucune réunion n'existe : les panneaux de partage
-/// gardent toutes leurs clés.
-#[cfg(not(feature = "native-voice"))]
-impl SionApp {
-    pub(super) fn meeting_owns(&self, _key: &str) -> bool {
-        false
-    }
-}
 
 impl SionApp {
     #[cfg(debug_assertions)]
@@ -7881,10 +7688,7 @@ impl SionApp {
             chat_images: self.images.len(),
             chat_image_bytes: self.image_budget.bytes() as u64,
             emoji_images: self.emoji_images.len(),
-            #[cfg(feature = "native-voice")]
             video_frames: self.videos.len() + self.background_frames.len(),
-            #[cfg(not(feature = "native-voice"))]
-            video_frames: self.background_frames.len(),
         });
     }
 }
@@ -7895,9 +7699,9 @@ impl Render for SionApp {
         let frame_started = Instant::now();
         self.image_budget.next_frame();
         self.emoji_budget.next_frame();
-        // Relevé `[resources]` : ce que l'atlas de GPUI tient en VRAM et ce
-        // que les caches d'images tiennent en RAM, toutes les 30 s, même
-        // quand la fenêtre ne redessine pas.
+        // `[resources]` record: what the GPUI atlas holds in VRAM and what the
+        // picture caches hold in RAM, every 30 s, even when the window does not
+        // draw.
         #[cfg(debug_assertions)]
         if crate::gpu_memory::start_ui_watch() {
             cx.spawn_in(window, async move |view, cx| {
@@ -7916,18 +7720,17 @@ impl Render for SionApp {
             let _span = frame_trace::span("sync_chat_video");
             self.sync_chat_video();
         }
-        // Une clé disparue ou un départ referme la réunion avant de peindre :
-        // aucune tuile ni image obsolète ne survit à la frame suivante.
-        #[cfg(feature = "native-voice")]
+        // A key that disappeared or a departure closes the meeting before
+        // painting: no stale tile nor picture survives to the next frame.
         {
             let _span = frame_trace::span("meeting_sync");
             self.meeting_sync(window, cx);
         }
-        // Autocomplétion du composeur : Entrée, Tab, haut/bas et Échap sont
-        // liés par l'Input dans son propre contexte, donc distribués comme des
-        // actions avant tout écouteur d'élément. Seule une interception au
-        // niveau de l'application les lit avant, et `stop_propagation` y
-        // empêche l'envoi du message ou l'insertion d'un saut de ligne.
+        // Autocompletion of the composer: Enter, Tab, up/down and Escape are
+        // bound by the Input in its own context, so dispatched as actions
+        // before any element listener. Only an interception at the level of the
+        // application reads them earlier, and `stop_propagation` keeps the
+        // message from being sent or a line break from being inserted.
         if self.autocomplete_keys.is_none() {
             let view = cx.entity().downgrade();
             self.autocomplete_keys = Some(cx.intercept_keystrokes(
@@ -7943,17 +7746,17 @@ impl Render for SionApp {
         }
         #[cfg(debug_assertions)]
         if self.preview_mode {
-            // Panneau Paramètres : ses clés ne sont pas volatiles frame à
-            // frame, mais elles doivent disparaître quand le panneau se
-            // referme — sinon une saisie tardive de `preview-layout.json`
-            // continue de le croire monté (le contrôle de fermeture du
-            // harnais caméra lit exactement cette absence).
+            // Settings panel: its keys are not volatile from frame to frame,
+            // but they must disappear when the panel closes, otherwise a late
+            // reading of `preview-layout.json` would believe it is still
+            // mounted (the closing check of the camera harness reads exactly
+            // this absence).
             let settings_open = self.overlay.as_ref().is_some_and(|overlay| {
                 matches!(&overlay.kind, OverlayKind::Page(page) if page.settings_panel())
             });
-            // Trace de rectangles : les clés des surfaces volatiles (menus,
-            // fenêtres, listes) repartent de zéro à chaque frame ; celles qui
-            // restent peintes sont réécrites par `record_bounds`.
+            // Trace of rectangles: the keys of the volatile surfaces (menus,
+            // windows, lists) start from zero at each frame; `record_bounds`
+            // writes again those that stay painted.
             self.module_bounds.borrow_mut().retain(|k, _| {
                 !k.starts_with("admin-account-")
                     && !k.starts_with("admin-token-")
@@ -7971,55 +7774,54 @@ impl Render for SionApp {
                     && k != "pins-retry"
                     && k != "cancel-reply"
                     && !k.starts_with("video-")
-                    // Cartes de son du fil et contrôles de la fenêtre du
-                    // lecteur : présents tant qu'ils sont peints.
+                    // Sound cards of the timeline and controls of the player
+                    // window: present as long as they are painted.
                     && !k.starts_with("audio-")
                     && !k.starts_with("player-")
-                    // Lignes d'appareils et bannière de vérification :
-                    // réécrites tant qu'elles sont peintes, purgées sinon.
+                    // Device lines and verification banner: written again as
+                    // long as they are painted, purged otherwise.
                     && !k.starts_with("device-row-")
                     && !k.starts_with("device-current-")
                     && !k.starts_with("device-remove-")
                     && !k.starts_with("verification-")
                     && !k.starts_with("login-qr-")
-                    // Annuaire, demandes d'accès d'Espace et assistant
-                    // d'accueil : montés avec leur surface, purgés ensuite.
+                    // Directory, requests to join a space and welcome
+                    // assistant: mounted with their surface, purged afterwards.
                     && !k.starts_with("directory-")
                     && !k.starts_with("space-knock-")
                     && k != "space-directory"
                     && !k.starts_with("onboarding-")
-                    // Connexion, inscription et attente de validation : un
-                    // écran remplace l'autre (volet masqué en fenêtre
-                    // étroite, étapes), les clés du précédent disparaissent.
+                    // Sign-in, sign-up and wait for the approval: one screen
+                    // replaces the other (pane hidden in a narrow window,
+                    // steps), the keys of the previous one disappear.
                     && !k.starts_with("login-")
                     && !k.starts_with("register-")
                     && !k.starts_with("pending-")
                     && k != "login"
                     && k != "registration"
-                    // Invite de bannière vide / voile de survol : l'un
-                    // remplace l'autre quand une bannière est posée.
+                    // Prompt of an empty banner / hover veil: one replaces the
+                    // other when a banner is set.
                     && !k.starts_with("account-banner-")
                     && k != "dialog"
-                    // Lightbox image : toutes ses sondes sont volatiles et
-                    // doivent disparaître dès que le voile se referme.
+                    // Picture lightbox: all its probes are volatile and must
+                    // disappear as soon as the veil closes.
                     && !k.starts_with("viewer-")
-                    // Éditeur de recadrage : monté seulement à l'ouverture,
-                    // ses contrôles doivent disparaître du fichier ensuite.
+                    // Cropping editor: only mounted at the opening, its
+                    // controls must disappear from the file afterwards.
                     && !k.starts_with("crop-")
                     && !k.starts_with("image-cropper")
-                    // Modale caméra : contrôles montés/démontés avec elle.
+                    // Camera dialog: controls mounted/unmounted with it.
                     && !k.starts_with("camera-")
-                    // Contrôles de partage (volume, onglets, plein écran) :
-                    // réécrits tant qu'ils sont montés, purgés sinon.
+                    // Share controls (volume, tabs, full screen): written again
+                    // as long as they are mounted, purged otherwise.
                     && !k.starts_with("share-")
                     && !k.starts_with("meeting-")
-                    // Formulaire Voix inline : ses sondes de surface et ses
-                    // contrôles sont persistants tant qu'il est ouvert. Une
-                    // frame qui ne repeint pas le formulaire ne doit pas les
-                    // faire disparaître (faux négatif du harnais) ; les
-                    // fermetures et changements de modèle passent par
-                    // `voice_panel_purger_sondes*`. Seules les lignes d'état
-                    // volatiles restent purgées à chaque frame.
+                    // Inline Voice form: its surface probes and controls are
+                    // persistent as long as it is open. A frame that does not
+                    // repaint the form must not make them disappear (false
+                    // negative of the harness); the closings and changes of
+                    // model go through `voice_panel_purger_sondes*`. Only the
+                    // volatile state lines are purged at each frame.
                     && k != "voice-reason"
                     && k != "voice-error"
                     && k != "global-error"
@@ -8028,23 +7830,23 @@ impl Render for SionApp {
                     && k != "error-banner-witness"
                     && !k.starts_with("setting-share-")
                     && !k.starts_with("settings-share-")
-                    // Panneau Paramètres fermé : ses contrôles ne sont plus
-                    // peints, leurs anciens rectangles ne doivent pas rester.
+                    // Closed Settings panel: its controls are no longer
+                    // painted, their old rectangles must not stay.
                     && (settings_open || !k.starts_with("settings-"))
-                    // Bouton ⋯ de l'en-tête : monté seulement pour un
-                    // gestionnaire ou pendant un partage, purgé sinon.
+                    // ⋯ button of the header: only mounted for a manager or
+                    // during a share, purged otherwise.
                     && k != "room-settings"
-                    // Menu et fenêtre d'un salon : réécrits tant qu'ils sont
-                    // montés, purgés dès qu'ils se referment.
+                    // Menu and window of a room: written again as long as they
+                    // are mounted, purged as soon as they close.
                     && !k.starts_with("room-menu")
                     && !k.starts_with("roomdlg-")
-                    // Lignes de salon : réécrites tant qu'elles sont peintes,
-                    // purgées sinon (un salon quitté ne doit pas rester dans
-                    // la trace des rectangles).
+                    // Room lines: written again as long as they are painted,
+                    // purged otherwise (a room that was left must not stay in
+                    // the trace of the rectangles).
                     && !k.starts_with("channel-row-")
                     && !k.starts_with("compact-room-")
-                    // Bouton Accueil et son « + » : présents seulement tant
-                    // qu'il existe des salons hors Espace.
+                    // Home button and its "+": only present as long as there
+                    // are rooms outside any space.
                     && !matches!(
                         k.as_str(),
                         "home" | "home-selected" | "home-badge" | "home-discover" | "compact-discover"
@@ -8052,15 +7854,15 @@ impl Render for SionApp {
                     && k != "room-avatar"
                     && k != "room-avatar-badge"
                     && !k.starts_with("clean-dms")
-                    // Titre et compteur d'un module : réécrits chaque frame
-                    // tant que la carte est montée, purgés sinon.
+                    // Title and counter of a module: written at each frame as
+                    // long as the card is mounted, purged otherwise.
                     && !k.starts_with("panel-title-")
                     && !k.starts_with("panel-count-")
                     && !k.starts_with("panel-menu-")
                     && !k.starts_with("panel-close-")
                     && !k.starts_with("panel-header-")
-                    // Aperçu de glisser : rectangle de destination et carte
-                    // de 230 px, absents dès que le geste s'arrête.
+                    // Drag preview: destination rectangle and 230 px card, gone
+                    // as soon as the gesture stops.
                     && k != "drop-preview"
                     && k != "drag-card"
                     && !k.starts_with("pending-file")
@@ -8069,19 +7871,18 @@ impl Render for SionApp {
                     && !k.starts_with("draft-thumbnail-")
                     && !k.starts_with("draft-meta-")
                     && !k.starts_with("message-preview-")
-                    // Menu contextuel d'espace : quelques clés seulement, et il
-                    // disparaît sans passer par une action dédiée.
+                    // Context menu of a space: only a few keys, and it
+                    // disappears without a dedicated action.
                     && !k.starts_with("space-menu")
-                    // « Choisir des salons » : lignes et badges réécrits tant
-                    // que la fenêtre est peinte, purgés dès qu'elle se ferme.
+                    // "Choose rooms": lines and badges written again as long as
+                    // the window is painted, purged as soon as it closes.
                     && !k.starts_with("choose-")
-                    // Liste de mentions/smileys du composeur : recréée à chaque
-                    // frame où elle est peinte, absente sinon.
+                    // List of mentions/emojis of the composer: created again at
+                    // each frame where it is painted, missing otherwise.
                     && !k.starts_with("autocomplete-")
-                    // Formulaire de sondage : une ligne retirée disparaît du
-                    // formulaire, donc sa trace doit disparaître aussi — sinon
-                    // `answers()` du harnais continue de compter la ligne
-                    // supprimée et lit « Retrait sans effet ».
+                    // Poll form: a removed line disappears from the form, so
+                    // its trace must disappear too, otherwise `answers()` of
+                    // the harness would keep counting the deleted line.
                     && k != "poll-dialog"
                     && k != "poll-question"
                     && !k.starts_with("poll-answer-field-")
@@ -8111,7 +7912,6 @@ impl Render for SionApp {
         if audio_settings != self.audio_settings_active {
             self.audio_settings_active = audio_settings;
             self.audio_level = 0.;
-            #[cfg(feature = "native-voice")]
             if !self.preview_mode {
                 self.backend
                     .voice
@@ -8131,8 +7931,8 @@ impl Render for SionApp {
             self.emoji_picker = None;
         }
         let content = if connected && !self.login.holds_screen() {
-            // Fondu à l'arrivée : la reprise de session ne « saute » pas de
-            // l'écran d'ouverture (ou du formulaire) à l'espace complet.
+            // Fade on arrival: a resumed session does not "jump" from the
+            // opening screen (or the form) to the complete workspace.
             div()
                 .size_full()
                 .child(self.render_workspace(window, cx))
@@ -8154,7 +7954,7 @@ impl Render for SionApp {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, event: &MouseDownEvent, _, cx| {
-                    // Un clic ailleurs referme le menu d'espace.
+                    // A click elsewhere closes the menu of the space.
                     if this.space_menu.take().is_some() {
                         cx.notify();
                     }
@@ -8166,7 +7966,6 @@ impl Render for SionApp {
                 this.update_hover_pointer(event.position, cx);
                 this.resize_move(event, window, cx);
                 this.move_share(event, window, cx);
-                #[cfg(feature = "native-voice")]
                 this.move_meeting(event, window, cx);
                 this.image_pan_move(event.position, cx);
             }))
@@ -8176,11 +7975,10 @@ impl Render for SionApp {
                     this.inline_release(window, cx);
                     this.image_pan_release(window, cx);
                     let resized = this.resizing.take().is_some();
-                    // La position de relâchement est appliquée avant de
-                    // terminer le geste : les mouvements de la dernière frame
-                    // sont coalescés, donc perdus autrement.
+                    // The release position is applied before the gesture ends:
+                    // the moves of the last frame are coalesced, so lost
+                    // otherwise.
                     let shared = this.release_share(event.position, window, cx);
-                    #[cfg(feature = "native-voice")]
                     this.release_meeting(event.position, window, cx);
                     if resized || shared {
                         this.persist();
@@ -8194,7 +7992,6 @@ impl Render for SionApp {
                     this.image_pan_release(window, cx);
                     let resized = this.resizing.take().is_some();
                     let shared = this.release_share(event.position, window, cx);
-                    #[cfg(feature = "native-voice")]
                     this.release_meeting(event.position, window, cx);
                     if resized || shared {
                         this.persist();
@@ -8212,46 +8009,45 @@ impl Render for SionApp {
             .bg(self.palette.background)
             .text_color(self.palette.text)
             .on_action(cx.listener(|this, _: &CloseOverlay, window, cx| {
-                // Échap pendant une capture de touche : annule la capture
-                // seulement (la liaison passe avant `capture_key_down`).
+                // Escape while a key is being captured: only cancels the
+                // capture (the binding comes before `capture_key_down`).
                 if this.cancel_key_capture() {
                     cx.notify();
                     cx.stop_propagation();
                     return;
                 }
                 if this.update_notes_open() {
-                    // Les notes de mise à jour sont peintes au-dessus de tout.
+                    // The update notes are painted above everything.
                     this.close_update_notes();
                     cx.notify();
                     cx.stop_propagation();
                     return;
                 }
                 if this.downloads.open {
-                    // Le centre de téléchargements se referme d'abord.
+                    // The download centre closes first.
                     this.close_downloads();
                     cx.notify();
                     cx.stop_propagation();
                     return;
                 }
                 if this.camera_modal.is_some() {
-                    // Échap ferme l'aperçu privé avant toute autre surface.
+                    // Escape closes the private preview before any other
+                    // surface.
                     this.close_camera_modal(window, cx);
                     cx.stop_propagation();
                     return;
                 }
-                #[cfg(feature = "native-voice")]
                 if this.camera_expanded.take().is_some() {
-                    // L'agrandissement d'une caméra se referme avant le
-                    // panneau, le plein écran ou la modale suivante.
+                    // The enlargement of a camera closes before the panel, the
+                    // full screen or the next dialog.
                     this.sync_video_view();
                     cx.notify();
                     cx.stop_propagation();
                     return;
                 }
-                #[cfg(feature = "native-voice")]
                 if this.meeting.mode == meeting::MeetingMode::Internal {
-                    // Échap referme la carte de réunion, puis rend les flux
-                    // au chat (comme la croix de `CameraFloating`).
+                    // Escape closes the meeting card, then gives the streams
+                    // back to the chat.
                     this.meeting_close(window, cx);
                     cx.stop_propagation();
                     return;
@@ -8260,14 +8056,15 @@ impl Render for SionApp {
                     this.drop_target = None;
                     cx.notify();
                 } else if this.transcript_summary_open() {
-                    // Échap referme la carte du compte-rendu (et annule une
-                    // génération en vol) avant le menu ⋯ et le module focalisé.
+                    // Escape closes the card of the summary (and cancels a
+                    // generation in flight) before the ⋯ menu and the focused
+                    // module.
                     this.transcript_summary_close(cx);
                     cx.notify();
                     cx.stop_propagation();
                 } else if this.transcript_end_confirm {
-                    // Échap referme d'abord le menu ⋯ flottant, avant le
-                    // module focalisé ou le plein écran.
+                    // Escape first closes the floating ⋯ menu, before the
+                    // focused module or the full screen.
                     this.cancel_transcript_end();
                     cx.notify();
                     cx.stop_propagation();
@@ -8275,28 +8072,28 @@ impl Render for SionApp {
                     this.act(UiAction::Close, window, cx);
                     cx.stop_propagation();
                 } else if let Some(panel) = this.focused_panel(window) {
-                    // Échap ferme le module dont la croix a le focus
-                    // (`PanneauLateral.tsx:40-52`). GPUI résout les raccourcis
-                    // avant les écouteurs d'élément : c'est donc ce binding
-                    // global qui doit céder le pas, pas un `on_key_down` de la
-                    // carte. Sans module focalisé, Échap garde son rôle
-                    // habituel (glisser, plein écran, modale).
+                    // Escape closes the module whose cross has the focus. GPUI
+                    // resolves the shortcuts before the element listeners: this
+                    // global binding must therefore give way, not an
+                    // `on_key_down` of the card. Without a focused module,
+                    // Escape keeps its usual role (drag, full screen, dialog).
                     this.act(UiAction::Panel(panel), window, cx);
                     cx.stop_propagation();
                 } else if let Some(key) = this.fullscreen_share.take() {
                     this.backend.voice.net.lock_or_recover().remove(&key);
-                    // Garde : on ne sort du plein écran que si la fenêtre l'est
-                    // encore. Sans ça, si l'overlay a déjà été fermé par clic
-                    // (qui appelle toggle_fullscreen lui-même), un Échap suivant
-                    // RE-passerait la fenêtre en plein écran.
+                    // Guard: only leave the full screen when the window is still
+                    // in it. Without this, when the overlay was already closed
+                    // by a click (which calls toggle_fullscreen itself), a next
+                    // Escape would put the window in full screen AGAIN.
                     if window.is_fullscreen() {
                         window.toggle_fullscreen();
                     }
                     this.sync_video_view();
                     cx.notify();
                 } else if window.is_fullscreen() {
-                    // Plein écran fenêtre sans overlay share : sortir quand même
-                    // (cas d'un plein écran de lecteur inline, par exemple).
+                    // Window in full screen without a share overlay: leave it
+                    // all the same (full screen of an inline player, for
+                    // example).
                     window.toggle_fullscreen();
                     cx.notify();
                 } else {
@@ -8338,13 +8135,12 @@ impl Render for SionApp {
             }))
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 let key = &event.keystroke;
-                if this.board_shortcut_capture.is_some() {
-                    if this.capture_board_key(key, cx.platform_info().os) {
+                if this.board_shortcut_capture.is_some()
+                    && this.capture_board_key(key, cx.platform_info().os) {
                         cx.stop_propagation();
                         cx.notify();
                         return;
                     }
-                }
                 if let Some(kind) = this.recording_shortcut {
                     if matches!(
                         key.key.as_str(),
@@ -8375,8 +8171,8 @@ impl Render for SionApp {
                         return;
                     }
                     let value = key.unparse(cx.platform_info().os);
-                    // Voix, bascules des boards, sons et mèmes : une touche
-                    // ne sert qu'une fois (board_shortcuts.rs).
+                    // Voice, board toggles, sounds and memes: a key only serves
+                    // once (board_shortcuts.rs).
                     let conflict = board_shortcuts::fixed_conflict(&this.preferences, key, kind);
                     if conflict || board_shortcuts::RESERVED.contains(&value.as_str()) {
                         this.set_error(
@@ -8399,7 +8195,7 @@ impl Render for SionApp {
                     this.persist();
                     if !this.preview_mode {
                         this.backend
-                            .dispatch(Action::Shortcuts(this.preferences.clone()));
+                            .dispatch(Action::Shortcuts(Box::new(this.preferences.clone())));
                     }
                     cx.stop_propagation();
                     cx.notify();
@@ -8408,8 +8204,8 @@ impl Render for SionApp {
                 if event.is_held {
                     return;
                 }
-                // Modale d'aperçu : Tab ne sort jamais de la fenêtre et aucune
-                // touche n'active un contrôle par défaut. Échap annule.
+                // Preview dialog: Tab never leaves the window and no key
+                // activates a control by default. Escape cancels.
                 if this.camera_modal.is_some()
                     && matches!(key.key.as_str(), "tab" | "escape")
                 {
@@ -8445,7 +8241,7 @@ impl Render for SionApp {
                     cx.stop_propagation();
                     return;
                 }
-                // Fenêtre du lecteur : les touches du lecteur du fil.
+                // Player window: the keys of the player of the timeline.
                 if this
                     .overlay
                     .as_ref()
@@ -8469,8 +8265,8 @@ impl Render for SionApp {
                         return;
                     }
                 }
-                // Découpeur (sons, mèmes, vidéo du chat) : ses touches quand
-                // aucun champ n'a le focus (un nom se tape toujours).
+                // Trimmer (sounds, memes, video of the chat): its keys when no
+                // field has the focus (a name can always be typed).
                 if this.import_trim.is_some()
                     && this.focus.is_focused(window)
                     && !key.modifiers.control
@@ -8545,8 +8341,8 @@ impl Render for SionApp {
                         cx.stop_propagation();
                     }
                 }
-                // Sons, mèmes et bascules : par la fenêtre sans raccourcis
-                // globaux, ou quand le système a refusé cette touche-là.
+                // Sounds, memes and toggles: through the window without global
+                // shortcuts, or when the system refused this very key.
                 if let Some(action) = this.window_board_shortcut(key)
                     && (!this.shortcuts_active || this.refused_shortcuts.contains(&action))
                 {
@@ -8577,8 +8373,8 @@ impl Render for SionApp {
                 }),
             )
             .child(content);
-        // Fenêtre Administration : sous les formulaires (création de salon,
-        // confirmations), qui s'ouvrent par-dessus elle.
+        // Administration window: under the forms (room creation,
+        // confirmations), which open over it.
         if self.admin.open {
             root = root.child(self.render_admin_window(window, cx));
         }
@@ -8617,18 +8413,17 @@ impl Render for SionApp {
         } else if self.image_gallery.is_some() || self.overlay.is_some() {
             root = root.child(self.render_overlay(window, cx));
         }
-        // Bandeau d'état : au-dessus de tout le contenu, jamais cliquable.
+        // State banner: above all the content, never clickable.
         root = root.child(self.render_connection_banner());
-        // Peinte après le panneau Compte : une demande de vérification ne doit
-        // jamais être masquée par le panneau qu'elle vient justement alerter.
+        // Painted after the Account panel: a verification request must never be
+        // hidden by the very panel it comes to warn about.
         root = root.child(self.render_verification_banner(window, cx));
         root = root.child(self.render_downloads_panel(window, cx));
-        // Sous les menus et les modales peints ensuite : la bulle ne masque
-        // jamais ce que l'on vient d'ouvrir.
+        // Under the menus and the dialogs painted afterwards: the bubble never
+        // hides what has just been opened.
         root = root.child(self.render_update_bubble(window, cx));
         root = root.child(self.render_pending_link_notice(window, cx));
         root = root.child(self.render_voice_hover(window, cx));
-        #[cfg(feature = "native-voice")]
         {
             root = root.child(self.render_share_fullscreen(cx));
             root = root.child(self.render_camera_expanded(cx));
@@ -8670,8 +8465,8 @@ impl Render for SionApp {
         }
         #[cfg(debug_assertions)]
         if self.preview_mode && self.error.is_some() {
-            // Témoin interactif sous la carte : prouve l'absence de clic
-            // traversant vers un hitbox placé dessous.
+            // Interactive witness under the card: proves that no click goes
+            // through to a hitbox placed below.
             root = root.child(self.render_error_witness(window));
         }
         if self.error.is_some() {
@@ -8679,8 +8474,8 @@ impl Render for SionApp {
         } else if let Some((message, since)) = self.notice.clone() {
             let left = Duration::from_secs(5).saturating_sub(since.elapsed());
             if !left.is_zero() {
-                // Sans repaint à l'échéance, la notice resterait affichée
-                // jusqu'au prochain événement de l'interface.
+                // Without a repaint at its end, the notice would stay displayed
+                // until the next event of the interface.
                 if self.notice_repaint != Some(since) {
                     self.notice_repaint = Some(since);
                     cx.spawn(async move |view, cx| {
@@ -8715,12 +8510,9 @@ impl Render for SionApp {
                         .collect()
                 })
                 .unwrap_or_default();
-            #[cfg(feature = "native-voice")]
             let (muted, deafened) = (self.voice.muted, self.voice.deafened);
-            #[cfg(not(feature = "native-voice"))]
-            let (muted, deafened) = (false, false);
-            // Sortir ce JSON du macro géant : y ajouter des champs faisait
-            // dépasser la limite de récursion de `json!` à la compilation.
+            // Outside the giant macro: adding fields to it exceeded the
+            // recursion limit of `json!` at compile time.
             let gallery_status = self.image_gallery.as_ref().map(|g| json!({
                 "index":g.index,
                 "count":g.images.len(),
@@ -8765,15 +8557,16 @@ impl Render for SionApp {
                     "group":p.group,"gif":p.gif,"matches":p.matches.len(),"gifs":p.gifs.len(),
                 })),
             });
-            // Champ ajouté hors du macro : un champ de plus dans le `json!`
-            // géant dépassait la limite de récursion du crate.
+            // Field added outside the macro: one more field in the giant
+            // `json!` exceeded the recursion limit of the crate.
             interactions["blocking_overlay"] = json!(blocking_overlay);
-            // Fond animé : présentation de la fenêtre et pause qui en découle.
+            // Animated background: presentation of the window and pause that
+            // follows from it.
             interactions["window_visible"] = json!(window.is_visible());
             interactions["backgrounds_paused"] =
                 json!(self.background_players.values().any(|p| p.paused()));
-            // Fenêtre Paramètres : rubrique affichée et page chargée (null
-            // fenêtre fermée), pour les harnais.
+            // Settings window: displayed section and loaded page (null when the
+            // window is closed), for the harnesses.
             interactions["settings"] = json!(self.overlay.as_ref().and_then(|o| match &o.kind {
                 OverlayKind::Page(page) if page.settings_panel() => Some(json!({
                     "section": self.settings_section.id(),
@@ -8781,16 +8574,16 @@ impl Render for SionApp {
                 })),
                 _ => None,
             }));
-            // Champ de formulaire qui a le focus : le harnais vérifie qu'un
-            // geste amène bien la saisie au bon endroit.
+            // Form field that has the focus: the harness checks that a gesture
+            // brings the input to the right place.
             interactions["focused_field"] = json!(self.overlay.as_ref().and_then(|o| {
                 o.fields
                     .iter()
                     .find(|f| f.input.focus_handle(cx).is_focused(window))
                     .map(|f| f.key)
             }));
-            // État de « Copier l'image » : le harnais vérifie la confirmation
-            // corrélée à sa requête, puis son retour après 1,5 s.
+            // State of "Copy the picture": the harness checks the confirmation
+            // matched to its request, then its return after 1.5 s.
             interactions["image_copy"] = json!(self
                 .image_copy
                 .as_ref()
@@ -8800,8 +8593,8 @@ impl Render for SionApp {
             interactions["login"] = self.login.status();
             interactions["login_fields"] = self.login_fields_status(cx);
             interactions["register"] = json!(self.register);
-            // Autocomplétion du composeur : requête, entrée active et liste
-            // affichée, pour que le harnais juge le filtrage et l'insertion.
+            // Autocompletion of the composer: query, active entry and displayed
+            // list, so that the harness judges the filtering and the insertion.
             interactions["autocomplete"]=self.autocomplete.query.as_ref().map(|query| json!({
                 "kind":match query.kind { autocomplete::Kind::Mention=>"mention",autocomplete::Kind::Emoji=>"emoji" },
                 "query":query.text,"index":self.autocomplete.index,
@@ -8900,9 +8693,9 @@ impl Render for SionApp {
                 "verification_expanded": self.verification_expanded,
                 "verification_dismissed": self.verification_dismissed,
             });
-            // Sondes d'occlusion : la molette au-dessus d'une fenêtre modale
-            // doit déplacer son propre contenu, jamais le fil ou la liste
-            // derrière. `check-gpui-modals.py` compare ces offsets.
+            // Occlusion probes: the wheel over a modal window must move its own
+            // content, never the timeline or the list behind.
+            // `check-gpui-modals.py` compares these offsets.
             let sonde = |cle: &str| {
                 self.scrolls.borrow().get(cle).map(|handle| {
                     json!({
@@ -8919,8 +8712,9 @@ impl Render for SionApp {
                 "overlay": sonde("overlay-content"),
                 "account": sonde("account-scroll"),
             });
-            // Liens d'invitation (incoming_links.rs) : où l'on est, ce qui
-            // attend, et les salons et espaces rejoints que le harnais vise.
+            // Invitation links (incoming_links.rs): the current place, what is
+            // waiting, and the joined rooms and spaces that the harness
+            // targets.
             interactions["links"] = json!({
                 "pending": self.incoming_links.pending.as_ref().map(|pending| pending.link.clone()),
                 "active_room": self.preferences.active_room,
@@ -8937,22 +8731,22 @@ impl Render for SionApp {
             self.preview_transcript_write();
         }
         self.collect_backgrounds(window);
-        // Menu contextuel d'espace : peint à la racine et en dernier, sinon il
-        // est rogné par le rail et passe derrière les colonnes.
+        // Context menu of a space: painted at the root and last, otherwise the
+        // rail crops it and it goes behind the columns.
         if let Some((espace, position)) = self.space_menu.clone() {
             let fenetre = window.viewport_size();
             root = root.child(gpui::deferred(
                 self.render_space_menu(&espace, position, fenetre, cx),
             ));
         }
-        // Menu contextuel d'un salon : même racine, sinon le rail le rogne.
+        // Context menu of a room: same root, otherwise the rail crops it.
         if let Some((salon, position)) = self.room_menu.clone() {
             let fenetre = window.viewport_size();
             root = root.child(gpui::deferred(
                 self.render_room_menu(&salon, position, fenetre, cx),
             ));
         }
-        // « Choisir des salons », ouvert depuis l'onglet Salons.
+        // "Choose rooms", opened from the Rooms tab.
         if let Some(espace) = self.space_browse.clone() {
             let p = self.palette;
             let corps = self.render_choose_rooms(&espace, cx);
@@ -8995,12 +8789,12 @@ impl Render for SionApp {
                         .overflow_hidden()
                         .flex()
                         .flex_col()
-                        // Le clic dans la fenêtre ne doit pas la refermer.
+                        // A click in the window must not close it.
                         .on_mouse_down(MouseButton::Left, |_, _, cx| {
                             cx.stop_propagation();
                         })
-                        // Bloquer la propagation du scroll pour qu'il n'affecte pas
-                        // le contenu derrière (le chat).
+                        // Stop the propagation of the scroll so that it does not
+                        // affect the content behind (the chat).
                         .on_scroll(|_, _, cx| {
                             cx.stop_propagation();
                         })
@@ -9011,23 +8805,9 @@ impl Render for SionApp {
                                 .gap(px(12.))
                                 .px(px(16.))
                                 .py(px(14.))
-                                // Icône de l'espace : tuile 36 px, même style
-                                // que le header Tauri (.sion-espaces-entete-icone).
+                                // Icon of the space: 36 px tile.
                                 .child(
-                                    div()
-                                        .flex_shrink_0()
-                                        .size(px(36.))
-                                        .rounded(px(10.))
-                                        .overflow_hidden()
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .bg({
-                                            let mut c = p.accent_container;
-                                            c.a = 0.15;
-                                            c
-                                        })
-                                        .text_color(p.accent)
+                                    self.logo_frame(36.)
                                         .child(self.bare_tile(
                                             espace_icon.as_deref(),
                                             &espace_nom,
@@ -9035,7 +8815,7 @@ impl Render for SionApp {
                                             false,
                                         )),
                                 )
-                                // Titre + nom de l'espace en sous-titre.
+                                // Title + name of the space as a subtitle.
                                 .child(
                                     div()
                                         .flex_1()
@@ -9088,45 +8868,45 @@ impl Render for SionApp {
                 ),
             ));
         }
-        // Fenêtre « Gérer l'Espace » : six onglets, au niveau racine.
+        // "Manage the space" window: six tabs, at the root level.
         if self.space_dialog.is_some() {
             root = root.child(gpui::deferred(self.render_space_dialog(cx)));
         }
-        // Assistant d'accueil : sous « Ajouter un Espace » et le recadreur,
-        // qu'il ouvre lui-même (créer mon espace, photo de profil).
+        // Welcome assistant: under "Add a space" and the cropper, which it
+        // opens itself (create my space, profile picture).
         if self.onboarding.is_some() {
             root = root.child(gpui::deferred(self.render_onboarding(window, cx)));
         }
-        // Modale « Ajouter un Espace » : au-dessus du rail, sous le recadreur.
+        // "Add a space" dialog: above the rail, under the cropper.
         if self.add_space.is_some() {
             root = root.child(gpui::deferred(self.render_add_space(window, cx)));
         }
-        // Fenêtre « Paramètres du salon » : même anatomie que celle des espaces.
+        // "Room settings" window: same anatomy as that of the spaces.
         if self.room_dialog.is_some() {
             root = root.child(gpui::deferred(self.render_room_dialog(cx)));
         }
-        // Nettoyage des conversations privées vides : confirmation au-dessus.
+        // Cleaning of the empty direct messages: confirmation above.
         if self.clean_dms.is_some() {
             root = root.child(gpui::deferred(self.render_clean_dms(cx)));
         }
-        // Fenêtre d'options de partage : au niveau racine, comme celle des
-        // espaces (scrim, clic dehors, Échap). Pas de `deferred` ici : le menu
-        // déroulant du codec est un popover qui diffère déjà son dessin, et un
-        // `deferred` imbriqué panique GPUI (« cannot call defer_draw during
-        // deferred drawing »).
+        // Share options window: at the root level, like that of the spaces
+        // (scrim, outside click, Escape). No `deferred` here: the drop-down
+        // menu of the codec is a popover that already defers its drawing, and a
+        // nested `deferred` makes GPUI panic ("cannot call defer_draw during
+        // deferred drawing").
         if self.share_options.is_some() {
             root = root.child(self.render_share_options(cx));
         }
-        // Éditeur de recadrage : au niveau racine, au-dessus de la surface qui
-        // l'a ouvert (panneau Compte, fenêtre d'espace, paramètres du salon).
-        // `deferred` le place après la fenêtre d'espace, elle-même différée :
-        // sans cela son scrim reste au-dessus et avale les clics du recadreur.
+        // Cropping editor: at the root level, above the surface that opened it
+        // (Account panel, space window, room settings). `deferred` puts it
+        // after the space window, itself deferred: without this its scrim stays
+        // above and swallows the clicks of the cropper.
         if self.crop.is_some() {
             root = root.child(gpui::deferred(self.render_image_cropper(window, cx)));
         }
-        // Modale d'aperçu privé : dernière surface peinte, sans `deferred` à
-        // cause du menu déroulant des caméras (popover déjà différé).
-        #[cfg(feature = "native-voice")]
+        // Private preview dialog: last painted surface, without `deferred`
+        // because of the drop-down menu of the cameras (popover already
+        // deferred).
         if self.camera_modal.is_some() {
             root = root.child(self.render_camera_preview(window, cx));
         }
@@ -9139,10 +8919,10 @@ impl Render for SionApp {
     }
 }
 
-/// Salon de session de transcription : privé, sans contenu de transcription
-/// dans le salon vocal. Il ne doit apparaître dans aucune liste de salons, ne
-/// compter aucun non-lu et ne jamais notifier. Prédicat unique, réutilisé par
-/// tous les sites (rail, compteurs, notifications, listes de réglages).
+/// Transcription session room: private, without transcription content in the
+/// voice room. It must appear in no list of rooms, count no unread message and
+/// never notify. Single predicate, reused everywhere (rail, counters,
+/// notifications, lists of the settings).
 pub(crate) fn salon_masque(salon: &Salon) -> bool {
     salon.is_transcript
 }
@@ -9150,7 +8930,7 @@ pub(crate) fn salon_masque(salon: &Salon) -> bool {
 pub fn initialize(cx: &mut App) {
     cx.on_action(|_: &QuitApplication, cx| {
         cx.spawn(async move |cx| {
-            let _ = cx.update(|cx| cx.quit());
+            cx.update(|cx| cx.quit());
         })
         .detach();
     });
@@ -9166,10 +8946,10 @@ pub fn initialize(cx: &mut App) {
 impl Drop for SionApp {
     fn drop(&mut self) {
         self.close_admin();
-        // Arrêter les lecteurs **avant** de supprimer les imports : sous
-        // Windows, le lecteur natif tient le mp4 préparé et un unlink tenté
-        // d'abord échouerait. `Player::stop` ne bloque pas l'interface ; les
-        // suppressions qui suivent retentent les verrous transitoires.
+        // Stop the players **before** deleting the imports: on Windows, the
+        // native player holds the prepared mp4 and an earlier unlink would
+        // fail. `Player::stop` does not block the interface; the deletions that
+        // follow retry the transient locks.
         if let Some(p) = &self.inline {
             if let Some(request) = p.request {
                 self.backend.dispatch(Action::CancelMedia(request));
@@ -9189,11 +8969,11 @@ impl Drop for SionApp {
                 player.stop();
             }
         }
-        // Fermeture normale (Ctrl+Q ou gestionnaire de fenêtre) : le backend a
-        // déjà fermé ses événements, donc `Action::DiscardImport` ne serait
-        // jamais exécuté. Les chemins exacts du brouillon sont supprimés ici,
-        // synchroniquement, et rien d'autre : ni `cache/imports` en entier, ni
-        // un original, ni le fichier d'une autre instance.
+        // Normal closing (Ctrl+Q or window manager): the backend has already
+        // closed its events, so `Action::DiscardImport` would never run. The
+        // exact paths of the draft are deleted here, synchronously, and nothing
+        // else: neither the whole `cache/imports`, nor an original, nor the
+        // file of another instance.
         let imports = self.backend.directory.join("cache/imports");
         for path in self.import_temp_paths() {
             crate::imports::discard_import_file_sync(&imports, &path);
@@ -9262,18 +9042,18 @@ mod history_fill_tests {
         timeline.messages[2].event_id = "$recent".into();
         let oldest = oldest_message(Some(&timeline));
         assert_eq!(oldest.as_deref(), Some("$ancien"));
-        // Premier passage dans ce salon : on remonte.
+        // First visit to this room: load.
         assert!(history_fill_progressed(None, "!mp:sion.test", &oldest));
         let last = ("!mp:sion.test".to_owned(), oldest.clone());
-        // La page n'a rien apporté de plus ancien (ou son fil n'est pas
-        // encore arrivé) : on s'arrête, même si un message arrive en direct.
+        // The page brought nothing older (or its timeline has not arrived yet):
+        // stop, even when a message arrives live.
         timeline.messages.push(timeline.messages[2].clone());
         assert!(!history_fill_progressed(Some(&last), "!mp:sion.test", &oldest_message(Some(&timeline))));
-        // Un message plus ancien est arrivé : on continue.
+        // An older message arrived: go on.
         timeline.messages.insert(0, timeline.messages[1].clone());
         timeline.messages[0].event_id = "$plus-ancien".into();
         assert!(history_fill_progressed(Some(&last), "!mp:sion.test", &oldest_message(Some(&timeline))));
-        // Un autre salon n'hérite pas de l'arrêt.
+        // Another room does not inherit the stop.
         assert!(history_fill_progressed(Some(&last), "!autre:sion.test", &oldest));
     }
 }
@@ -9336,12 +9116,12 @@ mod overlay_blocking_tests {
     use gpui::RenderImage;
     use std::sync::Arc;
 
-    /// Chaque page du produit avec son camp attendu : `true` = panneau
-    /// latéral non modal (le chat reste utilisable), `false` = page modale.
-    /// La liste est écrite à la main, pas déduite de `settings_panel()` :
-    /// le test doit échouer si une page change de camp par accident.
+    /// Each page of the product with its expected side: `true` = non-modal side
+    /// panel (the chat stays usable), `false` = modal page. The list is written
+    /// by hand, not deduced from `settings_panel()`: the test must fail when a
+    /// page changes its side by accident.
     fn pages() -> Vec<(Page, bool)> {
-        // Notifications (aperçu) ne s'ajoute qu'en debug.
+        // Notifications (preview) is only added in debug.
         #[cfg_attr(not(debug_assertions), allow(unused_mut))]
         let mut pages = vec![
             (Page::Profile, true),
@@ -9365,10 +9145,10 @@ mod overlay_blocking_tests {
         pages
     }
 
-    /// Chaque `OverlayKind` constructible sans décodeur : Paramètres et Compte
-    /// laissent le chat utilisable, toute modale le coupe. `Player` exige un
-    /// fichier et un décodeur réels ; il partage le bras modal du match
-    /// exhaustif de `blocks_chat`.
+    /// Each `OverlayKind` that can be built without a decoder: Settings and
+    /// Account leave the chat usable, any dialog cuts it. `Player` requires a
+    /// real file and decoder; it shares the modal arm of the exhaustive match
+    /// of `blocks_chat`.
     #[test]
     fn side_panels_leave_the_chat_usable_and_modals_block_it() {
         for (page, side_panel) in pages() {
@@ -9399,27 +9179,26 @@ mod overlay_blocking_tests {
     }
 }
 
-/// Reprise de session : le bouton du formulaire (`render_login` :
-/// `login_busy || restoring`) ne doit jamais rester bloqué sur
-/// « Connexion en cours… ».
+/// Resumed session: the button of the form (`render_login`: `login_busy ||
+/// restoring`) must never stay stuck on "Signing in…".
 #[cfg(test)]
 mod restore_finished_tests {
     use super::{reprise_terminee, restoring_connexion};
     use sion_matrix::EtatConnexion;
 
-    /// Les champs de `SionApp` qui décident du bouton, plus `connection` qui
-    /// distingue le premier `Deconnecte` du watch des suivants.
+    /// The fields of `SionApp` that decide the button, plus `connection`, which
+    /// tells the first `Deconnecte` of the watch from the next ones.
     struct Formulaire {
         connection: EtatConnexion,
         restoring: bool,
         login_busy: bool,
         session_ouverte: bool,
-        /// `session_connue` au dernier changement d'état.
+        /// `session_connue` at the last change of state.
         connue: bool,
     }
 
     impl Formulaire {
-        /// État du constructeur : `restoring: true` jusqu'à la réponse de
+        /// State of the constructor: `restoring: true` until the answer of
         /// `Action::Restore`.
         fn vierge() -> Self {
             Self {
@@ -9431,7 +9210,7 @@ mod restore_finished_tests {
             }
         }
 
-        /// Branche `Event::Connection` de `SionApp::receive`.
+        /// `Event::Connection` branch of `SionApp::receive`.
         fn connexion(&mut self, state: EtatConnexion) {
             let deconnecte_avant = matches!(self.connection, EtatConnexion::Deconnecte);
             self.connue = super::session_connue(self.restoring, self.session_ouverte);
@@ -9456,7 +9235,7 @@ mod restore_finished_tests {
             self.restoring = reprise_terminee(self.restoring, resumed);
         }
 
-        /// Règle exacte du bouton principal de `render_login`.
+        /// Exact rule of the main button of `render_login`.
         fn occupe(&self) -> bool {
             self.login_busy || self.restoring
         }
@@ -9465,11 +9244,11 @@ mod restore_finished_tests {
     #[test]
     fn un_profil_vierge_rend_le_formulaire_apres_une_reprise_sans_session() {
         let mut app = Formulaire::vierge();
-        // Premier événement du watch, avant la réponse de Restore.
+        // First event of the watch, before the answer of Restore.
         app.connexion(EtatConnexion::Deconnecte);
         assert!(app.occupe(), "la reprise en cours garde le bouton désactivé");
-        // `reprendre()` a fait `send_replace(Deconnecte)`, puis répondu
-        // `Ok(false)` : aucune session à reprendre.
+        // `reprendre()` did `send_replace(Deconnecte)`, then answered
+        // `Ok(false)`: no session to resume.
         app.connexion(EtatConnexion::Deconnecte);
         app.reprise_terminee(false);
         assert!(!app.restoring);
@@ -9488,8 +9267,8 @@ mod restore_finished_tests {
             app.restoring && app.occupe(),
             "une session en cours de reprise reste occupée (bandeau)"
         );
-        // `RestoreFinished(resumed = true)` arrive avant ou après `Connecte` :
-        // il ne doit jamais couper la reprise en cours.
+        // `RestoreFinished(resumed = true)` arrives before or after `Connecte`:
+        // it must never cut the resumption in progress.
         app.reprise_terminee(true);
         assert!(app.restoring);
         app.connexion(EtatConnexion::Connecte {
@@ -9501,7 +9280,7 @@ mod restore_finished_tests {
         assert!(app.session_ouverte);
         assert!(app.connue, "session reprise : le salon du démarrage s'applique");
         assert!(!app.occupe());
-        // Arrivée tardive : ne rallume jamais le bouton.
+        // Late arrival: never turns the button on again.
         app.reprise_terminee(true);
         assert!(!app.occupe());
     }
@@ -9517,11 +9296,11 @@ mod restore_finished_tests {
         app.connexion(EtatConnexion::Deconnecte);
         app.connexion(EtatConnexion::Connexion);
         app.connexion(moi());
-        // Coupure et retour du réseau : toujours la même session.
+        // Network cut and return: still the same session.
         app.connexion(EtatConnexion::Erreur { message: "réseau".into() });
         app.connexion(moi());
         assert!(app.connue);
-        // Déconnexion, puis entrée par QR, page ou mot de passe.
+        // Sign-out, then entry through the QR code, a page or a password.
         app.connexion(EtatConnexion::Deconnecte);
         app.connexion(EtatConnexion::Connexion);
         app.connexion(moi());

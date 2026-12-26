@@ -1,7 +1,6 @@
 import { create } from "zustand";
 import { checkForUpdate, type UpdateInfo } from "../services/updateService";
 import { useSettingsStore } from "./useSettingsStore";
-import { openExternalUrl } from "../utils/openExternal";
 
 export type UpdateStatus = "unchecked" | "idle" | "checking" | "available" | "downloading" | "ready" | "installing" | "permission" | "error";
 interface AndroidUpdateBridge {
@@ -57,10 +56,6 @@ export const useUpdateStore = create<UpdateState>((set, get) => ({
   download: async () => {
     const update = get().update;
     if (!update || busy(get().status) || get().status === "checking") return;
-    if (!window.__TAURI_INTERNALS__ || !update.integrated) {
-      await openExternalUrl(update.downloadUrl);
-      return;
-    }
     set({ status: "downloading", downloaded: 0, total: null, error: null, stagedPath: null });
     let unlisten: (() => void) | undefined;
     try {
@@ -82,7 +77,7 @@ export const useUpdateStore = create<UpdateState>((set, get) => ({
     if (update.channel !== "stable" && !useSettingsStore.getState().experimentalUpdates) return;
     set({ status: "installing", error: null });
     try {
-      // Installation intégrée : l'APK, par son installeur Android.
+      // Built-in installation: the APK, through its Android installer.
       const bridge = androidBridge();
       if (!bridge) throw new Error("installation intégrée indisponible");
       const result = bridge.installUpdate(stagedPath, update.version);

@@ -1,6 +1,6 @@
-//! Accès aux salons et Espaces pas encore rejoints : aperçu avant d'entrer,
-//! demande d'accès (`knock`), annuaire public (celui du serveur ou d'un
-//! autre serveur Matrix) et publication d'un salon dans l'annuaire.
+//! Access to rooms and spaces not joined yet: preview before entering, request
+//! to join (`knock`), public directory (of this server or another one) and
+//! listing of a room in the directory.
 use matrix_sdk::RoomMemberships;
 use matrix_sdk::ruma::api::client::directory::{
     get_public_rooms_filtered, get_room_visibility, set_room_visibility,
@@ -14,7 +14,7 @@ use serde_json::Value;
 use crate::coeur::CoeurMatrix;
 use crate::{Erreur, Resultat};
 
-/// Ce qu'on sait d'un salon avant d'y entrer.
+/// What is known of a room before entering it.
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 pub struct ApercuAcces {
     pub id: String,
@@ -22,11 +22,11 @@ pub struct ApercuAcces {
     pub espace: bool,
     /// `public`, `knock`, `knock_restricted`, `restricted`, `invite`…
     pub regle: String,
-    /// `join`, `invite`, `knock`, `leave`, `ban`, ou rien si jamais vu.
+    /// `join`, `invite`, `knock`, `leave`, `ban`, or nothing when never seen.
     pub adhesion: Option<String>,
 }
 
-/// Une personne qui demande à entrer.
+/// Someone asking to come in.
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 pub struct DemandeAcces {
     pub user_id: String,
@@ -55,14 +55,14 @@ fn adhesion(etat: matrix_sdk::RoomState) -> &'static str {
     }
 }
 
-/// Une demande se règle par la règle d'accès : `knock` et
-/// `knock_restricted` l'acceptent, les autres non.
+/// A request follows the join rule: `knock` and `knock_restricted` accept it,
+/// the others do not.
 pub fn regle_accepte_demande(regle: &str) -> bool {
     matches!(regle, "knock" | "knock_restricted")
 }
 
-/// Nom affiché d'une demande : `displayname` de l'adhésion, sinon la partie
-/// locale de l'identifiant (`@nom:serveur` → `nom`).
+/// Name shown for a request: `displayname` of the membership, otherwise the
+/// local part of the identifier (`@nom:serveur` → `nom`).
 pub fn nom_demande(user_id: &str, affiche: Option<&str>) -> String {
     affiche
         .map(str::trim)
@@ -72,8 +72,8 @@ pub fn nom_demande(user_id: &str, affiche: Option<&str>) -> String {
 }
 
 impl CoeurMatrix {
-    /// Aperçu d'un salon ou d'un Espace par alias ou ID : type, règle
-    /// d'accès et adhésion actuelle, sans le rejoindre.
+    /// Preview of a room or space by alias or id: type, join rule and current
+    /// membership, without joining it.
     pub async fn apercu_acces(&self, adresse: &str, via: Vec<String>) -> Resultat<ApercuAcces> {
         let client = self.client().await.ok_or(Erreur::PasDeSession)?;
         let cible = reference(adresse)?;
@@ -87,8 +87,8 @@ impl CoeurMatrix {
         })
     }
 
-    /// Demande à rejoindre (`knock`) : les modérateurs du salon voient la
-    /// demande et l'acceptent par une invitation, ou la refusent.
+    /// Asks to join (`knock`): the moderators of the room see the request and
+    /// accept it with an invitation, or refuse it.
     pub async fn demander_acces(&self, adresse: &str, via: Vec<String>, raison: Option<&str>) -> Resultat<String> {
         let client = self.client().await.ok_or(Erreur::PasDeSession)?;
         let raison = raison.map(str::trim).filter(|r| !r.is_empty()).map(str::to_owned);
@@ -96,9 +96,9 @@ impl CoeurMatrix {
         Ok(salon.room_id().to_string())
     }
 
-    /// Annuaire public d'un serveur (le sien si `serveur` est vide), avec
-    /// l'adhésion locale de chaque entrée pour afficher « Ouvrir » ou
-    /// « Demande envoyée » au lieu de « Rejoindre ».
+    /// Public directory of a server (this one when `serveur` is empty), with
+    /// the local membership of each entry to show "Open" or "Request sent"
+    /// instead of "Join".
     pub async fn annuaire_public(&self, serveur: Option<&str>, terme: Option<&str>) -> Resultat<Value> {
         let client = self.client().await.ok_or(Erreur::PasDeSession)?;
         let mut requete = get_public_rooms_filtered::v3::Request::new();
@@ -125,7 +125,7 @@ impl CoeurMatrix {
         Ok(Value::Array(entrees))
     }
 
-    /// Le salon est-il listé dans l'annuaire public du serveur ?
+    /// Is the room listed in the public directory of the server?
     pub async fn visible_annuaire(&self, salon: &str) -> Resultat<bool> {
         let client = self.client().await.ok_or(Erreur::PasDeSession)?;
         let id = RoomId::parse(salon).map_err(|e| Erreur::Autre(e.to_string()))?;
@@ -136,7 +136,7 @@ impl CoeurMatrix {
         Ok(reponse.visibility == Visibility::Public)
     }
 
-    /// Ajoute ou retire le salon de l'annuaire public du serveur.
+    /// Adds the room to the public directory of the server, or removes it.
     pub async fn publier_annuaire(&self, salon: &str, visible: bool) -> Resultat<()> {
         let client = self.client().await.ok_or(Erreur::PasDeSession)?;
         let id = RoomId::parse(salon).map_err(|e| Erreur::Autre(e.to_string()))?;
@@ -148,7 +148,7 @@ impl CoeurMatrix {
         Ok(())
     }
 
-    /// Demandes d'accès en attente, avec le message de chacune.
+    /// Pending requests to join, each with its message.
     pub async fn demandes_acces(&self, salon: &str) -> Resultat<Vec<DemandeAcces>> {
         let salon = self.salon(salon).await?;
         let membres = Box::pin(salon.members(RoomMemberships::KNOCK)).await?;

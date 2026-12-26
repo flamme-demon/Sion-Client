@@ -34,8 +34,8 @@ def exercise(window, process, log, destination):
         return layout()[key]
 
     def click(key):
-        # `Fixture.click` attend des bounds stables sur deux lectures : un
-        # canvas de prepaint peut vider une rangée dynamique pendant le redraw.
+        # `Fixture.click` waits for bounds stable over two readings: a prepaint
+        # canvas may empty a dynamic row during the redraw.
         f.click(key)
 
     def inside(inner, outer, tolerance=1.0):
@@ -45,19 +45,19 @@ def exercise(window, process, log, destination):
                 and inner[1] + inner[3] <= outer[1] + outer[3] + tolerance)
 
     def settled():
-        """Deux lectures identiques : la liste finit son défilement initial."""
+        """Two identical readings: the list ends its initial scrolling."""
         layout()
         time.sleep(.25)
         return layout()
 
     def reveal(key):
-        """Amène l'élément dans le viewport de la LISTE.
+        """Brings the element into the viewport of the LIST.
 
-        GPUI coupe chaque hitbox par le `content_mask` de ses ancêtres
-        clippants : une carte au-dessus du viewport reste visible mais n'est
-        plus cliquable. C'est `chat-message-list` qui fait foi, pas le module
-        `chat`. Une rangée virtualisée hors viewport n'a plus de bounds : on
-        remonte en haut du fil puis on descend jusqu'à la voir entière.
+        GPUI cuts each hitbox by the `content_mask` of its clipping ancestors: a
+        card above the viewport stays visible but can no longer be clicked.
+        `chat-message-list` decides, not the `chat` module. A virtualised row
+        outside the viewport has no bounds: go up to the top of the thread, then
+        down until it is seen whole.
         """
         view = box("chat-message-list")
 
@@ -84,13 +84,12 @@ def exercise(window, process, log, destination):
         assert False, ("Élément introuvable dans le fil", key, view)
 
     def verify_cards(name, strict):
-        """Mesure les cartes dessinées.
+        """Measures the drawn cards.
 
-        En mode strict chaque carte est d'abord amenée dans le viewport (les
-        hitboxes et les bounds n'existent que pour ce qui est dessiné). En
-        fenêtre étroite on mesure ce qui reste affiché : la largeur plafonnée
-        et le confinement des réponses sont vérifiés partout où une carte
-        existe.
+        In strict mode each card is first brought into the viewport (hitboxes
+        and bounds only exist for what is drawn). In a narrow window what stays
+        displayed is measured: the limited width and the containment of the
+        answers are checked wherever a card exists.
         """
         measured = {}
         for message, count in (("poll-open", 4), ("poll-closed", 2), ("poll-echo", 2)):
@@ -127,12 +126,12 @@ def exercise(window, process, log, destination):
     f.wait(lambda: "poll-card-poll-open" in layout(), "Carte de sondage absente")
     measured = verify_cards("poll-cards-1440", strict=True)
 
-    # Fenêtre plus haute pour la phase d'interaction : les trois cartes et
-    # leurs réponses tiennent alors entièrement dans la zone visible.
+    # Taller window for the interactions: the three cards and their answers then
+    # fit whole in the visible area.
     f.xdo("windowsize", "--sync", window, 1440, 1000)
     time.sleep(.4)
 
-    # Un clic ajoute une réponse en choix multiple, puis retire la sienne.
+    # A click adds an answer in multiple choice, then removes it.
     reveal("poll-answer-poll-open-1")
     clear_action()
     click("poll-answer-poll-open-1")
@@ -146,14 +145,14 @@ def exercise(window, process, log, destination):
     f.wait(lambda: action() is not None, "Retrait non journalisé")
     assert action()["payload"]["answers"] == [], action()
 
-    # Un écho local ne peut recevoir ni vote ni clôture.
+    # A local echo can receive neither a vote nor a closing.
     reveal("poll-answer-poll-echo-0")
     clear_action()
     click("poll-answer-poll-echo-0")
     time.sleep(.3)
     assert action() is None, ("vote sur un écho local", action())
 
-    # Aucune clôture possible : l'auteur est un autre compte, l'écho est local.
+    # No closing possible: the author is another account, the echo is local.
     geometry = layout()
     assert "poll-end-poll-open" not in geometry, "Clôture proposée à un non-modérateur"
     assert "poll-end-poll-echo" not in geometry, "Clôture proposée sur un écho local"
@@ -199,20 +198,21 @@ def exercise_form(window, process, log, destination):
     dialog = box("poll-dialog")
     assert 380 <= dialog[2] <= MAX_CARD + 1, ("largeur du formulaire", dialog)
     assert answers() == 3, answers()
-    # Trois réponses : le retrait est proposé sur chaque ligne.
+    # Three answers: the removal is offered on each line.
     assert "poll-remove-0" in layout(), "Retrait absent à trois réponses"
     flags = box("poll-flag-multiple")
     assert flags[3] > 10, flags
 
-    # Quatrième réponse, puis retour à trois.
+    # Fourth answer, then back to three.
     click("poll-add-answer")
     f.wait(lambda: answers() == 4, "Réponse ajoutée absente")
     f.capture("poll-form-four-answers")
-    # Géométrie au moment exact de la capture, pour mesurer le centrage.
+    # Geometry at the exact time of the capture, to measure the centring.
     geometry = layout()
     (destination / "poll-form-four-answers.layout.json").write_text(
         json.dumps(geometry, indent=2) + "\n")
-    # Centrage vertical mesuré au pixel : le texte doit être centré à ±3 px.
+    # Vertical centring measured by pixel: the text must be centred within ±3
+    # px.
     from PIL import Image
     image = Image.open(destination / "poll-form-four-answers.png").convert("L")
     largeur_image = image.size[0]
@@ -230,14 +230,14 @@ def exercise_form(window, process, log, destination):
     f.wait(lambda: answers() == 3, "Retrait sans effet")
     assert "poll-remove-0" in layout(), "Retrait perdu à trois réponses"
 
-    # Minimum de deux réponses : plus aucun retrait proposé.
+    # Minimum of two answers: no removal offered any more.
     click("poll-remove-2")
     f.wait(lambda: answers() == 2, "Second retrait sans effet")
     assert not any(key.startswith("poll-remove-") for key in layout()), \
         "Retrait proposé à deux réponses"
     assert "poll-add-answer" in layout(), "Ajout perdu au minimum"
 
-    # Échéance : un sélecteur fermé qui ne déplie ses choix qu'à l'ouverture.
+    # Deadline: a closed selector that only unfolds its choices when opened.
     select = box("poll-deadline")
     assert 30 <= select[3] <= 40, ("hauteur du sélecteur", select)
     assert not any(key.startswith("poll-deadline-option-") for key in layout()), \
@@ -258,12 +258,12 @@ def exercise_form(window, process, log, destination):
     f.wait(lambda: "poll-ends" not in layout(), "Champ de date conservé")
 
     (f.profile / "preview-poll-action.json").unlink(missing_ok=True)
-    # Le survol d'un bouton plein ne doit pas effacer son libellé.
+    # Hovering a solid button must not erase its label.
     bouton = box("poll-submit")
     f.point(bouton[0] + bouton[2] / 2, bouton[1] + bouton[3] / 2)
     time.sleep(.4)
     f.capture("poll-submit-hover")
-    # Question vidée : le texte d'invite réapparaît et Créer reste inerte.
+    # Emptied question: the placeholder comes back and Create stays inert.
     click("poll-question")
     f.key("ctrl+a")
     f.key("BackSpace")
@@ -280,7 +280,7 @@ def exercise_form(window, process, log, destination):
     submitted = action()
     assert submitted["kind"] == "poll", submitted
     payload = submitted["payload"]
-    # Les deux réponses restantes, dans l'ordre du formulaire.
+    # The two remaining answers, in the order of the form.
     assert payload["answers"] == ["Vendredi soir", "Samedi après-midi"], payload
     assert payload["multiple"] is True and payload["secret"] is False, payload
     remaining = payload["ends_ts"] - time.time() * 1000

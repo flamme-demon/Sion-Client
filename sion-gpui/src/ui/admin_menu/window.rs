@@ -1,14 +1,13 @@
-//! Fenêtre Administration, d'après la maquette A : navigation à gauche comme
-//! les Paramètres (quatre rubriques du serveur, trois outils) et contenu de la
-//! rubrique à droite. Elle remplace le panneau latéral de 280 px et ses
-//! fenêtres « Gérer les permissions » et « Espaces, salons et MP ».
+//! Administration window: navigation on the left like the Settings (four
+//! sections of the server, three tools) and content of the section on the
+//! right.
 //!
-//! Les requêtes, les tokens et le classement des salons restent dans
-//! `admin_menu` : ce module ne fait que les présenter.
+//! The requests, the tokens and the classification of the rooms stay in
+//! `admin_menu`: this module only presents them.
 use super::*;
 use crate::ui::settings_kit::{KitButton, Segment};
 
-/// Rubriques de la navigation, dans l'ordre d'affichage.
+/// Sections of the navigation, in the displayed order.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 pub(in crate::ui) enum AdminSection {
     #[default]
@@ -26,7 +25,7 @@ impl AdminSection {
         AdminSection::Rooms,
     ];
 
-    /// Suffixe des clés de disposition et valeur publiée au harnais.
+    /// Suffix of the layout keys and value published to the harness.
     pub(in crate::ui) fn id(self) -> &'static str {
         match self {
             Self::Overview => "overview",
@@ -55,7 +54,7 @@ impl AdminSection {
     }
 }
 
-/// Filtre de la liste des comptes.
+/// Filter of the account list.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 pub(in crate::ui) enum AccountFilter {
     #[default]
@@ -82,7 +81,7 @@ impl AccountFilter {
     }
 }
 
-/// Nombre groupé par milliers (« 1 512 », « 1,512 »), espace insécable.
+/// Number grouped by thousands ("1 512", "1,512"), non-breaking space.
 fn grouped(n: u64) -> String {
     let digits = n.to_string();
     let separator = if crate::i18n::language() == "en" { ',' } else { '\u{a0}' };
@@ -96,7 +95,7 @@ fn grouped(n: u64) -> String {
     out
 }
 
-/// Initiale de la partie locale d'un identifiant Matrix.
+/// Initial of the local part of a Matrix identifier.
 fn initial(id: &str) -> String {
     local_name(id)
         .chars()
@@ -106,8 +105,8 @@ fn initial(id: &str) -> String {
 }
 
 impl SionApp {
-    /// Change de rubrique et charge ce qu'elle montre. Les recherches et les
-    /// confirmations en ligne ne survivent pas au changement.
+    /// Changes the section and loads what it shows. The searches and the inline
+    /// confirmations do not survive the change.
     pub(in crate::ui) fn open_admin_section(
         &mut self,
         section: AdminSection,
@@ -132,7 +131,7 @@ impl SionApp {
                 InputState::new(window, cx).placeholder(if rooms {
                     t("admin.actions.searchRooms")
                 } else {
-                    t("gpui.adminWindow.accounts.search")
+                    t("gpui.ui.name_or_matrix_id")
                 })
             });
             self.admin.search_subscription =
@@ -159,11 +158,11 @@ impl SionApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let p = self.palette;
-        // Un champ détruit (recherche d'une rubrique quittée, formulaire de
-        // token refermé, y compris après un envoi réussi) laisse le focus sur
-        // un élément qui n'est plus rendu : Échap part alors de la racine de
-        // la fenêtre, hors du contexte « Sion », et ne ferme plus rien. La
-        // racine de l'application reprend le focus.
+        // A destroyed field (search of a section that was left, token form
+        // closed, after a successful sending too) leaves the focus on an
+        // element that is no longer rendered: Escape then starts from the root
+        // of the window, outside the "Sion" context, and closes nothing any
+        // more. The root of the application takes the focus back.
         if !self.focus.contains_focused(window, cx) {
             self.focus.focus(window, cx);
         }
@@ -197,7 +196,7 @@ impl SionApp {
                 self.icon_control("close-admin", IconName::X, UiAction::Close, cx)
                     .relative()
                     .tooltip(|window, cx| {
-                        gpui_component::tooltip::Tooltip::new(t("chat.close")).build(window, cx)
+                        gpui_component::tooltip::Tooltip::new(t("common.close")).build(window, cx)
                     })
                     .child(self.record_bounds("close-admin")),
             );
@@ -272,34 +271,7 @@ impl SionApp {
             .bg(p.card)
             .child(header)
             .child(body);
-        let card = div()
-            .id("admin-window")
-            .relative()
-            .w(width)
-            .h(height)
-            .flex()
-            .rounded(px(16.))
-            .overflow_hidden()
-            .bg(p.card)
-            .border_1()
-            .border_color(p.outline_variant)
-            .shadow_lg()
-            .text_color(p.text)
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(nav)
-            .child(pane)
-            .child(self.record_bounds("admin-panel"));
-        self.modal_backdrop(
-            "admin-backdrop",
-            rgba(0x00000066),
-            Some(|this, window, cx| this.act(UiAction::Close, window, cx)),
-            cx,
-        )
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(card)
-        .into_any_element()
+        self.kit_window("admin", (width, height), nav, pane, cx)
     }
 
     fn admin_nav_item(
@@ -311,24 +283,7 @@ impl SionApp {
         selected: bool,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let p = self.palette;
-        self.control(SharedString::from(id.to_owned()), action, cx)
-            .relative()
-            .w_full()
-            .h(px(30.))
-            .flex_shrink_0()
-            .justify_start()
-            .gap(px(10.))
-            .px(px(8.))
-            .rounded(px(9.))
-            .text_size(px(13.))
-            .text_color(if selected { p.text } else { p.muted })
-            .when(selected, |d| d.bg(p.highest))
-            .child(
-                Icon::new(icon)
-                    .size(px(15.))
-                    .text_color(if selected { p.accent } else { p.outline }),
-            )
+        self.kit_nav_item(id, icon, action, selected, cx)
             .child(
                 div()
                     .flex_1()
@@ -341,21 +296,12 @@ impl SionApp {
 
     fn render_admin_nav(&self, current: AdminSection, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
-        let caption = |key: &str| {
-            div()
-                .px(px(8.))
-                .py(px(4.))
-                .text_size(px(11.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(p.outline)
-                .child(t(key).to_uppercase())
-        };
         let pending = self.admin.accounts.iter().filter(|a| pending(a)).count();
         let mut server = div()
             .flex()
             .flex_col()
             .gap(px(1.))
-            .child(caption("gpui.adminWindow.groups.server"));
+            .child(self.kit_nav_caption("boards.server"));
         for section in AdminSection::ALL {
             let id = format!("admin-nav-{}", section.id());
             let mut item = self.admin_nav_item(
@@ -392,7 +338,7 @@ impl SionApp {
             .flex()
             .flex_col()
             .gap(px(1.))
-            .child(caption("gpui.adminWindow.groups.tools"));
+            .child(self.kit_nav_caption("gpui.adminWindow.groups.tools"));
         tools = tools.child(
             self.admin_nav_item(
                 "admin-create",
@@ -455,7 +401,7 @@ impl SionApp {
                             .font_family("Sion Heading")
                             .text_size(px(15.))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child(t("gpui.adminWindow.title")),
+                            .child(t("gpui.ui.administration")),
                     )
                     .child(
                         div()
@@ -478,9 +424,9 @@ impl SionApp {
             .gap(px(14.))
             .pt(px(18.))
             .px(px(12.))
-            // GPUI ne découpe les enfants qu'en rectangle, même sous
-            // `overflow_hidden` : un fond carré déborderait dans les coins
-            // arrondis de la carte (16 px moins sa bordure de 1 px).
+            // GPUI only clips the children as a rectangle, even under
+            // `overflow_hidden`: a square background would overflow in the
+            // rounded corners of the card (16 px minus its 1 px border).
             .rounded_l(px(15.))
             .bg(p.surface)
             .child(brand)
@@ -513,7 +459,7 @@ impl SionApp {
             .into_any_element()
     }
 
-    /// Légende en capitales avec des contrôles à droite (actualiser, créer).
+    /// Caption in capitals with controls on the right (refresh, create).
     pub(super) fn admin_caption_row(&self, caption: String, right: Vec<AnyElement>) -> Div {
         let p = self.palette;
         div()
@@ -595,7 +541,7 @@ impl SionApp {
         tile.child(self.record_bounds(id)).into_any_element()
     }
 
-    /// Régime d'inscription en une phrase, pour la vue d'ensemble.
+    /// Registration regime in one sentence, for the overview.
     fn admin_regime_label(&self) -> &'static str {
         if self.admin.tokens_error.is_some() || self.admin.tokens_unknown {
             t("gpui.adminWindow.overview.tokensUnknown")
@@ -604,7 +550,7 @@ impl SionApp {
         } else if self.admin.tokens_reply.is_some() {
             t("gpui.adminWindow.overview.tokensOpen")
         } else if self.admin.tokens_loading {
-            t("gpui.ui.loading")
+            t("common.loading")
         } else {
             t("gpui.adminWindow.overview.tokensUnknown")
         }
@@ -697,7 +643,7 @@ impl SionApp {
                                         .text_size(px(11.))
                                         .text_color(p.muted)
                                         .child(div().size(px(7.)).rounded_full().bg(p.green))
-                                        .child(t("gpui.adminWindow.overview.online")),
+                                        .child(t("server.online")),
                                 )
                             }),
                     )
@@ -715,7 +661,7 @@ impl SionApp {
                 "admin-refresh",
                 IconName::RefreshCw,
                 UiAction::AdminRefresh,
-                Some("admin.pending.refresh"),
+                Some("common.refresh"),
                 cx,
             ))
             .child(self.record_bounds("admin-server-card"));
@@ -758,7 +704,7 @@ impl SionApp {
             ))
             .child(self.admin_tile(
                 "admin-stat-rooms",
-                t("gpui.adminWindow.overview.rooms"),
+                t("admin.rooms.title"),
                 grouped((voice + text) as u64),
                 t_args(
                     "gpui.adminWindow.overview.roomsHint",
@@ -849,7 +795,7 @@ impl SionApp {
                 Some(
                     self.kit_button(
                         "admin-tool-create",
-                        t("gpui.adminWindow.overview.create"),
+                        t("common.create"),
                         UiAction::AdminForm(FormKind::CreateRoom, String::new()),
                         KitButton::Ghost,
                         true,
@@ -868,7 +814,7 @@ impl SionApp {
                     Some(
                         self.kit_button(
                             "admin-tool-room",
-                            t("gpui.adminWindow.overview.open"),
+                            t("common.open"),
                             UiAction::AdminOpenRoom(room.into()),
                             KitButton::Ghost,
                             true,
@@ -925,9 +871,9 @@ impl SionApp {
         column.child(todo).child(tools)
     }
 
-    /// Périmètre de la validation : les espaces se choisissent dans le
-    /// formulaire ; sans Espace actif, l'avertissement sur la liste des
-    /// inscriptions en attente (calculée pour l'Espace actif).
+    /// Scope of the approval: the spaces are chosen in the form; without an
+    /// active space, the warning about the list of the waiting registrations
+    /// (computed for the active space).
     fn admin_scope_hint(&self) -> Option<SharedString> {
         let scope = &self.admin.scope;
         if self.rooms.iter().any(|room| &room.id == scope) {
@@ -969,7 +915,7 @@ impl SionApp {
             .child(label.to_owned())
     }
 
-    /// Ligne d'une inscription en attente, dans le groupe de la rubrique.
+    /// Line of a waiting registration, in the group of the section.
     fn admin_pending_row(&self, index: usize, first: bool, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
         let Some(a) = self.admin.accounts.get(index) else {
@@ -1046,9 +992,9 @@ impl SionApp {
         row.into_any_element()
     }
 
-    /// Bandeau du régime d'inscription : « ouverte » seulement si la liste a
-    /// été lue et qu'elle est explicitement vide ; une réponse illisible reste
-    /// « inconnue » et ne prétend jamais que l'inscription est ouverte.
+    /// Banner of the registration regime: "open" only when the list was read
+    /// and is explicitly empty; an unreadable answer stays "unknown" and never
+    /// claims that the registration is open.
     fn admin_regime_banner(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let p = self.palette;
         let banner = |key: &str, icon: IconName, bg: Hsla, fg: Hsla, text: &str| {
@@ -1084,7 +1030,7 @@ impl SionApp {
                     .px(px(4.))
                     .text_size(px(12.))
                     .text_color(p.outline)
-                    .child(t("gpui.ui.loading"))
+                    .child(t("common.loading"))
                     .into_any_element(),
             );
         }
@@ -1166,7 +1112,7 @@ impl SionApp {
         column = column.child(self.admin_invite_section(cx));
         column = column.child(self.admin_asks_section(cx));
 
-        // Inscriptions en attente : liste virtualisée, six lignes visibles.
+        // Waiting registrations: virtualised list, six visible lines.
         let indices: Vec<_> = self
             .admin
             .accounts
@@ -1202,7 +1148,7 @@ impl SionApp {
                     .text_size(px(13.))
                     .text_color(p.outline)
                     .child(if self.admin_loading(AdminRead::Accounts) {
-                        t("gpui.ui.loading")
+                        t("common.loading")
                     } else {
                         t("admin.pending.none")
                     }),
@@ -1232,7 +1178,7 @@ impl SionApp {
                         "admin-pending-refresh",
                         IconName::RefreshCw,
                         UiAction::AdminRefresh,
-                        Some("admin.pending.refresh"),
+                        Some("common.refresh"),
                         cx,
                     )
                     .into_any_element()],
@@ -1243,7 +1189,7 @@ impl SionApp {
         }
         column = column.child(pending_section);
 
-        // Tokens d'inscription : formulaire en ligne, puis la liste.
+        // Registration tokens: inline form, then the list.
         let mut tokens = div().flex().flex_col().gap(px(6.)).child(self.admin_caption_row(
             format!("{} · {}", t("admin.tokens.title"), self.admin.tokens.len()),
             vec![
@@ -1251,7 +1197,7 @@ impl SionApp {
                     "admin-tokens-refresh",
                     IconName::RefreshCw,
                     UiAction::AdminRefresh,
-                    Some("admin.tokens.refresh"),
+                    Some("common.refresh"),
                     cx,
                 )
                 .into_any_element(),
@@ -1266,8 +1212,8 @@ impl SionApp {
                 .into_any_element(),
             ],
         ));
-        // Explication toujours visible : le régime d'inscription dépend de la
-        // présence d'au moins un token actif.
+        // Explanation always visible: the registration regime depends on
+        // whether there is at least one active token.
         tokens = tokens.child(
             self.kit_note(t("admin.tokens.explanation"))
                 .relative()
@@ -1333,8 +1279,8 @@ impl SionApp {
                     .text_color(p.muted)
                     .child(t("admin.tokens.expiryMode")),
             );
-        // Quatre modes exclusifs : le serveur n'en accepte qu'un
-        // (`TokenExpires`, groupe clap `required` + `multiple = false`).
+        // Four exclusive modes: the server only accepts one (`TokenExpires`,
+        // clap group `required` + `multiple = false`).
         let accent_hover = self.hover_fill(p.accent);
         let mut segments = div()
             .flex()
@@ -1445,7 +1391,7 @@ impl SionApp {
                         .gap(px(8.))
                         .child(self.kit_button(
                             "admin-token-cancel",
-                            t("auth.cancel"),
+                            t("common.cancel"),
                             UiAction::AdminTokenForm,
                             KitButton::Ghost,
                             true,
@@ -1453,7 +1399,7 @@ impl SionApp {
                         ))
                         .child(self.kit_button(
                             "admin-token-submit",
-                            t("admin.tokens.issue"),
+                            t("common.create"),
                             UiAction::AdminTokenSubmit,
                             KitButton::Accent,
                             !self.admin.token_busy,
@@ -1551,7 +1497,7 @@ impl SionApp {
                         square(format!("admin-token-copy-{index}"), false)
                             .on_click(cx.listener(move |this, _, _, cx| this.copy_token(index, cx)))
                             .tooltip(|window, cx| {
-                                gpui_component::tooltip::Tooltip::new(t("admin.tokens.copy"))
+                                gpui_component::tooltip::Tooltip::new(t("common.copy"))
                                     .build(window, cx)
                             })
                             .child(Icon::new(IconName::Copy).size(px(14.)))
@@ -1563,7 +1509,7 @@ impl SionApp {
                                 cx.listener(move |this, _, _, cx| this.ask_revoke_token(index, cx)),
                             )
                             .tooltip(|window, cx| {
-                                gpui_component::tooltip::Tooltip::new(t("admin.tokens.revoke"))
+                                gpui_component::tooltip::Tooltip::new(t("common.delete"))
                                     .build(window, cx)
                             })
                             .child(Icon::new(IconName::Trash).size(px(14.)))
@@ -1610,7 +1556,7 @@ impl SionApp {
                                             this.admin.token_confirm = None;
                                             cx.notify();
                                         }))
-                                        .child(t("auth.cancel"))
+                                        .child(t("common.cancel"))
                                         .child(self.record_bounds("admin-token-revoke-cancel")),
                                 )
                                 .child(
@@ -1630,7 +1576,7 @@ impl SionApp {
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.revoke_confirmed_token(cx)
                                         }))
-                                        .child(t("admin.tokens.revoke"))
+                                        .child(t("common.delete"))
                                         .child(self.record_bounds("admin-token-revoke-confirm")),
                                 ),
                         )
@@ -1641,31 +1587,10 @@ impl SionApp {
         group.into_any_element()
     }
 
-    /// Champ de recherche à la manière de la navigation des Paramètres.
+    /// Search field in the manner of the navigation of the Settings.
     fn admin_search_box(&self) -> Option<Div> {
-        let p = self.palette;
         let search = self.admin.search.as_ref()?;
-        Some(
-            div()
-                .relative()
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .h(px(34.))
-                .px(px(10.))
-                .rounded(px(10.))
-                .bg(p.high)
-                .child(Icon::new(IconName::Search).size(px(14.)).text_color(p.outline))
-                .child(
-                    div().flex_1().min_w_0().child(
-                        Input::new(search)
-                            .appearance(false)
-                            .bordered(false)
-                            .text_size(px(13.)),
-                    ),
-                )
-                .child(self.record_bounds("admin-search")),
-        )
+        Some(self.kit_search(search, "admin-search", false))
     }
 
     fn admin_search_query(&self, cx: &Context<Self>) -> String {
@@ -1676,7 +1601,7 @@ impl SionApp {
             .unwrap_or_default()
     }
 
-    /// Ligne d'un compte (rubrique Comptes et rôles).
+    /// Line of an account (Accounts and roles section).
     fn admin_account_row(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
         let Some(a) = self.admin.accounts.get(index) else {
@@ -1764,7 +1689,7 @@ impl SionApp {
                     Some(if suspended {
                         "gpui.adminWindow.accounts.resume"
                     } else {
-                        "gpui.adminWindow.accounts.suspend"
+                        "contextMenu.suspend"
                     }),
                     cx,
                 ));
@@ -1797,7 +1722,7 @@ impl SionApp {
         };
         let filter = self.admin.account_filter;
         let segments = [
-            (AccountFilter::All, "gpui.adminWindow.accounts.all"),
+            (AccountFilter::All, "common.all"),
             (AccountFilter::Admins, "gpui.adminWindow.accounts.admins"),
             (AccountFilter::Suspended, "gpui.adminWindow.accounts.suspended"),
         ]
@@ -1828,7 +1753,7 @@ impl SionApp {
                         .contains(&query)
             })
             .collect();
-        // Les admins d'abord, comme l'ancienne fenêtre des permissions.
+        // The admins first.
         indices.sort_by_key(|i| self.admin.accounts[*i]["admin"] != true);
         let n = indices.len();
         let entity = cx.entity();
@@ -1883,7 +1808,7 @@ impl SionApp {
         );
         if n == 0 {
             body = body.child(self.caption(if self.admin_loading(AdminRead::Accounts) {
-                t("gpui.ui.loading")
+                t("common.loading")
             } else {
                 t("admin.activeUsers.none")
             }));
@@ -1899,8 +1824,8 @@ impl SionApp {
         let query = self.admin_search_query(cx);
         let local_server = self.admin_local_server();
         let mut body = div().flex_1().min_h_0().flex().flex_col().gap(px(12.));
-        // Sous-titre : nom du serveur puis description, comme
-        // `GestionSalonsServeur` (le nom d'hôte vient du compte).
+        // Subtitle: name of the server then description (the host name comes
+        // from the account).
         body = body.child(
             div()
                 .flex_shrink_0()
@@ -1968,7 +1893,7 @@ impl SionApp {
                 .child(format!(
                     "{} · {count}",
                     if kind.is_empty() {
-                        t("admin.actions.allRooms")
+                        t("common.all")
                     } else {
                         kind_label(kind)
                     }
@@ -2006,8 +1931,8 @@ impl SionApp {
                 previous = Some(r.kind);
             }
             rows.push(RoomRow::Room(i, r.clone()));
-            // La confirmation est une ligne à part : les lignes de salon
-            // gardent toutes la même hauteur.
+            // The confirmation is a line of its own: the room lines all keep
+            // the same height.
             if self.admin.confirm_room.as_deref() == Some(r.id.as_str()) {
                 rows.push(RoomRow::Confirm(r.clone()));
             }
@@ -2098,7 +2023,7 @@ impl SionApp {
         );
         if n == 0 {
             body = body.child(self.caption(if self.admin_loading(AdminRead::Rooms) {
-                t("gpui.ui.loading")
+                t("common.loading")
             } else if query.is_empty() {
                 t("admin.actions.noRooms")
             } else {

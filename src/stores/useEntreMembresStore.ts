@@ -1,17 +1,17 @@
 /**
- * Entre membres (moteur Rust) : qui écrit, « vu par », utilisateurs ignorés.
- * À part de `useMatrixStore` : un accusé de lecture ou une frappe arrive
- * toutes les quelques secondes, et ne doit pas redessiner le fil.
+ * Between members: who is typing, "seen by", ignored users. Apart from
+ * `useMatrixStore`: a read receipt or a keystroke arrives every few seconds,
+ * and must not redraw the thread.
  */
 import { create } from "zustand";
 import type { Frappe, LecturesSalon, Personne } from "../services/matrixCore";
 
 interface EntreMembresState {
-  /** Salon → qui y écrit (moi et les ignorés exceptés). */
+  /** Room → who is typing there (except oneself and the ignored users). */
   frappes: Record<string, Personne[]>;
-  /** Salon → message (`eventId`) → membres dont la lecture s'arrête là. */
+  /** Room → message (`eventId`) → members whose reading stops there. */
   lectures: Record<string, Record<string, Personne[]>>;
-  /** Utilisateurs ignorés (`m.ignored_user_list`). */
+  /** Ignored users (`m.ignored_user_list`). */
   ignores: string[];
   definirFrappe: (f: Frappe) => void;
   definirLectures: (l: LecturesSalon) => void;
@@ -19,8 +19,10 @@ interface EntreMembresState {
   vider: () => void;
 }
 
-/** Garde les tableaux inchangés (même contenu) : un message dont les lecteurs
- *  n'ont pas bougé n'est pas redessiné. */
+/**
+ * Keeps the unchanged arrays (same content): a message whose readers have not
+ * moved is not redrawn.
+ */
 export function fusionnerLectures(
   avant: Record<string, Personne[]> | undefined,
   apres: Record<string, Personne[]>,
@@ -57,7 +59,7 @@ export const useEntreMembresStore = create<EntreMembresState>((set) => ({
   vider: () => set({ frappes: {}, lectures: {}, ignores: [] }),
 }));
 
-/** Relit la liste des ignorés sur le serveur. */
+/** Reads the list of the ignored users from the server. */
 export async function rafraichirIgnores(): Promise<void> {
   const core = await import("../services/matrixCore");
   useEntreMembresStore.getState().definirIgnores(await core.ignores());

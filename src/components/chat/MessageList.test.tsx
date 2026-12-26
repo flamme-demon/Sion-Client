@@ -3,8 +3,8 @@ import type { ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-// Les stores lisent localStorage dès leur import (même préparation que
-// NativeAudioSettings.test.tsx).
+// The stores read localStorage as soon as they are imported (same preparation
+// as NativeAudioSettings.test.tsx).
 vi.hoisted(() => {
   const valeurs = new Map<string, string>();
   Object.defineProperty(globalThis, "localStorage", { configurable: true, value: {
@@ -15,8 +15,8 @@ vi.hoisted(() => {
 });
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (cle: string) => cle }) }));
 
-// Le rendu des messages n'est pas l'objet du test : seule compte la logique
-// de lecture de la liste.
+// The rendering of the messages is not the subject of the test: only the
+// reading logic of the list matters.
 vi.mock("./Message", () => ({
   Message: ({ children, enMosaique }: { children?: ReactNode; enMosaique?: boolean }) => <div data-case-image={enMosaique || undefined}>{children}</div>,
   GalerieImagesProvider: ({ children }: { children: ReactNode }) => <>{children}</>,
@@ -26,7 +26,6 @@ const affichage = vi.hoisted(() => ({ mobile: false }));
 vi.mock("../../hooks/useIsMobile", () => ({ useIsMobile: () => affichage.mobile }));
 
 import { MessageList } from "./MessageList";
-import { reinitialiserPresence } from "../../services/premierPlan";
 import { useAppStore } from "../../stores/useAppStore";
 import { useMatrixStore } from "../../stores/useMatrixStore";
 import type { ChatMessage } from "../../types/matrix";
@@ -57,15 +56,16 @@ beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   affichage.mobile = false;
   vi.useFakeTimers();
-  // Présence commune (premierPlan) : chaque test part d'un utilisateur là.
-  reinitialiserPresence();
-  // Images d'animation au rythme des minuteurs simulés.
+  // Shared presence (premierPlan): each test starts with a user who is there.
+  window.dispatchEvent(new Event("focus"));
+  // Animation frames at the pace of the fake timers.
   vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => setTimeout(() => cb(0), 16));
   vi.stubGlobal("cancelAnimationFrame", (id: number) => clearTimeout(id));
-  // Quelqu'un est devant l'écran (voir « Présence » dans MessageList).
+  // Someone is in front of the screen (see "Presence" in MessageList).
   vi.spyOn(document, "hasFocus").mockReturnValue(true);
   Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "visible" });
-  // jsdom n'a ni ResizeObserver ni mise en page : tout est « en bas du fil ».
+  // jsdom has neither ResizeObserver nor a layout: everything is "at the bottom
+  // of the thread".
   vi.stubGlobal(
     "ResizeObserver",
     class {
@@ -167,11 +167,12 @@ it("affiche une seule légende sous les images de l’album, dans la mosaïque",
 });
 
 it("un message reçu en bas du fil est lu, même si le fil a bougé juste après l'ouverture du salon", () => {
-  // Les fils du démarrage arrivent dans les 5 premières secondes.
+  // The threads of the startup arrive within the first 5 seconds.
   ajouter(message("$2", "@picsou:sion.test", 2));
   act(() => vi.advanceTimersByTime(6000));
 
-  // Bien plus tard, Narkow écrit ; on regarde le salon, en bas du fil.
+  // Much later, someone writes; the room is being looked at, at the bottom of
+  // the thread.
   ajouter(message("$3", "@narkow:sion.test", 3));
   act(() => vi.advanceTimersByTime(100));
 
@@ -182,7 +183,8 @@ it("à l'ouverture, remonte l'historique jusqu'au dernier lu pour afficher le ba
   const AUTRE = "!limonadistant:sion.test";
   const anciens = [message("$10", "@narkow:sion.test", 10), message("$11", "@picsou:sion.test", 11)];
   const recents = [20, 21, 22, 23].map((ts) => message(`$${ts}`, "@narkow:sion.test", ts));
-  // Le dernier lu ($10) n'est pas chargé : seule une remontée le ramène.
+  // The last read message ($10) is not loaded: only going up the history brings
+  // it.
   const charger = vi.fn(async (salon: string) => {
     useMatrixStore.setState((s) => ({
       messages: { ...s.messages, [salon]: [...anciens, ...(s.messages[salon] ?? [])] },
@@ -221,11 +223,11 @@ it("charge les messages d'un salon vide même si le cœur a déjà annoncé qu'i
   });
   expect(charger).toHaveBeenCalledOnce();
   expect(charger).toHaveBeenCalledWith(MANJARO);
-  expect(conteneur.textContent).toContain("chat.loading");
+  expect(conteneur.textContent).toContain("common.loading");
   await act(async () => terminer());
   expect(conteneur.querySelector('[data-event-id="$manjaro"]')).not.toBeNull();
-  // Un seul message ne remplit pas le fil : une page de plus, et une seule
-  // tant qu'elle n'a pas répondu.
+  // A single message does not fill the thread: one more page, and only one
+  // until it has answered.
   expect(charger).toHaveBeenCalledTimes(2);
 });
 
@@ -246,7 +248,7 @@ it("une conversation réduite au dernier message remonte l'historique jusqu'à r
     useMatrixStore.setState((s) => ({ messages: { ...s.messages, [PRIVE]: [poke] }, roomHasMore: { ...s.roomHasMore, [PRIVE]: true }, loadRoomHistory: charger }));
     useAppStore.setState({ activeChannel: PRIVE, lastReadMessageId: { [PRIVE]: "$poke" } });
   });
-  // 30 messages : le fil est rempli, la suite viendra au défilement.
+  // 30 messages: the thread is filled, the rest will come with the scrolling.
   expect(charger).toHaveBeenCalledOnce();
   expect(conteneur.querySelector('[data-event-id="$ancien0"]')).not.toBeNull();
   expect(conteneur.querySelector('[data-event-id="$poke"]')).not.toBeNull();
@@ -286,8 +288,10 @@ it("un chargement resté vide ne tourne pas en boucle et peut être retenté à 
   expect(charger).toHaveBeenCalledTimes(2);
 });
 
-/** Géométrie simulée du fil (jsdom n'a pas de mise en page), puis un
- *  évènement de défilement comme en produit la molette. */
+/**
+ * Simulated geometry of the thread (jsdom has no layout), then a scroll event
+ * like those of the wheel.
+ */
 function defiler(scrollTop: number, scrollHeight = 1000, clientHeight = 400) {
   const fil = conteneur.querySelector<HTMLElement>(".overflow-y-auto")!;
   Object.defineProperty(fil, "scrollHeight", { configurable: true, get: () => scrollHeight });
@@ -298,7 +302,7 @@ function defiler(scrollTop: number, scrollHeight = 1000, clientHeight = 400) {
 
 it("absent, un message reçu n'est pas lu ; au retour il faut descendre pour le lire", () => {
   act(() => vi.advanceTimersByTime(6000));
-  // On quitte la fenêtre de Sion (autre application).
+  // The Sion window is left (another application).
   vi.spyOn(document, "hasFocus").mockReturnValue(false);
   act(() => { window.dispatchEvent(new Event("blur")); });
 
@@ -306,38 +310,26 @@ it("absent, un message reçu n'est pas lu ; au retour il faut descendre pour le 
   act(() => vi.advanceTimersByTime(100));
   expect(useAppStore.getState().lastReadMessageId[SALON]).toBe("$1");
   expect(conteneur.querySelector("[data-unread-sep]")).not.toBeNull();
-  // La vue s'est arrêtée sur le bandeau, le nouveau message plus bas.
+  // The view stopped on the banner, the new message is lower.
   defiler(500);
 
-  // Retour : le message n'est pas encore sous les yeux.
+  // Back: the message is not in sight yet.
   vi.spyOn(document, "hasFocus").mockReturnValue(true);
   act(() => { window.dispatchEvent(new Event("focus")); });
   act(() => vi.advanceTimersByTime(100));
   expect(useAppStore.getState().lastReadMessageId[SALON]).toBe("$1");
 
-  // On descend : lu, et le bandeau reste…
+  // Scrolled down: read, and the banner stays…
   defiler(600);
   expect(useAppStore.getState().lastReadMessageId[SALON]).toBe("$2");
   expect(conteneur.querySelector("[data-unread-sep]")).not.toBeNull();
 
-  // …puis disparaît 5 s après, puisque tout est lu — même si la vue a été
-  // ramenée plus haut entre-temps (bandeau replacé, image qui finit de
-  // charger) : l'ancienne règle attendait un nouveau retour en bas.
+  // …then disappears 5 s later, since everything is read, even if the view
+  // moved up in the meantime (banner placed again, picture that finishes
+  // loading).
   defiler(500);
   act(() => vi.advanceTimersByTime(5100));
   expect(conteneur.querySelector("[data-unread-sep]")).toBeNull();
-});
-
-it("sans souris ni clavier depuis une minute, un message reçu n'est pas lu (fil qui tient à l'écran)", () => {
-  act(() => vi.advanceTimersByTime(61_000));
-  ajouter(message("$2", "@narkow:sion.test", 2));
-  act(() => vi.advanceTimersByTime(100));
-  expect(useAppStore.getState().lastReadMessageId[SALON]).not.toBe("$2");
-
-  // La souris bouge : on est de retour, en bas du fil.
-  act(() => { window.dispatchEvent(new Event("pointermove")); });
-  act(() => vi.advanceTimersByTime(100));
-  expect(useAppStore.getState().lastReadMessageId[SALON]).toBe("$2");
 });
 
 it("absent, une réponse partie depuis la notification ne vaut pas lecture du salon", () => {
@@ -349,8 +341,8 @@ it("absent, une réponse partie depuis la notification ne vaut pas lecture du sa
   act(() => vi.advanceTimersByTime(100));
   expect(conteneur.querySelector("[data-unread-sep]")).not.toBeNull();
 
-  // 29/09 : réponse depuis la notification de KDE, on est toujours ailleurs.
-  // Mon message arrive dans le fil : il ne prouve pas qu'on a lu le salon.
+  // Reply from the notification: the user is still elsewhere. Their own message
+  // arrives in the thread: it does not prove that the room was read.
   ajouter(message("$3", "@flamme:sion.test", Date.now()));
   act(() => vi.advanceTimersByTime(100));
   expect(conteneur.querySelector("[data-unread-sep]")).not.toBeNull();

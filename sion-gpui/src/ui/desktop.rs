@@ -8,28 +8,27 @@ pub(super) struct ResizeSession {
     pub base: f32,
 }
 
-/// État du geste de disposition et du focus de ses surfaces : module saisi,
-/// pointeur courant, croix de fermeture à focaliser et focus rendu à
-/// l'ouvreur (`PanneauLateral.tsx:40-52`). Les poignées de focus sont gardées
-/// par clé stable : une poignée recréée à chaque rendu perdrait le focus.
+/// State of the layout gesture and of the focus of its surfaces: grabbed
+/// module, current pointer, closing cross to focus and focus given back to the
+/// opener. The focus handles are kept by a stable key: a handle created again
+/// at each render would lose the focus.
 #[derive(Default)]
 pub(super) struct DispositionState {
-    /// Module en cours de glisser (clé de `panels`, ou `espaces`).
+    /// Module being dragged (key of `panels`, or `espaces`).
     pub dragging: Option<String>,
-    /// Pointeur pendant le glisser, en coordonnées de fenêtre.
+    /// Pointer during the drag, in window coordinates.
     pub pointer: Option<Point<Pixels>>,
-    /// Module dont la croix doit prendre le focus au prochain rendu.
+    /// Module whose cross must take the focus at the next render.
     pub pending_focus: Option<String>,
-    /// Focus rendu à la fermeture du module qui le détenait.
+    /// Focus given back when the module that held it closes.
     pub return_focus: Option<FocusHandle>,
-    /// Dernier instantané de focus écrit pour le harnais.
+    /// Last focus snapshot written for the harness.
     #[cfg(debug_assertions)]
     pub focus_snapshot: String,
     focus: RefCell<std::collections::BTreeMap<String, FocusHandle>>,
 }
 
-/// Libellé d'un bord, celui du `<select>` Tauri (`layout.panelLeft` …) —
-/// « Haut » et non « En haut » (`desktop.rs` contre `layout_settings.rs`).
+/// Label of an edge in the position list ("Top" and not "At the top").
 pub(super) fn zone_label(zone: &str) -> &'static str {
     match zone {
         "left" => t("layout.panelLeft"),
@@ -41,7 +40,7 @@ pub(super) fn zone_label(zone: &str) -> &'static str {
 }
 
 impl SionApp {
-    /// Vrai quand la croix de `panel` détient réellement le focus.
+    /// True when the cross of `panel` really holds the focus.
     pub(super) fn panel_close_focused(&self, panel: &str, window: &Window) -> bool {
         self.disposition
             .focus
@@ -50,8 +49,8 @@ impl SionApp {
             .is_some_and(|handle| handle.is_focused(window))
     }
 
-    /// Module dont la croix détient le focus : Échap le ferme avant toute
-    /// autre surface (`PanneauLateral.tsx:40-52`).
+    /// Module whose cross holds the focus: Escape closes it before any other
+    /// surface.
     pub(super) fn focused_panel(&self, window: &Window) -> Option<&'static str> {
         let handles = self.disposition.focus.borrow();
         crate::layout::PANELS.into_iter().find(|panel| {
@@ -61,8 +60,8 @@ impl SionApp {
         })
     }
 
-    /// Trace de focus du harnais (mode aperçu) : clés de disposition qui
-    /// détiennent le focus de la fenêtre, et focus rendu à l'ouvreur.
+    /// Focus trace of the harness (preview mode): layout keys that hold the
+    /// focus of the window, and focus given back to the opener.
     #[cfg(debug_assertions)]
     pub(super) fn record_focus(&mut self, window: &Window) {
         #[cfg(debug_assertions)]
@@ -97,8 +96,8 @@ impl SionApp {
         }
     }
 
-    /// Poignée de focus stable d'une surface de disposition (croix d'un
-    /// module, poignée de redimensionnement, poignée des espaces).
+    /// Stable focus handle of a layout surface (cross of a module, resizing
+    /// handle, handle of the spaces).
     pub(super) fn disposition_focus(&self, key: &str, cx: &mut Context<Self>) -> FocusHandle {
         if let Some(handle) = self.disposition.focus.borrow().get(key) {
             return handle.clone();
@@ -134,19 +133,7 @@ impl SionApp {
             .border_color(self.palette.outline_variant)
             .bg(self.palette.high)
             .text_size(px(if audio_device { 12. } else { 11. }))
-            .dropdown_menu(move |mut menu, _, _| {
-                for (label, action) in &items {
-                    let view = view.clone();
-                    let action = action.clone();
-                    menu = menu.item(PopupMenuItem::new(label.clone()).on_click(
-                        move |_, window, cx| {
-                            let _ =
-                                view.update(cx, |this, cx| this.act(action.clone(), window, cx));
-                        },
-                    ));
-                }
-                menu
-            })
+            .dropdown_menu(actions_menu(items, view))
             .into_any_element()
     }
     pub(super) fn action_menu(
@@ -167,19 +154,7 @@ impl SionApp {
             .when(id == "sort-channels", |b| {
                 b.w(px(22.)).h(px(22.)).p(px(4.)).rounded(px(4.))
             })
-            .dropdown_menu(move |mut menu, _, _| {
-                for (label, action) in &items {
-                    let view = view.clone();
-                    let action = action.clone();
-                    menu = menu.item(PopupMenuItem::new(label.clone()).on_click(
-                        move |_, window, cx| {
-                            let _ =
-                                view.update(cx, |this, cx| this.act(action.clone(), window, cx));
-                        },
-                    ));
-                }
-                menu
-            })
+            .dropdown_menu(actions_menu(items, view))
             .into_any_element()
     }
     pub(super) fn layout_menu(&self, key: &str, cx: &mut Context<Self>) -> AnyElement {
@@ -196,10 +171,9 @@ impl SionApp {
         let label = zone_label(zone);
         let current = zone.to_owned();
         let view = cx.entity().downgrade();
-        // Le `<select class="sion-position-module">` de Tauri : fond
-        // `surface-container-low`, rayon 6, chevron natif, valeur courante
-        // affichée, et un groupe « Ordre » séparé pour Avant/Après
-        // (`src/index.css:600`, `PanneauLateral.tsx:61-77`).
+        // Position selector: `surface-container-low` background, radius 6,
+        // native chevron, current value displayed, and a separate "Order" group
+        // for Before/After.
         Button::new(SharedString::from(format!("position-{key}")))
             .label(if key == "espaces" {
                 "⌄".to_owned()
@@ -236,8 +210,8 @@ impl SionApp {
                             }),
                     );
                 }
-                // Avant/Après n'ont pas de sens pour la barre des espaces :
-                // elle se pose sur un bord entier, sans voisin.
+                // Before/After have no meaning for the bar of the spaces: it
+                // lies on a whole edge, without a neighbour.
                 if key != "espaces" {
                     menu = menu.separator().label(t("layout.panelOrder"));
                     for (position, label) in [
@@ -271,9 +245,9 @@ impl SionApp {
         let key = key.to_owned();
         let side = side.to_owned();
         let horizontal = matches!(side.as_str(), "top" | "bottom");
-        // Clavier : flèches de 8 px vers l'extérieur du panneau, Origine/Fin
-        // pour les bornes (`ResizeHandle.tsx:99-118`). Depuis le rail, l'ancre
-        // est le seuil de déploiement, comme au pointeur.
+        // Keyboard: arrows of 8 px towards the outside of the panel, Home/End
+        // for the limits. From the rail, the anchor is the unfolding threshold,
+        // as with the pointer.
         let grow = match side.as_str() {
             "right" => "arrowright",
             "left" => "arrowleft",
@@ -460,7 +434,7 @@ impl SionApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let width = f32::from(window.viewport_size().width);
-        // Trace de focus pour le harnais (mode aperçu uniquement).
+        // Focus trace for the harness (preview mode only).
         #[cfg(debug_assertions)]
         self.record_focus(window);
         let navigation = self.preferences.layout.navigation_position.clone();
@@ -565,7 +539,6 @@ impl SionApp {
                 self.render_navigation("right", cx)
             });
         }
-        #[cfg(feature = "native-voice")]
         if !self.share_keys().is_empty() && self.preferences.layout.share_floating {
             row = row.child({
                 let _span = frame_trace::span("floating_share");
@@ -587,8 +560,7 @@ impl SionApp {
                     if this.drop_target != target {
                         this.drop_target = target;
                     }
-                    // La carte suit le pointeur : un rendu par déplacement,
-                    // comme le store de `ModuleEnMain.tsx`.
+                    // The card follows the pointer: one render per move.
                     cx.notify();
                 },
             ))
@@ -618,9 +590,8 @@ impl SionApp {
                 .unwrap_or_else(|| point(px(0.), px(0.)));
             let target = self.drop_target.clone();
             if let Some(target) = &target {
-                // Le rectangle du MODULE à sa place finale (largeur et
-                // hauteur calculées), pas celui de la zone entière : Tauri
-                // mesure le miroir de la disposition (`PanneauLateral.tsx:144-148`).
+                // The rectangle of the MODULE in its final place (computed width and
+                // height), not that of the whole zone.
                 let bounds = target.bounds;
                 row = row.child(
                     div()
@@ -645,8 +616,7 @@ impl SionApp {
                 let y = (f32::from(pointer.y) + 18.)
                     .clamp(8., (f32::from(viewport.height) - 112.).max(8.));
                 let p = self.palette;
-                // Carte de 230 px : titre, destination, « Relâche pour
-                // placer » (`ModuleEnMain.tsx:12-20`).
+                // 230 px card: title, destination, "Release to place".
                 let mut card = div()
                     .absolute()
                     .left(px(x - f32::from(origin.x)))
@@ -698,8 +668,8 @@ impl SionApp {
     }
     fn render_channels(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         if self.preferences.layout.sidebar_mode == SidebarMode::Hidden {
-            // Tauri inverse le chevron et le rayon selon le côté du menu, et
-            // recolle la poignée au bord de la fenêtre (`Sidebar.tsx:48-62`).
+            // The chevron and the radius are reversed following the side of the
+            // menu, and the handle is stuck to the edge of the window.
             let right = self.preferences.layout.sidebar_side == "right";
             return div()
                 .relative()
@@ -759,8 +729,8 @@ impl SionApp {
             .child(self.resize_handle("sidebar", if right { "left" } else { "right" }, cx))
             .into_any_element()
     }
-    /// Une tuile de salon de la colonne compacte : icône, participants
-    /// vocaux empilés, survol qui positionne la bulle vocale.
+    /// A room tile of the compact column: icon, stacked voice participants,
+    /// hover that positions the voice bubble.
     fn compact_room(
         &mut self,
         room: &Salon,
@@ -836,7 +806,7 @@ impl SionApp {
                 }),
             )
         })
-        // Clic droit : même menu que dans le rail large.
+        // Right click: same menu as in the wide rail.
         .on_mouse_down(
             MouseButton::Right,
             cx.listener({
@@ -873,9 +843,9 @@ impl SionApp {
             .flex_col()
             .gap(px(2.));
         let rooms = self.sidebar_rooms();
-        // En-tête fixe : le « + » reste hors du défilement de la liste. Le
-        // salon d'administration n'y est plus épinglé (il s'ouvre depuis la
-        // fenêtre Administration).
+        // Fixed header: the "+" stays outside the scroll of the list. The
+        // administration room is not pinned there (it opens from the
+        // Administration window).
         let unread = self.unread();
         let mut header = div()
             .flex()
@@ -886,48 +856,21 @@ impl SionApp {
             .pt(px(4.));
         if !dm && space.is_some() {
             header = header.child(
-                // Tauri : un carré de la taille d'un salon, bordure pleine et
-                // fine, pas un cadre en pointillés large comme le nôtre.
-                self.control(
+                // A square of the size of a room, with a thin solid border.
+                self.compact_add(
                     "compact-browse",
-                    UiAction::SpaceBrowse(
-                        self.preferences.active_space.clone().unwrap_or_default(),
-                    ),
+                    UiAction::SpaceBrowse(self.preferences.active_space.clone().unwrap_or_default()),
                     cx,
-                )
-                .relative()
-                .child(self.record_bounds("compact-browse"))
-                .w(px(44.))
-                .h(px(44.))
-                .my(px(4.))
-                .border_1()
-                .border_color(p.border)
-                .rounded(px(12.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(Icon::new(IconName::Plus).size(px(22.))),
+                ),
             );
         } else if !dm {
-            // Accueil : le « + » ouvre Découvrir, l'annuaire public.
+            // Home: the "+" opens Discover, the public directory.
             header = header.child(
-                self.control("compact-discover", UiAction::Page(Page::Discover), cx)
-                    .relative()
-                    .child(self.record_bounds("compact-discover"))
+                self.compact_add("compact-discover", UiAction::Page(Page::Discover), cx)
                     .tooltip(|window, cx| {
                         gpui_component::tooltip::Tooltip::new(t("gpui.ui.discover_channels"))
                             .build(window, cx)
-                    })
-                    .w(px(44.))
-                    .h(px(44.))
-                    .my(px(4.))
-                    .border_1()
-                    .border_color(p.border)
-                    .rounded(px(12.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(Icon::new(IconName::Plus).size(px(22.))),
+                    }),
             );
         }
         for room in rooms {
@@ -949,9 +892,24 @@ impl SionApp {
             .child(self.render_account_card(true, cx))
             .into_any_element()
     }
-    /// Pastille de non-lus commune au bouton MP et aux espaces : même style
-    /// que Tauri (`compteur`), « 99+ » au-delà de 99. `key` est la trace du
-    /// harnais pour le coin haut-droit de l'élément porteur.
+    /// The "+" of the narrow channel column, the size of a room.
+    fn compact_add(&self, id: &'static str, action: UiAction, cx: &mut Context<Self>) -> Stateful<Div> {
+        self.control(id, action, cx)
+            .relative()
+            .child(self.record_bounds(id))
+            .size(px(44.))
+            .my(px(4.))
+            .border_1()
+            .border_color(self.palette.border)
+            .rounded(px(12.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(Icon::new(IconName::Plus).size(px(22.)))
+    }
+    /// Unread badge shared by the direct messages button and the spaces: "99+"
+    /// beyond 99. `key` is the trace of the harness for the top right corner of
+    /// the element that carries it.
     fn unread_badge(&self, count: usize, key: &str) -> Div {
         let p = self.palette;
         let label: SharedString = if count > 99 {
@@ -981,8 +939,8 @@ impl SionApp {
         let horizontal = layout::horizontal(zone);
         let p = self.palette;
         let hidden = self.preferences.layout.sidebar_mode == SidebarMode::Hidden;
-        // Outils : séparateur, téléchargements (52 px avec l'écart), bascule
-        // de la colonne, compte et réglages quand elle est masquée, admin.
+        // Tools: separator, downloads (52 px with the gap), toggle of the
+        // column, account and settings when it is hidden, admin.
         let tools_width = (if hidden { 157. } else { 70. })
             + 52.
             + if self.server_admin() { 52. } else { 0. };
@@ -999,7 +957,7 @@ impl SionApp {
             .tooltip(|window, cx| {
                 gpui_component::tooltip::Tooltip::new(t("layout.moveSpaces")).build(window, cx)
             })
-            // Flèches : la barre se pose sur le bord visé (`RailServeurs.tsx:40-47`).
+            // Arrows: the bar lies on the target edge.
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                 let zone = match event.keystroke.key.as_str() {
                     "arrowleft" => "left",
@@ -1035,15 +993,13 @@ impl SionApp {
                 |d| d.bg(p.high),
             )
             .child(Icon::new(IconName::MessageCircle).size(px(24.)))
-            // Tauri affiche `unreadDMs` sur le bouton MP du rail : la somme
-            // des non-lus des conversations privées, invitations et MP actif
-            // exclus par `compter`.
+            // Sum of the unread counts of the direct messages on their button
+            // of the rail, invitations and active one left out by `compter`.
             .when(unread.dms > 0, |d| {
                 d.child(self.unread_badge(unread.dms, "direct-messages-badge"))
             })
-            // Clic droit sur la catégorie MP : « Nettoyer les conversations
-            // vides », la seule action de conversation de Tauri
-            // (`NavigationEspaces.tsx` l.84-125).
+            // Right click on the direct messages category: "Clean the empty
+            // conversations".
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(|this, event: &MouseDownEvent, _, cx| {
@@ -1051,10 +1007,9 @@ impl SionApp {
                     cx.stop_propagation();
                 }),
             );
-        // Accueil : les salons rangés dans aucun Espace rejoint. Le bouton
-        // n'existe que s'il y en a ; sans Espace actif, c'est lui qui est
-        // sélectionné. Sa pastille additionne leurs non-lus, comme celle
-        // d'un Espace.
+        // Home: the rooms stored in no joined space. The button only exists
+        // when there are some; without an active space, it is the selected one.
+        // Its badge adds up their unread counts, like that of a space.
         let home = self.has_home_rooms().then(|| {
             let selected = self.preferences.active_space.is_none();
             self.control("home", UiAction::Space(None), cx)
@@ -1088,8 +1043,8 @@ impl SionApp {
                     d.child(self.unread_badge(unread.home, "home-badge"))
                 })
         });
-        // La largeur réservée à gauche (`tools_width`, 122 px au moins) loge
-        // la poignée, la maison et le bouton MP.
+        // The width reserved on the left (`tools_width`, at least 122 px) holds
+        // the handle, the home and the direct messages button.
         let left = div()
             .relative()
             .flex()
@@ -1107,8 +1062,8 @@ impl SionApp {
                     .children(home)
                     .child(dm),
             );
-        // L'onde d'une invitation déborde de 24 px : la marge latérale de la
-        // barre l'accueille, sinon le défilement horizontal la couperait.
+        // The wave of an invitation overflows by 24 px: the side margin of the
+        // bar takes it in, otherwise the horizontal scroll would cut it.
         let invitations = self.rooms.iter().any(|room| room.is_space && room.membership == "invite");
         let mut spaces = div()
             .id("spaces-list")
@@ -1131,9 +1086,9 @@ impl SionApp {
             });
         let rooms: Vec<_> = self.rooms.iter().filter(|r| r.is_space).cloned().collect();
         let pulse = self.invite_pulsing();
-        // L'étiquette, l'onde et le saut sortent de la barre, qui rogne tout
-        // ce qui dépasse : l'icône invitée se peint par-dessus, sauf quand une
-        // page ou une fenêtre non différée couvre la barre.
+        // The label, the wave and the jump leave the bar, which crops
+        // everything that overflows: the invited icon is painted on top, except
+        // when a page or a non-deferred window covers the bar.
         let debord = self.dock_uncovered();
         for space in rooms {
             let selected = self.preferences.active_space.as_ref() == Some(&space.id);
@@ -1176,8 +1131,8 @@ impl SionApp {
                 .child(self.record_bounds(&format!("space-{}", space.id)))
                 .rounded_full()
                 .child(image)
-                // Le « ! » seul ne dit rien : le survol nomme l'invitation, et
-                // un anneau d'accent l'entoure tant qu'elle attend.
+                // The "!" alone says nothing: the hover names the invitation,
+                // and an accent ring surrounds it as long as it waits.
                 .when(invitation, |d| {
                     let texte = t_args(
                         "gpui.spaceInvitationPending",
@@ -1193,8 +1148,8 @@ impl SionApp {
                             .top(px(-3.))
                             .left(px(-3.))
                             .size(px(46.))
-                            // La sonde mesure l'intérieur d'une bordure : elle
-                            // va dans la boîte extérieure, l'anneau dedans.
+                            // The probe measures the inside of a border: it
+                            // goes in the outer box, the ring inside.
                             .child(self.record_bounds(&anneau))
                             .child(
                                 div()
@@ -1205,9 +1160,8 @@ impl SionApp {
                             ),
                     )
                 })
-                // Retour sur Sion ou invitation qui arrive : une onde large part
-                // de l'anneau et s'efface, au rythme du rebond (variante F de
-                // la maquette choisie le 2026-12-09).
+                // Back to Sion or arriving invitation: a wide wave leaves the
+                // ring and fades, at the pace of the bounce.
                 .when(invitation && pulse, |d| {
                     d.child(
                         div()
@@ -1256,8 +1210,8 @@ impl SionApp {
                 .when(pending > 0, |d| {
                     d.child(self.unread_badge(pending, &format!("space-badge-{}", space.id)))
                 })
-                // Demandes d'accès à l'Espace (modérateurs) : pastille en bas à
-                // droite, qui ouvre l'onglet Accès.
+                // Requests to join the space (moderators): badge at the bottom
+                // right, which opens the Access tab.
                 .when(space.knock_requests > 0, |d| {
                     let id = space.id.clone();
                     let key = format!("space-knock-badge-{}", space.id);
@@ -1281,13 +1235,7 @@ impl SionApp {
                             .justify_center()
                             .child(count.to_string())
                             .child(self.record_bounds(&key))
-                            .tooltip(move |window, cx| {
-                                gpui_component::tooltip::Tooltip::new(t_args(
-                                    "gpui.access.requestsBadge",
-                                    &[("count", count.to_string())],
-                                ))
-                                .build(window, cx)
-                            })
+                            .tooltip(knock_tooltip(count))
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 cx.stop_propagation();
@@ -1300,8 +1248,8 @@ impl SionApp {
                             })),
                     )
                 })
-                // Barre horizontale : l'étiquette « Invitation » au-dessus de
-                // l'icône dit ce qui attend. Elle suit le rebond.
+                // Horizontal bar: the "Invitation" label above the icon tells
+                // what is waiting. It follows the bounce.
                 .when(invitation && pending == 0 && horizontal, |d| {
                     let key = format!("space-invite-badge-{}", space.id);
                     d.child(
@@ -1328,10 +1276,10 @@ impl SionApp {
                             ),
                     )
                 })
-                // Barre verticale : l'étiquette couvrirait l'icône du dessus,
-                // le « ! » reste. L'invitation passe après le compteur : un
-                // non-lu compte plus. Même gabarit que le compteur (16 px,
-                // coin haut droit) : sans taille, le « ! » se réduisait à un trait.
+                // Vertical bar: the label would cover the icon above, the "!"
+                // stays. The invitation comes after the counter: an unread message
+                // counts more. Same template as the counter (16 px, top right
+                // corner): without a size, the "!" would shrink to a line.
                 .when(invitation && pending == 0 && !horizontal, |d| {
                     let key = format!("space-invite-badge-{}", space.id);
                     d.child(
@@ -1352,8 +1300,8 @@ impl SionApp {
                             .child(self.record_bounds(&key)),
                     )
                 });
-            // Pendant la pulsation, toute l'icône saute avec son anneau et son
-            // étiquette : le mouvement se voit du coin de l'œil.
+            // During the pulse, the whole icon jumps with its ring and its
+            // label: the movement can be seen from the corner of the eye.
             let bouton = if invitation && pulse {
                 bouton
                     .with_animation(
@@ -1398,8 +1346,8 @@ impl SionApp {
         } else {
             ScrollbarAxis::Vertical
         };
-        // Le rail garde son défilement mais sans barre : Tauri n'en affiche
-        // pas, et une barre sur une colonne d'icônes se lit comme un défaut.
+        // The rail keeps its scroll but without a bar: on a column of icons, it
+        // would read as a defect.
         let _ = axis;
         spaces = spaces.track_scroll(&self.scroll_handle("spaces"));
         let mut tools = div()
@@ -1481,11 +1429,9 @@ pub(super) struct DropTarget {
     pub bounds: Bounds<Pixels>,
 }
 
-/// Sonde de géométrie réutilisable hors d'une méthode de `SionApp` : les
-/// menus construits dans une entité `PopupMenu` ne peuvent pas capturer
-/// `&self`, mais peuvent capturer la carte et le chemin de trace.
-/// Bornes relues au rendu pour placer une autre surface (`module_bounds`).
-/// Chacune n'est peinte qu'une fois par frame.
+/// Geometry probe that can be reused outside a method of `SionApp`: the menus
+/// built in a `PopupMenu` entity cannot capture `&self`, but can capture the
+/// map and the path of the trace.
 const LAYOUT_ANCHORS: &[&str] = &[
     "library-stage",
     "soundboard",
@@ -1516,13 +1462,31 @@ pub(super) fn bounds_probe(
     bounds_probe_inset(bounds, trace, key, (0., 0.))
 }
 
-/// Sonde posée en retrait de `inset` (marge intérieure horizontale,
-/// verticale) et qui enregistre la boîte entière, retrait rajouté. Pour un
-/// enfant direct d'une zone **défilante** à marge intérieure : GPUI mesure la
-/// hauteur défilable sur les bornes des enfants directs puis y ajoute la
-/// marge (`vendor/gpui-pre/src/elements/div.rs`, `content_size` puis
-/// `scroll_max`). Une sonde sur toute la boîte comptait donc la marge deux
-/// fois et la zone défilait d'autant (menu utilisateur : 8 px).
+/// Measured surfaces, for the checks that drive the preview.
+#[cfg(debug_assertions)]
+fn write_bounds(path: &std::path::Path, bounds: &HashMap<String, Bounds<Pixels>>) {
+    let value: serde_json::Map<String, Value> = bounds
+        .iter()
+        .map(|(key, area)| {
+            let area = [
+                f32::from(area.origin.x),
+                f32::from(area.origin.y),
+                f32::from(area.size.width),
+                f32::from(area.size.height),
+            ];
+            (key.clone(), json!(area))
+        })
+        .collect();
+    let _ = crate::config::private_write(path, serde_json::to_string(&value).unwrap().as_bytes());
+}
+
+/// Probe placed `inset` inside (horizontal, vertical inner margin) and that
+/// records the whole box, inset added back. For a direct child of a
+/// **scrolling** area with an inner margin: GPUI measures the scrollable height
+/// on the bounds of the direct children then adds the margin
+/// (`vendor/gpui-pre/src/elements/div.rs`, `content_size` then `scroll_max`). A
+/// probe over the whole box would therefore count the margin twice and the area
+/// would scroll by as much.
 pub(super) fn bounds_probe_inset(
     bounds: Rc<RefCell<HashMap<String, Bounds<Pixels>>>>,
     trace: Option<std::path::PathBuf>,
@@ -1551,45 +1515,25 @@ pub(super) fn bounds_probe_inset(
                     let anchor = LAYOUT_ANCHORS.contains(&key.as_str());
                     let board = matches!(key.as_str(), "soundboard" | "memeboard");
                     let _previous = bounds.borrow_mut().insert(key, area);
-                    // Le panneau Compte, les bannières, les cartes de survol et
-                    // les listes déroulantes se placent au rendu d'après ces
-                    // bornes, donc celles de la frame précédente. Une ancre
-                    // déjà connue qui bouge (redimensionnement de la fenêtre)
-                    // demande une frame de plus pour qu'ils se recalent : sans
-                    // elle, GPUI ne redessine pas et le panneau Compte restait
-                    // calé sur l'ancienne taille, par-dessus la ligne de profil.
-                    // Seules les ancres comptent : une clé de sonde peinte à
-                    // deux endroits d'une même frame (avatar vocal du rail et
-                    // de la liste) alternerait sans fin.
+                    // The Account panel, the banners, the hover cards and the
+                    // drop-down lists are placed at render from these bounds, so
+                    // those of the previous frame. A known anchor that moves
+                    // (resized window) asks for one more frame so that they
+                    // settle again: without it, GPUI does not draw again and the
+                    // Account panel would stay set on the old size, over the
+                    // profile line. Only the anchors count: a probe key painted
+                    // in two places of a same frame (voice avatar of the rail
+                    // and of the list) would alternate endlessly.
                     let first_board = board && _previous.is_none();
                     if first_board || (anchor && _previous.is_some_and(|previous| previous != area))
                     {
                         window.defer(cx, |window, _| window.refresh());
                     }
                     #[cfg(debug_assertions)]
-                    if _previous != Some(area) {
-                        if let Some(path) = &trace {
-                            let value: serde_json::Map<String, Value> = bounds
-                                .borrow()
-                                .iter()
-                                .map(|(key, area)| {
-                                    (
-                                        key.clone(),
-                                        json!([
-                                            f32::from(area.origin.x),
-                                            f32::from(area.origin.y),
-                                            f32::from(area.size.width),
-                                            f32::from(area.size.height)
-                                        ]),
-                                    )
-                                })
-                                .collect();
-                            let _ = crate::config::private_write(
-                                path,
-                                serde_json::to_string(&value).unwrap().as_bytes(),
-                            );
+                    if _previous != Some(area)
+                        && let Some(path) = &trace {
+                            write_bounds(path, &bounds.borrow());
                         }
-                    }
                 },
                 |_, _, _, _| {},
             )
@@ -1599,9 +1543,9 @@ pub(super) fn bounds_probe_inset(
 }
 
 impl SionApp {
-    /// Retire une famille de clés volatiles et réécrit la trace tout de suite.
-    /// Une surface fermée ne repeint plus : sans cette écriture, le fichier
-    /// garderait ses dernières bornes et le harnais la croirait encore ouverte.
+    /// Removes a family of volatile keys and writes the trace at once. A closed
+    /// surface no longer repaints: without this write, the file would keep its
+    /// last bounds and the harness would believe it is still open.
     pub(super) fn forget_preview_bounds(&self, prefix: &str) {
         #[cfg(debug_assertions)]
         if self.preview_mode {
@@ -1609,24 +1553,7 @@ impl SionApp {
             let avant = bounds.len();
             bounds.retain(|key, _| !key.starts_with(prefix));
             if bounds.len() != avant {
-                let value: serde_json::Map<String, Value> = bounds
-                    .iter()
-                    .map(|(key, area)| {
-                        (
-                            key.clone(),
-                            json!([
-                                f32::from(area.origin.x),
-                                f32::from(area.origin.y),
-                                f32::from(area.size.width),
-                                f32::from(area.size.height)
-                            ]),
-                        )
-                    })
-                    .collect();
-                let _ = crate::config::private_write(
-                    &self.backend.directory.join("preview-layout.json"),
-                    serde_json::to_string(&value).unwrap().as_bytes(),
-                );
+                write_bounds(&self.backend.directory.join("preview-layout.json"), &bounds);
             }
         }
         #[cfg(not(debug_assertions))]
@@ -1645,10 +1572,9 @@ impl SionApp {
         bounds_probe(self.module_bounds.clone(), trace, key.to_owned())
     }
 
-    /// [`Self::record_bounds`] pour un enfant direct d'une zone défilante à
-    /// marge intérieure `padding` (horizontale, verticale) : même rectangle
-    /// enregistré, sans rallonger la zone défilable (voir
-    /// [`bounds_probe_inset`]).
+    /// [`Self::record_bounds`] for a direct child of a scrolling area with an
+    /// inner margin `padding` (horizontal, vertical): same recorded rectangle,
+    /// without lengthening the scrollable area (see [`bounds_probe_inset`]).
     pub(super) fn record_scroll_bounds(&self, key: &str, padding: (f32, f32)) -> AnyElement {
         #[cfg(debug_assertions)]
         let trace = if self.preview_mode {
@@ -1778,7 +1704,7 @@ impl SionApp {
             .iter()
             .find(|(id, area)| id.as_str() == key && area.contains(&pointer))
         {
-            // Sur soi-même, dans sa zone : la carte garde sa place.
+            // On itself, in its zone: the card keeps its place.
             return Some(DropTarget {
                 zone: zone.into(),
                 before: Some(key.into()),
@@ -1795,9 +1721,9 @@ impl SionApp {
         }) {
             before = Some((*id).clone());
         }
-        // La place exacte du module une fois déposé (largeur du module, part
-        // de la zone) : c'est le rectangle que peint l'aperçu, pas la zone
-        // entière (`PanneauLateral.tsx:144-148`).
+        // The exact place of the module once dropped (width of the module,
+        // share of the zone): it is the rectangle that the preview paints, not
+        // the whole zone.
         let order: Vec<String> = self
             .preferences
             .panels
@@ -1839,8 +1765,8 @@ impl SionApp {
 }
 
 impl SionApp {
-    /// Menu contextuel d'un espace : lien de l'espace (qui a déjà un compte),
-    /// invitation sans compte, gestion et membres.
+    /// Context menu of a space: link of the space (for those who already have
+    /// an account), invitation without an account, management and members.
     pub(super) fn render_space_menu(
         &mut self,
         space: &str,
@@ -1850,15 +1776,15 @@ impl SionApp {
     ) -> AnyElement {
         let p = self.palette;
         let identifiant = space.to_owned();
-        // « Membres » n'existe pas pour un espace qu'on n'a pas encore rejoint.
+        // "Members" does not exist for a space that is not joined yet.
         let invitation = self
             .rooms
             .iter()
             .find(|room| room.id == space)
             .map(|room| room.membership == "invite")
             .unwrap_or(false);
-        // Le menu doit tenir dans la fenêtre : près d'un bord bas ou droit, il
-        // sortait de l'écran. On le ramène à l'intérieur, marge de 8 px.
+        // The menu must fit in the window: near a bottom or right edge, it is
+        // brought back inside, 8 px margin.
         let largeur = px(260.);
         let hauteur = px(if invitation { 96. } else { 168. });
         let x = position.x.min(fenetre.width - largeur - px(8.)).max(px(8.));
@@ -1889,7 +1815,7 @@ impl SionApp {
                 t("spaces.copySpaceLink"),
                 UiAction::CopyInvite(identifiant.clone()),
             ),
-            // Rien à gérer avant d'avoir rejoint : l'invitation s'ouvre.
+            // Nothing to manage before joining: the invitation opens.
             if invitation {
                 (
                     "space-view-invitation",
@@ -1907,7 +1833,8 @@ impl SionApp {
             },
         ];
         if !invitation {
-            // Le lien de l'espace ne sert qu'à qui a déjà un compte.
+            // The link of the space only serves those who already have an
+            // account.
             entrees.push((
                 "space-newcomer",
                 IconName::UserPlus,
@@ -1945,8 +1872,8 @@ impl SionApp {
                             if matches!(action, UiAction::SpaceDialog(_, _) | UiAction::SpaceNewcomer(_))
                                 && !invitation
                             {
-                                // La fenêtre vise cet espace, pas celui qui
-                                // était actif avant le clic droit.
+                                // The window targets this space, not the one
+                                // that was active before the right click.
                                 this.act(UiAction::Space(Some(action_id.clone())), window, cx);
                             }
                             this.act(action.clone(), window, cx);
@@ -1959,15 +1886,15 @@ impl SionApp {
     }
 }
 
-/// Hauteur libre au-dessus et au-dessous de la barre pour une invitation :
-/// l'étiquette (27 px) portée par le saut (14 px), et l'onde (24 px).
+/// Free height above and below the bar for an invitation: the label (27 px)
+/// carried by the jump (14 px), and the wave (24 px).
 const INVITE_OVERFLOW: f32 = 48.;
 
-/// Peint son enfant après le reste de la fenêtre, rogné comme la barre qui
-/// le contient dans le sens où elle défile, mais libre de déborder de `marge`
-/// dans l'autre (en hauteur pour la barre horizontale, sur les côtés pour le
-/// rail vertical). `deferred` seul le laisserait déborder partout : une icône
-/// défilée hors de vue se dessinerait sur les outils voisins.
+/// Paints its child after the rest of the window, cropped like the bar that
+/// contains it in the direction in which it scrolls, but free to overflow by
+/// `marge` in the other one (in height for the horizontal bar, on the sides for
+/// the vertical rail). `deferred` alone would let it overflow everywhere: an
+/// icon scrolled out of sight would be drawn over the neighbouring tools.
 struct Debord {
     enfant: Option<AnyElement>,
     marge: Pixels,
@@ -2044,11 +1971,11 @@ impl Element for Debord {
     }
 }
 
-/// Un battement de la pulsation des invitations : un rebond et une onde.
+/// One beat of the pulse of the invitations: a bounce and a wave.
 pub(super) const INVITE_BEAT: Duration = Duration::from_millis(1200);
 
-/// Hauteur du saut de l'icône d'une invitation, en px, au moment `t` d'un
-/// battement : un grand saut puis un petit, et l'icône se pose.
+/// Height of the jump of the icon of an invitation, in px, at the time `t` of a
+/// beat: a large jump then a small one, and the icon settles.
 pub(super) fn invite_bounce(t: f32) -> f32 {
     let bosse = |debut: f32, fin: f32, hauteur: f32| {
         if (debut..=fin).contains(&t) {
@@ -2057,47 +1984,47 @@ pub(super) fn invite_bounce(t: f32) -> f32 {
             0.
         }
     };
-    // `sin(π)` vaut un poil moins que zéro : l'icône ne passe pas sous le sol.
+    // `sin(π)` is a hair below zero: the icon does not go under the ground.
     (bosse(0., 0.45, 14.) + bosse(0.45, 0.75, 6.)).max(0.)
 }
 
-/// Un salon proposé par « Choisir des salons » (MSC2946).
+/// A room offered by "Choose rooms" (MSC2946).
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct ChooseRoom {
     pub id: String,
     pub name: String,
     pub topic: Option<String>,
     pub avatar_url: Option<String>,
-    /// Sous-espace : trié en tête, sans case à cocher utile.
+    /// Sub-space: sorted first, without a useful box to tick.
     pub space: bool,
     pub joined: bool,
-    /// `content.suggested` du lien `m.space.child` du parent — jamais un champ
-    /// du salon enfant.
+    /// `content.suggested` of the `m.space.child` link of the parent, never a
+    /// field of the child room.
     pub suggested: bool,
-    /// Serveurs de routage `content.via` du même lien : sans eux, un salon
-    /// fédéré n'est pas joignable.
+    /// `content.via` routing servers of the same link: without them, a
+    /// federated room cannot be joined.
     pub via: Vec<String>,
-    /// Ce que la fenêtre propose d'après la règle d'accès du salon.
+    /// What the window offers from the join rule of the room.
     pub access: RoomAccess,
-    /// Ouvert aux membres de cet Espace (public, ou restreint à cet Espace) :
-    /// rejoint d'office à l'entrée dans l'Espace.
+    /// Open to the members of this space (public, or restricted to this space):
+    /// joined at once when entering the space.
     pub common: bool,
 }
 
-/// Règle d'accès d'un salon proposé par « Choisir des salons ».
+/// Join rule of a room offered by "Choose rooms".
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum RoomAccess {
-    /// Se rejoint par la sélection.
+    /// Joined through the selection.
     Open,
-    /// `knock`, ou `knock_restricted` hors de cet Espace : une demande.
+    /// `knock`, or `knock_restricted` outside this space: a request.
     OnRequest,
-    /// `invite` (ou règle inconnue fermée) : seulement sur invitation.
+    /// `invite` (or unknown closed rule): only on invitation.
     InviteOnly,
 }
 
-/// Règle d'accès d'une entrée de hiérarchie (MSC2946 : `join_rule` et
-/// `allowed_room_ids` sont des champs du salon enfant). Une règle absente
-/// reste ouverte : le serveur tranchera, comme avant ce classement.
+/// Join rule of a hierarchy entry (MSC2946: `join_rule` and `allowed_room_ids`
+/// are fields of the child room). A missing rule stays open: the server will
+/// decide.
 pub(super) fn room_access(room: &Value, espace: &str) -> (RoomAccess, bool) {
     let autorise = room
         .get("allowed_room_ids")
@@ -2107,15 +2034,15 @@ pub(super) fn room_access(room: &Value, espace: &str) -> (RoomAccess, bool) {
         None => (RoomAccess::Open, false),
         Some("public") => (RoomAccess::Open, true),
         Some("restricted" | "knock_restricted") if autorise => (RoomAccess::Open, true),
-        // Restreint à un autre salon ou Espace : le serveur peut l'admettre,
-        // mais il n'appartient pas à celui-ci.
+        // Restricted to another room or space: the server may admit it, but it
+        // does not belong to this one.
         Some("restricted") => (RoomAccess::Open, false),
         Some("knock" | "knock_restricted") => (RoomAccess::OnRequest, false),
         Some(_) => (RoomAccess::InviteOnly, false),
     }
 }
 
-/// Une adhésion à demander au moteur, serveurs de routage compris.
+/// A membership to ask the engine for, routing servers included.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct JoinRequest {
     pub room: String,
@@ -2123,35 +2050,19 @@ pub(super) struct JoinRequest {
     pub via: Vec<String>,
 }
 
-/// Clé de tri équivalente à `localeCompare` : le premier niveau ignore la
-/// casse et les diacritiques, le second départage deux noms qui ne diffèrent
-/// que par leurs accents (`École` avant `Ecole`).
+/// Sort key equivalent to `localeCompare`: the first level ignores the case and
+/// the diacritics, the second one separates two names that only differ by their
+/// accents (`École` before `Ecole`).
 fn collation_key(nom: &str) -> (String, String) {
-    let replie: String = nom
-        .to_lowercase()
-        .chars()
-        .map(|c| match c {
-            'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' => 'a',
-            'ç' => 'c',
-            'è' | 'é' | 'ê' | 'ë' => 'e',
-            'ì' | 'í' | 'î' | 'ï' => 'i',
-            'ñ' => 'n',
-            'ò' | 'ó' | 'ô' | 'õ' | 'ö' => 'o',
-            'ù' | 'ú' | 'û' | 'ü' => 'u',
-            'ý' | 'ÿ' => 'y',
-            other => other,
-        })
-        .collect();
-    (replie, nom.to_lowercase())
+    (fold_search(nom), nom.to_lowercase())
 }
 
-/// Salons de la fenêtre, dans l'ordre du client Tauri
-/// (`ParcourirSalonsEspace.tsx:59-62` : espaces, puis recommandés, puis nom).
+/// Rooms of the window, in order: spaces, then recommended ones, then name.
 ///
-/// MSC2946 : `suggested` et `via` ne sont pas des champs du salon enfant, ils
-/// vivent dans le `children_state` du parent (`m.space.child`, `state_key` =
-/// id de l'enfant). Un enfant sans lien, ou sans serveur `via`, n'est pas
-/// proposé — exactement le filtre de `espacesService.ts:113-131`.
+/// MSC2946: `suggested` and `via` are not fields of the child room, they live
+/// in the `children_state` of the parent (`m.space.child`, `state_key` = id of
+/// the child). A child without a link, or without a `via` server, is not
+/// offered.
 pub(super) fn choose_rooms(
     hierarchie: Option<&Value>,
     espace: &str,
@@ -2177,7 +2088,7 @@ pub(super) fn choose_rooms(
         if lien.get("type").and_then(Value::as_str) != Some("m.space.child") {
             continue;
         }
-        // `via` absent ou vide : le salon n'est pas routable, Tauri l'ignore.
+        // `via` missing or empty: the room cannot be routed, it is ignored.
         let Some(via) = lien
             .pointer("/content/via")
             .and_then(Value::as_array)
@@ -2198,8 +2109,8 @@ pub(super) fn choose_rooms(
         if id == espace {
             continue;
         }
-        // Un lien dont la cible n'est pas dans la page de hiérarchie est
-        // ignoré (l'espace peut pointer un salon non lisible).
+        // A link whose target is not in the hierarchy page is ignored (the
+        // space may point to a room that cannot be read).
         let Some(room) = rooms
             .iter()
             .find(|room| room.get("room_id").and_then(Value::as_str) == Some(id))
@@ -2216,7 +2127,7 @@ pub(super) fn choose_rooms(
             .and_then(Value::as_str)
             .filter(|topic| !topic.trim().is_empty())
             .map(str::to_owned);
-        // La recherche porte sur le nom et le sujet complets, comme Tauri.
+        // The search covers the complete name and topic.
         if !terme.is_empty()
             && !format!("{name} {}", topic.as_deref().unwrap_or_default())
                 .to_lowercase()
@@ -2254,10 +2165,10 @@ pub(super) fn choose_rooms(
     liste
 }
 
-/// Adhésions à demander pour la sélection courante, avec le `via` du lien
-/// parent et sans les salons déjà rejoints. L'ordre reste celui de la liste
-/// affichée (sous-espaces puis recommandés puis nom) ; les sous-espaces ne se
-/// rejoignent pas par cette fenêtre, ils s'explorent.
+/// Memberships to ask for the current selection, with the `via` of the parent
+/// link and without the rooms already joined. The order stays that of the
+/// displayed list (sub-spaces then recommended ones then name); the sub-spaces
+/// are not joined through this window, they are explored.
 pub(super) fn selected_join_requests(
     hierarchie: Option<&Value>,
     espace: &str,
@@ -2379,16 +2290,16 @@ pub(super) fn space_browse_fixture(espace: &str) -> Value {
 }
 
 impl SionApp {
-    /// « Choisir des salons » : hiérarchie de l'espace, recherche, sélection
-    /// multiple et adhésion groupée, comme le client Tauri.
+    /// "Choose rooms": hierarchy of the space, search, multiple selection and
+    /// grouped joining.
     pub(super) fn render_choose_rooms(
         &mut self,
         space: &str,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let p = self.palette;
-        // Une hiérarchie déjà chargée pour un autre espace ne sert à rien : on
-        // la jette, sinon la fenêtre montre les salons de l'espace précédent.
+        // A hierarchy already loaded for another space is useless: throw it
+        // away, otherwise the window shows the rooms of the previous space.
         if self
             .space_rooms
             .as_ref()
@@ -2403,9 +2314,9 @@ impl SionApp {
             self.space_rooms = Some((space.to_owned(), space_browse_fixture(space)));
         }
         if self.space_rooms.is_none() && !self.space_pending {
-            // La requête part par le canal du backend : elle doit tourner sur
-            // son runtime Tokio. L'appeler depuis l'exécuteur GPUI faisait
-            // paniquer reqwest (« no reactor running »).
+            // The request goes through the channel of the backend: it must run
+            // on its Tokio runtime. Calling it from the GPUI executor makes
+            // reqwest panic ("no reactor running").
             let id = self.next_request();
             self.space_pending = true;
             self.space_request = Some((id, space.to_owned()));
@@ -2417,21 +2328,20 @@ impl SionApp {
             });
         }
         let terme = self.space_search.read(cx).value().trim().to_lowercase();
-        if let Some((connu, _)) = &self.space_rooms {
-            if connu != space {
+        if let Some((connu, _)) = &self.space_rooms
+            && connu != space {
                 return div().into_any_element();
             }
-        }
-        // `suggested` et `via` vivent dans le `children_state` du parent : la
-        // lecture et le tri sont faits par `choose_rooms`, testée plus bas.
+        // `suggested` and `via` live in the `children_state` of the parent:
+        // `choose_rooms`, tested below, reads and sorts them.
         let mut rejoints: HashSet<String> = self
             .rooms
             .iter()
             .filter(|room| room.membership != "invite")
             .map(|room| room.id.clone())
             .collect();
-        // Les adhésions réussies de la fenêtre comptent tout de suite, avant
-        // que la synchro n'ait rempli `rooms` : la liste dit « Déjà rejoint ».
+        // The successful memberships of the window count at once, before the
+        // synchronisation has filled `rooms`: the list says "Already joined".
         rejoints.extend(self.space_joined_rooms.iter().cloned());
         let salons = choose_rooms(
             self.space_rooms.as_ref().map(|(_, valeur)| valeur),
@@ -2460,8 +2370,8 @@ impl SionApp {
         for salle in &salons {
             let id = salle.id.as_str();
             let rejoint = salle.joined;
-            // Seul un salon ouvert se coche : sur demande ou sur invitation,
-            // la jointure échouerait.
+            // Only an open room can be ticked: on request or on invitation,
+            // joining would fail.
             let selectionnable = !rejoint && salle.access == RoomAccess::Open;
             let choisi = selectionnable && self.space_selection.contains(id);
             let cle = salle.id.clone();
@@ -2482,8 +2392,7 @@ impl SionApp {
                         .text_ellipsis()
                         .child(salle.name.clone()),
                 );
-            // Sujet complet : Tauri l'affiche entier et ne le tronque que par
-            // l'ellipse CSS, jamais à 60 caractères.
+            // Complete topic, only shortened by the ellipsis of its line.
             if let Some(topic) = &salle.topic {
                 colonne = colonne.child(
                     div()
@@ -2533,8 +2442,7 @@ impl SionApp {
                         }),
                     )
                 })
-                // Case carrée 20 px, rayon 6 px — même style que
-                // .sion-espaces-case dans le Tauri.
+                // Square 20 px box, radius 6 px.
                 .child(
                     div()
                         .flex_shrink_0()
@@ -2560,8 +2468,7 @@ impl SionApp {
                             )
                         }),
                 )
-                // Avatar 36 px, rayon 10 px, fond accent/15 — comme
-                // .sion-decouverte-avatar dans le Tauri.
+                // 36 px avatar, radius 10 px, accent/15 background.
                 .child({
                     let url = avatar.as_deref();
                     let icone = if salle.space {
@@ -2569,20 +2476,7 @@ impl SionApp {
                     } else {
                         IconName::Hash
                     };
-                    let mut av = div()
-                        .flex_shrink_0()
-                        .size(px(36.))
-                        .rounded(px(10.))
-                        .overflow_hidden()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .bg({
-                            let mut c = p.accent_container;
-                            c.a = 0.15;
-                            c
-                        })
-                        .text_color(p.accent);
+                    let mut av = self.logo_frame(36.);
                     if let Some(url) = url {
                         av = av.child(self.watch_image(url, 64));
                         if let Some(image) = self.images.get(url) {
@@ -2603,8 +2497,8 @@ impl SionApp {
                     }
                 })
                 .child(colonne);
-            // Tauri : « Déjà rejoint » sinon « Recommandé », seulement sur un
-            // salon — un sous-espace affiche « Explorer › » à la place.
+            // "Already joined", otherwise "Recommended", only on a room: a
+            // sub-space shows "Explore ›" instead.
             if !salle.space {
                 if rejoint {
                     ligne = ligne.child(
@@ -2613,15 +2507,15 @@ impl SionApp {
                             .text_size(px(11.))
                             .text_color(p.muted)
                             .child(self.record_bounds(&format!("choose-joined-{id}")))
-                            .child(t("gpui.ui.already_joined")),
+                            .child(t("spaces.alreadyJoined")),
                     );
                 } else if salle.access == RoomAccess::OnRequest {
                     let envoi = self.space_knock_requests.values().any(|salon| salon == id);
                     let envoyee = self.preferences.knocked.iter().any(|salon| salon == id);
                     let libelle = if envoi {
-                        t("gpui.access.sending")
+                        t("common.sending")
                     } else if envoyee {
-                        t("gpui.access.pending")
+                        t("bienvenue.asked")
                     } else {
                         t("gpui.access.knock")
                     };
@@ -2646,7 +2540,7 @@ impl SionApp {
                             .text_size(px(11.))
                             .text_color(p.muted)
                             .child(self.record_bounds(&format!("choose-invite-only-{id}")))
-                            .child(t("gpui.access.ruleInvite")),
+                            .child(t("channels.accessInvite")),
                     );
                 } else if salle.suggested {
                     ligne = ligne.child(
@@ -2671,8 +2565,8 @@ impl SionApp {
             .size_full()
             .flex()
             .flex_col()
-            // Texte d'aide, puis champ de recherche — le titre + sous-titre
-            // espace sont déjà dans la barre de la modal (mod.rs).
+            // Help text, then search field: the title and the space subtitle
+            // are already in the bar of the dialog (mod.rs).
             .child(
                 div()
                     .px(px(20.))
@@ -2699,8 +2593,7 @@ impl SionApp {
                     )
                     .child(Input::new(&self.space_search).large()),
             )
-            // Erreurs d'adhésion, une ligne par salon, comme le bloc
-            // `role="alert"` de `ParcourirSalonsEspace.tsx:101-102`.
+            // Joining errors, one line per room.
             .when_some(self.space_join_error.clone(), |d, erreur| {
                 d.child(
                     div()
@@ -2741,7 +2634,7 @@ impl SionApp {
                     .child(
                         self.button(
                             "choose-done",
-                            t("gpui.ui.done"),
+                            t("common.done"),
                             UiAction::CloseSpaceDialog,
                             cx,
                         )
@@ -2779,7 +2672,7 @@ mod tests {
     fn le_rebond_part_du_sol_et_s_y_repose() {
         assert_eq!(invite_bounce(0.), 0.);
         assert!(invite_bounce(0.8).abs() < f32::EPSILON && invite_bounce(1.).abs() < f32::EPSILON);
-        // Grand saut d'environ 14 px, puis un petit, sans jamais descendre.
+        // Large jump of about 14 px, then a small one, never going down.
         let pic = (0..=100).map(|i| invite_bounce(i as f32 / 100.)).fold(0., f32::max);
         assert!((13.5..=14.).contains(&pic), "{pic}");
         assert!((0..=100).all(|i| invite_bounce(i as f32 / 100.) >= 0.));
@@ -2796,9 +2689,9 @@ mod tests {
 
     #[test]
     fn le_suggested_vient_du_lien_du_parent_pas_du_salon_enfant() {
-        // MSC2946 : `suggested` est dans content du m.space.child du parent.
-        // Un champ `suggested` posé sur le salon enfant (forme erronée que
-        // lisait la fenêtre) ne doit compter ni dans un sens ni dans l'autre.
+        // MSC2946: `suggested` is in the content of the m.space.child of the
+        // parent. A `suggested` field on the child room (wrong form) must count
+        // neither one way nor the other.
         let hierarchie = json!({
             "rooms": [
                 {
@@ -2874,7 +2767,7 @@ mod tests {
         assert!(salons[1].joined && salons[1].suggested);
         assert!(!salons[2].joined && salons[2].suggested);
         assert!(!salons[3].suggested);
-        // « Sans serveur » (via vide) et « Orphelin » (aucun lien) sont partis.
+        // "Sans serveur" (empty via) and "Orphelin" (no link) are gone.
         assert!(!salons.iter().any(|salle| salle.name == "Sans serveur"));
         assert!(!salons.iter().any(|salle| salle.name == "Orphelin"));
     }
@@ -2894,7 +2787,7 @@ mod tests {
             ],
         });
         let salons = choose_rooms(Some(&hierarchie), "!espace:test", &rejoints(&[]), "");
-        // localeCompare : « abricot » < « Banane » < « école » (accents repliés).
+        // localeCompare: "abricot" < "Banane" < "école" (folded accents).
         assert_eq!(ids(&salons), ["!a:test", "!b:test", "!e:test"]);
     }
 
@@ -2911,7 +2804,7 @@ mod tests {
         );
         assert_eq!(ids(&salons), ["!preview-1:sion.test"]);
         assert_eq!(salons[0].topic.as_deref(), Some(sujet));
-        // Le terme cherché au-delà du 60e caractère doit encore trouver le salon.
+        // The term looked for beyond the 60th character must still find the room.
         let salons = choose_rooms(
             Some(&hierarchie),
             "!preview-space:sion.test",
@@ -3009,7 +2902,7 @@ mod tests {
             .unwrap();
         let liens = racine["children_state"].as_array().unwrap();
         assert_eq!(liens.len(), 8);
-        // Un salon sur demande et un salon privé, pour les libellés de règle.
+        // A room on request and a private room, for the labels of the rule.
         let regle = |id: &str| {
             rooms
                 .iter()
@@ -3022,7 +2915,7 @@ mod tests {
             .as_array()
             .unwrap()
             .is_empty()));
-        // Le salon « Orphelin » existe dans la réponse mais n'est pas lié.
+        // The "Orphelin" room exists in the answer but is not linked.
         assert!(rooms
             .iter()
             .any(|room| room["room_id"] == "!preview-orphan:sion.test"));

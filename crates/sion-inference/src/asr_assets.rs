@@ -13,21 +13,6 @@ fn asr_model_source(model: &str) -> Option<(&'static str, &'static str)> {
     }
 }
 
-/// Remove a downloaded ASR model from disk (settings 🗑️ button). The next
-/// use simply re-downloads it.
-pub fn delete_asr_model(app: Context, model: String) -> Result<(), String> {
-    let (_, file) = asr_model_source(&model).ok_or("modèle inconnu")?;
-    let path = app
-        .data_dir()
-        .map_err(|e| e.to_string())?
-        .join("models")
-        .join(file);
-    if path.exists() {
-        std::fs::remove_file(&path).map_err(|e| e.to_string())?;
-    }
-    Ok(())
-}
-
 /// Return a downloaded ASR model under <app-data>/models, outside the
 /// webview profile and its cache purges.
 pub fn detect_asr_model(app: Context, model: String) -> Option<String> {

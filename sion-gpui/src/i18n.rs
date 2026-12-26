@@ -57,9 +57,9 @@ fn value<'a>(catalog: &'a Value, key: &str) -> Option<&'a str> {
 pub fn in_language<'a>(language: &str, key: &'a str) -> &'a str {
     let catalog: &'static Value = if language == "en" { &EN } else { &FR };
     let native: &'static Value = if language == "en" {
-        &*NATIVE_EN
+        &NATIVE_EN
     } else {
-        &*NATIVE_FR
+        &NATIVE_FR
     };
     value(catalog, key)
         .or_else(|| value(native, key))
@@ -84,8 +84,9 @@ pub fn args(key: &str, values: &[(&str, String)]) -> String {
     args_in(language(), key, values)
 }
 
-/// Même résolution que `args`, dans la langue demandée : les fonctions pures
-/// de rendu (dates, résumés) restent testables FR et EN sans état global.
+/// Same resolution as `args`, in the requested language: the pure rendering
+/// functions (dates, summaries) can be tested in French and English without a
+/// global state.
 pub fn args_in(language: &str, key: &str, values: &[(&str, String)]) -> String {
     format_in(language, key, values)
 }

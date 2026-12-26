@@ -24,7 +24,7 @@ use std::time::Duration;
 use crate::{Context, find_file, hidden_command};
 
 // Qwen3.5-4B (2026) — successor of the Qwen3-4B-Instruct first pick, same
-// ~4B/CPU-friendly class, still ChatML. Suggested by Grégory.
+// ~4B/CPU-friendly class, still ChatML.
 const SUMMARY_MODEL_REPO: &str = "unsloth/Qwen3.5-4B-GGUF";
 const SUMMARY_MODEL_FILE: &str = "Qwen3.5-4B-Q4_K_M.gguf";
 
@@ -65,8 +65,7 @@ fn vulkan_lib_name() -> &'static str {
 
 /// Marker written after a deliberate fall-back to the CPU build, so a
 /// Vulkan-looking host that can't actually run the Vulkan build doesn't
-/// trigger an endless purge/re-download cycle. Wiped with the install dir
-/// (delete_summary_assets), which is the manual escape hatch.
+/// trigger an endless purge/re-download cycle. Wiped with the install dir.
 const CPU_FALLBACK_MARKER: &str = ".vulkan-upgrade-attempted";
 
 /// Cheap probe: does the host look Vulkan-capable? (loader present — the
@@ -368,18 +367,6 @@ pub async fn llama_versions(app: Context) -> Result<String, String> {
     Ok(serde_json::json!({ "current": current, "latest": latest, "vulkan": vulkan }).to_string())
 }
 
-/// Remove the summary assets (llama build + LLM model) from disk — frees
-/// ~2.7 GB, next use re-downloads (and picks up newer builds).
-pub fn delete_summary_assets(app: Context) -> Result<(), String> {
-    if let Some(dir) = llama_dir(&app) {
-        let _ = std::fs::remove_dir_all(dir);
-    }
-    if let Some(model) = summary_model_path(&app) {
-        let _ = std::fs::remove_file(model);
-    }
-    Ok(())
-}
-
 /// Download the summary model (Qwen3-4B-Instruct Q4_K_M, ~2.5 GB) into
 /// `<app-data>/models/`, emitting `summary-model-progress` percent events.
 pub async fn download_summary_model(app: Context) -> Result<String, String> {
@@ -469,24 +456,6 @@ const MAX_REMAP_DEPTH: usize = 3;
 
 /// Token budget of a partial-notes call; the final minutes keep -n 1200.
 const MAP_TOKENS: &str = "700";
-
-/// The transcript tail to summarise, or `None` when there is nothing to say.
-/// Truncation starts on a UTF-8 character boundary, so a multi-byte glyph is
-/// never cut in half (the JS client's `slice(-24000)` can split a surrogate).
-pub fn usable_transcript(transcript: &str) -> Option<&str> {
-    if transcript.trim().is_empty() {
-        return None;
-    }
-    let start = transcript
-        .char_indices()
-        .rev()
-        .nth(MAX_TRANSCRIPT_CHARS - 1)
-        .map(|(index, _)| index);
-    Some(match start {
-        Some(start) => &transcript[start..],
-        None => transcript,
-    })
-}
 
 /// Split a transcript into chunks of at most `max_chars` characters,
 /// preferring line boundaries. A single over-long line is cut on a char
@@ -629,24 +598,11 @@ where
     }
 }
 
-/// Reserve the engine before dispatching blocking model loading and inference.
-pub async fn summarize_transcript(
-    app: Context,
-    transcript: String,
-    lang: String,
-    request_id: Option<String>,
-) -> Result<String, String> {
-    let job = inference_job::reserve(Engine::Summary, request_id)?;
-    tokio::task::spawn_blocking(move || generate_summary(app, transcript, lang, job))
-        .await
-        .map_err(|e| format!("tâche interrompue: {e}"))?
-}
-
 /// Reserve once, prepare only the missing assets, then generate with that same
 /// job. Mirrors the Tauri client's explicit summarise preflight while keeping
 /// the cancellation checks inside the engine: a request withdrawn while an
 /// asset downloads stops before the next phase instead of reserving late.
-/// The caller validates and truncates the transcript (`usable_transcript`).
+/// The caller validates the transcript.
 pub async fn summarize_transcript_with_assets(
     app: Context,
     transcript: String,
@@ -901,28 +857,6 @@ mod tests {
         let mut cmd = Command::new("sh");
         cmd.args(["-c", "cat; printf done"]);
         assert_eq!(run_bounded(cmd, &AtomicBool::new(false)).unwrap(), "done");
-    }
-
-    #[test]
-    fn usable_transcript_rejects_blank_text() {
-        assert!(usable_transcript("").is_none());
-        assert!(usable_transcript(" \n\t").is_none());
-    }
-
-    #[test]
-    fn usable_transcript_keeps_the_last_characters_on_a_codepoint_boundary() {
-        let transcript = format!("{}é🙂", "a".repeat(MAX_TRANSCRIPT_CHARS));
-        let tail = usable_transcript(&transcript).expect("non-empty");
-        assert_eq!(tail.chars().count(), MAX_TRANSCRIPT_CHARS);
-        assert!(tail.ends_with("é🙂"));
-        assert_eq!(tail, &transcript[transcript.len() - tail.len()..]);
-    }
-
-    #[test]
-    fn usable_transcript_leaves_short_and_exact_text_untouched() {
-        assert_eq!(usable_transcript("court"), Some("court"));
-        let exact = "x".repeat(MAX_TRANSCRIPT_CHARS);
-        assert_eq!(usable_transcript(&exact), Some(exact.as_str()));
     }
 
     #[test]

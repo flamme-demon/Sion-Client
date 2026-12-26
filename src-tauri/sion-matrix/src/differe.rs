@@ -1,57 +1,55 @@
-//! MSC4140, événements différés : le départ différé de l'appel.
+//! MSC4140, delayed events: the delayed departure from a call.
 //!
-//! Un participant qui disparaît sans le dire (plantage, coupure, processus
-//! tué) laisse sa déclaration `org.matrix.msc3401.call.member` valable jusqu'à
-//! son expiration (~1 h). Un serveur qui implémente MSC4140 peut écrire ce
-//! départ lui-même : on lui dépose un état différé de MÊME type et MÊME clé
-//! d'état que notre déclaration, de contenu vide, et on repousse son échéance
-//! tant qu'on est dans l'appel (SIP : 30 s de délai, relance toutes les 10 s).
+//! A participant who vanishes without a word (crash, cut, killed process)
+//! leaves an `org.matrix.msc3401.call.member` declaration valid until its
+//! expiry (~1 h). A server that implements MSC4140 can write this departure
+//! itself: it is given a delayed state of the SAME type and SAME state key as
+//! our declaration, with an empty content, and its deadline is pushed back
+//! while we are in the call (as in SIP: 30 s delay, renewed every 10 s).
 //!
-//! Deux formes de requêtes coexistent, départagées à l'exécution exactement
-//! comme le fait matrix-js-sdk (`scheduleDelayedEvent`) :
+//! Two forms of requests coexist, told apart at run time as matrix-js-sdk does
+//! (`scheduleDelayedEvent`):
 //!
-//! - [`Format::Dedie`] — MSC4140 telle que fusionnée (08/09/2026) et
-//!   implémentée par la PR Continuwuity #1840 : `PUT …/rooms/{salon}/
-//!   delayed_event/{type}/{txn}` avec `{delay_ms, state_key, content}`, puis
-//!   `POST …/delayed_events/{id}/{action}` ;
-//! - [`Format::Historique`] — première itération, celle qu'implémentent
-//!   Synapse et Element Call aujourd'hui : `PUT …/rooms/{salon}/state/{type}/
-//!   {clé}?org.matrix.msc4140.delay={ms}`, puis `POST …/delayed_events/{id}`
-//!   avec `{action}`.
+//! - [`Format::Dedie`]: MSC4140 as merged, implemented by Continuwuity #1840:
+//!   `PUT …/rooms/{salon}/ delayed_event/{type}/{txn}` with `{delay_ms,
+//!   state_key, content}`, then `POST …/delayed_events/{id}/{action}`;
+//! - [`Format::Historique`]: first iteration, the one of Synapse and Element
+//!   Call: `PUT …/rooms/{salon}/state/{type}/
+//!   {clé}?org.matrix.msc4140.delay={ms}`, then `POST …/delayed_events/{id}`
+//!   with `{action}`.
 //!
-//! Rien dans `/versions` ne distingue les deux : on annonce une seule clé
-//! (`org.matrix.msc4140`) et c'est un 404 `M_UNRECOGNIZED` qui fait basculer
-//! d'une forme à l'autre. Aucune requête n'est faite ici : le module est pur
-//! (machine d'état + construction de requêtes), `voix.rs` fait les entrées-
-//! sorties.
+//! Nothing in `/versions` tells them apart: a single key is announced
+//! (`org.matrix.msc4140`), and a 404 `M_UNRECOGNIZED` switches from one form to
+//! the other. This module sends no request: it is pure (state machine and
+//! construction of requests), `voix.rs` does the input and output.
 use serde_json::{json, Value};
 
-/// Champ de NOTRE déclaration qui annonce qu'un départ différé est déposé :
-/// les autres clients Sion n'ont alors pas à publier de témoin.
+/// Field of OUR declaration announcing that a delayed departure is in place:
+/// the other Sion clients then need not publish a witness.
 pub const CHAMP_DEPART_DIFFERE: &str = "com.sion.delayed_leave";
 
-/// Clé de la fonctionnalité dans `unstable_features` de `/versions`.
+/// Key of the feature in `unstable_features` of `/versions`.
 pub(crate) const CLE_VERSIONS: &str = "org.matrix.msc4140";
 
-/// Délai du départ différé : le serveur écrit notre départ 30 s après la
-/// dernière relance (même valeur que le « keepalive » SIP).
+/// Delay of the departure: the server writes it 30 s after the last renewal
+/// (same value as the SIP keepalive).
 pub(crate) const DELAI_MS: i64 = 30_000;
 
-/// Relance du différé tant que nous sommes dans l'appel.
+/// Renewal of the delayed event while we are in the call.
 pub(crate) const RELANCE_MS: i64 = 10_000;
 
-/// Reprise après un échec passager (réseau, 429, 5xx) : une annonce ne doit
-/// jamais échouer à cause de MSC4140, mais on ne martèle pas le serveur.
+/// Retry after a passing failure (network, 429, 5xx): an announcement must
+/// never fail because of MSC4140, but the server is not hammered.
 const REPRISE_MS: i64 = 10_000;
 
-/// Actions de gestion employées (MSC4140 : `restart`, `cancel`, `send`).
+/// Management actions in use (MSC4140: `restart`, `cancel`, `send`).
 pub(crate) const ACTION_RELANCE: &str = "restart";
 pub(crate) const ACTION_ANNULATION: &str = "cancel";
 
-/// La fonctionnalité est-elle annoncée par ce serveur ?
+/// Does this server announce the feature?
 ///
-/// Seule la clé instable compte : `org.matrix.msc4140.stable` annoncerait les
-/// chemins STABLES (`/_matrix/client/v1/…`), que ce module n'emploie pas.
+/// Only the unstable key counts: `org.matrix.msc4140.stable` would announce the
+/// STABLE paths (`/_matrix/client/v1/…`), which this module does not use.
 pub(crate) fn disponible(versions: &Value) -> bool {
     versions
         .get("unstable_features")
@@ -60,12 +58,12 @@ pub(crate) fn disponible(versions: &Value) -> bool {
         .unwrap_or(false)
 }
 
-/// Forme des requêtes MSC4140 comprise par le serveur.
+/// Form of MSC4140 requests the server understands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Format {
-    /// MSC actuelle : `…/rooms/{salon}/delayed_event/{type}/{txn}`.
+    /// Current MSC: `…/rooms/{salon}/delayed_event/{type}/{txn}`.
     Dedie,
-    /// Première itération : `…/rooms/{salon}/state/{type}/{clé}?…delay=`.
+    /// First iteration: `…/rooms/{salon}/state/{type}/{clé}?…delay=`.
     Historique,
 }
 
@@ -78,7 +76,7 @@ impl Format {
     }
 }
 
-/// Une requête à faire : `voix.rs` l'envoie telle quelle au serveur.
+/// A request to make: `voix.rs` sends it as is to the server.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Requete {
     pub methode: &'static str,
@@ -86,10 +84,10 @@ pub(crate) struct Requete {
     pub corps: Option<Value>,
 }
 
-/// Échappement d'un segment de chemin (RFC 3986, `pchar`). Nos clés d'état
-/// (`_@a:serveur_APPAREIL_m.call`) et nos identifiants de salon (`!s:serveur`)
-/// passent tels quels ; un `/` ou un `?` d'appareil exotique ne casse pas le
-/// chemin.
+/// Escapes a path segment (RFC 3986, `pchar`). Our state keys
+/// (`_@a:serveur_APPAREIL_m.call`) and room identifiers (`!s:serveur`) go
+/// through unchanged; a `/` or `?` in an unusual device id does not break the
+/// path.
 fn segment(valeur: &str) -> String {
     let mut sortie = String::with_capacity(valeur.len());
     for octet in valeur.bytes() {
@@ -104,8 +102,8 @@ fn segment(valeur: &str) -> String {
     sortie
 }
 
-/// Requête de dépôt du départ différé : état de contenu vide, même type et
-/// même clé que notre déclaration.
+/// Request that leaves the delayed departure: state with an empty content, same
+/// type and same key as our declaration.
 pub(crate) fn requete_depot(
     format: Format,
     salon: &str,
@@ -135,7 +133,8 @@ pub(crate) fn requete_depot(
     }
 }
 
-/// Requête de gestion (`restart`, `cancel`) d'un différé déjà déposé.
+/// Management request (`restart`, `cancel`) of a delayed event already in
+/// place.
 pub(crate) fn requete_gestion(format: Format, delay_id: &str, action: &str) -> Requete {
     let delay_id = segment(delay_id);
     match format {
@@ -152,59 +151,61 @@ pub(crate) fn requete_gestion(format: Format, delay_id: &str, action: &str) -> R
     }
 }
 
-/// Ce qu'une réponse du serveur apprend.
+/// What an answer of the server tells.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Issue {
     Reussi,
-    /// Cette forme de requêtes n'existe pas ici (404 `M_UNRECOGNIZED`).
+    /// This form of requests does not exist here (404 `M_UNRECOGNIZED`).
     FormatInconnu,
-    /// Le différé n'existe plus : déjà envoyé, annulé ou expiré (404, 409).
+    /// The delayed event is gone: already sent, cancelled or expired (404,
+    /// 409).
     Perdu,
-    /// Refus définitif (délai trop long, droits) : repli sur le modèle actuel.
+    /// Final refusal (delay too long, permissions): back to the model without
+    /// it.
     Definitif,
-    /// Réseau, 429, 5xx : à réessayer.
+    /// Network, 429, 5xx: to be retried.
     Temporaire,
 }
 
-/// Classe une réponse HTTP. Pure : testée sans serveur.
+/// Classifies an HTTP answer. Pure: tested without a server.
 pub(crate) fn classer(status: u16, corps: &Value) -> Issue {
     let code = corps.get("errcode").and_then(Value::as_str).unwrap_or_default();
     match status {
         200..=299 => Issue::Reussi,
         404 if matches!(code, "M_UNRECOGNIZED" | "M_UNKNOWN") => Issue::FormatInconnu,
         404 | 409 => Issue::Perdu,
-        // `M_DELAY_TOO_LARGE` (stable) ou `ORG.MATRIX.MSC4140_DELAY_TOO_LARGE`.
+        // `M_DELAY_TOO_LARGE` (stable) or `ORG.MATRIX.MSC4140_DELAY_TOO_LARGE`.
         400 if code.contains("DELAY_TOO_LARGE") => Issue::Definitif,
         401 | 403 => Issue::Definitif,
         _ => Issue::Temporaire,
     }
 }
 
-/// Ce que la session doit faire à cet instant.
+/// What the session must do now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Besoin {
-    /// Aucun différé vivant : en déposer un.
+    /// No live delayed event: leave one.
     Deposer,
-    /// Le différé existe : repousser son échéance.
+    /// The delayed event exists: push its deadline back.
     Relancer,
     Rien,
 }
 
-/// Machine d'état du départ différé. Toutes les dates sont en millisecondes
-/// d'une horloge fournie par l'appelant (aucune horloge interne), ce qui rend
-/// les transitions testables sans réseau ni attente.
+/// State machine of the delayed departure. All dates are milliseconds of a
+/// clock given by the caller, which makes the transitions testable without
+/// network or waiting.
 #[derive(Clone, Debug)]
 pub(crate) struct Depot {
     format: Format,
-    /// L'autre forme a déjà été essayée : un second échec abandonne.
+    /// The other form was already tried: a second failure gives up.
     autre_essaye: bool,
     delay_id: Option<String>,
-    /// Instant de la prochaine action due.
+    /// Time of the next action due.
     echeance: i64,
     echecs: u32,
-    /// Le serveur refuse : repli définitif sur le modèle actuel.
+    /// The server refuses: final return to the model without it.
     abandonne: bool,
-    /// Départ propre effectué : plus rien à relancer.
+    /// Proper departure done: nothing left to renew.
     fini: bool,
     txn: u64,
 }
@@ -215,7 +216,7 @@ impl Depot {
             format: Format::Dedie,
             autre_essaye: false,
             delay_id: None,
-            // Dépôt dès la première annonce.
+            // Left with the first announcement.
             echeance: i64::MIN / 2,
             echecs: 0,
             abandonne: false,
@@ -232,15 +233,15 @@ impl Depot {
         self.delay_id.as_deref()
     }
 
-    /// Marqueur à écrire dans NOTRE déclaration : présent seulement quand un
-    /// départ différé est effectivement déposé.
+    /// Marker to write in OUR declaration: present only when a delayed
+    /// departure is really in place.
     pub(crate) fn marqueur(&self) -> bool {
         self.delay_id.is_some()
     }
 
-    /// Ce que la session doit faire à cet instant : déposer (aucun différé
-    /// vivant), relancer celui qui existe, ou rien. L'appelant réécrit sa
-    /// déclaration avec le marqueur dès qu'un dépôt est dû.
+    /// What the session must do now: leave a delayed event (none alive), renew
+    /// the existing one, or nothing. The caller rewrites its declaration with
+    /// the marker as soon as one is due.
     pub(crate) fn besoin(&self, maintenant: i64) -> Besoin {
         if self.abandonne || self.fini || maintenant < self.echeance {
             return Besoin::Rien;
@@ -252,8 +253,8 @@ impl Depot {
         }
     }
 
-    /// Millisecondes avant la prochaine action due ; `None` quand il n'y a
-    /// plus rien à faire (abandon, ou départ déjà effectué).
+    /// Milliseconds before the next action due; `None` when nothing is left to
+    /// do (given up, or departure already done).
     pub(crate) fn attente(&self, maintenant: i64) -> Option<i64> {
         if self.abandonne || self.fini {
             return None;
@@ -261,13 +262,13 @@ impl Depot {
         Some((self.echeance - maintenant).max(0))
     }
 
-    /// Identifiant de transaction du prochain dépôt (idempotence côté serveur).
+    /// Transaction id of the next request (idempotence on the server).
     pub(crate) fn txn_suivante(&mut self, maintenant: i64) -> String {
         self.txn += 1;
         format!("sion.{maintenant}.{}", self.txn)
     }
 
-    /// Le dépôt a réussi : on garde le `delay_id` et on relancera dans 10 s.
+    /// Success: the `delay_id` is kept and will be renewed in 10 s.
     pub(crate) fn depot_reussi(&mut self, maintenant: i64, delay_id: String) {
         self.delay_id = Some(delay_id);
         self.autre_essaye = false;
@@ -275,8 +276,8 @@ impl Depot {
         self.echeance = maintenant + RELANCE_MS;
     }
 
-    /// Le dépôt a échoué. Un 404 fait basculer une fois sur l'autre forme ;
-    /// un refus définitif, ou deux formes inconnues, abandonnent.
+    /// Failure. A 404 switches once to the other form; a final refusal, or two
+    /// unknown forms, gives up.
     pub(crate) fn depot_rate(&mut self, maintenant: i64, issue: Issue) {
         match issue {
             Issue::FormatInconnu if !self.autre_essaye => {
@@ -284,10 +285,11 @@ impl Depot {
                 self.autre_essaye = true;
                 self.echeance = maintenant;
             }
-            // Un dépôt ne peut pas être « déjà envoyé » : un 404 ou un refus
-            // explicite (délai trop long, droits) abandonne pour cette session.
+            // A new delayed event cannot be "already sent": a 404 or an
+            // explicit refusal (delay too long, permissions) gives up for this
+            // session.
             Issue::FormatInconnu | Issue::Perdu | Issue::Definitif => self.abandonne = true,
-            // Le succès est traité à part (`depot_reussi`), il n'arrive pas ici.
+            // Success is handled apart (`depot_reussi`), it does not come here.
             Issue::Reussi => {}
             Issue::Temporaire => {
                 self.echecs = self.echecs.saturating_add(1);
@@ -296,28 +298,28 @@ impl Depot {
         }
     }
 
-    /// La relance a réussi : échéance repoussée de 10 s.
+    /// Renewed: deadline pushed back by 10 s.
     pub(crate) fn relance_reussie(&mut self, maintenant: i64) {
         self.echecs = 0;
         self.echeance = maintenant + RELANCE_MS;
     }
 
-    /// Le différé a disparu (404/409) : le serveur l'a envoyé ou l'a perdu.
-    /// L'appelant réécrit sa déclaration et en dépose un neuf.
+    /// The delayed event is gone (404/409): the server sent it or lost it. The
+    /// caller rewrites its declaration and leaves a new one.
     pub(crate) fn perdu(&mut self, maintenant: i64) {
         self.delay_id = None;
         self.echecs = 0;
         self.echeance = maintenant;
     }
 
-    /// Échec passager d'une relance : on réessaie dans 10 s, le différé court
-    /// toujours (30 s).
+    /// Passing failure of a renewal: retried in 10 s, the delayed event still
+    /// runs (30 s).
     pub(crate) fn relance_rate(&mut self, maintenant: i64) {
         self.echecs = self.echecs.saturating_add(1);
         self.echeance = maintenant + RELANCE_MS;
     }
 
-    /// Départ propre : rend le `delay_id` à annuler, s'il y en a un.
+    /// Proper departure: returns the `delay_id` to cancel, if any.
     pub(crate) fn annuler(&mut self) -> Option<String> {
         self.fini = true;
         self.delay_id.take()
@@ -337,8 +339,8 @@ mod tests {
             "versions": ["v1.11"],
             "unstable_features": { "org.matrix.msc4140": true, "org.matrix.msc4143": true }
         })));
-        // Absente, fausse, mal typée, ou seule la variante « stable » (dont
-        // les chemins ne sont pas ceux employés ici).
+        // Missing, false, of the wrong type, or only the "stable" variant
+        // (whose paths are not the ones used here).
         assert!(!disponible(&json!({ "unstable_features": { "org.matrix.msc4143": true } })));
         assert!(!disponible(&json!({ "unstable_features": { "org.matrix.msc4140": false } })));
         assert!(!disponible(&json!({ "unstable_features": { "org.matrix.msc4140": "true" } })));
@@ -374,7 +376,7 @@ mod tests {
 
         let annulation = requete_gestion(Format::Dedie, "42", ACTION_ANNULATION);
         assert_eq!(annulation.chemin, "/_matrix/client/unstable/org.matrix.msc4140/delayed_events/42/cancel");
-        // `send` n'est pas employé par Sion mais le chemin se construit.
+        // Sion does not use `send`, but the path can be built.
         assert_eq!(
             requete_gestion(Format::Dedie, "42", "send").chemin,
             "/_matrix/client/unstable/org.matrix.msc4140/delayed_events/42/send"
@@ -407,7 +409,7 @@ mod tests {
     fn echappement_des_segments_de_chemin() {
         assert_eq!(segment("_@a:hs_DEV_m.call"), "_@a:hs_DEV_m.call");
         assert_eq!(segment("!s:hs"), "!s:hs");
-        // Un identifiant exotique ne casse pas le chemin.
+        // An unusual identifier does not break the path.
         assert_eq!(segment("a/b?c d"), "a%2Fb%3Fc%20d");
         assert_eq!(segment("é"), "%C3%A9");
     }
@@ -434,11 +436,11 @@ mod tests {
     #[test]
     fn depot_puis_relance_toutes_les_dix_secondes() {
         let mut d = Depot::nouveau();
-        // Première annonce : dépôt immédiat, aucun marqueur encore.
+        // First announcement: immediate request, no marker yet.
         assert_eq!(d.besoin(T), Besoin::Deposer);
         assert!(!d.marqueur());
         d.depot_reussi(T, "1".into());
-        // Marqueur présent dès que le dépôt a réussi ; relance dans 10 s.
+        // Marker present as soon as the request succeeded; renewal in 10 s.
         assert!(d.marqueur());
         assert_eq!(d.besoin(T), Besoin::Rien);
         assert_eq!(d.besoin(T + RELANCE_MS - 1), Besoin::Rien);
@@ -446,8 +448,8 @@ mod tests {
         d.relance_reussie(T + RELANCE_MS);
         assert_eq!(d.besoin(T + RELANCE_MS + 1), Besoin::Rien);
         assert_eq!(d.besoin(T + 2 * RELANCE_MS), Besoin::Relancer);
-        // Le délai de 30 s est trois fois la relance : il ne peut pas expirer
-        // tant que la session vit.
+        // The 30 s delay is three times the renewal: it cannot expire while the
+        // session lives.
         assert!(DELAI_MS > RELANCE_MS * 2);
         assert_eq!(d.attente(T + RELANCE_MS), Some(RELANCE_MS));
     }
@@ -459,7 +461,7 @@ mod tests {
         d.depot_rate(T, Issue::FormatInconnu);
         assert_eq!(d.format(), Format::Historique);
         assert!(!d.abandonne);
-        // Nouvelle tentative immédiate, avec l'autre forme.
+        // New attempt at once, with the other form.
         assert_eq!(d.besoin(T), Besoin::Deposer);
         d.depot_rate(T, Issue::FormatInconnu);
         assert!(d.abandonne, "aucune des deux formes : repli sur le modèle actuel");
@@ -476,7 +478,7 @@ mod tests {
             assert!(d.abandonne, "{issue:?} : délai trop long, droits ou salon inconnu");
             assert_eq!(d.besoin(T + 60_000), Besoin::Rien);
         }
-        // Un 429 / 5xx ne fait PAS abandonner : nouvelle tentative espacée.
+        // A 429 / 5xx does NOT give up: spaced new attempt.
         let mut d = Depot::nouveau();
         d.depot_rate(T, Issue::Temporaire);
         assert!(!d.abandonne);
@@ -491,7 +493,7 @@ mod tests {
     fn relance_404_redepose_et_efface_le_marqueur() {
         let mut d = Depot::nouveau();
         d.depot_reussi(T, "1".into());
-        // Le serveur a envoyé le différé (ou l'a perdu) : restart → 404.
+        // The server sent the delayed event (or lost it): restart → 404.
         d.perdu(T + 12_000);
         assert!(!d.marqueur(), "plus de différé déposé : le marqueur disparaît");
         assert_eq!(d.besoin(T + 12_000), Besoin::Deposer, "on en redépose un aussitôt");
@@ -529,9 +531,9 @@ mod tests {
         assert_eq!(d.txn_suivante(T), format!("sion.{T}.2"));
     }
 
-    /// Faux serveur : répond aux requêtes produites par la machine d'état.
-    /// Il ne comprend qu'UNE forme (comme un vrai serveur), alloue un
-    /// `delay_id` à chaque dépôt, et perd le différé quand on le lui dit.
+    /// Fake server: answers the requests of the state machine. It understands
+    /// only ONE form (like a real server), allocates a `delay_id` for each new
+    /// event, and loses it when told to.
     struct FauxServeur {
         forme: Format,
         vivant: Option<String>,
@@ -563,9 +565,9 @@ mod tests {
         }
     }
 
-    /// Miroir d'une passe de la boucle de session (`Etat::entretenir_differe`
-    /// + `Etat::assurer_differe`). Rend `true` quand la déclaration doit être
-    /// réécrite (dépôt fait, ou différé perdu).
+    /// Mirror of one pass of the session loop (`Etat::entretenir_differe` +
+    /// `Etat::assurer_differe`). Returns `true` when the declaration must be
+    /// rewritten (delayed event left, or lost).
     fn passe(d: &mut Depot, serveur: &mut FauxServeur, t: i64) -> bool {
         match d.besoin(t) {
             Besoin::Rien => false,
@@ -615,39 +617,39 @@ mod tests {
         }
     }
 
-    /// Le scénario complet, sans réseau : dépôt (l'autre forme répond 404),
-    /// relances toutes les 10 s, différé envoyé pendant une coupure → redépôt,
-    /// puis départ propre → annulation.
+    /// The whole scenario, without network: new event (the other form answers
+    /// 404), renewals every 10 s, event sent during a cut → left again, then
+    /// proper departure → cancelled.
     #[test]
     fn scenario_complet_avec_faux_serveur() {
-        // Un serveur qui n'implémente que la forme historique (Synapse).
+        // A server that only implements the first form (Synapse).
         let mut serveur = FauxServeur::nouveau(Format::Historique);
         let mut d = Depot::nouveau();
 
-        // 1. Le dépôt dans la forme actuelle essuie un 404 : bascule.
+        // 1. The request in the current form gets a 404: switch.
         assert!(!passe(&mut d, &mut serveur, T));
         assert_eq!(d.format(), Format::Historique);
         assert!(!d.marqueur(), "aucun marqueur sans dépôt réussi");
-        // 2. Le dépôt dans la forme historique réussit → réécriture marquée.
+        // 2. The request in the first form succeeds → marked rewrite.
         assert!(passe(&mut d, &mut serveur, T));
         assert!(d.marqueur());
         assert_eq!(serveur.recues.len(), 2);
         assert!(serveur.recues[0].contains("/delayed_event/"));
         assert!(serveur.recues[1].contains("?org.matrix.msc4140.delay=30000"));
 
-        // 3. Trois relances, une toutes les 10 s, sans réécrire la déclaration.
+        // 3. Three renewals, one every 10 s, without rewriting the declaration.
         for i in 1..=3 {
             assert!(!passe(&mut d, &mut serveur, T + i * RELANCE_MS));
         }
         assert_eq!(serveur.recues.len(), 5);
         assert!(serveur.recues[4].ends_with("/delayed_events/id1"));
 
-        // 4. Le serveur a envoyé le différé pendant une coupure : restart → 404.
+        // 4. The server sent the delayed event during a cut: restart → 404.
         serveur.vivant = None;
         assert!(passe(&mut d, &mut serveur, T + 4 * RELANCE_MS), "déclaration à réécrire");
         assert!(!d.marqueur(), "le marqueur disparaît avec le différé");
 
-        // 5. Redépôt immédiat, puis départ propre : annulation.
+        // 5. Left again at once, then proper departure: cancelled.
         assert!(passe(&mut d, &mut serveur, T + 4 * RELANCE_MS));
         assert!(d.marqueur());
         let a_annuler = d.annuler().expect("un différé à annuler");

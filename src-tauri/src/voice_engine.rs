@@ -1,4 +1,4 @@
-//! Native LiveKit voice engine, built with the optional native-voice feature.
+//! Native LiveKit voice engine.
 //!
 //! LiveKitEngine implements VoiceEngine on a dedicated Tokio runtime.
 //! Connection starts the SFU session and broadcasts participant, mute, quality
@@ -39,7 +39,6 @@ fn shared_e2ee_store() -> KeyProvider {
         .get_or_init(|| KeyProvider::new(e2ee_key_provider_options()))
         .clone()
 }
-use livekit::options::{TrackPublishOptions, VideoCodec, VideoEncoding};
 use livekit::track::VideoQuality;
 use livekit::webrtc::video_frame::native::VideoFrameBufferExt as _;
 use livekit::webrtc::video_stream::native::NativeVideoStream;
@@ -142,7 +141,6 @@ pub(crate) fn list_playout_devices(audio: &PlatformAudio) -> Vec<PlayoutDeviceIn
 
 /// Install a process-lifetime WebRTC log sink for capture and audio diagnostics.
 /// The sink is intentionally leaked so C++ never calls a destroyed Rust logger.
-#[cfg(feature = "native-voice")]
 pub fn install_webrtc_log_sink() {
     use std::sync::Once;
     use webrtc_sys::webrtc::ffi::{new_log_sink, LoggingSeverity};
@@ -272,23 +270,7 @@ pub fn connection_quality_str(q: &ConnectionQuality) -> &'static str {
     }
 }
 
-pub use crate::screenshare_options::{ScreenShareConfig, mic_publish_options, screenshare_config};
-
-/// Feed i16 NativeAudioStream PCM into the RMS detector without allocation.
-#[cfg(test)]
-pub fn push_i16_frame(det: &mut RmsSpeakingDetector, samples: &[i16]) -> Option<bool> {
-    if samples.is_empty() {
-        return None;
-    }
-    let sum: f64 = samples
-        .iter()
-        .map(|v| {
-            let n = *v as f64 / 32768.0;
-            n * n
-        })
-        .sum();
-    det.push_rms((sum / samples.len() as f64).sqrt() as f32)
-}
+use crate::publish_options::{camera_publish_options, mic_publish_options};
 
 /// Apply local WebRTC gain to a remote track's source. The Rust SDK lacks a
 /// wrapper, but its public handle exposes AudioSourceInterface::SetVolume via webrtc-sys.
@@ -480,20 +462,6 @@ fn share_audio_presence_kept(share_muted: bool, deafened: bool) -> bool {
 fn is_screenshare_video(kind: TrackKind, source: TrackSource) -> bool {
     matches!(kind, TrackKind::Video) && matches!(source, TrackSource::Screenshare)
 }
-
-/// Local screen-share state: capture stop flags and published track SIDs.
-struct LocalShareState {
-    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    video_sid: TrackSid,
-    audio_sid: Option<TrackSid>,
-    /// Join the share's audio pump before unpublishing any track.
-    /// Otherwise its final push can hit a destroyed track (SendProcessedData crash)
-    /// or race microphone AudioSendStream::SendAudioData and trigger RaceDetected.
-    audio_pump: Option<std::thread::JoinHandle<()>>,
-}
-
-/// Timeout for each screen-share unpublish attempt; see stop_screensharing.
-const DELAI_DEPUBLICATION: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// Sample every 32nd luma byte for change detection; pure and tested.
 fn y_samples(y: &[u8]) -> Vec<u8> {
@@ -899,7 +867,6 @@ pub struct LiveKitEngine {
     /// Unmuting the old track would otherwise send silence from the new ADM.
     mic_needs_republish: std::sync::atomic::AtomicBool,
     /// Local screen-share state while capture is running and its track is published.
-    local_share: Mutex<Option<LocalShareState>>,
     local_camera: Mutex<Option<LocalCameraState>>,
     /// Locally muted share senders. Preserve these choices when global undeafen
     /// resubscribes tracks so their audio is not accidentally re-enabled.
@@ -955,7 +922,6 @@ impl LiveKitEngine {
             mic_muted: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
             mic_track: Mutex::new(None),
             mic_needs_republish: std::sync::atomic::AtomicBool::new(false),
-            local_share: Mutex::new(None),
             local_camera: Mutex::new(None),
             share_audio_muted: std::sync::Arc::new(Mutex::new(std::collections::HashSet::new())),
             share_video_hidden: std::sync::Arc::new(Mutex::new(std::collections::HashSet::new())),
@@ -1093,9 +1059,7 @@ impl LiveKitEngine {
         }
         if kind == "input" {
             if republish_microphone {
-                if let Err(error) = self.publish_microphone() {
-                    return Err(error);
-                }
+                self.publish_microphone()?;
             }
             let identity = self
                 .room
@@ -1312,7 +1276,7 @@ impl LiveKitEngine {
             static CURSOR_TX_LOG: std::sync::atomic::AtomicU64 =
                 std::sync::atomic::AtomicU64::new(0);
             let n = CURSOR_TX_LOG.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            if n < 3 || n % 300 == 0 {
+            if n < 3 || n.is_multiple_of(300) {
                 log::info!(
                     "[Sion][Cursor] tx {} : {}",
                     topic,
@@ -1452,21 +1416,11 @@ impl LiveKitEngine {
         }
         let room = self.room.lock().unwrap_or_else(|e| e.into_inner());
         let room = room.as_ref().ok_or("Pas de session vocale.")?;
-        let options = TrackPublishOptions {
-            source: TrackSource::Camera,
-            video_codec: VideoCodec::VP8,
-            video_encoding: Some(VideoEncoding {
-                max_bitrate: 1_500_000,
-                max_framerate: 30.0,
-            }),
-            simulcast: true,
-            ..Default::default()
-        };
         let publication = self
             .rt
             .block_on(
                 room.local_participant()
-                    .publish_track(LocalTrack::Video(c.track.clone()), options),
+                    .publish_track(LocalTrack::Video(c.track.clone()), camera_publish_options()),
             )
             .map_err(|e| format!("Activation caméra : {e}"))?;
         c.sid = Some(publication.sid());
@@ -1556,90 +1510,6 @@ impl LiveKitEngine {
     /// Stop a sender's video pump on unsubscribe or leave.
     pub fn stop_remote_video(&self, sender: &str) {
         stop_remote_video_pump(&self.video_stops, sender);
-    }
-
-    /// Whether a local screen share is transmitting.
-    pub fn is_screensharing(&self) -> bool {
-        self.local_share
-            .lock()
-            .map(|g| g.is_some())
-            .unwrap_or(false)
-    }
-
-    /// Whether the local share includes system audio. Let the frontend recover
-    /// actual state after a webview reload rather than infer it from forgotten intent.
-    pub fn is_screenshare_audio_published(&self) -> bool {
-        self.local_share
-            .lock()
-            .map(|g| g.as_ref().is_some_and(|share| share.audio_sid.is_some()))
-            .unwrap_or(false)
-    }
-
-    /// Android currently receives screen shares but does not transmit them.
-    /// MediaProjection support is planned in docs/plan-android-2.1.md.
-    pub fn start_screensharing(
-        &self,
-        _source_id: Option<u64>,
-        _with_audio: bool,
-        _config: ScreenShareConfig,
-        _video_codec: &str,
-    ) -> Result<bool, String> {
-        Err("le partage d'écran n'est pas disponible sur Android".into())
-    }
-
-    /// Stop local sharing through capture flags and unpublishing; repeated calls are no-ops.
-    /// Unpublish audio before video to avoid renegotiation waking a stopped capture.
-    pub fn stop_screensharing(&self) -> Result<(), String> {
-        let _rt_enter = self.rt.enter();
-        let state = self
-            .local_share
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .take();
-        let Some(mut state) = state else {
-            return Ok(());
-        };
-        state.stop.store(true, std::sync::atomic::Ordering::Relaxed);
-        // Join the audio pump before unpublishing. Its final push must not access
-        // a destroyed AudioTransportImpl or race microphone AudioSendStream delivery.
-        if let Some(pump) = state.audio_pump.take() {
-            if pump.join().is_err() {
-                log::warn!("[Sion][voix-native] pompe audio du partage terminée sur panique");
-            }
-        }
-        // Clone the participant and release the room lock before waiting for network operations.
-        let participant = self
-            .room
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .as_ref()
-            .map(|room| room.local_participant());
-        if let Some(participant) = participant {
-            // Bound every unpublish attempt: portal failure can leave one pending forever
-            // under the engine lock, freezing all synchronous voice commands.
-            // A stopped track sends nothing; disconnect can remove it if unpublish times out.
-            let depublier = |sid: &TrackSid, quoi: &str| {
-                let issue = self.rt.block_on(async {
-                    tokio::time::timeout(DELAI_DEPUBLICATION, participant.unpublish_track(sid))
-                        .await
-                });
-                match issue {
-                    Ok(Ok(_)) => {}
-                    Ok(Err(e)) => log::warn!("[Sion][voix-native] dépublication {quoi} : {e}"),
-                    Err(_) => log::warn!(
-                        "[Sion][voix-native] dépublication {quoi} sans réponse après {} s — abandonnée",
-                        DELAI_DEPUBLICATION.as_secs()
-                    ),
-                }
-            };
-            // Unpublish audio first and video last, matching the JS path.
-            if let Some(audio_sid) = &state.audio_sid {
-                depublier(audio_sid, "du son du partage");
-            }
-            depublier(&state.video_sid, "de la vidéo du partage");
-        }
-        log::info!("[Sion][voix-native] partage local arrêté");
-        Ok(())
     }
 
     /// Read the level from the actual WebRTC capture, without opening a second
@@ -2681,16 +2551,6 @@ impl VoiceEngine for LiveKitEngine {
             .lock()
             .map(|mut volumes| volumes.clear())
             .unwrap_or_default();
-        // A local share cannot survive room replacement. Stop capture without
-        // unpublishing into the new room; the old room's disconnect handles removal.
-        if let Some(stale) = self
-            .local_share
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .take()
-        {
-            stale.stop.store(true, std::sync::atomic::Ordering::Relaxed);
-        }
         self.spawn_event_pump(events, identity.clone());
         *self.room.lock().unwrap_or_else(|e| e.into_inner()) = Some(room);
         // Start independent cursor diagnostics; see ensure_cursor_stats_thread.
@@ -2703,15 +2563,6 @@ impl VoiceEngine for LiveKitEngine {
 
     fn disconnect(&mut self) {
         let _ = self.stop_camera();
-        // Stop local sharing first to avoid stale tracks and an orphaned parec process.
-        if let Some(share) = self
-            .local_share
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .take()
-        {
-            share.stop.store(true, std::sync::atomic::Ordering::Relaxed);
-        }
         let room = self.room.lock().map(|mut g| g.take()).unwrap_or(None);
         if let Some(room) = room {
             let _ = self.rt.block_on(room.close());
@@ -3037,21 +2888,6 @@ mod tests {
     }
 
     #[test]
-    fn i16_frames_drive_the_same_hysteresis() {
-        let mut det = RmsSpeakingDetector::new();
-        // Silence.
-        assert_eq!(push_i16_frame(&mut det, &[0; 480]), None);
-        // Voix nette : 3000/32768 ≈ 0.09 > RMS_START.
-        assert_eq!(push_i16_frame(&mut det, &[3000; 480]), Some(true));
-        // Hysteresis band: 40/32768 is about 0.0012, above SILENCE, so speech stays active.
-        assert_eq!(push_i16_frame(&mut det, &[40; 480]), None);
-        assert!(det.is_speaking());
-        // Return to clear silence.
-        assert_eq!(push_i16_frame(&mut det, &[0; 480]), Some(false));
-        assert_eq!(push_i16_frame(&mut det, &[]), None);
-    }
-
-    #[test]
     fn video_emit_dims_plafonne_et_pairise() {
         assert_eq!(video_emit_dims(0, 0), (0, 0));
         assert_eq!(video_emit_dims(2560, 1072), (2560, 1072));
@@ -3191,7 +3027,7 @@ mod tests {
         // Red is a palindrome and gives Y around 82 in either order.
         let (y, _, _) = convert([255, 0, 0, 255]);
         assert!((y[0] as i16 - 82).abs() <= 25, "Y={:?}", y);
-        // Vert ABGR [255,0,255,0] lu comme RGBA = magenta (Y≈107, pas 145).
+        // Green ABGR [255,0,255,0] read as RGBA = magenta (Y≈107, not 145).
         let (y, _, _) = convert([255, 0, 255, 0]);
         assert!((y[0] as i16 - 107).abs() <= 25, "Y={:?}", y);
     }
@@ -3278,7 +3114,7 @@ mod tests {
                 tick_step: 1
             }
         );
-        // Dernier palier : on reste (pas de panique, pas de recul).
+        // Last step: it stays there (no panic, no step back).
         let last = VideoBudget {
             quality: VIDEO_Q_MIN,
             tick_step: VIDEO_TICKS_MS.len() - 1,
@@ -3430,7 +3266,7 @@ mod tests {
 
     /// Real SFU connection test, ignored without a valid server and token.
     /// Run with LIVEKIT_TEST_URL=wss://... LIVEKIT_TEST_TOKEN=... cargo test
-    /// --features native-voice live_connect -- --ignored --nocapture.
+    /// live_connect -- --ignored --nocapture.
     #[test]
     #[ignore]
     fn live_connect() {

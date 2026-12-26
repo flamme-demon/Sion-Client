@@ -1,11 +1,11 @@
-//! Carte de reprise vocale (CarteReconnexion.tsx).
+//! Voice resumption card.
 //!
-//! Session perdue en cours de reprise : salon visé, numéro d'essai et bouton
-//! d'abandon. En rail, la carte se réduit au point et au bouton, le texte
-//! passant en infobulle.
+//! Lost session being resumed: target room, number of the attempt and button to
+//! give up. In the rail, the card shrinks to the dot and the button, the text
+//! going to a tooltip.
 use super::*;
 
-/// Textes de la carte, purs : testables FR/EN sans dépendre de l'état global.
+/// Texts of the card, pure: can be tested in FR/EN without the global state.
 fn textes_reconnexion(language: &str, salon: Option<&str>, essai: u32) -> (String, Option<String>) {
     let nom = salon.unwrap_or("…").to_owned();
     let texte = crate::i18n::args_in(language, "voice.reconnectingTo", &[("salon", nom)]);
@@ -52,7 +52,7 @@ impl SionApp {
         if compact {
             let resume = match &essai {
                 Some(essai) => format!("{texte} ({essai})"),
-                None => texte.clone(),
+                None => texte,
             };
             return div()
                 .id("voice-reconnect-card")

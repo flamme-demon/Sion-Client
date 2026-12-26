@@ -1,8 +1,8 @@
 /**
- * Fichiers et texte reçus du menu « Partager » d'Android (PartageRecu.kt).
- * MainActivity les annonce par `window.__SION_PARTAGE_RECU__` ; l'utilisateur
- * choisit le salon (ChoixSalonPartage), puis ils rejoignent la zone de saisie :
- * rien ne part sans qu'il appuie sur Envoyer.
+ * Files and text received from the "Share" menu of Android (PartageRecu.kt).
+ * MainActivity announces them through `window.__SION_PARTAGE_RECU__`; the user
+ * chooses the room (ChoixSalonPartage), then they go to the input area: nothing
+ * is sent until Send is pressed.
  */
 import { create } from "zustand";
 import { useAppStore } from "../stores/useAppStore";
@@ -10,18 +10,18 @@ import { useMatrixStore } from "../stores/useMatrixStore";
 import type { Channel } from "../types/matrix";
 import { canSendMessage, getMaxUploadSize } from "./matrixService";
 
-export interface FichierRecu {
+interface FichierRecu {
   id: number;
   nom: string;
   type: string;
-  /** Octets ; -1 si l'application d'origine ne le dit pas. */
+  /** Bytes; -1 when the original application does not say. */
   taille: number;
 }
 
 export interface PartageRecu {
   fichiers: FichierRecu[];
   texte: string;
-  /** Fichiers que Sion n'a pas pu prendre. */
+  /** Files Sion could not take. */
   ignores: number;
 }
 
@@ -34,12 +34,14 @@ interface EtatPartage {
 export const usePartageRecuStore = create<EtatPartage>((set) => ({
   partage: null,
   recevoir: (partage) => set({ partage }),
-  // Ferme aussi les fichiers restés ouverts côté Android.
+  // Also closes the files left open on the Android side.
   oublier: () => { window.__SION_PARTAGE__?.oublierRecu?.(); set({ partage: null }); },
 }));
 
-/** Point d'entrée de MainActivity. Un partage reçu sans session attend la
- *  connexion : le choix du salon ne s'affiche que dans l'application. */
+/**
+ * Entry point of MainActivity. A share received without a session waits for the
+ * sign-in: the choice of the room only appears inside the application.
+ */
 export function installerPartagesRecus(): () => void {
   const fenetre = window as unknown as Record<string, unknown>;
   fenetre.__SION_PARTAGE_RECU__ = (json: string) => {
@@ -50,11 +52,11 @@ export function installerPartagesRecus(): () => void {
 
 export interface SalonProposable {
   salon: Channel;
-  /** Espaces qui le contiennent. */
+  /** Spaces that contain it. */
   espaces: string[];
 }
 
-/** Salons où écrire, le plus récemment actif d'abord. */
+/** Rooms where one can write, most recently active first. */
 export function salonsProposables(salons: Channel[], quittes: string[], recherche = ""): SalonProposable[] {
   const espaces = salons.filter((s) => s.isSpace);
   const terme = recherche.trim().toLocaleLowerCase();
@@ -76,13 +78,13 @@ function octets(base64: string): Uint8Array<ArrayBuffer> {
   return resultat;
 }
 
-/** Lit un fichier reçu, morceau par morceau ; l'écran reste vivant entre deux. */
-export async function lireFichierRecu(fichier: FichierRecu): Promise<File> {
+/** Reads a received file piece by piece; the screen stays alive in between. */
+async function lireFichierRecu(fichier: FichierRecu): Promise<File> {
   const lire = window.__SION_PARTAGE__?.lireRecu;
   if (!lire) throw new Error("pont de partage absent");
   const morceaux: Blob[] = [];
   for (;;) {
-    // Méthode d'un pont Android : elle s'appelle sur son objet.
+    // Method of an Android bridge: it must be called on its object.
     const base64 = window.__SION_PARTAGE__!.lireRecu!(fichier.id);
     if (!base64) break;
     morceaux.push(new Blob([octets(base64)]));
@@ -91,8 +93,10 @@ export async function lireFichierRecu(fichier: FichierRecu): Promise<File> {
   return new File(morceaux, fichier.nom, { type: fichier.type });
 }
 
-/** Ouvre le salon et met le partage dans sa zone de saisie. Rend les noms des
- *  fichiers restés de côté : trop lourds, ou devenus illisibles. */
+/**
+ * Opens the room and puts the share in its input area. Returns the names of the
+ * files left aside: too large, or no longer readable.
+ */
 export async function deposerPartage(partage: PartageRecu, salon: Channel): Promise<{ tropLourds: string[]; illisibles: string[] }> {
   const app = useAppStore.getState();
   app.setActiveChannel(salon.id, salon.hasVoice);
@@ -102,7 +106,7 @@ export async function deposerPartage(partage: PartageRecu, salon: Channel): Prom
   const tropLourds: string[] = [];
   const illisibles: string[] = [];
   for (const fichier of partage.fichiers) {
-    // Avant la lecture : une vidéo refusée ne passe pas par la mémoire.
+    // Before reading: a refused video does not go through memory.
     if (fichier.taille > limite) { tropLourds.push(fichier.nom); continue; }
     try {
       const lu = await lireFichierRecu(fichier);

@@ -85,10 +85,10 @@ index 3791253..718dc4f 100644
  
      println!("cargo:rerun-if-env-changed=LK_DEBUG_WEBRTC");
      println!("cargo:rerun-if-env-changed=LK_CUSTOM_WEBRTC");
-+    // Sion (2026-09-13) : sans cette ligne, un CUDA_HOME nouvellement défini ne
-+    // relance PAS ce script — cargo réutilise les objets C++ compilés sans
-+    // NVENC et le binaire ressort sans codecs NVIDIA (vécu en CI Windows : la
-+    // variable arrivait bien, la compilation était un cache périmé).
++    // Sion: without this line, a newly set CUDA_HOME does NOT run this
++    // script again — cargo reuses the C++ objects compiled without
++    // NVENC and the binary comes out without the NVIDIA codecs (the
++    // variable did arrive, the compilation was an outdated cache).
 +    println!("cargo:rerun-if-env-changed=CUDA_HOME");
  
      let mut rust_files = vec![
@@ -127,32 +127,32 @@ index 3791253..718dc4f 100644
                  //.flag("/wd4068")
                  .flag("/EHsc");
 +
-+            // ── Sion (2026-09-13) : codecs matériels NVIDIA sur Windows ────
-+            // Le bloc équivalent de la branche Linux n'est jamais exécuté ici
-+            // (les trois builds CI sortaient sans NVENC malgré un toolkit
-+            // CUDA valide et cuda.h trouvé — vérifié dans le journal). Les
-+            // sources NvCodec du crate sont natives Windows ; le chargement
-+            // des DLL d'encodage/décodage (nvEncodeAPI, nvcuvid) est fait
-+            // dans le code, celui du pilote (nvcuda.dll) passe par cuda.lib,
-+            // la bibliothèque d'import livrée avec le toolkit.
++            // --- Sion: NVIDIA hardware codecs on Windows ---
++            // The equivalent block of the Linux branch never runs here
++            // (the CI builds came out without NVENC despite a valid
++            // CUDA toolkit and cuda.h found). The NvCodec sources of
++            // the crate are native on Windows; the encoding/decoding
++            // DLLs (nvEncodeAPI, nvcuvid) are loaded in the code, that
++            // of the driver (nvcuda.dll) goes through cuda.lib, the
++            // import library shipped with the toolkit.
 +            if target_arch == "x86_64" {
 +                let cuda_home = resolve_cuda_home("C:\\Program Files\\NVIDIA GPU Computing Toolkit\\CUDA");
 +                let cuda_include_dir = cuda_home.join("include");
 +                if cuda_include_dir.join("cuda.h").exists() {
-+                    // Conflits winsock (C2011 sockaddr/fd_set/timeval… vus en
-+                    // CI le 13/09) : windows.h tire l'ancien winsock.h que
-+                    // winsock2.h redéfinit ensuite. Le bon remède n'est pas de
-+                    // bloquer l'ancien (_WINSOCKAPI_ cassait le journaliseur
-+                    // NvCodec, qui a besoin des types socket) mais de forcer
-+                    // winsock2.h en PREMIER dans chaque unité — il pose alors
-+                    // lui-même la garde et l'ancien est ignoré. Le « lean and
-+                    // mean » évite en plus que windows.h le tire.
++                    // Winsock conflicts (C2011 sockaddr/fd_set/timeval…):
++                    // windows.h pulls the old winsock.h that winsock2.h
++                    // then defines again. The right cure is not to block
++                    // the old one (_WINSOCKAPI_ broke the logger of
++                    // NvCodec, which needs the socket types) but to force
++                    // winsock2.h FIRST in each unit: it then sets the guard
++                    // by itself and the old one is ignored. The "lean and
++                    // mean" flag also keeps windows.h from pulling it.
 +                    builder.define("WIN32_LEAN_AND_MEAN", None);
 +                    builder.define("NOMINMAX", None);
 +                    builder.flag("/FIwinsock2.h");
-+                    // Définitions du prébuilt WebRTC telles que compilées, et
-+                    // trace dans le journal : sans WEBRTC_WIN, rtc_base ne
-+                    // définit même pas PlatformThreadId (C2065).
++                    // Definitions of the WebRTC prebuilt as it was compiled,
++                    // and a trace in the log: without WEBRTC_WIN, rtc_base
++                    // does not even define PlatformThreadId (C2065).
 +                    let defines = webrtc_sys_build::webrtc_defines();
 +                    let has_win = defines.iter().any(|(k, _)| k == "WEBRTC_WIN");
 +                    println!(
@@ -164,9 +164,9 @@ index 3791253..718dc4f 100644
 +                        builder.define(key.as_str(), value.as_deref());
 +                    }
 +                    if !has_win {
-+                        // Repli : le ninja du prébuilt ne liste pas la
-+                        // plateforme — on la pose explicitement (c'est ce que
-+                        // le binaire WebRTC a été construit avec).
++                        // Fallback: the ninja file of the prebuilt does
++                        // not list the platform, so it is set explicitly
++                        // (this is what the WebRTC binary was built with).
 +                        builder.define("WEBRTC_WIN", None);
 +                    }
 +                    println!(
@@ -178,7 +178,7 @@ index 3791253..718dc4f 100644
 +                        .include(cuda_include_dir)
 +                        .include("src/nvidia/NvCodec/include")
 +                        .include("src/nvidia/NvCodec/NvCodec")
-+                        .flag("/wd4996") // équivalent MSVC de -Wno-deprecated-declarations
++                        .flag("/wd4996") // MSVC equivalent of -Wno-deprecated-declarations
 +                        .file("src/nvidia/NvCodec/NvCodec/NvDecoder/NvDecoder.cpp")
 +                        .file("src/nvidia/NvCodec/NvCodec/NvEncoder/NvEncoder.cpp")
 +                        .file("src/nvidia/NvCodec/NvCodec/NvEncoder/NvEncoderCuda.cpp")
@@ -190,9 +190,9 @@ index 3791253..718dc4f 100644
 +                        .file("src/nvidia/nvidia_decoder_factory.cpp")
 +                        .file("src/nvidia/nvidia_encoder_factory.cpp")
 +                        .file("src/nvidia/cuda_context.cpp")
-+                        // Windows : liaisons NVDEC dynamiques (nvcuvid.dll est
-+                        // une API du pilote, sans bibliothèque d'import —
-+                        // l'équivalent des shims ELF du chemin Linux).
++                        // Windows: dynamic NVDEC links (nvcuvid.dll is an
++                        // API of the driver, without an import library: the
++                        // equivalent of the ELF shims of the Linux path).
 +                        .file("src/nvidia/nvcuvid_windows.cpp")
 +                        .flag("-DUSE_NVIDIA_VIDEO_CODEC=1");
 +                    println!(
@@ -228,8 +228,8 @@ index f35ef0b..00b2828 100644
    // checker there. Returns true if the ADM is available after the call.
    bool EnsurePlatformAdmCreated() RTC_RUN_ON(worker_thread_);
  
-+  // Sion : réinitialise l'ADM de la plateforme qu'un Terminate() précédent a
-+  // laissé non initialisé (il répond alors « -1 périphérique » pour toujours).
++  // Sion: initialises again the ADM of the platform that an earlier
++  // Terminate() left uninitialised (it then answers "-1 device" forever).
 +  void ReinitPlatformAdmIfTerminated() RTC_RUN_ON(worker_thread_);
 +
    const webrtc::Environment env_;
@@ -283,14 +283,14 @@ index 0000000..bdffd2a
 +
 +namespace livekit_ffi {
 +
-+// Politique ICE optionnelle du client GPUI : privilégier l'interface qui porte
-+// la route par défaut et écarter les ponts virtuels (Docker, libvirt, CNI…).
-+// Le drapeau est process-global et vaut false par défaut : le client Tauri
-+// garde exactement le comportement de BasicNetworkManager.
++// Optional ICE policy of the GPUI client: prefer the interface that
++// carries the default route and set the virtual bridges aside (Docker,
++// libvirt, CNI…). The flag is global to the process and false by default:
++// the Tauri client keeps exactly the behaviour of BasicNetworkManager.
 +void set_prefer_default_route(bool enabled);
 +
-+// Vrai pour une interface virtuelle (nom ou, sous Windows, description).
-+// Fonction pure, partagée par le NetworkManager et les tests Rust.
++// True for a virtual interface (name or, on Windows, description).
++// Pure function, shared by the NetworkManager and the Rust tests.
 +bool is_virtual_interface(rust::Str name, rust::Str description);
 +
 +class SionNetworkManager : public webrtc::BasicNetworkManager {
@@ -300,15 +300,15 @@ index 0000000..bdffd2a
 +                     webrtc::NetworkMonitorFactory* network_monitor_factory);
 +  ~SionNetworkManager() override;
 +
-+  // Retourne les réseaux tels que BasicNetworkManager les voit, puis, si la
-+  // politique est active, filtre les interfaces virtuelles, remonte la
-+  // préférence de l'interface par défaut et la place en tête. Avec le drapeau
-+  // désactivé, la liste de base est renvoyée inchangée.
++  // Returns the networks as BasicNetworkManager sees them, then,
++  // when the policy is active, filters the virtual interfaces,
++  // raises the preference of the default interface and puts it
++  // first. With the flag off, the base list is returned unchanged.
 +  std::vector<const webrtc::Network*> GetNetworks() const override;
 +
 + private:
-+  // GetNetworks est appelé sur le thread réseau, comme toutes les méthodes de
-+  // NetworkManager (voir rtc_base/network.h) : ce cache n'a pas besoin de verrou.
++  // GetNetworks is called on the network thread, like all the methods of
++  // NetworkManager (see rtc_base/network.h): this cache needs no lock.
 +  mutable std::string last_summary_;
 +};
 +
@@ -367,13 +367,13 @@ index 98d8468..cfaff0b 100644
    return true;
  }
  
-+// Sion : l'ADM de la plateforme, une fois créé, peut avoir été TERMINÉ depuis
-+// — `Terminate()` du proxy le termine aussi, par exemple quand une première
-+// connexion au serveur vocal expire et que LiveKit recrée sa fabrique de pairs
-+// (26/09 et 01/10). Rien ne le réinitialisait : il répondait « -1
-+// périphérique » et refusait tout choix de périphérique pour toute la vie du
-+// processus — silence complet, que quitter et rejoindre ne réparait pas. On
-+// le réinitialise ici, transport rebranché, comme à sa création.
++// Sion: the ADM of the platform, once created, may have been TERMINATED
++// since: `Terminate()` of the proxy also terminates it, for instance when a
++// first connection to the voice server expires and LiveKit creates its peer
++// factory again. Nothing initialised it again: it answered "-1 device" and
++// refused any choice of a device for the whole life of the process, a
++// complete silence that leaving and joining did not repair. It is initialised
++// again here, with its transport connected, as when it was created.
 +void AdmProxy::ReinitPlatformAdmIfTerminated() {
 +  if (!platform_adm_ || platform_adm_->Initialized()) {
 +    return;
@@ -405,10 +405,10 @@ index 98d8468..cfaff0b 100644
  
  int32_t AdmProxy::Init() {
 -  // Init is a no-op - the sub ADMs are initialized at creation time
-+  // The sub ADMs are initialized at creation time. Sion : un ADM de la
-+  // plateforme terminé depuis (voir ReinitPlatformAdmIfTerminated) est
-+  // réinitialisé ici, le moteur vocal rappelant Init() avant de choisir ses
-+  // périphériques (adm_helpers::Init).
++  // The sub ADMs are initialized at creation time. Sion: an ADM of
++  // the platform terminated since (see ReinitPlatformAdmIfTerminated)
++  // is initialised again here, as the voice engine calls Init()
++  // before choosing its devices (adm_helpers::Init).
 +  RunOnWorker([this] {
 +    RTC_DCHECK_RUN_ON(worker_thread_);
 +    ReinitPlatformAdmIfTerminated();
@@ -480,17 +480,17 @@ index 8b5af3c..63c62b3 100644
        break;
    }
 -  webrtc_options.set_allow_directx_capturer(true);
-+  // Capturer DirectX (duplication DXGI) actif.
++  // DirectX capturer (DXGI duplication) enabled.
 +  //
-+  // Il a ete soupconne puis mis hors de cause. Le 17/09, un partage abattait le
-+  // processus (0xC0000409) et la trace s'arretait juste apres la creation d'un
-+  // ScreenCapturerWinDirectx : DXGI a donc ete desarme, ce qui a bien stoppe les
-+  // plantages. Le vrai coupable etait ailleurs : un `typeid` sur un objet
-+  // libwebrtc compile sans RTTI, quelques lignes plus bas dans ce fichier. Une
-+  // fois celui-ci retire, DXGI a ete reactive et mesure : aucun plantage, et
-+  // 26 im/s capturees contre 14,7 en repli GDI.
++  // It was suspected of a crash (0xC0000409) when a share started, then
++  // cleared: the real culprit was a `typeid` on a libwebrtc object compiled
++  // without RTTI, a few lines below in this file. Once that was removed,
++  // DXGI was enabled again and measured: no crash, and 26 captured frames
++  // per second against 14.7 with the GDI fallback, which is why it stays
++  // the default choice on Windows for the capture of a whole screen.
 +  //
-+  // `SION_FORCE_GDI_CAPTURER=1` force le repli logiciel pour diagnostiquer.
++  // `SION_FORCE_GDI_CAPTURER=1` forces the software fallback for a
++  // diagnostic.
 +  const char* force_gdi = std::getenv("SION_FORCE_GDI_CAPTURER");
 +  const bool gdi_only = force_gdi != nullptr && force_gdi[0] == '1';
 +  webrtc_options.set_allow_directx_capturer(!gdi_only);
@@ -514,25 +514,25 @@ index 8b5af3c..63c62b3 100644
    }
 +
 +#ifdef _WIN64
-+  // Incrustation du curseur systeme, a notre charge sous Windows.
++  // System cursor embedded by this code on Windows.
 +  //
-+  // `prefer_cursor_embedded` n'est qu'un indicateur range dans les options :
-+  // aucune des fabriques `Create*Capturer` ne l'applique. Les deux capturers
-+  // Windows rendent le bureau SANS pointeur — la duplication DXGI le livre a
-+  // part, en metadonnee, et le chemin GDI ne le dessine pas davantage. Le
-+  // curseur systeme manquait donc dans tous les partages Windows (17/09)
-+  // alors que l'option etait correctement cablee jusqu'ici.
++  // `prefer_cursor_embedded` is only an indicator stored in the
++  // options: none of the `Create*Capturer` factories applies it.
++  // Both Windows capturers return the desktop WITHOUT a pointer:
++  // the DXGI duplication delivers it apart, as metadata, and the
++  // GDI path does not draw it either. The system cursor would
++  // therefore be missing from every Windows share.
 +  //
-+  // `DesktopAndCursorComposer` fait le travail : il suit la forme et la
-+  // position du pointeur et les compose sur chaque image. On ne l'enveloppe
-+  // que sous Windows — ailleurs certains capturers (PipeWire) incrustent
-+  // nativement, et doubler la composition dessinerait deux pointeurs.
-+  // Composition ACTIVE par defaut. Elle est restee sous interrupteur le temps
-+  // d'ecarter un soupcon : le premier essai coincidait avec un partage reduit
-+  // a des images 2x2. L'historique des journaux a montre que ces images
-+  // existaient AVANT ce changement — elles marquent la fin d'un partage — et
-+  // la session du 18/09 a confirme que le curseur systeme apparait enfin.
-+  // `SION_DISABLE_CURSOR_COMPOSER=1` revient en arriere si besoin.
++  // `DesktopAndCursorComposer` does the work: it follows the
++  // shape and the position of the pointer and composes them on
++  // each frame. The capturer is only wrapped on Windows:
++  // elsewhere some capturers (PipeWire) embed it natively, and
++  // composing it twice would draw two pointers. The composition
++  // is ENABLED by default. The 2x2 frames once seen in a share do
++  // not come from it: they mark the end of a share and existed
++  // before this wrapping. `SION_DISABLE_CURSOR_COMPOSER=1` turns
++  // the composition off if needed, for instance to compare both
++  // renders during a diagnostic.
 +  const bool composer_on = std::getenv("SION_DISABLE_CURSOR_COMPOSER") == nullptr;
 +  if (options.include_cursor && composer_on) {
 +    capturer = std::make_unique<webrtc::DesktopAndCursorComposer>(
@@ -544,29 +544,29 @@ index 8b5af3c..63c62b3 100644
 +                           "(SION_DISABLE_CURSOR_COMPOSER pose)";
 +  }
 +#endif /* _WIN64 */
-+  // Journalise par le canal de webrtc, pas par `stderr` : une application
-+  // compilee en `windows_subsystem = "windows"` n'a pas de console, donc les
-+  // `fprintf` de ce fichier n'ont jamais eu de lecteur. Les messages de webrtc,
-+  // eux, arrivent bien dans le journal de l'application.
++  // Logged through the channel of webrtc, not through `stderr`:
++  // an application compiled with `windows_subsystem = "windows"`
++  // has no console, so nobody would read an `fprintf`. The
++  // messages of webrtc do reach the log of the application.
 +  //
-+  // On a d'abord cru que `prefer_cursor_embedded` suffisait a faire envelopper
-+  // le capturer. C'est faux : aucune fabrique ne le lit, il ne renseigne que
-+  // les capturers qui savent incruster nativement. La trace reste utile — elle
-+  // confirme que la demande de l'utilisateur atteint bien cette couche — mais
-+  // c'est le `DesktopAndCursorComposer` ci-dessus qui dessine le pointeur.
++  // `prefer_cursor_embedded` is not enough to wrap the capturer:
++  // no factory reads it, it only informs the capturers that can
++  // embed the cursor natively. The trace stays useful, as it
++  // confirms that the request of the user reaches this layer,
++  // but the `DesktopAndCursorComposer` above draws the pointer.
 +  RTC_LOG(LS_WARNING) << "[Sion][capture] prefer_cursor_embedded="
 +                      << webrtc_options.prefer_cursor_embedded()
 +                      << " source_type=" << static_cast<int>(options.source_type);
-+  // Ici se trouvait un `typeid(*capturer).name()` de diagnostic. Il abattait le
-+  // processus sous Windows : `typeid` sur un objet polymorphe exige le RTTI, or
-+  // libwebrtc est fourni sans RTTI (configuration standard de Chromium)
-+  // tandis que ce fichier est compile avec (defaut de MSVC). Lire dans la
-+  // vtable une information qui n'y est pas se termine en `abort()`, vu le
-+  // 17/09 comme un 0xC0000409 dans `ucrtbase.dll` des qu'un partage demarrait.
++  // Never call `typeid(*capturer).name()` here, not even for a diagnostic. It
++  // brings the process down on Windows: `typeid` on a polymorphic object
++  // requires the RTTI, yet libwebrtc is shipped without RTTI (standard Chromium
++  // configuration) while this file is compiled with it (MSVC default). Reading
++  // from the vtable an information that is not there ends in `abort()`, seen as
++  // a 0xC0000409 in `ucrtbase.dll` as soon as a share starts.
 +  //
-+  // La ligne etait de toute facon inutile : libwebrtc journalise lui-meme le
-+  // type de capturer qu'il cree (`screen_capturer_win.cc`), et `stderr` n'a
-+  // aucun lecteur dans une application sans console.
++  // It would be useless anyway: libwebrtc logs by itself the type of capturer
++  // that it creates (`screen_capturer_win.cc`), and nobody reads `stderr` in an
++  // application without a console.
    return std::make_unique<DesktopCapturer>(std::move(capturer));
  }
  
@@ -574,11 +574,11 @@ index 8b5af3c..63c62b3 100644
      default:
        break;
    }
-+  // Taille des premieres images. Un partage Windows a emis des images 2x2
-+  // (17/09) : impossible de dire, depuis le seul flux recu, si le capturer
-+  // les produisait deja ainsi ou si la degradation survenait plus loin dans
-+  // la chaine. On journalise donc les toutes premieres, puis on se tait —
-+  // une ligne par image noierait le journal pendant tout le partage.
++  // Size of the first frames. A Windows share once sent 2x2 frames: the
++  // received stream alone cannot tell whether the capturer already
++  // produced them this way or whether the degradation came later in the
++  // chain. The very first ones are therefore logged, then nothing more:
++  // one line per frame would flood the log during the whole share.
 +  static int images_tracees = 0;
 +  if (images_tracees < 5) {
 +    ++images_tracees;
@@ -676,11 +676,11 @@ index af716c5..42fd57f 100644
 -  decoder_ = std::make_unique<NvDecoder>(
 -      cu_context_, false, cudaVideoCodec_H264, true, false, nullptr, nullptr,
 -      false, maxWidth, maxHeight);
-+  // Le constructeur d'NvDecoder ouvre une session cuvid : il lève une
-+  // `NVDECException` si le pilote/GPU refuse (constaté en test le 13/09 : abort
-+  // du processus au premier flux partagé). On la rattrape, on marque NVDEC
-+  // inutilisable pour le processus et on échoue proprement la configuration —
-+  // WebRTC bascule alors sur le décodeur logiciel du flux suivant.
++  // The constructor of NvDecoder opens a cuvid session: it throws an
++  // `NVDECException` when the driver/GPU refuses, which would abort the
++  // process at the first shared stream. It is caught here, NVDEC is marked
++  // as unusable for the process and the configuration fails cleanly:
++  // WebRTC then switches to the software decoder for the next stream.
 +  try {
 +    decoder_ = std::make_unique<NvDecoder>(
 +        cu_context_, false, cudaVideoCodec_H264, true, false, nullptr, nullptr,
@@ -748,8 +748,8 @@ index af716c5..42fd57f 100644
 -          i420_buffer->StrideY(), i420_buffer->MutableDataU(),
 -          i420_buffer->StrideU(), i420_buffer->MutableDataV(),
 -          i420_buffer->StrideV(), decoder_->GetWidth(), decoder_->GetHeight());
-+  // La récupération des images (`GetFrame` → `cuvidMapVideoFrame64`) passe par
-+  // les mêmes appels qui peuvent lever.
++  // Fetching the frames (`GetFrame` → `cuvidMapVideoFrame64`)
++  // goes through the same calls that may throw.
 +  try {
 +    // todo: support other output format
 +    // Chromium's H264 Encoder is output on NV12, so currently only NV12 is
@@ -839,9 +839,9 @@ index d2fa238..1b869f2 100644
 -  decoder_ = std::make_unique<NvDecoder>(
 -      cu_context_, false, cudaVideoCodec_HEVC, true, false, nullptr, nullptr,
 -      false, maxWidth, maxHeight);
-+  // Voir h264_decoder_impl.cpp : le constructeur d'NvDecoder ouvre une session
-+  // cuvid et lève une `NVDECException` si le pilote/GPU refuse — sans ce
-+  // try/catch l'exception s'échappait de WebRTC (abort du processus).
++  // See h264_decoder_impl.cpp: the constructor of NvDecoder opens a cuvid
++  // session and throws an `NVDECException` when the driver/GPU refuses. Without
++  // this try/catch the exception would escape from WebRTC (process aborted).
 +  try {
 +    decoder_ = std::make_unique<NvDecoder>(
 +        cu_context_, false, cudaVideoCodec_HEVC, true, false, nullptr, nullptr,
@@ -899,21 +899,21 @@ index 0000000..2017552
 --- /dev/null
 +++ b/src/nvidia/nvcuvid_windows.cpp
 @@ -0,0 +1,132 @@
-+// ── Sion (2026-09-13) : liaisons NVDEC pour Windows ─────────────────────────
++// --- Sion: NVDEC links for Windows ---
 +//
-+// nvcuvid.dll est une API du PILOTE : NVIDIA ne fournit aucune bibliothèque
-+// d'import pour elle (contrairement au reste de CUDA, couvert par cuda.lib
-+// depuis le toolkit). Côté Linux, le crate vendu bricolait des shims ELF
-+// pour les mêmes symboles — c'est le même problème, résolu autrement.
++// nvcuvid.dll is an API of the DRIVER: NVIDIA provides no import
++// library for it (unlike the rest of CUDA, covered by cuda.lib from
++// the toolkit). On Linux, the vendored crate builds ELF shims for
++// the same symbols: it is the same problem, solved in another way.
 +//
-+// Sous Windows, on fournit les 13 fonctions réellement appelées par les
-+// décodeurs du crate comme redirections dynamiques vers le pilote : le
-+// chargement se fait au premier appel, et une absence de pilote se traduit
-+// proprement en CUDA_ERROR_NOT_INITIALIZED (les appelants retombent sur le
-+// décodage logiciel) au lieu d'un échec à l'édition de liens.
++// On Windows, the 13 functions really called by the decoders of the
++// crate are provided as dynamic redirections to the driver: the
++// loading happens at the first call, and a missing driver cleanly
++// becomes CUDA_ERROR_NOT_INITIALIZED (the callers fall back to the
++// software decoding) instead of a link failure.
 +//
-+// À conserver tant que l'upstream ne fournit pas de chemin Windows pour ces
-+// symboles (voir SION_PATCH.md).
++// To keep as long as upstream provides no Windows path for these
++// symbols (see README.md).
 +#if defined(_WIN32)
 +
 +#include <windows.h>
@@ -1040,9 +1040,9 @@ index bc8ca2c..d2d5030 100644
  
  #include <cstdlib>
 +#if defined(_WIN32)
-+// Sion (2026-09-13) : portage Windows — dlfcn n'existe pas, on passe par
-+// l'API Win32 (LoadLibrary/GetProcAddress), comme cuda_context.cpp le fait
-+// déjà pour le pilote.
++// Sion: Windows port. dlfcn does not exist there, so
++// the Win32 API is used (LoadLibrary/GetProcAddress),
++// as cuda_context.cpp already does for the driver.
 +#include <windows.h>
 +#else
  #include <dlfcn.h>
@@ -1059,9 +1059,9 @@ index bc8ca2c..d2d5030 100644
    });
  }
  
-+/// NVDEC s'est-il révélé inutilisable sur cette machine ? Une fois positionné,
-+/// on ne propose plus le décodage matériel : les flux suivants décodent en
-+/// logiciel.
++/// Did NVDEC turn out to be unusable on this machine?
++/// Once set, the hardware decoding is no longer
++/// offered: the next streams are decoded in software.
 +std::atomic<bool> g_nvdec_failed{false};
 +
  }  // namespace
@@ -1077,8 +1077,8 @@ index bc8ca2c..d2d5030 100644
  constexpr char kSdpKeyNameCodecImpl[] = "implementation_name";
  constexpr char kCodecName[] = "NvCodec";
 +#if defined(_WIN32)
-+// nvcuvid.dll est installée dans System32 par le pilote NVIDIA — le nom POSIX
-+// ci-dessous n'existe pas sous Windows.
++// nvcuvid.dll is installed in System32 by the NVIDIA
++// driver: the POSIX name below does not exist on Windows.
 +constexpr char kNvdecRuntimeLibrary[] = "nvcuvid.dll";
 +#else
  constexpr char kNvdecRuntimeLibrary[] = "libnvcuvid.so.1";
@@ -1111,12 +1111,12 @@ index bc8ca2c..d2d5030 100644
      cu_context_ = nullptr;
    }
 +
-+  // ── Sonde RÉELLE (13/09) ────────────────────────────────────────────────
-+  // `IsNvdecRuntimeAvailable()` ne fait qu'un `dlopen` : il prouve que la
-+  // bibliothèque est là, pas que le pilote sait ouvrir une session de décodage
-+  // H264 sur ce GPU. On ouvre donc une vraie session (et on la détruit
-+  // aussitôt) ; si ça lève, NVDEC est marqué inutilisable et aucun flux ne
-+  // tentera le décodage matériel.
++  // --- REAL probe ---
++  // `IsNvdecRuntimeAvailable()` only makes a `dlopen`: it proves
++  // that the library is there, not that the driver can open an H264
++  // decoding session on this GPU. A real session is therefore
++  // opened (and destroyed at once); when it throws, NVDEC is marked
++  // as unusable and no stream will try the hardware decoding.
 +  if (!supported_formats_.empty()) {
 +    try {
 +      NvDecoder probe(cu_context_->GetContext(), false, cudaVideoCodec_H264,
@@ -1177,11 +1177,11 @@ index 0b3707a..cd0e132 100644
  
    static bool IsSupported();
  
-+  /// Marque NVDEC comme inutilisable pour tout le processus : une session
-+  /// cuvid qui échoue lève une `NVDECException`, et sans ce garde-fou le
-+  /// processus mourait sur abort au premier flux partagé (constaté le 13/09
-+  /// chez un testeur NVIDIA/pilote 580). Les flux suivants décodent alors en
-+  /// logiciel.
++  /// Marks NVDEC as unusable for the whole process: a
++  /// cuvid session that fails throws an `NVDECException`,
++  /// and without this safeguard the process would abort at
++  /// the first shared stream (seen with an NVIDIA driver
++  /// 580). The next streams are then decoded in software.
 +  static void NoteNvdecFailure(const char* where);
 +
    std::vector<webrtc::SdpVideoFormat> GetSupportedFormats() const override;
@@ -1196,8 +1196,8 @@ index 9de2157..5972323 100644
  #include "rtc_base/logging.h"
  
 +#if defined(_WIN32)
-+// Sion (2026-09-13) : portage Windows — dlfcn n'existe pas, on passe par
-+// l'API Win32 (LoadLibrary/GetProcAddress).
++// Sion: Windows port. dlfcn does not exist there, so
++// the Win32 API is used (LoadLibrary/GetProcAddress).
 +#include <windows.h>
 +#else
  #include <dlfcn.h>
@@ -1210,8 +1210,8 @@ index 9de2157..5972323 100644
    // (H100, A100, etc.) have full CUDA support but no encode hardware.
    // Probe the NVENC library and try to open a session to be sure.
 +#if defined(_WIN32)
-+  // La DLL NVENC du pilote, installée dans System32 (nvcuda.dll est chargée à
-+  // part, via cuda.lib).
++  // The NVENC DLL of the driver, installed in System32
++  // (nvcuda.dll is loaded apart, through cuda.lib).
 +  void* hModule = reinterpret_cast<void*>(LoadLibraryA("nvEncodeAPI64.dll"));
 +#else
    void* hModule = dlopen("libnvidia-encode.so.1", RTLD_LAZY);
@@ -1274,11 +1274,11 @@ index 059d302..a9acabb 100644
    dependencies.worker_thread = rtc_runtime_->worker_thread();
    dependencies.signaling_thread = rtc_runtime_->signaling_thread();
    dependencies.socket_factory = rtc_runtime_->network_thread()->socketserver();
-+  // Sion : même fabrique par défaut que ConnectionContext, mais avec la
-+  // politique « route par défaut » optionnelle. Drapeau désactivé (Tauri) :
-+  // GetNetworks rend exactement la liste de BasicNetworkManager.
-+  // Aucune NetworkMonitorFactory n'est fournie ici ; ConnectionContext
-+  // interdit d'ailleurs les deux à la fois.
++  // Sion: same default factory as ConnectionContext, but with
++  // the optional "default route" policy. Flag off (Tauri):
++  // GetNetworks returns exactly the list of
++  // BasicNetworkManager. No NetworkMonitorFactory is provided
++  // here; ConnectionContext forbids both at once anyway.
 +  dependencies.network_manager = std::make_unique<livekit_ffi::SionNetworkManager>(
 +      env_, rtc_runtime_->network_thread()->socketserver(), nullptr);
    dependencies.event_log_factory = std::make_unique<webrtc::RtcEventLogFactory>();
@@ -1662,19 +1662,19 @@ index 0000000..81313e0
 +namespace livekit_ffi {
 +namespace {
 +
-+// Libwebrtc plafonne la préférence réseau à 127 : elle forme les 8 bits hauts
-+// de la préférence locale d'un candidat ICE (Candidate::GetPriority,
-+// network_adapter_preference << 8) et doit rester sous 0x10000 avec la
-+// préférence d'adresse et celle des serveurs TURN.
++// Libwebrtc limits the network preference to 127: it forms the 8 high
++// bits of the local preference of an ICE candidate
++// (Candidate::GetPriority, network_adapter_preference << 8) and must stay
++// under 0x10000 with the address preference and that of the TURN servers.
 +constexpr int kHighestNetworkPreference = 127;
 +
-+// Drapeau process-global : désactivé par défaut, donc le client Tauri garde le
-+// comportement exact de BasicNetworkManager. GPUI l'active au démarrage.
++// Flag global to the process: off by default, so the Tauri client keeps
++// the exact behaviour of BasicNetworkManager. GPUI enables it at startup.
 +std::atomic<bool> g_prefer_default_route{false};
 +
-+// Ponts et interfaces virtuelles connus. On ne liste volontairement ni tun*,
-+// ni wg*, ni tailscale* : si la route par défaut passe par un VPN, cette
-+// interface *est* l'interface par défaut et doit rester candidate.
++// Known bridges and virtual interfaces. Neither tun*, nor wg*, nor
++// tailscale* are listed, on purpose: when the default route goes through
++// a VPN, that interface *is* the default one and must stay a candidate.
 +constexpr std::string_view kVirtualNamePrefixes[] = {
 +    "docker", "br-",   "veth",   "virbr", "vboxnet", "vmnet", "lxcbr",
 +    "lxdbr",  "podman", "cni",   "flannel", "cali",  "vnet",  "kube",
@@ -1695,8 +1695,8 @@ index 0000000..81313e0
 +                     });
 +}
 +
-+// Noms uniques, dans l'ordre d'apparition : plusieurs objets Network peuvent
-+// représenter la même interface (IPv4 et IPv6 ont des préfixes distincts).
++// Unique names, in order of appearance: several Network objects may
++// represent the same interface (IPv4 and IPv6 have distinct prefixes).
 +std::string JoinNames(const std::vector<const webrtc::Network*>& networks) {
 +  std::vector<std::string> names;
 +  for (const webrtc::Network* network : networks) {
@@ -1714,9 +1714,9 @@ index 0000000..81313e0
 +  return joined;
 +}
 +
-+// L'interface par défaut est celle qui porte l'adresse locale utilisée pour
-+// joindre Internet (GetDefaultLocalAddress). Un même réseau peut exposer
-+// plusieurs adresses (IPv4 et IPv6), d'où la comparaison sur toute la liste.
++// The default interface is the one that carries the local address used to
++// reach the Internet (GetDefaultLocalAddress). A same network may expose
++// several addresses (IPv4 and IPv6), hence the comparison over the whole list.
 +bool CarriesAddress(const webrtc::Network& network, const webrtc::IPAddress& ip) {
 +  for (const webrtc::InterfaceAddress& address : network.GetIPs()) {
 +    if (static_cast<const webrtc::IPAddress&>(address) == ip) {
@@ -1742,8 +1742,8 @@ index 0000000..81313e0
 +    }
 +  }
 +#if defined(_WIN32)
-+  // Windows nomme les interfaces par GUID ; c'est la description qui porte le
-+  // type d'adaptateur (« Hyper-V Virtual Ethernet Adapter », « VMware… »).
++  // Windows names the interfaces by GUID; the description carries the
++  // type of adapter ("Hyper-V Virtual Ethernet Adapter", "VMware…").
 +  const std::string lowered_description =
 +      AsciiLower(std::string_view(description.data(), description.size()));
 +  return ContainsAny(lowered_description,
@@ -1765,7 +1765,7 @@ index 0000000..81313e0
 +  std::vector<const webrtc::Network*> base =
 +      webrtc::BasicNetworkManager::GetNetworks();
 +
-+  // Drapeau désactivé : aucune modification, Tauri se comporte comme avant.
++  // Flag off: no change, Tauri behaves as before.
 +  if (!g_prefer_default_route.load(std::memory_order_relaxed)) {
 +    return base;
 +  }
@@ -1780,8 +1780,8 @@ index 0000000..81313e0
 +    }
 +  }
 +
-+  // Ne jamais couper la connectivité : si tout est virtuel (machine dont la
-+  // seule route passe par un pont), on rend la liste complète.
++  // Never cut the connectivity: when everything is virtual (machine whose
++  // only route goes through a bridge), the complete list is returned.
 +  if (filtered.empty()) {
 +    filtered = base;
 +    ignored.clear();
@@ -1796,9 +1796,9 @@ index 0000000..81313e0
 +           (has_ipv6 && CarriesAddress(*network, default_ipv6));
 +  };
 +
-+  // L'interface par défaut peut avoir été écartée (route par défaut sur un
-+  // pont Docker) : on la garde pour le journal, même si elle n'est plus dans
-+  // la liste rendue.
++  // The default interface may have been set aside (default
++  // route on a Docker bridge): it is kept for the log,
++  // even when it is no longer in the returned list.
 +  std::vector<const webrtc::Network*> default_in_base;
 +  for (const webrtc::Network* network : base) {
 +    if (is_default(network)) {
@@ -1824,10 +1824,10 @@ index 0000000..81313e0
 +    if (!fallback.empty()) {
 +      target = std::min(kHighestNetworkPreference,
 +                        highest_fallback_preference + 1);
-+      // MergeNetworkList recalcule les préférences (127, 126, …) à chaque mise
-+      // à jour du réseau : le maximum est donc déjà 127 et « max + 1 » sature.
-+      // On abaisse d'un cran le secours qui occupait le sommet pour que
-+      // l'interface par défaut reste strictement devant lui.
++      // MergeNetworkList computes the preferences again (127, 126, …) at each
++      // update of the network: the maximum is therefore already 127 and "max
++      // + 1" saturates. The fallback that held the top is lowered by one step
++      // so that the default interface stays strictly in front of it.
 +      if (target <= highest_fallback_preference) {
 +        for (const webrtc::Network* network : fallback) {
 +          if (network->preference() >= kHighestNetworkPreference) {
@@ -1839,16 +1839,16 @@ index 0000000..81313e0
 +      }
 +    }
 +    for (const webrtc::Network* network : preferred) {
-+      // const_cast assumé : GetNetworks est const, mais les objets Network
-+      // appartiennent au NetworkManager (networks_map_) et leur préférence est
-+      // un cache réécrit par MergeNetworkList sur le thread réseau. On est sur
-+      // ce thread, avant que le port allocator ne lise la valeur.
++      // Deliberate const_cast: GetNetworks is const, but the Network objects
++      // belong to the NetworkManager (networks_map_) and their preference is
++      // a cache written again by MergeNetworkList on the network thread.
++      // This runs on that thread, before the port allocator reads the value.
 +      const_cast<webrtc::Network*>(network)->set_preference(target);
 +    }
 +  }
 +
-+  // L'interface par défaut d'abord, les autres réseaux physiques ensuite :
-+  // ils restent des candidats ICE de secours, à priorité plus basse.
++  // The default interface first, the other physical networks next:
++  // they stay fallback ICE candidates, with a lower priority.
 +  std::vector<const webrtc::Network*> result;
 +  result.reserve(filtered.size());
 +  result.insert(result.end(), preferred.begin(), preferred.end());
@@ -1865,9 +1865,9 @@ index 0000000..81313e0
 +                        " ; ignorées (virtuelles): " + rejected;
 +  if (summary != last_summary_) {
 +    last_summary_ = std::move(summary);
-+    // LS_WARNING : les INFO de libwebrtc ne traversent pas son filtre par
-+    // défaut ni le puits de journal de GPUI. Le préfixe [Sion][réseau] est
-+    // reclassé en info côté application.
++    // LS_WARNING: the INFO messages of libwebrtc go through neither
++    // its default filter nor the log sink of GPUI. The [Sion][réseau]
++    // prefix is classified as info again on the application side.
 +    RTC_LOG(LS_WARNING) << last_summary_;
 +  }
 +
@@ -1881,21 +1881,21 @@ index 0000000..c480181
 --- /dev/null
 +++ b/src/sion_network.rs
 @@ -0,0 +1,54 @@
-+//! Politique ICE optionnelle du client GPUI : privilégier l'interface qui
-+//! porte la route par défaut et écarter les ponts virtuels (Docker, libvirt,
-+//! CNI…). Désactivée par défaut ; le client Tauri ne l'active jamais.
++//! Optional ICE policy of the GPUI client: prefer the interface that
++//! carries the default route and set the virtual bridges aside (Docker,
++//! libvirt, CNI…). Off by default; the Tauri client never enables it.
 +
 +#[cxx::bridge(namespace = "livekit_ffi")]
 +pub mod ffi {
 +    unsafe extern "C++" {
 +        include!("livekit/sion_network.h");
 +
-+        /// Active ou désactive la politique pour tout le processus. À appeler
-+        /// avant la création de la première salle LiveKit.
++        /// Enables or disables the policy for the whole process.
++        /// To be called before the first LiveKit room is created.
 +        fn set_prefer_default_route(enabled: bool);
 +
-+        /// Vrai pour une interface virtuelle (nom, ou description sous
-+        /// Windows). Fonction pure, identique à celle du NetworkManager.
++        /// True for a virtual interface (name, or description on Windows).
++        /// Pure function, identical to that of the NetworkManager.
 +        fn is_virtual_interface(name: &str, description: &str) -> bool;
 +    }
 +}

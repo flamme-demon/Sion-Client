@@ -9,8 +9,8 @@ fn la_revision_n_avance_qu_au_commit_et_jamais_sur_un_echec() {
     settings.background = BackgroundMode::Image;
     settings.background_path = "/chemin/inexistant/fond.png".into();
     assert!(control.configure(settings).is_err());
-    // L'échec laisse la configuration précédente active et ne change pas la
-    // révision : une frame de l'ancien snapshot reste valide.
+    // A failure leaves the previous configuration active and does not change
+    // the revision: a frame of the old snapshot stays valid.
     assert_eq!(control.revision(), before);
     assert!(!control.applying());
     assert_eq!(control.settings().background, BackgroundMode::None);
@@ -22,8 +22,8 @@ fn la_revision_n_avance_qu_au_commit_et_jamais_sur_un_echec() {
 
 #[test]
 fn une_preparation_en_cours_est_visible_des_producteurs() {
-    // Fenêtre où la révision est encore stable mais le snapshot périmé : le
-    // drapeau doit rester levé pendant tout le décodage.
+    // Window where the revision is still stable but the snapshot outdated: the
+    // flag must stay up during the whole decoding.
     let control = Control::default();
     control.applying.store(1, Ordering::Release);
     assert!(control.applying());

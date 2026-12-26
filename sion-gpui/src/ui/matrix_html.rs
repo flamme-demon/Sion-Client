@@ -1,38 +1,34 @@
-//! HTML Matrix (`org.matrix.custom.html`) vers le markdown que rend
-//! `rich_text.rs`.
+//! Matrix HTML (`org.matrix.custom.html`) to the markdown that `rich_text.rs`
+//! renders.
 //!
-//! Miroir de `src/components/chat/MarkdownRenderer.tsx` : quand
-//! `formatted_body` existe, Tauri l'assainit (`DOMPurify`, liste blanche de
-//! balises) et le peint tel quel ; le texte brut ne sert que de repli. GPUI ne
-//! lisait que `text`, donc un message envoyé par Element (mention, bloc de
-//! code, citation, liste) s'affichait en texte brut, avec `@picsou` au lieu de
-//! la pastille.
+//! When `formatted_body` exists, it is what gets displayed; the raw text only
+//! serves as a fallback, otherwise a message sent by Element (mention, code
+//! block, quote, list) would show as raw text, with `@name` instead of the
+//! badge.
 //!
-//! La conversion est volontairement limitée au sous-ensemble que Tauri accepte
-//! (`ALLOWED_TAGS` de `MarkdownRenderer.tsx`), plus les balises de bloc de la
-//! spec Matrix. Toute autre balise est dépliée (son texte reste), `script`,
-//! `style`, `head` et `mx-reply` sont supprimés. Aucun HTML n'est réinjecté :
-//! le résultat est du markdown, ré-analysé par `markdown::to_mdast`, donc un
-//! `formatted_body` hostile ne peut pas peindre autre chose que du texte.
+//! The conversion is deliberately limited to a subset of tags, plus the block
+//! tags of the Matrix specification. Any other tag is unwrapped (its text
+//! stays), `script`, `style`, `head` and `mx-reply` are removed. No HTML is
+//! injected again: the result is markdown, parsed again by
+//! `markdown::to_mdast`, so a hostile `formatted_body` cannot paint anything
+//! but text.
 //!
-//! Les liens `https://matrix.to/#/@user:serveur` deviennent
-//! `[nom](sion-mention:@user:serveur)` : `rich_text.rs` reconnaît ce schéma
-//! interne et peint la pastille de Tauri (fond `primary-container`, nom en
-//! gras) au lieu d'un lien.
+//! The `https://matrix.to/#/@user:server` links become
+//! `[name](sion-mention:@user:server)`: `rich_text.rs` recognises this internal
+//! scheme and paints a badge (`primary-container` background, bold name)
+//! instead of a link.
 use scraper::{Html, Node};
 
-/// Schéma interne d'un lien de mention. Jamais ouvert : il ne sert qu'à
-/// marquer la pastille dans l'arbre markdown.
+/// Internal scheme of a mention link. Never opened: it only marks the badge in
+/// the markdown tree.
 pub(crate) const MENTION_SCHEME: &str = "sion-mention:";
 
-/// Balises dont le contenu entier disparaît (DOMPurify retire aussi leur
-/// contenu ; `mx-reply` est la citation de repli que la spec demande de ne pas
-/// rendre dans le fil).
+/// Tags whose whole content disappears (`mx-reply` is the fallback quote that
+/// the specification asks not to render in the timeline).
 const DROPPED: [&str; 8] = ["script", "style", "head", "title", "iframe", "object", "embed", "mx-reply"];
 
-/// Convertit un `formatted_body` en markdown. `None` quand le HTML ne rend
-/// aucun texte (Tauri retombe alors sur le markdown de `body`, une chaîne
-/// assainie vide étant fausse en JavaScript).
+/// Converts a `formatted_body` into markdown. `None` when the HTML renders no
+/// text (the markdown of `body` is then used).
 pub(crate) fn formatted_markdown(html: &str) -> Option<String> {
     let document = Html::parse_fragment(html);
     let mut writer = Writer::default();
@@ -45,8 +41,8 @@ pub(crate) fn formatted_markdown(html: &str) -> Option<String> {
     (!out.is_empty()).then_some(out)
 }
 
-/// Identifiant Matrix d'un lien `matrix.to` de mention, avec son décodage
-/// pourcent (`%40picsou%3Asion.test`). `None` pour tout autre lien.
+/// Matrix identifier of a `matrix.to` mention link, with its percent-decoding
+/// (`%40picsou%3Asion.test`). `None` for any other link.
 pub(crate) fn mention_user(url: &str) -> Option<String> {
     let fragment = url
         .strip_prefix("https://matrix.to/#/")
@@ -60,12 +56,12 @@ pub(crate) fn mention_user(url: &str) -> Option<String> {
 #[derive(Default)]
 struct Writer {
     out: String,
-    /// Dans `<pre>` : les espaces et retours sont significatifs.
+    /// In `<pre>`: the spaces and line breaks matter.
     pre: bool,
 }
 
 impl Writer {
-    /// Sépare deux blocs par une ligne vide, sans empiler les blancs.
+    /// Separates two blocks with a blank line, without stacking the blanks.
     fn gap(&mut self) {
         let trimmed = self.out.trim_end_matches([' ', '\t']).len();
         self.out.truncate(trimmed);
@@ -79,8 +75,8 @@ impl Writer {
         }
     }
 
-    /// Commence un bloc sur sa propre ligne sans imposer de ligne vide : une
-    /// liste imbriquée suit son texte dans le même item.
+    /// Starts a block on its own line without imposing a blank line: a nested
+    /// list follows its text in the same item.
     fn line(&mut self) {
         if self.out.is_empty() || self.out.ends_with('\n') {
             return;
@@ -158,30 +154,29 @@ impl Writer {
                     }
                     "table" => self.table(node),
                     "img" => {
-                        // Tauri charge l'image dans la WebView ; GPUI n'a pas de
-                        // résolution d'image inline pour un `src` arbitraire
-                        // (`mxc://` ou http). L'alternative textuelle reste.
+                        // GPUI cannot resolve an inline picture for an arbitrary
+                        // `src` (`mxc://` or http). The text alternative stays.
                         let alt = element.attr("alt").unwrap_or_default().trim();
                         if !alt.is_empty() {
                             self.text(alt);
                         }
                     }
-                    // Liste blanche de Tauri, rendues comme du texte enrichi.
+                    // Accepted tags, rendered as rich text.
                     "strong" | "b" => self.wrap(node, "**"),
                     "em" | "i" => self.wrap(node, "*"),
                     "del" | "s" | "strike" => self.wrap(node, "~~"),
                     "code" => self.inline_code(node),
                     "a" => self.link(node, element),
-                    // `u`, `sup`, `sub`, `span` (couleurs `data-mx-color` que
-                    // la feuille Tauri ne peint pas), `font`… : texte seul.
+                    // `u`, `sup`, `sub`, `span` (`data-mx-color` colours, not
+                    // painted), `font`…: text only.
                     _ => self.block_or_inline(node, name),
                 }
             }
         }
     }
 
-    /// Balise inconnue : Tauri la supprime en gardant son contenu ; un `div`
-    /// inconnu reste un bloc, le reste s'écrit en ligne.
+    /// Unknown tag: removed, its content is kept; an unknown `div` stays a
+    /// block, the rest is written inline.
     fn block_or_inline(&mut self, node: &ego_tree::NodeRef<'_, Node>, name: &str) {
         let block = matches!(
             name,
@@ -221,8 +216,8 @@ impl Writer {
         if space {
             collapsed.push(' ');
         }
-        // En début de bloc (ou après une ligne vide), un espace de tête est le
-        // blanc de mise en forme du HTML, pas du contenu.
+        // At the start of a block (or after a blank line), a leading space is
+        // the formatting blank of the HTML, not content.
         let at_start = self.out.is_empty()
             || self.out.ends_with("\n\n")
             || self.out.ends_with("\n# ");
@@ -274,8 +269,8 @@ impl Writer {
         let mut language = String::new();
         let mut code = String::new();
         for child in node.children() {
-            if let Node::Element(element) = child.value() {
-                if element.name() == "code" {
+            if let Node::Element(element) = child.value()
+                && element.name() == "code" {
                     if let Some(class) = element.attr("class") {
                         language = class
                             .split_whitespace()
@@ -286,7 +281,6 @@ impl Writer {
                     code = plain_text_pre(&child);
                     break;
                 }
-            }
         }
         if code.is_empty() {
             code = plain_text_pre(node);
@@ -323,7 +317,7 @@ impl Writer {
             return;
         }
         if !(href.starts_with("https://") || href.starts_with("http://")) {
-            // `javascript:`, `data:`… : Tauri les neutralise à l'assainissement.
+            // `javascript:`, `data:`…: never kept as a link.
             self.out.push_str(&escape(label));
             return;
         }
@@ -357,8 +351,8 @@ impl Writer {
                         )
                 );
                 if block && !first {
-                    // Une liste imbriquée colle au texte de son item ; un
-                    // paragraphe ou un bloc de code garde une ligne vide.
+                    // A nested list sticks to the text of its item; a paragraph
+                    // or a code block keeps a blank line.
                     let nested = matches!(
                         child.value(),
                         Node::Element(element) if matches!(element.name(), "ul" | "ol")
@@ -433,12 +427,11 @@ fn collect_rows(node: &ego_tree::NodeRef<'_, Node>, rows: &mut Vec<Vec<String>>)
             "tr" => {
                 let mut row = Vec::new();
                 for cell in child.children() {
-                    if let Node::Element(element) = cell.value() {
-                        if matches!(element.name(), "td" | "th") {
+                    if let Node::Element(element) = cell.value()
+                        && matches!(element.name(), "td" | "th") {
                             let text = plain_text(&cell);
                             row.push(text.trim().replace('|', "\\|"));
                         }
-                    }
                 }
                 if !row.is_empty() {
                     rows.push(row);
@@ -450,14 +443,14 @@ fn collect_rows(node: &ego_tree::NodeRef<'_, Node>, rows: &mut Vec<Vec<String>>)
     }
 }
 
-/// Texte brut d'un nœud, blancs compactés (nom d'affichage d'une mention).
+/// Raw text of a node, blanks compacted (displayed name of a mention).
 fn plain_text(node: &ego_tree::NodeRef<'_, Node>) -> String {
     let mut out = String::new();
     collect_text(node, &mut out, false);
     out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// Texte brut d'un `<pre>` : espaces et retours conservés.
+/// Raw text of a `<pre>`: spaces and line breaks kept.
 fn plain_text_pre(node: &ego_tree::NodeRef<'_, Node>) -> String {
     let mut out = String::new();
     collect_text(node, &mut out, true);
@@ -489,8 +482,8 @@ fn longest_run(text: &str, needle: char) -> usize {
     longest
 }
 
-/// Échappe les caractères que le markdown interprète. Le HTML source est déjà
-/// décodé (html5ever) : un `*` du message doit rester un astérisque.
+/// Escapes the characters that markdown interprets. The source HTML is already
+/// decoded (html5ever): a `*` of the message must stay an asterisk.
 fn escape(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for ch in text.chars() {
@@ -542,8 +535,8 @@ mod tests {
 
     #[test]
     fn element_code_block_wins_over_the_plain_body() {
-        // Element envoie `body` en texte et `formatted_body` en HTML : le corps
-        // texte dit « voici » alors que le bloc porte le vrai code.
+        // Element sends `body` as text and `formatted_body` as HTML: the text
+        // body says "voici" while the block carries the real code.
         let html = "<p>voici :</p><pre><code class=\"language-python\">print(&quot;salut&quot;)\nif True:\n    pass\n</code></pre>";
         let markdown = formatted_markdown(html).unwrap();
         assert_eq!(markdown, "voici :\n\n```python\nprint(\"salut\")\nif True:\n    pass\n```");
@@ -578,7 +571,7 @@ mod tests {
                 .unwrap(),
             "ok"
         );
-        // Balise inconnue : Tauri la supprime et garde le texte.
+        // Unknown tag: removed, its text is kept.
         assert_eq!(
             formatted_markdown("<p>a<blink>b</blink>c</p>").unwrap(),
             "abc"
@@ -608,7 +601,7 @@ mod tests {
                 .unwrap(),
             "rouge et souligné"
         );
-        // `img` : pas de résolution d'image inline dans GPUI, l'alt reste.
+        // `img`: no inline picture resolution in GPUI, the alt stays.
         assert_eq!(
             formatted_markdown(r#"<p><img src="mxc://sion.test/x" alt="photo"></p>"#).unwrap(),
             "photo"
@@ -631,7 +624,7 @@ mod tests {
         assert!(formatted_markdown("<p> </p>").is_none());
         assert!(formatted_markdown("<mx-reply>x</mx-reply>").is_none());
         assert!(formatted_markdown("<script>x</script>").is_none());
-        // HTML mal fermé : le parseur referme, le texte reste.
+        // Badly closed HTML: the parser closes it, the text stays.
         assert_eq!(formatted_markdown("<p>un <b>deux").unwrap(), "un **deux**");
     }
 

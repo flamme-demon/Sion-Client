@@ -1,22 +1,20 @@
-//! Noms des membres, calculés comme `RoomMember.name` de matrix-js-sdk
-//! (`shouldDisambiguate` + `calculateDisplayName`) : l'identifiant complet
-//! sans nom d'affichage, « Nom (@id) » seulement en cas d'homonyme, de nom
-//! qui ressemble à un identifiant, ou de caractère de direction. Sert au fil
-//! (T2) et aux mentions (T3).
+//! Names of the members, computed as `RoomMember.name` does in matrix-js-sdk
+//! (`shouldDisambiguate` + `calculateDisplayName`): the full identifier without
+//! a display name, "Name (@id)" only for a homonym, a name that looks like an
+//! identifier, or a direction character. Used by the thread and the mentions.
 //!
-//! Pas repris de matrix-sdk : son `name()` rend la partie locale, et son
-//! `name_ambiguous()` juge ambigu tout nom contenant un caractère invisible —
-//! « pierre 🏳️‍⚧️ » (le drapeau contient un ZWJ) y devenait
-//! « pierre 🏳️‍⚧️ (@pierre:…) », quand le moteur JS affiche « pierre 🏳️‍⚧️ ».
+//! Not taken from matrix-sdk: its `name()` returns the local part, and its
+//! `name_ambiguous()` calls ambiguous any name that holds an invisible
+//! character, such as the ZWJ of a flag emoji.
 //!
-//! Approximation : la comparaison des homonymes retire les caractères
-//! invisibles et les espaces comme `removeHiddenChars`, sans la normalisation
-//! NFD ni la table d'homoglyphes (`unhomoglyph`).
+//! Approximation: the comparison of homonyms removes invisible characters and
+//! spaces like `removeHiddenChars`, without the NFD normalisation or the
+//! homoglyph table (`unhomoglyph`).
 use std::collections::HashMap;
 
 use matrix_sdk::room::RoomMember;
 
-/// `removeHiddenCharsRegex` de matrix-js-sdk.
+/// `removeHiddenCharsRegex` of matrix-js-sdk.
 fn invisible(c: char) -> bool {
     matches!(c, '\u{2000}'..='\u{200F}' | '\u{202A}'..='\u{202F}' | '\u{0300}'..='\u{036F}' | '\u{FEFF}' | '\u{061C}' | '\u{2800}' | '\u{2062}'..='\u{2063}')
         || c.is_whitespace()
@@ -44,9 +42,8 @@ fn sans_forcage(nom: &str) -> String {
     nom.chars().filter(|c| !matches!(c, '\u{202D}' | '\u{202E}')).collect()
 }
 
-/// Nom affiché de chaque membre, à partir de (identifiant, nom d'affichage)
-/// de TOUS les membres connus de l'état du salon (le JS tient son cache
-/// d'homonymes sur tous les événements de membre, départs compris).
+/// Name shown for each member, from the (identifier, display name) of ALL the
+/// members known in the state of the room, departures included.
 pub(crate) fn noms(membres: &[(String, Option<String>)]) -> HashMap<String, String> {
     let mut porteurs: HashMap<String, Vec<&str>> = HashMap::new();
     for (id, nom) in membres {
@@ -77,7 +74,7 @@ pub(crate) fn noms(membres: &[(String, Option<String>)]) -> HashMap<String, Stri
         .collect()
 }
 
-/// `noms` pour des membres de matrix-sdk.
+/// `noms` for members of matrix-sdk.
 pub(crate) fn noms_du_salon(membres: &[RoomMember]) -> HashMap<String, String> {
     let paires: Vec<(String, Option<String>)> =
         membres.iter().map(|m| (m.user_id().to_string(), m.display_name().map(str::to_owned))).collect();
@@ -110,7 +107,7 @@ mod tests {
         let r = n(&[("@a:hs", Some("Léa")), ("@b:hs", Some("Léa")), ("@c:hs", Some("L\u{200b}éa"))]);
         assert_eq!(r["@a:hs"], "Léa (@a:hs)");
         assert_eq!(r["@c:hs"], "L\u{200b}éa (@c:hs)");
-        // Nom qui imite un identifiant, ou qui joue sur la direction du texte.
+        // Name that imitates an identifier, or plays with the text direction.
         let r = n(&[("@x:hs", Some("@admin:hs")), ("@y:hs", Some("\u{202e}nimda"))]);
         assert_eq!(r["@x:hs"], "@admin:hs (@x:hs)");
         assert_eq!(r["@y:hs"], "nimda (@y:hs)");

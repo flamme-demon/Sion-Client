@@ -1,6 +1,5 @@
-//! Overlay natif des mèmes. Le client fournit les images décodées, la
-//! police et les callbacks d'annulation/audio ; aucun type GPUI n'entre
-//! dans ce moteur.
+//! Native overlay of the memes. The client provides the decoded frames, the
+//! font and the cancellation/audio callbacks; no GPUI type enters this engine.
 use ab_glyph::{Font, PxScale, ScaleFont};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
@@ -18,33 +17,33 @@ mod win32;
 #[path = "meme_pop_x11.rs"]
 mod x11;
 
-/// Boîte où tient la vidéo, en pixels d'écran. Assez grande pour se voir en
-/// pleine partie, assez petite pour ne masquer qu'un coin de l'action.
+/// Box in which the video fits, in screen pixels. Large enough to be seen in
+/// the middle of a game, small enough to only hide a corner of the action.
 const BOITE_LARGEUR: u32 = 420;
 const BOITE_HAUTEUR: u32 = 320;
-/// Une vidéo minuscule n'est pas agrandie au-delà : on verrait ses pixels.
+/// A tiny video is not enlarged beyond this: its pixels would show.
 const AGRANDISSEMENT_MAX: f32 = 2.0;
-/// Place autour de la vidéo pour son ombre.
+/// Room around the video for its shadow.
 const MARGE: u32 = 16;
-/// Distance minimale entre le meme et les bords de l'écran.
+/// Smallest distance between the meme and the edges of the screen.
 const MARGE_ECRAN: i32 = 24;
 const RAYON: f32 = 14.0;
-/// Au-delà, le meme est coupé : c'est une réaction, pas un film.
-pub const DUREE_MAX_S: f64 = sion_inference::meme_prepare::MAX_DURATION_MS as f64 / 1000.;
+/// Beyond this, the meme is cut: it is a reaction, not a film.
+pub const DUREE_MAX_S: f64 = crate::video_loader::abi::MEME_MAX_DURATION_MS as f64 / 1000.;
 const IMAGES_PAR_SECONDE: u32 = 30;
-/// Au-delà, les memes suivants sont ignorés : trois vidéos à la fois, c'est
-/// déjà beaucoup par-dessus une partie.
+/// Beyond this, the next memes are ignored: three videos at once is already a
+/// lot over a game.
 const SIMULTANES_MAX: usize = 3;
 const FONDU_ENTREE: Duration = Duration::from_millis(180);
 const FONDU_SORTIE: Duration = Duration::from_millis(260);
 
 static EN_COURS: AtomicUsize = AtomicUsize::new(0);
-/// Incrémenté par `memeboard_arreter` : chaque meme retient la valeur de son
-/// départ et se retire dès qu'elle change.
+/// Incremented by `memeboard_arreter`: each meme remembers the value it started
+/// with and leaves as soon as it changes.
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 
-/// Une place parmi les `SIMULTANES_MAX`, rendue à la fin du meme — y compris
-/// sur erreur ou panique.
+/// One of the `SIMULTANES_MAX` places, given back at the end of the meme, on an
+/// error or a panic too.
 struct Place;
 
 impl Place {
@@ -64,8 +63,8 @@ impl Drop for Place {
     }
 }
 
-/// Réservation avant le téléchargement : trois lectures au plus, y compris
-/// celles qui attendent encore leur fichier. Un arrêt les invalide aussi.
+/// Reservation before the download: three playbacks at most, including those
+/// still waiting for their file. A stop invalidates them too.
 pub struct Requete {
     _place: Place,
     jeton: Jeton,
@@ -74,21 +73,21 @@ pub struct Requete {
 #[derive(Clone, Copy)]
 pub struct Jeton(u64);
 
-/// Position et durée d'une image décodée dans le mème.
+/// Position and duration of a decoded frame in the meme.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ImageTemps {
     pub position: Duration,
     pub duree: Duration,
 }
 
-/// Une image possédée avec son horodatage, sans type de client graphique.
+/// An owned frame with its timestamp, without a type of the graphical client.
 pub struct ImageDecodee {
     pub image: Pixmap,
     pub temps: ImageTemps,
 }
 
-/// Un autre moteur peut fournir les pixels au même overlay natif. Le client
-/// conserve sa bibliothèque et son annulation dans la fermeture `suivante`.
+/// Another engine can provide the pixels to the same native overlay. The client
+/// keeps its library and its cancellation in the `suivante` closure.
 pub struct SourceDecodee {
     pub largeur: u32,
     pub hauteur: u32,
@@ -130,7 +129,7 @@ pub fn arreter() {
     GENERATION.fetch_add(1, Ordering::AcqRel);
 }
 
-/// Présentation commune : coins, ombre, émetteur, position, fondus et son.
+/// Common presentation: corners, shadow, sender, position, fades and sound.
 fn presenter_source(
     mut source: SourceDecodee,
     emetteur: Option<&str>,
@@ -163,10 +162,10 @@ fn presenter_source(
         let temps = decodee.temps;
         let depart = *debut.get_or_insert_with(Instant::now);
         while depart.elapsed() < temps.position && !retire() {
-            // Les GIF peu cadencés ne doivent pas rester transparents jusqu'à
-            // leur deuxième image. Le fondu ne dépend pas du rythme du codec.
-            if !entree_finie {
-                if let Some(i) = image.as_ref() {
+            // The GIFs with few frames must not stay transparent until their
+            // second one. The fade does not depend on the pace of the codec.
+            if !entree_finie
+                && let Some(i) = image.as_ref() {
                     let opacite =
                         (depart.elapsed().as_secs_f32() / FONDU_ENTREE.as_secs_f32()).min(1.);
                     cadre.peindre(&mut toile, i, opacite);
@@ -174,7 +173,6 @@ fn presenter_source(
                     fenetre.presenter(&bgra)?;
                     entree_finie = opacite >= 1.;
                 }
-            }
             std::thread::sleep((temps.position - depart.elapsed().min(temps.position)).min(
                 Duration::from_millis(if entree_finie {
                     5
@@ -188,9 +186,9 @@ fn presenter_source(
         }
         image = Some(decodee.image);
         fin_image = temps.position + temps.duree;
-        // Le son part avec la première image : ffmpeg met quelques
-        // dizaines de millisecondes à livrer l'image, et un son lancé
-        // avant se serait décalé d'autant.
+        // The sound starts with the first frame: the decoder takes a few tens
+        // of milliseconds to deliver it, and a sound started before would be
+        // ahead by as much.
         let opacite = (depart.elapsed().as_secs_f32() / FONDU_ENTREE.as_secs_f32()).min(1.0);
         entree_finie = opacite >= 1.;
         if let Some(i) = image.as_ref() {
@@ -203,16 +201,16 @@ fn presenter_source(
         }
     }
 
-    // Le tube peut être vide avant que la dernière image et les derniers
-    // échantillons aient été joués. Le fondu commence après leur durée.
+    // The source may be empty before the last frame and the last samples were
+    // played. The fade starts after their duration.
     let fin_media = Duration::from_secs_f64(duree.clamp(0.0, DUREE_MAX_S))
         .max(duree_son)
         .max(fin_image)
         .max(FONDU_ENTREE);
     if let Some(debut) = debut {
         while debut.elapsed() < fin_media && !retire() {
-            if !entree_finie {
-                if let Some(i) = image.as_ref() {
+            if !entree_finie
+                && let Some(i) = image.as_ref() {
                     let opacite =
                         (debut.elapsed().as_secs_f32() / FONDU_ENTREE.as_secs_f32()).min(1.);
                     cadre.peindre(&mut toile, i, opacite);
@@ -220,7 +218,6 @@ fn presenter_source(
                     fenetre.presenter(&bgra)?;
                     entree_finie = opacite >= 1.;
                 }
-            }
             std::thread::sleep(Duration::from_millis(if entree_finie {
                 5
             } else {
@@ -229,8 +226,8 @@ fn presenter_source(
         }
     }
 
-    // Fondu de sortie sur la dernière image : un meme qui disparaît d'un
-    // coup donne l'impression d'avoir planté.
+    // Fade out on the last frame: a meme that disappears at once looks like a
+    // crash.
     if let Some(i) = image.as_ref() {
         let fin = Instant::now();
         loop {
@@ -250,8 +247,8 @@ fn presenter_source(
     Ok(())
 }
 
-/// Taille de la vidéo à l'écran : dans la boîte, proportions gardées,
-/// dimensions paires pour ffmpeg.
+/// Size of the video on screen: within the box, proportions kept, even
+/// dimensions.
 fn taille_affichee(l: u32, h: u32) -> (u32, u32) {
     let (l, h) = (l.max(1) as f32, h.max(1) as f32);
     let echelle = (BOITE_LARGEUR as f32 / l)
@@ -261,14 +258,14 @@ fn taille_affichee(l: u32, h: u32) -> (u32, u32) {
     (pair(l * echelle), pair(h * echelle))
 }
 
-/// Une place au hasard sur l'écran, loin des bords.
+/// A random place on the screen, far from the edges.
 fn position_aleatoire(ecran_l: u32, ecran_h: u32, l: u32, h: u32) -> (i32, i32) {
     let mut graine = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos() as u64)
         .unwrap_or(0x9e37_79b9_7f4a_7c15)
         | 1;
-    // xorshift : un tirage par meme n'appelle pas une dépendance de plus.
+    // xorshift: one draw per meme does not call for another dependency.
     let mut tirer = |borne: i32| -> i32 {
         graine ^= graine << 13;
         graine ^= graine >> 7;
@@ -287,8 +284,8 @@ fn position_aleatoire(ecran_l: u32, ecran_h: u32, l: u32, h: u32) -> (i32, i32) 
     )
 }
 
-/// RGBA pré-multiplié de tiny-skia vers le BGRA pré-multiplié qu'attendent
-/// les trois plateformes : seuls le rouge et le bleu s'échangent.
+/// From the premultiplied RGBA of tiny-skia to the premultiplied BGRA expected
+/// by the three platforms: only red and blue are swapped.
 fn vers_bgra(toile: &Pixmap, bgra: &mut [u8]) {
     for (d, s) in bgra.chunks_exact_mut(4).zip(toile.data().chunks_exact(4)) {
         d[0] = s[2];
@@ -315,8 +312,8 @@ fn rectangle_arrondi(x: f32, y: f32, l: f32, h: f32, r: f32) -> Option<Path> {
     pb.finish()
 }
 
-/// Ce qui entoure la vidéo : ombre, coins arrondis, liseré, et le nom de qui
-/// l'a envoyée.
+/// What surrounds the video: shadow, rounded corners, border, and the name of
+/// the sender.
 struct Cadre {
     l: u32,
     h: u32,
@@ -327,9 +324,9 @@ struct Cadre {
 impl Cadre {
     fn new(l: u32, h: u32, emetteur: Option<&str>, font: Option<&ab_glyph::FontRef<'_>>) -> Self {
         let (fl, fh) = (l + 2 * MARGE, h + 2 * MARGE);
-        // L'ombre ne change pas d'une image à l'autre : peinte une fois. Des
-        // anneaux concentriques peu opaques font un flou convenable, tiny-skia
-        // n'en ayant pas.
+        // The shadow does not change from one frame to the next: painted once.
+        // Concentric rings with a low opacity make a decent blur, since
+        // tiny-skia has none.
         let mut ombre = Pixmap::new(fl, fh).expect("dimensions non nulles");
         let m = MARGE as f32;
         for i in (1..=6).rev() {
@@ -412,7 +409,7 @@ impl Cadre {
             None,
         );
 
-        // Liseré clair : détache le meme d'un jeu sombre.
+        // Light border: detaches the meme from a dark game.
         let mut trait_ = Paint::default();
         trait_.anti_alias = true;
         trait_.set_color(Color::from_rgba(1.0, 1.0, 1.0, 0.14 * opacite).unwrap_or(Color::WHITE));
@@ -440,7 +437,7 @@ impl Cadre {
     }
 }
 
-/// Le nom de l'expéditeur, dans une pastille sombre. Peinte une fois.
+/// The name of the sender, in a dark pill. Painted once.
 fn pastille(nom: &str, font: &ab_glyph::FontRef<'_>) -> Option<Pixmap> {
     const CORPS: f32 = 14.0;
     const MAX_CARACTERES: usize = 24;
@@ -496,8 +493,8 @@ fn pastille(nom: &str, font: &ab_glyph::FontRef<'_>) -> Option<Pixmap> {
     Some(p)
 }
 
-/// La fenêtre de la plateforme. Sous Linux, Wayland d'abord — seul
-/// layer-shell passe au-dessus d'un jeu en plein écran — puis X11.
+/// The window of the platform. On Linux, Wayland first (only layer-shell goes
+/// above a full-screen game), then X11.
 enum Fenetre {
     #[cfg(target_os = "linux")]
     Wayland(wayland::FenetreWayland),
@@ -508,8 +505,8 @@ enum Fenetre {
 }
 
 impl Fenetre {
-    /// Ouvre une fenêtre de `l`×`h` pixels. `placer` reçoit la taille de
-    /// l'écran et rend le coin haut gauche voulu.
+    /// Opens a window of `l`×`h` pixels. `placer` receives the size of the
+    /// screen and returns the wanted top left corner.
     #[allow(unused_variables, unused_mut)]
     fn ouvrir(
         l: u32,
@@ -542,7 +539,7 @@ impl Fenetre {
         }
     }
 
-    /// `bgra` : `l`×`h` pixels BGRA pré-multipliés.
+    /// `bgra`: `l`×`h` premultiplied BGRA pixels.
     #[allow(unused_variables)]
     fn presenter(&mut self, bgra: &[u8]) -> Result<(), String> {
         match self {
@@ -580,7 +577,7 @@ mod tests {
 
     #[test]
     fn la_transparence_du_gif_reste_premultipliee_en_bgra() {
-        // Pixels déjà pré-multipliés, comme tiny-skia les garde.
+        // Pixels already premultiplied, as tiny-skia keeps them.
         let image = Pixmap::from_vec(
             vec![100, 50, 25, 128, 0, 0, 0, 0],
             tiny_skia::IntSize::from_wh(2, 1).unwrap(),
@@ -598,7 +595,8 @@ mod tests {
             assert!(x >= MARGE_ECRAN && x + 452 <= 1920 - MARGE_ECRAN, "x = {x}");
             assert!(y >= MARGE_ECRAN && y + 352 <= 1080 - MARGE_ECRAN, "y = {y}");
         }
-        // Écran plus petit que le meme : collé en haut à gauche, sans panique.
+        // Screen smaller than the meme: placed at the top left, without a
+        // panic.
         assert_eq!(position_aleatoire(200, 100, 452, 352), (0, 0));
     }
 
@@ -620,7 +618,7 @@ mod tests {
         assert!(!jeton.annule());
         arreter();
         assert!(jeton.annule());
-        // Une requête annulée ne doit plus rien décoder ni jouer.
+        // A cancelled request must no longer decode nor play anything.
         let source = SourceDecodee {
             largeur: 2,
             hauteur: 2,

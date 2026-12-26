@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Contraste au survol des boutons colorés (erreur / accent).
+"""Hover contrast of the coloured buttons (error / accent).
 
-Reproduit le défaut signalé : un bouton construit sur `control()` recevait
-`p.high` au survol, alors que son libellé restait `on_accent` — le texte
-devenait quasi invisible. Le contrôle survole de vrais boutons dans trois
-fenêtres, lit les pixels de la capture et exige un contraste WCAG >= 3:1 entre
-le libellé et le fond, avec un fond qui garde sa teinte (pas de gris neutre).
+A button built on `control()` received `p.high` on hover while its label stayed
+`on_accent`: the text became almost invisible. The check hovers real buttons in
+three windows, reads the pixels of the capture and requires a WCAG contrast >=
+3:1 between the label and the background, which must keep its hue (no neutral
+grey).
 """
 import importlib.util
 import json
@@ -62,12 +62,13 @@ def background(path, bounds):
 
 
 def measure(path, bounds):
-    """Fond dominant et couleur du libellé dans le rectangle du bouton."""
+    """Dominant background and colour of the label in the rectangle of the button."""
     crop = _crop(path, bounds)
     pixels = list(crop.getdata())
     if not pixels:
         raise AssertionError("capture vide")
-    # Quantification 16 pas : le fond uni reste le groupe le plus peuplé.
+    # Quantisation in 16 steps: the plain background stays the most populated
+    # group.
     bins = Counter((r // 16 * 16, g // 16 * 16, b // 16 * 16) for r, g, b in pixels)
     background, _ = bins.most_common(1)[0]
 
@@ -76,20 +77,20 @@ def measure(path, bounds):
 
     ranked = sorted({pixel for pixel in pixels if distance(pixel) >= 40}, key=distance)
     assert len(ranked) >= 3, f"aucun libellé distinct du fond {background} dans {bounds}"
-    # Les pixels de glyphe forment la frange la plus éloignée du fond ; les
-    # valeurs intermédiaires sont l'anticrénelage.
+    # The pixels of the glyph are the furthest from the background; the values
+    # in between are the antialiasing.
     label = ranked[min(len(ranked) - 1, int(len(ranked) * 0.95))]
     return _contrast(background, label), background, label
 
 
 def snapshot(f, names, message, state=None):
-    """Toutes les bornes sur une frame stable (deux lectures identiques).
+    """All the bounds on a stable frame (two identical readings).
 
-    `preview-layout.json` est réécrit pendant la peinture : les sondes
-    `device-row-*`, `device-current-*` et `device-remove-*` sont purgées à
-    chaque frame puis repeintes. Une lecture unique après `wait` peut donc
-    tomber dans la purge ; on exige deux lectures identiques de **toutes** les
-    bornes, avec l'état corrélé, avant de capturer ou de viser.
+    `preview-layout.json` is rewritten during the paint: the probes
+    `device-row-*`, `device-current-*` and `device-remove-*` are purged at each
+    frame then painted again. A single reading after `wait` may therefore fall
+    in the purge; two identical readings of **all** the bounds are required,
+    with the matching state, before capturing or aiming.
     """
     previous = None
     for _ in range(50):
@@ -139,9 +140,9 @@ def check(f, name, label, capture_name, expect_red=False, context=(), state=None
         assert red > green + 12 and red > blue + 12, (
             f"{label} : le fond du survol n'est pas la teinte d'erreur mais {hover_background}"
         )
-    # Le survol ne doit ni fermer ni démonter la surface : les mêmes bornes,
-    # parent compris, restent peintes et l'état corrélé est inchangé. Un
-    # timeout ici est une fermeture réelle, pas la purge d'une frame.
+    # Hovering must neither close nor unmount the surface: the same bounds,
+    # parent included, stay painted and the matching state is unchanged. A
+    # timeout here is a real closing, not the purge of a frame.
     after = snapshot(f, names, f"{label} : le survol a fermé ou démonté {name}", state)
     assert all(abs(a - b) <= 1 for a, b in zip(before[name], after[name])), (
         f"{label} : le bouton a bougé pendant la mesure ({before[name]} -> {after[name]})"
@@ -176,7 +177,7 @@ def account_buttons(window, process, log, destination):
     f = feedback.Fixture(window, process, log, destination)
 
     def devices_page(status):
-        """Page Appareils : aucun champ de formulaire, aucun QR de connexion."""
+        """Devices page: no form field, no sign-in QR code."""
         return not status["fields"] and status["account"]["login_qr"] is None
 
     f.wait(lambda: "profile" in f.load("preview-layout.json"), "Profil absent")

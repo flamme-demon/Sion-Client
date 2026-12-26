@@ -1,18 +1,20 @@
 /**
- * Réunions transcrites, en lecture seule. Sion sur ordinateur transcrit et
- * résume ; chaque réunion vit dans un salon privé que le compte a rejoint, avec
- * ses phrases, son début, sa fin et ses résumés. Le téléphone les relit.
+ * Transcribed meetings, read only. Sion on a computer transcribes and
+ * summarises; each meeting lives in a private room the account has joined, with
+ * its sentences, its start, its end and its summaries. The phone reads them.
  */
 import { historiqueFiltre } from "./matrixCore";
 import { segmentTranscrit, traiterEvenementSion, type ContexteSion } from "./evenementsSion";
 import { useTranscriptStore } from "../stores/useTranscriptStore";
 
 const TYPES = ["com.sion.transcript", "com.sion.transcript.session", "com.sion.transcript.summary"];
-/** Ni début, ni fin, ni résumé ne regardent qui les envoie. */
+/** Neither the start, nor the end, nor the summary look at who sends them. */
 const SANS_CONTEXTE: ContexteSion = { moi: () => null, niveau: () => 0, nom: () => undefined };
 const enCours = new Map<string, Promise<void>>();
 
-/** Relit une réunion dans le magasin ; sans effet si elle est déjà en route. */
+/**
+ * Reads a meeting into the store; does nothing when it is already under way.
+ */
 export function chargerReunion(salon: string): Promise<void> {
   const deja = enCours.get(salon);
   if (deja) return deja;

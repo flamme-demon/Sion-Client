@@ -1,21 +1,20 @@
-//! Validation d'un compte (Administration › Inscriptions › Valider).
+//! Approval of an account (Administration › Registrations › Approve).
 //!
-//! Le formulaire montre le compte, l'invitation qui vient de servir, puis
-//! les espaces où l'admettre : on en coche un ou plusieurs. Sous chaque
-//! espace coché, ses salons ouverts aux membres se replient en une ligne
-//! (« 3 salons sur 25 ») et se déplient en une liste à cocher, avec une
-//! recherche quand ils sont nombreux. Les salons communs de l'espace sont
-//! cochés d'office : c'est ce qu'ajoutait la validation dans un seul espace.
+//! The form shows the account, the invitation that has just been used, then the
+//! spaces to admit it to: one or several are ticked. Under each ticked space,
+//! its rooms open to the members fold into one line ("3 rooms out of 25") and
+//! unfold into a list of boxes, with a search when there are many. The common
+//! rooms of the space are ticked by default.
 //!
-//! Le backend relit les salons proposés au moment de valider
-//! (`Backend::admin_account_action`) : un salon coché qui n'est plus proposé
-//! est ignoré.
+//! The backend reads the offered rooms again at the time of the approval
+//! (`Backend::admin_account_action`): a ticked room that is no longer offered
+//! is ignored.
 use super::*;
 use std::collections::BTreeSet;
 
-/// Au-delà, la liste des salons d'un espace se filtre par une recherche.
+/// Beyond this, the list of the rooms of a space is filtered by a search.
 const SEARCH_FROM: usize = 8;
-/// Nom d'espace coupé dans le bouton « Admettre dans … ».
+/// Space name cut in the "Admit to …" button.
 const BUTTON_NAME: usize = 24;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -29,42 +28,42 @@ pub(super) struct AdmissionRoom {
 pub(super) struct AdmissionSpace {
     pub id: String,
     pub name: String,
-    /// Raison pour laquelle on ne peut pas y admettre (droits insuffisants).
+    /// Reason why one cannot admit there (insufficient rights).
     pub error: Option<String>,
     pub rooms: Vec<AdmissionRoom>,
 }
 
 #[derive(Default)]
 pub(in crate::ui) struct AdmissionState {
-    /// Formulaire de validation ouvert.
+    /// Approval form open.
     active: bool,
     /// Lecture en cours (`Query::AdminAdmission`).
     pub(super) request: Option<u64>,
     loaded: bool,
     error: Option<String>,
     spaces: Vec<AdmissionSpace>,
-    /// Espaces cochés.
+    /// Ticked spaces.
     checked: BTreeSet<String>,
-    /// Salons cochés, tous espaces confondus (un salon partagé par deux
-    /// espaces n'est coché qu'une fois).
+    /// Ticked rooms, all spaces together (a room shared by two spaces is only
+    /// ticked once).
     rooms: BTreeSet<String>,
-    /// Espace dont la liste de salons est dépliée.
+    /// Space whose room list is unfolded.
     open: Option<String>,
     search: Option<Entity<InputState>>,
     search_subscription: Option<Subscription>,
-    /// Invitation qui vient de servir : son espace et le moment (unix s) où
-    /// Sion l'a vue utilisée.
+    /// Invitation that has just been used: its space and the time (unix s) when
+    /// Sion saw it used.
     suggested: Option<(String, i64)>,
 }
 
-/// Réponse de `Query::AdminAdmission`, réduite aux espaces `visible`.
+/// Answer of `Query::AdminAdmission`, reduced to the `visible` spaces.
 fn parse_spaces(value: &Value, visible: impl Fn(&str) -> bool) -> Vec<AdmissionSpace> {
     let text = |v: &Value, key: &str| v[key].as_str().unwrap_or_default().to_owned();
     let mut spaces: Vec<AdmissionSpace> = value["spaces"]
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|space| space["id"].as_str().is_some_and(|id| visible(id)))
+        .filter(|space| space["id"].as_str().is_some_and(&visible))
         .map(|space| {
             let mut rooms: Vec<AdmissionRoom> = space["rooms"]
                 .as_array()
@@ -94,9 +93,9 @@ fn parse_spaces(value: &Value, visible: impl Fn(&str) -> bool) -> Vec<AdmissionS
     spaces
 }
 
-/// Espaces cochés à l'ouverture : celui de l'invitation qui vient de servir,
-/// sinon le seul espace possible. Sans indice, rien n'est coché : l'admin
-/// choisit.
+/// Spaces ticked at the opening: that of the invitation that has just been
+/// used, otherwise the only possible space. Without a hint, nothing is ticked:
+/// the admin chooses.
 fn initial_checked(spaces: &[AdmissionSpace], suggested: Option<&str>) -> BTreeSet<String> {
     let usable: Vec<&AdmissionSpace> = spaces.iter().filter(|s| s.error.is_none()).collect();
     if let Some(space) = suggested.and_then(|id| usable.iter().find(|s| s.id == id)) {
@@ -108,27 +107,7 @@ fn initial_checked(spaces: &[AdmissionSpace], suggested: Option<&str>) -> BTreeS
     }
 }
 
-/// Minuscules sans accents, pour chercher « general » dans « Général ».
-fn search_key(text: &str) -> String {
-    text.to_lowercase()
-        .chars()
-        .map(|c| match c {
-            'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' => 'a',
-            'ç' => 'c',
-            'è' | 'é' | 'ê' | 'ë' => 'e',
-            'ì' | 'í' | 'î' | 'ï' => 'i',
-            'ñ' => 'n',
-            'ò' | 'ó' | 'ô' | 'õ' | 'ö' => 'o',
-            'ù' | 'ú' | 'û' | 'ü' => 'u',
-            'ý' | 'ÿ' => 'y',
-            other => other,
-        })
-        .collect::<String>()
-        .replace('œ', "oe")
-        .replace('æ', "ae")
-}
-
-/// Deux lettres pour la tuile d'un espace : initiales des deux premiers mots.
+/// Two letters for the tile of a space: initials of the first two words.
 fn space_initials(name: &str) -> String {
     let mut words = name
         .split(|c: char| !c.is_alphanumeric())
@@ -164,12 +143,12 @@ impl AdmissionState {
         self.spaces.iter().find(|space| space.id == id)
     }
 
-    /// Salons cochés d'un espace.
+    /// Ticked rooms of a space.
     fn chosen_rooms<'a>(&'a self, space: &'a AdmissionSpace) -> impl Iterator<Item = &'a AdmissionRoom> {
         space.rooms.iter().filter(|room| self.rooms.contains(&room.id))
     }
 
-    /// Espaces cochés, dans l'ordre affiché.
+    /// Ticked spaces, in the displayed order.
     fn chosen_spaces(&self) -> Vec<&AdmissionSpace> {
         self.spaces
             .iter()
@@ -177,8 +156,8 @@ impl AdmissionState {
             .collect()
     }
 
-    /// Espace principal de la validation : celui de l'invitation s'il est
-    /// coché, sinon le premier coché.
+    /// Main space of the approval: that of the invitation when it is ticked,
+    /// otherwise the first ticked one.
     fn primary(&self) -> Option<String> {
         let chosen = self.chosen_spaces();
         self.suggested
@@ -188,16 +167,16 @@ impl AdmissionState {
             .map(|space| space.id.clone())
     }
 
-    /// Le formulaire choisit les espaces : sans espace rejoint, la
-    /// validation garde son ancien chemin (salons publics rejoints).
+    /// The form chooses the spaces: without a joined space, the approval keeps
+    /// its older path (joined public rooms).
     fn in_use(&self) -> bool {
         self.active && self.loaded && !self.spaces.is_empty()
     }
 }
 
 impl SionApp {
-    /// Ouverture du formulaire de validation : lit les espaces et leurs
-    /// salons, et retient l'invitation qui vient de servir.
+    /// The approval form opens: reads the spaces and their rooms, and remembers
+    /// the invitation that has just been used.
     pub(super) fn admission_open(&mut self) {
         let suggested = self.invite_suggestion();
         self.admin.admission = AdmissionState {
@@ -222,7 +201,7 @@ impl SionApp {
         });
     }
 
-    /// Le formulaire se referme : plus rien à suivre.
+    /// The form closes: nothing left to follow.
     pub(super) fn admission_close(&mut self) {
         self.admin.admission = AdmissionState::default();
     }
@@ -253,8 +232,8 @@ impl SionApp {
                     .filter(|room| room.default)
                     .map(|room| room.id.clone())
                     .collect();
-                // L'invitation ne mène à aucun espace listé : pas de
-                // mention trompeuse.
+                // The invitation leads to no listed space: no misleading
+                // mention.
                 if !spaces.iter().any(|space| Some(space.id.as_str()) == suggested) {
                     state.suggested = None;
                 }
@@ -265,19 +244,18 @@ impl SionApp {
         self.admission_sync();
     }
 
-    /// Recopie l'espace principal dans le formulaire : c'est le `room` de
-    /// la validation envoyée.
+    /// Copies the main space into the form: it is the `room` of the approval
+    /// that is sent.
     fn admission_sync(&mut self) {
         if !self.admin.admission.in_use() {
             return;
         }
         let primary = self.admin.admission.primary().unwrap_or_default();
-        if let Some(o) = self.overlay.as_mut() {
-            if matches!(o.kind, OverlayKind::Form(FormKind::AdminAccount("approve"))) {
+        if let Some(o) = self.overlay.as_mut()
+            && matches!(o.kind, OverlayKind::Form(FormKind::AdminAccount("approve"))) {
                 o.room = primary;
                 o.error = None;
             }
-        }
     }
 
     fn admission_editable(&self) -> bool {
@@ -289,7 +267,7 @@ impl SionApp {
             })
     }
 
-    /// Coche ou décoche un espace.
+    /// Ticks or unticks a space.
     pub(in crate::ui) fn admission_toggle_space(&mut self, space: String, cx: &mut Context<Self>) {
         if !self.admission_editable() {
             return;
@@ -309,7 +287,7 @@ impl SionApp {
         cx.notify();
     }
 
-    /// Déplie (ou replie) la liste des salons d'un espace ; un seul à la fois.
+    /// Unfolds (or folds) the room list of a space; a single one at a time.
     pub(in crate::ui) fn admission_unfold(
         &mut self,
         space: String,
@@ -345,7 +323,7 @@ impl SionApp {
         cx.notify();
     }
 
-    /// Coche ou décoche un salon.
+    /// Ticks or unticks a room.
     pub(in crate::ui) fn admission_toggle_room(&mut self, room: String, cx: &mut Context<Self>) {
         if !self.admission_editable() {
             return;
@@ -357,8 +335,8 @@ impl SionApp {
         cx.notify();
     }
 
-    /// « Tout cocher » / « Tout décocher » : les salons affichés de l'espace
-    /// (ceux que garde la recherche).
+    /// "Tick all" / "Untick all": the displayed rooms of the space (those that
+    /// the search keeps).
     pub(in crate::ui) fn admission_mark(&mut self, space: String, on: bool, cx: &mut Context<Self>) {
         if !self.admission_editable() {
             return;
@@ -384,7 +362,7 @@ impl SionApp {
             .admission
             .search
             .as_ref()
-            .map(|s| search_key(s.read(cx).value().trim()))
+            .map(|s| fold_search(s.read(cx).value().trim()))
             .unwrap_or_default()
     }
 
@@ -401,19 +379,19 @@ impl SionApp {
         space
             .rooms
             .iter()
-            .filter(|room| query.is_empty() || search_key(&room.name).contains(&query))
+            .filter(|room| query.is_empty() || fold_search(&room.name).contains(&query))
             .cloned()
             .collect()
     }
 
-    /// Champs ajoutés à la validation envoyée. `Err` : rien n'est coché.
+    /// Fields added to the approval that is sent. `Err`: nothing is ticked.
     pub(in crate::ui) fn admission_fields(&self) -> Option<Result<Value, &'static str>> {
         let state = &self.admin.admission;
-        // Entrée avant la fin de la lecture : rien ne part vers un espace
-        // que l'admin n'a pas vu.
+        // Enter before the reading is over: nothing leaves for a space that the
+        // admin has not seen.
         if state.active && !state.loaded {
             return Some(Err(t(if state.request.is_some() {
-                "gpui.ui.loading"
+                "common.loading"
             } else {
                 "gpui.admission.submitNone"
             })));
@@ -436,9 +414,9 @@ impl SionApp {
         })))
     }
 
-    /// Espace de l'invitation consommée par la validation réussie : celui
-    /// de l'invitation proposée, s'il a été coché. Sans liste d'espaces,
-    /// l'espace du formulaire.
+    /// Space of the invitation consumed by the successful approval: that of the
+    /// offered invitation, when it was ticked. Without a list of spaces, the
+    /// space of the form.
     pub(in crate::ui) fn admission_consumed_invite(&self, room: &str) -> Option<String> {
         let state = &self.admin.admission;
         if !state.in_use() {
@@ -451,18 +429,18 @@ impl SionApp {
             .filter(|id| state.chosen_spaces().iter().any(|space| &space.id == id))
     }
 
-    /// Libellé et disponibilité du bouton de validation, quand le
-    /// formulaire choisit les espaces.
+    /// Label and availability of the approval button, when the form chooses the
+    /// spaces.
     pub(super) fn admission_submit(&self) -> Option<(String, bool)> {
         let state = &self.admin.admission;
         if !state.active {
             return None;
         }
         if !state.loaded {
-            // Lecture en cours, ou échouée (son erreur est affichée) : rien
-            // à valider tant que les espaces ne sont pas connus.
+            // Reading in progress, or failed (its error is shown): nothing to
+            // approve until the spaces are known.
             return Some((
-                t(if state.request.is_some() { "gpui.ui.loading" } else { "gpui.admission.submitNone" })
+                t(if state.request.is_some() { "common.loading" } else { "gpui.admission.submitNone" })
                     .to_owned(),
                 false,
             ));
@@ -484,8 +462,7 @@ impl SionApp {
         })
     }
 
-    /// Corps du formulaire de validation : compte, invitation, espaces,
-    /// conséquences.
+    /// Body of the approval form: account, invitation, spaces, consequences.
     pub(super) fn render_admission(
         &self,
         user: &str,
@@ -496,7 +473,7 @@ impl SionApp {
         let state = &self.admin.admission;
         let mut body = div().flex().flex_col().gap(px(16.));
 
-        // Le compte.
+        // The account.
         body = body.child(
             div()
                 .relative()
@@ -532,7 +509,7 @@ impl SionApp {
                 .child(self.record_bounds("admin-approve-account")),
         );
 
-        // L'invitation qui vient de servir.
+        // The invitation that has just been used.
         if let Some((space, used)) = &state.suggested {
             let name = state.space(space).map(|s| s.name.clone()).unwrap_or_default();
             let time = chrono::DateTime::from_timestamp(*used, 0)
@@ -559,7 +536,7 @@ impl SionApp {
             );
         }
 
-        // Les espaces.
+        // The spaces.
         let mut section = div()
             .relative()
             .flex()
@@ -591,7 +568,7 @@ impl SionApp {
         if let Some(error) = &state.error {
             section = section.child(div().text_size(px(12.)).text_color(p.error).child(error.clone()));
         } else if !state.loaded {
-            section = section.child(self.caption(t("gpui.ui.loading")));
+            section = section.child(self.caption(t("common.loading")));
         } else if state.spaces.is_empty() {
             section = section.child(self.caption(t("gpui.admission.noSpace")));
         }
@@ -600,7 +577,7 @@ impl SionApp {
         }
         body = body.child(section);
 
-        // Ce qui va se passer.
+        // What is going to happen.
         if state.in_use() {
             body = body.child(self.admission_summary(user));
         }
@@ -653,7 +630,7 @@ impl SionApp {
                     .text_size(px(11.))
                     .line_height(relative(1.4))
                     .text_color(p.accent)
-                    .child(t("gpui.asks.admitSuggested"))
+                    .child(t("spaces.approvalSuggested"))
                     .child(self.record_bounds("admin-approve-suggested")),
             );
         }
@@ -721,8 +698,7 @@ impl SionApp {
             })
     }
 
-    /// Sous un espace coché : le résumé de ses salons, et leur liste
-    /// dépliée.
+    /// Under a ticked space: the summary of its rooms, and their unfolded list.
     fn admission_rooms_block(
         &self,
         index: usize,
@@ -800,28 +776,7 @@ impl SionApp {
             .rounded(px(10.))
             .bg(p.lowest);
         if let Some(search) = &state.search {
-            panel = panel.child(
-                div()
-                    .relative()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .h(px(34.))
-                    .px(px(10.))
-                    .rounded(px(10.))
-                    .bg(p.high)
-                    .child(Icon::new(IconName::Search).size(px(14.)).text_color(p.outline))
-                    .child(
-                        div().flex_1().min_w_0().child(
-                            Input::new(search)
-                                .appearance(false)
-                                .bordered(false)
-                                .text_size(px(13.))
-                                .disabled(busy),
-                        ),
-                    )
-                    .child(self.record_bounds(&format!("admin-approve-search-{index}"))),
-            );
+            panel = panel.child(self.kit_search(search, &format!("admin-approve-search-{index}"), busy));
         }
         panel = panel.child(
             div()
@@ -883,7 +838,7 @@ impl SionApp {
         block
     }
 
-    /// Ce que fera la validation, relu à chaque coche.
+    /// What the approval will do, read again at each tick.
     fn admission_summary(&self, user: &str) -> Div {
         let p = self.palette;
         let state = &self.admin.admission;
@@ -992,7 +947,8 @@ impl SionApp {
 
 #[cfg(test)]
 mod tests {
-    use super::{initial_checked, parse_spaces, search_key, shorten, space_initials, BUTTON_NAME};
+    use crate::ui::fold_search;
+    use super::{initial_checked, parse_spaces, shorten, space_initials, BUTTON_NAME};
     use serde_json::{json, Value};
     use std::collections::BTreeSet;
 
@@ -1035,8 +991,8 @@ mod tests {
 
     #[test]
     fn search_ignores_case_and_accents() {
-        assert_eq!(search_key("Général Œuvres"), "general oeuvres");
-        assert!(search_key("Mises à jour").contains(&search_key("A JOUR")));
+        assert_eq!(fold_search("Général Œuvres"), "general oeuvres");
+        assert!(fold_search("Mises à jour").contains(&fold_search("A JOUR")));
     }
 
     #[test]

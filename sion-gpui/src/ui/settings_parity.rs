@@ -4,13 +4,12 @@ use super::*;
 use super::settings_kit::{KitButton, Segment};
 use gpui_component::menu::{DropdownMenu, PopupMenuItem};
 
-/// Les plafonds de résolution et de cadence ne s'affichent qu'en mode
-/// personnalisé, comme le repli « Réglages avancés » du modal Tauri.
+/// The resolution and frame rate limits only show in custom mode.
 pub(super) fn partage_reglages_avances(mode: &str) -> bool {
     mode == "custom"
 }
 
-/// Morceaux de l'ancien onglet Canal, répartis entre quatre rubriques.
+/// Parts of the chat settings, spread over four sections.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum ChatPart {
     Notifications,
@@ -37,7 +36,8 @@ impl SionApp {
             .flex_shrink_0()
             .p(px(16.))
             .rounded(px(16.))
-            // Sur le fond `card` de la fenêtre Paramètres, un cran plus clair.
+            // On the `card` background of the Settings window, one step
+            // lighter.
             .bg(self.palette.high)
             .flex()
             .flex_col()
@@ -109,8 +109,8 @@ impl SionApp {
             .child(text)
             .child(self.switch_control(key, value, cx))
     }
-    /// Interrupteur : la piste garde sa teinte au survol (assombrie quand il
-    /// est allumé), au lieu de passer au gris qui effaçait le bouton clair.
+    /// Switch: the track keeps its tint on hover (darkened when on), instead of
+    /// turning to the grey that would erase the light button.
     pub(super) fn switch_control(
         &self,
         key: &'static str,
@@ -145,9 +145,8 @@ impl SionApp {
         )
         .child(self.record_bounds(&format!("setting-{key}")))
     }
-    /// Bouton segmenté des réglages de partage (résolution, cadence) : même
-    /// rendu que les boutons du modal Tauri, avec le rectangle relevé pour le
-    /// harnais.
+    /// Segmented button of the share settings (resolution, frame rate), with
+    /// the rectangle recorded for the harness.
     pub(super) fn share_choice(
         &self,
         id: &str,
@@ -181,10 +180,8 @@ impl SionApp {
             .child(label.to_owned())
             .child(self.record_bounds(id))
     }
-    /// Partage d'écran : mêmes réglages, mêmes libellés et même ordre que le
-    /// modal Tauri ; résolution et cadence ne s'affichent qu'en mode
-    /// personnalisé. Puis l'affichage du partage (conversation ou carte
-    /// flottante, hauteur), qui vivait sur l'ancienne page « Disposition ».
+    /// Screen share: resolution and frame rate only show in custom mode. Then
+    /// the display of the share (conversation or floating card, height).
     pub(super) fn render_share_settings(&self, cx: &mut Context<Self>) -> Div {
         let custom = partage_reglages_avances(&self.preferences.share_quality_mode);
         let mut quality = vec![self
@@ -258,40 +255,7 @@ impl SionApp {
                 .into_any_element(),
             );
         }
-        let codecs = [
-            ("auto", "screenShare.codecAuto"),
-            ("av1", "screenShare.codecAv1"),
-            ("h264", "screenShare.codecH264"),
-            ("vp9", "screenShare.codecVp9"),
-            ("vp8", "screenShare.codecVp8"),
-        ];
-        let selected = codecs
-            .iter()
-            .find(|(id, _)| *id == self.preferences.share_codec)
-            .map(|(_, key)| t(key).to_owned())
-            .unwrap_or_else(|| t("screenShare.codecAuto").to_owned());
-        let choices = codecs
-            .iter()
-            .map(|(id, key)| {
-                (
-                    t(key).to_owned(),
-                    UiAction::SettingValue("share-codec", (*id).into()),
-                )
-            })
-            .collect();
-        let hint = if self.preferences.share_codec == "auto" {
-            let pick =
-                crate::screenshare_options::resolve_share_codec("auto", false).to_uppercase();
-            t_args("screenShare.codecHintAuto", &[("pick", pick.into())])
-        } else {
-            t(match self.preferences.share_codec.as_str() {
-                "av1" => "screenShare.codecHintAv1",
-                "h264" => "screenShare.codecHintH264",
-                "vp9" => "screenShare.codecHintVp9",
-                _ => "screenShare.codecHintVp8",
-            })
-            .to_owned()
-        };
+        let (selected, choices, hint) = self.share_codec_field();
         quality.push(
             self.kit_row(
                 IconName::Package,
@@ -340,7 +304,7 @@ impl SionApp {
         let floating = self.preferences.layout.share_floating;
         let height = self.preferences.layout.share_height_vh;
         let display = self
-            .kit_section(Some(t("gpui.settingsWindow.captions.display")))
+            .kit_section(Some(t("gpui.settingsWindow.groups.display")))
             .child(self.kit_group(
                 "share-dock-card",
                 vec![
@@ -434,22 +398,18 @@ impl SionApp {
         component_theme(&self.preferences, cx);
         self.persist();
     }
-    #[cfg(feature = "native-voice")]
     pub(super) fn sync_share_preferences(&self) {
-        // Même en aperçu : le service est réel, il mémorise les réglages et
-        // recrée/détruit l'overlay selon l'état de partage (aucun partage en
-        // aperçu, donc aucune fenêtre).
+        // Even in preview mode: the service is real, it remembers the settings
+        // and creates/destroys the overlay following the share state (no share
+        // in preview mode, so no window).
         self.backend
             .voice
             .dispatch(crate::voice::VoiceCommand::SharePreferences(
                 self.preferences.clone(),
             ));
     }
-    #[cfg(not(feature = "native-voice"))]
-    pub(super) fn sync_share_preferences(&self) {}
 
     pub(super) fn sync_voice_settings(&self) {
-        #[cfg(feature = "native-voice")]
         if !self.preview_mode {
             self.backend
                 .voice
@@ -468,7 +428,7 @@ impl SionApp {
         match key {
             "default-channel" => {
                 self.preferences.default_channel = value;
-                // Le choix referme la liste peinte à la racine.
+                // The choice closes the list painted at the root.
                 self.default_channel_open = false;
             }
             "link-previews-source" => {
@@ -476,8 +436,8 @@ impl SionApp {
                     return;
                 };
                 self.preferences.preview_source = source;
-                // Les cartes déjà chargées viennent peut-être de l'autre
-                // source : on repart de zéro pour respecter le nouveau choix.
+                // The cards already loaded may come from the other source:
+                // start again from zero to respect the new choice.
                 self.link_previews.clear();
                 self.persist();
                 self.refresh_list();
@@ -519,8 +479,7 @@ impl SionApp {
                     return;
                 }
                 self.preferences.share_resolution = resolution;
-                // Choisir une valeur active le mode personnalisé, comme le
-                // modal Tauri.
+                // Choosing a value enables the custom mode.
                 self.preferences.share_quality_mode = "custom".into();
             }
             "share-framerate" => {
@@ -554,8 +513,7 @@ impl SionApp {
         self.persist();
         self.sync_voice_settings();
     }
-    /// Micros (`input`) ou sorties (`output`) listés par le moteur vocal.
-    #[cfg(feature = "native-voice")]
+    /// Microphones (`input`) or outputs (`output`) listed by the voice engine.
     fn listed_audio_devices(&self, kind: &str) -> Vec<(String, String)> {
         self.audio_devices[kind]
             .as_array()
@@ -571,8 +529,7 @@ impl SionApp {
             .unwrap_or_default()
     }
 
-    /// Enregistre l'identifiant et le nom du périphérique choisi (vide : défaut).
-    #[cfg(feature = "native-voice")]
+    /// Saves the identifier and the name of the chosen device (empty: default).
     pub(super) fn select_audio_device(&mut self, kind: &str, id: String) {
         let name = if id.is_empty() {
             String::new()
@@ -592,10 +549,9 @@ impl SionApp {
         self.persist();
     }
 
-    /// Tient à jour le périphérique enregistré d'après la liste reçue : son
-    /// nom s'il a changé, son identifiant s'il n'est retrouvé que par son nom
-    /// (Windows change parfois l'identifiant, voir `audio_device`).
-    #[cfg(feature = "native-voice")]
+    /// Keeps the saved device up to date with the received list: its name when
+    /// it changed, its identifier when it is only found by its name (Windows
+    /// sometimes changes the identifier, see `audio_device`).
     pub(super) fn relink_audio_devices(&mut self) {
         let inputs = self.listed_audio_devices("input");
         let outputs = self.listed_audio_devices("output");
@@ -629,9 +585,8 @@ impl SionApp {
                 self.preferences.output_device.clone(),
             ),
         ] {
-            let mut name = t("settings.defaultDevice").to_owned();
+            let mut name = t("common.default").to_owned();
             let mut choices = vec![(name.clone(), UiAction::Device(key.into(), String::new()))];
-            #[cfg(feature = "native-voice")]
             if let Some(entries) = self.audio_devices[key].as_array() {
                 for entry in entries {
                     let id = entry["id"].as_str().unwrap_or_default();
@@ -645,7 +600,7 @@ impl SionApp {
                     choices.push((label.into(), UiAction::Device(key.into(), id.into())));
                 }
             }
-            if !selected.is_empty() && name == t("settings.defaultDevice") {
+            if !selected.is_empty() && name == t("common.default") {
                 name = t("settings.nativeAudioDeviceMissing").into();
             }
             devices.push(
@@ -666,7 +621,7 @@ impl SionApp {
                 Some(
                     self.kit_button(
                         "audio-test-speaker",
-                        t("gpui.settingsWindow.test"),
+                        t("soundboard.gain.test"),
                         UiAction::AudioTestSpeaker,
                         KitButton::Ghost,
                         true,
@@ -677,7 +632,8 @@ impl SionApp {
             )
             .into_any_element(),
         );
-        // Seuil : la barre suit le niveau du micro, le curseur règle le seuil.
+        // Threshold: the bar follows the level of the microphone, the slider
+        // sets the threshold.
         let level = self.audio_level;
         let threshold = self
             .kit_panel("settings-audio-threshold-card")
@@ -833,7 +789,7 @@ impl SionApp {
                     .child(self.kit_group("settings-audio-processing-card", processing)),
             )
             .child(
-                self.kit_section(Some(t("gpui.settingsWindow.captions.inVoice"))).child(
+                self.kit_section(Some(t("members.groups.voice"))).child(
                     self.kit_group(
                         "settings-audio-voice-card",
                         vec![
@@ -861,8 +817,8 @@ impl SionApp {
             )
             .into_any_element()
     }
-    /// Un son : nom et fichier, écouter, changer (fichier ou lien),
-    /// revenir au son par défaut.
+    /// A sound: name and file, listen, change (file or link), go back to the
+    /// default sound.
     fn settings_cue_row(
         &self,
         key: &'static str,
@@ -938,8 +894,8 @@ impl SionApp {
         )
         .into_any_element()
     }
-    /// Une rubrique tirée de l'ancien onglet Canal : notifications et sons,
-    /// liens et GIF, partage d'écran, ou transcription et résumé.
+    /// A section of the chat settings: notifications and sounds, links and GIF,
+    /// screen share, or transcription and summary.
     pub(super) fn render_chat_settings(&self, part: ChatPart, cx: &mut Context<Self>) -> AnyElement {
         let body = div().flex().flex_col().gap(px(16.));
         match part {
@@ -1125,8 +1081,8 @@ impl SionApp {
             .child(self.kit_note(t("settings.linkPreviewsSourceHelp")))
     }
 
-    /// Transcription de réunion (un modèle par ligne, choisi comme un bouton
-    /// radio), langue parlée pour Whisper, puis le résumé IA.
+    /// Meeting transcription (one model per line, chosen like a radio button),
+    /// spoken language for Whisper, then the AI summary.
     fn render_transcription_settings(&self, cx: &mut Context<Self>) -> Div {
         let p = self.palette;
         let presets = [
@@ -1180,7 +1136,7 @@ impl SionApp {
                     .text_size(px(12.))
                     .text_color(if installed { p.green } else { p.outline })
                     .child(t(if !ready {
-                        "gpui.models.checking"
+                        "common.checking"
                     } else if installed {
                         "settings.assetDownloaded"
                     } else {
@@ -1190,23 +1146,11 @@ impl SionApp {
             };
             let key = format!("transcription-model-{id}");
             models.push(
-                self.bare_control(
+                self.kit_clickable(
                     SharedString::from(key.clone()),
                     UiAction::SettingValue("transcription-model", id.into()),
                     cx,
                 )
-                .relative()
-                .w_full()
-                .min_w_0()
-                .min_h(px(42.))
-                .px(px(12.))
-                .py(px(7.))
-                .gap(px(12.))
-                .justify_start()
-                .rounded(px(0.))
-                .text_size(px(13.))
-                .text_color(p.text)
-                .hover(move |style| style.bg(p.highest))
                 .child(
                     div()
                         .flex_shrink_0()
@@ -1354,8 +1298,7 @@ impl SionApp {
                 .into_any_element(),
             );
         }
-        // Extensions du port : raccourcis globaux et maintien pour parler.
-        // Tauri n'a que les deux champs ci-dessus.
+        // Global shortcuts and push to talk.
         main.push(
             self.kit_setting_row(
                 "global-shortcuts",
@@ -1394,8 +1337,8 @@ impl SionApp {
             )
             .into_any_element(),
         ];
-        // Couper la soundboard ou la memeboard d'une touche (aucune par
-        // défaut) : la croix retire la touche.
+        // Mute the soundboard or the memeboard with a key (none by default):
+        // the cross removes the key.
         let mut boards = Vec::new();
         for (kind, label, icon, value) in [
             (
@@ -1406,7 +1349,7 @@ impl SionApp {
             ),
             (
                 "toggle-meme",
-                "gpui.boardShortcuts.toggleMemeboard",
+                "memeboard.disable",
                 IconName::Memeboard,
                 &self.preferences.memeboard_shortcut,
             ),
@@ -1472,7 +1415,7 @@ impl SionApp {
                     .child(self.kit_note(t("settings.shortcutHint"))),
             )
             .child(
-                self.kit_section(Some(t("gpui.boardShortcuts.boardsCaption")))
+                self.kit_section(Some(t("spaces.library")))
                     .child(self.kit_group("settings-board-toggles-card", boards))
                     .child(self.kit_note(t("gpui.boardShortcuts.toggleHint"))),
             )
@@ -1489,7 +1432,7 @@ mod tests {
     fn les_plafonds_de_partage_ne_s_affichent_qu_en_mode_personnalise() {
         assert!(partage_reglages_avances("custom"));
         assert!(!partage_reglages_avances("auto"));
-        // Valeur inconnue : traitée comme le défaut automatique.
+        // Unknown value: treated like the automatic default.
         assert!(!partage_reglages_avances(""));
     }
 }

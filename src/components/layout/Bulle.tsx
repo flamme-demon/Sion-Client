@@ -8,7 +8,7 @@ export interface BulleProps {
   "aria-label"?: string;
 }
 
-/** Contenant commun, isolé : ce qui s'empile dedans y reste. */
+/** Common isolated container: what stacks inside stays inside. */
 export function Bulle({ as: Tag = "section", className = "", style, children, "aria-label": label }: BulleProps) {
   return (
     <Tag className={`sion-bulle ${className}`} aria-label={label} style={{ isolation: "isolate", ...style }}>

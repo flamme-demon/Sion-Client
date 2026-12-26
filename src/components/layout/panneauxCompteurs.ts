@@ -4,7 +4,7 @@ import type { PanneauId } from "../../stores/useLayoutStore";
 
 const useCompteurs = create<{ valeurs: Partial<Record<PanneauId, number | null>> }>(() => ({ valeurs: {} }));
 
-/** Le corps publie son total ; aucun chargement supplémentaire pour le titre. */
+/** The body publishes its total; no extra loading for the title. */
 export function useCompteurPanneau(id: PanneauId, total: number | null) {
   useEffect(() => {
     useCompteurs.setState((s) => ({ valeurs: { ...s.valeurs, [id]: total } }));

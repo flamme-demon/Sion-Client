@@ -21,10 +21,10 @@ def exercise(window, process, log, destination):
         return json.loads((profile / "preferences.json").read_text())
 
     def bounds(key):
-        # La trace est réécrite pendant la peinture : un instantané isolé peut
-        # être pris entre la purge d'une clé volatile et son `record_bounds`,
-        # ou avant que le glisser ne soit reflété. Deux lectures identiques
-        # d'affilée donnent le rectangle de la frame stabilisée.
+        # The trace is rewritten during the paint: a lone snapshot may be taken
+        # between the purge of a volatile key and its `record_bounds`, or before
+        # the drag is reflected. Two identical readings in a row give the
+        # rectangle of the settled frame.
         previous = None
         deadline = time.monotonic() + 5
         while time.monotonic() < deadline:
@@ -80,8 +80,8 @@ def exercise(window, process, log, destination):
     wait_for(lambda: state()["layout"]["sidebar_mode"] == "full", "Profil initial absent")
     geometry=json.loads((profile/"preview-layout.json").read_text())
     if log.stem == "layout-stack":
-        # P0 de l'audit : cinq modules dans une même colonne débordent la zone
-        # (5 × 180 + 4 × 12 = 948 px) et le cinquième doit rester atteignable.
+        # Five modules in one column overflow the zone (5 × 180 + 4 × 12 = 948
+        # px) and the fifth must stay reachable.
         xdo("windowsize", window, 1440, 900)
         time.sleep(0.9)
         zone = bounds("zone-right")
@@ -97,8 +97,8 @@ def exercise(window, process, log, destination):
             if fully_visible(bounds("pins"), bounds("zone-right")):
                 break
             frame = bounds("zone-right")
-            # Le pointeur reste sur un en-tête de carte : une liste interne
-            # (membres, boards) avalerait la molette au lieu de la colonne.
+            # The pointer stays on the header of a card: an inner list (members,
+            # boards) would swallow the wheel instead of the column.
             header = next((bounds(f"panel-header-{key}")
                            for key in ("transcription", "pins", "memeboard", "soundboard")
                            if frame[1] <= bounds(f"panel-header-{key}")[1] <= frame[1] + frame[3] - 40), None)
@@ -109,10 +109,9 @@ def exercise(window, process, log, destination):
             time.sleep(0.25)
         assert fully_visible(bounds("pins"), bounds("zone-right")), (
             "La cinquième carte reste inaccessible par défilement", bounds("pins"), bounds("zone-right"))
-        # La colonne de zone défile **sans barre** (le client de référence n'en
-        # peint aucune sur les colonnes) et sa course s'arrête au contenu :
-        # douze crans de plus ne changent plus rien et le dernier module reste
-        # collé au bas de la zone.
+        # The zone column scrolls **without a bar** and its travel stops at the
+        # content: twelve more notches change nothing and the last module stays
+        # at the bottom of the zone.
         for _ in range(12):
             frame = bounds("zone-right")
             header = next((bounds(f"panel-header-{key}")
@@ -132,15 +131,15 @@ def exercise(window, process, log, destination):
             "La colonne dépasse son contenu", bottom, frame)
         column_end = (bottom[1] + bottom[3], frame[1] + frame[3])
         capture("stack-scrolled")
-        # Géométrie du même instant que la capture (le dump final de la course
-        # est un état plus tardif).
+        # Geometry of the same moment as the capture (the final dump of the run
+        # is a later state).
         (destination / "stack-scrolled.layout.json").write_text(json.dumps(
             {key: bounds(key) for key in ("zone-right", "soundboard", "memeboard", "pins")}
         ))
         print("OK pile : 5e carte atteinte par défilement, colonne sans barre et bornée", flush=True)
 
-        # Aperçu de glisser : rectangle du MODULE à sa place finale + carte de
-        # 230 px avec destination, pas le rectangle de la zone.
+        # Drag preview: rectangle of the MODULE at its final place + 230 px card
+        # with the destination, not the rectangle of the zone.
         original = state()
         source = bounds("panel-title-soundboard")
         target = bounds("pins")
@@ -174,8 +173,8 @@ def exercise(window, process, log, destination):
         time.sleep(0.5)
         assert state()["panel_positions"] == original["panel_positions"], "Échap déplace un module"
 
-        # La source est réellement atténuée : même carte, même contenu, avant
-        # et pendant le geste (opacité .45 de `.sion-module-saisi`).
+        # The source is really dimmed: same card, same content, before and
+        # during the action (opacity .45).
         from PIL import Image, ImageStat
         before = json.loads((destination / "stack-scrolled.layout.json").read_text())["soundboard"]
         during = json.loads((destination / "stack-drag.layout.json").read_text())["soundboard"]
@@ -195,8 +194,8 @@ def exercise(window, process, log, destination):
         assert dimmed_max < calm_max * 0.85, (
             "Le texte de la source garde sa luminosité", calm_max, dimmed_max)
 
-        # Menu de position d'un module : 90 × 24 comme le `<select>` Tauri, et
-        # capture ouverte pour vérifier la coche et le groupe « Ordre ».
+        # Position menu of a module: 90 × 24, and open capture to check the tick
+        # and the "Order" group.
         menu = bounds("panel-menu-soundboard")
         assert abs(menu[2] - 90) <= 2 and abs(menu[3] - 24) <= 2, (
             "Le contrôle de position ne fait pas 90 × 24", menu)
@@ -225,8 +224,8 @@ def exercise(window, process, log, destination):
         rect=bounds("share-floating")
         drag((rect[0]+50,rect[1]+16),(rect[0]-90,rect[1]+96))
         wait_for(lambda:state()["layout"]["share_rect"][0]<rect[0]-60,"Déplacement du partage")
-        # L'état est persisté avant la peinture : attendre que le rectangle
-        # dessiné suive, sinon le glisser suivant part de l'ancien coin.
+        # The state is saved before the paint: wait until the drawn rectangle
+        # follows, or the next drag starts from the old corner.
         wait_for(lambda:bounds("share-floating")[0]<rect[0]-48,"Position dessinée du partage")
         moved=bounds("share-floating")
         drag((moved[0]+moved[2]-7,moved[1]+moved[3]-7),(moved[0]+moved[2]+83,moved[1]+moved[3]+53))
@@ -234,10 +233,8 @@ def exercise(window, process, log, destination):
         wait_for(lambda:bounds("share-floating")[2]>rect[2]+48,"Taille du partage non dessinée")
         resized=bounds("share-floating")
         capture("share-moved-resized")
-        # La réintégration se clique sur le bouton lui-même (`share-dock`) :
-        # le bord droit de l'en-tête porte désormais l'incrustation (PiP),
-        # donc un clic à distance fixe du bord ouvrait le PiP au lieu de
-        # réancrer le partage.
+        # Docking back is clicked on the button itself (`share-dock`): the right
+        # edge of the header carries the picture-in-picture button.
         dock=bounds("share-dock")
         assert resized[0] <= dock[0] and dock[0]+dock[2] <= resized[0]+resized[2], (resized, dock)
         assert resized[1] <= dock[1] and dock[1]+dock[3] <= resized[1]+resized[3], (resized, dock)
@@ -302,8 +299,8 @@ def exercise(window, process, log, destination):
     xdo("mousemove","--window",window,round(card[0]+card[2]/2),round(card[1]+card[3]/2))
     xdo("click",3)
     time.sleep(0.3)
-    # Menu de la carte : « Attribuer un raccourci… », séparateur, puis
-    # « Ajouter aux favoris » (le séparateur est sauté au clavier).
+    # Menu of the card: "Assign a shortcut…", separator, then "Add to
+    # favourites" (the keyboard skips the separator).
     key("Down")
     key("Down")
     key("Return")

@@ -1,6 +1,4 @@
 import * as core from "./matrixCore";
-import { moteurRust } from "./moteur";
-import { getMatrixClient } from "./matrixService";
 import { useMatrixStore } from "../stores/useMatrixStore";
 
 export const CHEMIN_CONSERVATION = "/_continuwuity/sion/conservation/v1";
@@ -50,24 +48,7 @@ function validerModifications(modifications: ModificationConservation[]) {
 async function requete<T>(corps: Record<string, unknown>): Promise<T> {
   const utilisateur = useMatrixStore.getState().currentUserId;
   if (!utilisateur) throw new Error("conservation.accountChanged");
-  let reponse: T;
-  if (moteurRust()) {
-    reponse = await core.requeteAdmin<T>(CHEMIN_CONSERVATION, { methode: "POST", corps, authentifiee: true });
-  } else {
-    const client = getMatrixClient();
-    if (!client) throw new Error("conservation.accountChanged");
-    // Le chemin reste sur le homeserver connecté. Le jeton natif ne passe
-    // jamais par cette branche, ni par le JavaScript.
-    const resultat = await fetch(`${client.getHomeserverUrl().replace(/\/$/, "")}${CHEMIN_CONSERVATION}`, {
-      method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${client.getAccessToken()}` },
-      body: JSON.stringify(corps), signal: AbortSignal.timeout(30000),
-    });
-    if (!resultat.ok) {
-      const erreur = await resultat.json().catch(() => ({}));
-      throw new core.ErreurApiAdmin(resultat.status, erreur.errcode);
-    }
-    reponse = await resultat.json();
-  }
+  const reponse = await core.requeteAdmin<T>(CHEMIN_CONSERVATION, { methode: "POST", corps, authentifiee: true });
   if (useMatrixStore.getState().currentUserId !== utilisateur) throw new Error("conservation.accountChanged");
   return reponse;
 }
@@ -75,8 +56,8 @@ async function requete<T>(corps: Record<string, unknown>): Promise<T> {
 export async function lireConservation(scopeId: string): Promise<VueConservation> {
   try { return await requete<VueConservation>({ action: "read", scopeId }); }
   catch (e) {
-    // Un chemin absent peut être rejeté avec un 403 vide par le homeserver.
-    // Les refus Matrix structurés et les pannes restent visibles.
+    // A missing path may be rejected by the homeserver with an empty 403. The
+    // structured Matrix refusals and the failures stay visible.
     if (!(e instanceof core.ErreurApiAdmin) || e.errcode === "M_NOT_FOUND"
       || !([404, 405, 501].includes(e.status) || (e.status === 403 && !e.errcode))) throw e;
     const channels = useMatrixStore.getState().channels;

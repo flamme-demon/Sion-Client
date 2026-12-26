@@ -5,8 +5,8 @@ use std::ops::Range;
 fn eligible(message: &Message) -> bool {
     !message.sender_id.is_empty()
         && !message.event_id.is_empty()
-        // La citation de repli d'une réponse de fil (pour les clients sans
-        // fils) n'est pas une vraie réponse : l'image reste groupable.
+        // The fallback quote of a thread reply (for the clients without
+        // threads) is not a real reply: the picture can still be grouped.
         && (message.reply_to.is_none() || message.thread.as_ref().is_some_and(|thread| thread.falling_back))
         && message.poll.is_none()
         && message.edited != Some(true)
@@ -36,7 +36,7 @@ pub(super) fn groups(messages: &[Message]) -> Vec<Range<usize>> {
                 && message.text.trim().is_empty()
                 && message.formatted_body.as_ref().is_none_or(|s| s.is_empty())
                 && message.sender_id == first.sender_id
-                // Jamais un album à cheval entre un fil et le salon.
+                // Never an album that straddles a thread and the room.
                 && message.thread.as_ref().map(|t| &t.root_id) == first.thread.as_ref().map(|t| &t.root_id)
                 && message.ts >= previous.ts
                 && message.ts.saturating_sub(previous.ts) <= 60_000
@@ -214,13 +214,13 @@ mod tests {
             });
             message
         };
-        // Deux images envoyées au fil : citation de repli, même album.
+        // Two pictures sent to the thread: fallback quote, same album.
         let images = vec![in_thread(photo(0), true), in_thread(photo(1), true)];
         assert_eq!(groups(&images), vec![0..2]);
-        // Une vraie réponse citée reste à part.
+        // A real quoted reply stays apart.
         let quoted = vec![in_thread(photo(0), true), in_thread(photo(1), false)];
         assert_eq!(groups(&quoted), vec![0..1, 1..2]);
-        // Une image du fil puis une image du salon : deux lignes.
+        // A picture of the thread then one of the room: two lines.
         let mixed = vec![in_thread(photo(0), true), photo(1)];
         assert_eq!(groups(&mixed), vec![0..1, 1..2]);
     }
@@ -246,7 +246,7 @@ mod tests {
         assert_eq!(ratio(&invalid), 1.);
         invalid.attachments.as_mut().unwrap()[0].width = Some(i64::MAX);
         assert_eq!(ratio(&invalid), 2.);
-        let mut split = images.clone();
+        let mut split = images;
         split[5].text = "Nouvel album".into();
         let rows = groups(&split);
         assert_eq!(row_for_message(&rows, 7), Some(1));

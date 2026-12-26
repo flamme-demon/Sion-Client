@@ -6,10 +6,9 @@ use crate::ui::matrix_html;
 use gpui_component::{ActiveTheme, text::TextViewStyle};
 use markdown::mdast::Node;
 
-/// Origine du document : un message `text` est du markdown, un `formatted_body`
-/// est déjà du HTML converti en markdown par `matrix_html`. Tauri peint les
-/// deux avec des tailles de titre et un cadre de code différents
-/// (`MarkdownRenderer.tsx` vs `.matrix-html` de `index.css`).
+/// Origin of the document: a `text` message is markdown, a `formatted_body` is
+/// already HTML converted to markdown by `matrix_html`. The sizes of the titles
+/// and the code frame differ between them.
 #[derive(Clone, Copy, PartialEq)]
 enum Flavor {
     Markdown,
@@ -17,9 +16,8 @@ enum Flavor {
 }
 
 impl SionApp {
-    /// Corps d'un message, dans l'ordre de Tauri : `formatted_body` HTML en
-    /// premier, `text` en repli (HTML absent, vide après assainissement ou
-    /// illisible).
+    /// Body of a message: HTML `formatted_body` first, `text` as a fallback
+    /// (HTML missing, empty after the cleaning or unreadable).
     pub(super) fn message_body(
         &mut self,
         id: &str,
@@ -72,20 +70,16 @@ impl SionApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let p = self.palette;
-        // Un bloc de code vide (```…``` sans contenu) ne doit pas laisser un
-        // cadre noir et un bouton copier sans texte : Tauri n'affiche rien de
-        // lisible non plus, et dans l'aperçu d'un épinglé ce cadre se lisait
-        // comme un rendu cassé au milieu du message.
-        if let Node::Code(block) = node {
-            if block.value.trim().is_empty() {
+        // An empty code block (```…``` without content) must not leave a black
+        // frame and a copy button without text: it would read as a broken
+        // render in the middle of the message.
+        if let Node::Code(block) = node
+            && block.value.trim().is_empty() {
                 return div().into_any_element();
             }
-        }
-        // Une mention Matrix devient une pastille (comme `.matrix-html a[
-        // href^=matrix.to]` chez Tauri), qui ne peut pas vivre dans le texte
-        // d'un `TextView` : le paragraphe est découpé en segments. Seuls les
-        // blocs en ligne sont concernés ; listes, citations et racine
-        // continuent de récurser normalement.
+        // A Matrix mention becomes a badge, which cannot live in the text of a
+        // `TextView`: the paragraph is cut into segments. Only the inline
+        // blocks are concerned; lists, quotes and root keep recursing normally.
         if matches!(node, Node::Paragraph(_) | Node::Heading(_)) && has_mention_child(node) {
             return self.markdown_with_mentions(node, source, id, pad, flavor, cx);
         }
@@ -198,26 +192,23 @@ impl SionApp {
                 .into_any_element(),
             Node::ThematicBreak(_) => div().my(px(10.)).h(px(1.)).bg(p.outline).into_any_element(),
             Node::Definition(_) => div().into_any_element(),
-            // gpui-component dimensionne les cellules avec `relative(len)`
-            // où `len` est un nombre de caractères (donc 150 = 15 000 %) : le
-            // tableau déborde de plusieurs milliers de pixels en largeur et
-            // sa hauteur intrinsèque gonfle la bulle. On peint le tableau
-            // nous-mêmes, colonnes réparties sur la largeur disponible et
-            // cellules qui reviennent à la ligne, comme `.matrix-html table`
-            // chez Tauri.
+            // gpui-component sizes the cells with `relative(len)` where `len`
+            // is a number of characters (so 150 = 15,000 %): the table
+            // overflows by several thousand pixels in width and its intrinsic
+            // height swells the bubble. The table is therefore painted here,
+            // columns spread over the available width and cells that wrap.
             Node::Table(table) => self.markdown_table(table, source, id, flavor, cx),
             _ => {
                 let code = matches!(node, Node::Code(_));
-                // Langage annoncé par la clôture (```bash) : affiché en
-                // haut à droite, devant le bouton copier ; le code descend
-                // sous cette ligne au lieu de passer dessous.
+                // Language announced by the fence (```bash): displayed at the
+                // top right, before the copy button; the code goes under this
+                // line instead of passing below it.
                 let language = match node {
                     Node::Code(block) => block.lang.as_deref().is_some_and(|lang| !lang.trim().is_empty()),
                     _ => false,
                 };
-                // Tauri : `.matrix-html` h1/h2/h3 valent 18/16/14 px et le
-                // cadre de code 12 px de rayon et de rembourrage ; le markdown
-                // garde 20/17/15 et 16 px.
+                // HTML: h1/h2/h3 are 18/16/14 px and the code frame has a 12 px
+                // radius and padding; markdown keeps 20/17/15 and 16 px.
                 let html = flavor == Flavor::Html;
                 let heading = move |level: u8| {
                     px(match (html, level) {
@@ -273,9 +264,9 @@ impl SionApp {
                 .py(px(if code { 0. } else { pad }))
                 .code_block_actions(move |block, window, cx| {
                     let code = block.code();
-                    // « ✓ » deux secondes après la copie, comme Tauri. L'état
-                    // vit avec le bloc ; le numéro de clic empêche le délai
-                    // d'un clic précédent d'effacer trop tôt le suivant.
+                    // "✓" for two seconds after the copy. The state lives with
+                    // the block; the click number keeps the delay of an earlier
+                    // click from erasing the next one too early.
                     let key = {
                         use std::hash::{Hash, Hasher};
                         let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -314,7 +305,7 @@ impl SionApp {
                             let copied = copied.clone();
                             cx.spawn(async move |cx| {
                                 cx.background_executor().timer(Duration::from_secs(2)).await;
-                                let _ = copied.update(cx, |state, cx| {
+                                copied.update(cx, |state, cx| {
                                     if state.0 == click {
                                         state.1 = false;
                                         cx.notify();
@@ -348,9 +339,9 @@ impl SionApp {
         }
     }
 
-    /// Tableau natif : colonnes réparties selon le texte le plus long, cellules
-    /// qui reviennent à la ligne. Remplace le tableau de gpui-component dont
-    /// les largeurs en pourcentage valent des milliers de pour cent.
+    /// Native table: columns spread by the longest text, cells that wrap.
+    /// Replaces the table of gpui-component, whose widths in percentage are
+    /// thousands of per cent.
     fn markdown_table(
         &self,
         table: &markdown::mdast::Table,
@@ -392,15 +383,15 @@ impl SionApp {
                     .map(|word| word.chars().count())
                     .max()
                     .unwrap_or(4);
-                // Un poids qui garde le mot le plus long entier (un en-tête
-                // « Commit » ne doit pas s'écrire une lettre par ligne) tout
-                // en donnant plus de place aux colonnes bavardes.
+                // A weight that keeps the longest word whole (a "Commit" header
+                // must not be written one letter per line) while giving more
+                // room to the wordy columns.
                 let weight = (text.chars().count().min(80) / 3 + longest_word * 2 + 6).max(8);
                 widths[index] = widths[index].max(weight);
             }
         }
-        // Plancher de largeur : sur quatre colonnes dans une bulle de 420 px,
-        // 6 % laissait ~9 px de texte utile et le tableau devenait illisible.
+        // Width floor: with four columns in a 420 px bubble, 6 % would leave ~9
+        // px of useful text and an unreadable table.
         let floor = (0.72 / columns as f32).min(0.22);
         let mut fractions: Vec<f32> = widths.iter().map(|width| *width as f32).collect();
         for _ in 0..4 {
@@ -513,10 +504,9 @@ impl SionApp {
             .into_any_element()
     }
 
-    /// Bloc dont descendent une ou plusieurs mentions : le texte et les
-    /// pastilles sont posés côte à côte dans une rangée qui se replie, les
-    /// liens `matrix.to` devenant des pastilles (fond `primary-container`,
-    /// nom en gras, rayon complet — `index.css:374-391`).
+    /// Block with one or several mentions: the text and the badges are placed
+    /// side by side in a row that wraps, the `matrix.to` links becoming badges
+    /// (`primary-container` background, bold name, full radius).
     fn markdown_with_mentions(
         &self,
         node: &Node,
@@ -573,11 +563,10 @@ impl SionApp {
                 index += 1;
                 continue;
             }
-            if let Some(position) = child.position() {
-                if let Some(raw) = source.get(position.start.offset..position.end.offset) {
+            if let Some(position) = child.position()
+                && let Some(raw) = source.get(position.start.offset..position.end.offset) {
                     run.push_str(raw);
                 }
-            }
         }
         if !run.trim().is_empty() {
             items.push(self.inline_run(id, run.trim_end(), &mut index, flavor, cx));
@@ -625,13 +614,13 @@ impl SionApp {
     }
 }
 
-/// Vrai si un enfant direct du bloc est un lien de mention `matrix.to`.
+/// True when a direct child of the block is a `matrix.to` mention link.
 fn has_mention_child(node: &Node) -> bool {
     node.children()
         .is_some_and(|children| children.iter().any(|child| mention(child).is_some()))
 }
 
-/// Identifiant et nom d'affichage d'un lien de mention.
+/// Identifier and displayed name of a mention link.
 fn mention(node: &Node) -> Option<(String, String)> {
     let Node::Link(link) = node else {
         return None;
@@ -668,7 +657,7 @@ fn plain_inline_text(children: &[Node]) -> String {
 
 #[cfg(test)]
 mod tests {
-    // `use super::*` importerait l'attribut `test` du prélude GPUI.
+    // `use super::*` would import the `test` attribute of the GPUI prelude.
     use super::{has_mention_child, mention};
     use crate::ui::matrix_html;
 

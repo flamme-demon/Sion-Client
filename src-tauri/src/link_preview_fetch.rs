@@ -1,28 +1,27 @@
-//! Chargement des aperçus de liens, partagé par le client Tauri et GPUI.
+//! Download of the link previews, shared by the APK and GPUI.
 //!
-//! Aucune dépendance Tauri ici : les deux binaires incluent ce fichier par
-//! `#[path]`. La requête part de la machine de l'utilisateur ; la garde SSRF
-//! interdit donc les cibles locales ou privées : à chaque redirection (avant
-//! de la suivre) et à la résolution DNS (un nom public qui pointe vers le
-//! réseau local est refusé).
-//! Les images sont renvoyées par leur URL (ou converties en data URI par
-//! l'appelant Tauri, dont la WebView est soumise à COEP/CORS).
+//! No Tauri dependency here: both programs include this file through `#[path]`.
+//! The request leaves from the user's machine, so the SSRF guard forbids local
+//! or private targets: at each redirection (before following it) and at the DNS
+//! resolution (a public name pointing to the local network is refused).
+//! Pictures are returned by their URL (or turned into a data URI by the Tauri
+//! caller, whose WebView is subject to COEP/CORS).
 use std::time::Duration;
 
 use serde::Serialize;
 use serde_json::Value;
 
-/// Aperçu OpenGraph/oEmbed tel que le client le publie.
+/// OpenGraph/oEmbed preview as published by the client.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct LinkPreview {
     pub title: Option<String>,
     pub description: Option<String>,
-    /// URL http(s) de l'image (l'appelant décide du transport).
+    /// http(s) URL of the picture (the caller decides how to fetch it).
     pub image: Option<String>,
     pub site_name: Option<String>,
 }
 
-/// Balises lues dans une page HTML, avant filtrage de l'image.
+/// Tags read in an HTML page, before filtering the picture.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct HtmlMetadata {
     pub title: Option<String>,
@@ -37,11 +36,10 @@ static FIXTURE_HTTP_CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::On
 const USER_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
 const MAX_REDIRECTS: usize = 10;
 
-/// Base de tout client qui suit une adresse venue d'un autre (aperçu, image
-/// d'aperçu) : chaque redirection est validée AVANT d'être suivie, et les
-/// noms ne se résolvent que vers des adresses publiques. Les littéraux IP de
-/// la première requête restent à valider par l'appelant
-/// (`validate_preview_url`).
+/// Base of any client that follows an address given by someone else (preview,
+/// preview picture): each redirection is checked BEFORE being followed, and
+/// names only resolve to public addresses. The caller must still check the
+/// literal IP addresses of the first request (`validate_preview_url`).
 pub fn public_client_builder() -> reqwest::ClientBuilder {
     reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::custom(|attempt| {
@@ -64,13 +62,13 @@ fn build_client() -> Result<reqwest::Client, reqwest::Error> {
         .build()
 }
 
-/// Client HTTP partagé : une construction par aperçu épuisait les ressources
-/// de connexion/TLS quand un salon défilait.
+/// Shared HTTP client: one construction per preview exhausted the connection
+/// and TLS resources when a room was scrolled.
 pub fn client() -> &'static reqwest::Client {
     SHARED_HTTP_CLIENT.get_or_init(|| {
         build_client().unwrap_or_else(|error| {
             log::error!("[Sion] Failed to build shared HTTP client: {error}");
-            // Jamais de client sans garde : sans redirection du tout.
+            // Never a client without a guard: no redirection at all.
             reqwest::Client::builder()
                 .redirect(reqwest::redirect::Policy::none())
                 .dns_resolver(PublicResolver)
@@ -80,8 +78,8 @@ pub fn client() -> &'static reqwest::Client {
     })
 }
 
-/// Client du mode aperçu de développement (`allow_private`) : le serveur de
-/// fixture écoute sur la boucle locale.
+/// Client of the development preview mode (`allow_private`): the fixture server
+/// listens on the loopback.
 fn fixture_client() -> &'static reqwest::Client {
     FIXTURE_HTTP_CLIENT.get_or_init(|| {
         reqwest::Client::builder()
@@ -93,9 +91,9 @@ fn fixture_client() -> &'static reqwest::Client {
     })
 }
 
-/// Adresse qu'une requête déclenchée par le contenu d'un autre ne doit jamais
-/// viser : boucle locale, réseaux privés, lien local, CGNAT, « ce réseau »,
-/// y compris sous forme IPv4 dans IPv6 (`::ffff:192.168.1.1`).
+/// Address that a request triggered by someone else's content must never
+/// target: loopback, private networks, link-local, CGNAT, "this network",
+/// including IPv4 inside IPv6 (`::ffff:192.168.1.1`).
 pub fn is_forbidden_address(ip: std::net::IpAddr) -> bool {
     match ip {
         std::net::IpAddr::V4(v4) => {
@@ -120,8 +118,8 @@ pub fn is_forbidden_address(ip: std::net::IpAddr) -> bool {
     }
 }
 
-/// Les adresses publiques d'une résolution, ou une erreur s'il n'en reste
-/// aucune : un nom qui pointe vers le réseau local ne sert jamais.
+/// The public addresses of a resolution, or an error when none remains: a name
+/// pointing to the local network never serves.
 fn public_addresses(
     addresses: Vec<std::net::SocketAddr>,
 ) -> Result<Vec<std::net::SocketAddr>, String> {
@@ -136,10 +134,10 @@ fn public_addresses(
     }
 }
 
-/// Résolveur DNS qui ne rend que des adresses publiques. La connexion se fait
-/// sur ces adresses mêmes : un nom ne peut pas changer de cible entre le
-/// contrôle et la requête. La résolution système tourne sur un fil à part
-/// (ce module ne dépend pas de tokio, optionnel côté Tauri).
+/// DNS resolver that only returns public addresses. The connection is made to
+/// these very addresses: a name cannot change its target between the check and
+/// the request. The system resolution runs on its own thread (this module does
+/// not depend on tokio, optional on the Tauri side).
 struct PublicResolver;
 
 impl reqwest::dns::Resolve for PublicResolver {
@@ -199,14 +197,14 @@ impl std::future::Future for PendingResolution {
     }
 }
 
-/// Garde SSRF des aperçus : jamais de cible locale ou privée.
+/// SSRF guard of the previews: never a local or private target.
 pub fn validate_preview_url(raw: &str) -> Result<(), String> {
     validate_preview_url_with(raw, false)
 }
 
-/// Variante réservée au mode aperçu de développement (serveur de fixture sur
-/// la boucle locale, activée par une variable d'environnement explicite). La
-/// compilation de production refuse toujours les adresses privées.
+/// Variant reserved to the development preview mode (fixture server on the
+/// loopback, enabled by an explicit environment variable). The release build
+/// always refuses private addresses.
 pub fn validate_preview_url_with(raw: &str, allow_private: bool) -> Result<(), String> {
     let parsed =
         reqwest::Url::parse(raw).map_err(|_| "URL de prévisualisation invalide".to_string())?;
@@ -221,8 +219,8 @@ pub fn validate_preview_url_with(raw: &str, allow_private: bool) -> Result<(), S
     if lower == "localhost" || lower.ends_with(".localhost") || lower.ends_with(".local") {
         return Err("Hôte local interdit pour une prévisualisation".into());
     }
-    // `host_str()` rend les littéraux IPv6 entre crochets : les retirer avant
-    // l'analyse, sinon `[::1]` passait la garde.
+    // `host_str()` returns IPv6 literals in brackets: remove them before
+    // parsing, or `[::1]` would pass the guard.
     let literal = host.trim_start_matches('[').trim_end_matches(']');
     if literal.parse::<std::net::IpAddr>().is_ok_and(is_forbidden_address) {
         return Err("Adresse réseau privée interdite pour une prévisualisation".into());
@@ -230,43 +228,9 @@ pub fn validate_preview_url_with(raw: &str, allow_private: bool) -> Result<(), S
     Ok(())
 }
 
-/// Télécharge l'image et la renvoie en data URI (client Tauri uniquement : la
-/// WebView applique COEP/CORS aux images distantes). `client` doit venir de
-/// [`client`] : c'est lui qui valide les redirections et la résolution.
-pub async fn image_to_data_uri(
-    client: &reqwest::Client,
-    image_url: &str,
-) -> Option<String> {
-    validate_preview_url(image_url).ok()?;
-    use base64::Engine;
-    let resp = client.get(image_url).send().await.ok()?;
-    if !resp.status().is_success() {
-        return None;
-    }
-    let content_type = resp
-        .headers()
-        .get("content-type")
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("image/jpeg")
-        .to_string();
-    let bytes = resp.bytes().await.ok()?;
-    // Limite de 2 Mio, comme le client Tauri.
-    if bytes.len() > 2 * 1024 * 1024 {
-        return None;
-    }
-    let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
-    Some(format!("data:{};base64,{}", content_type, b64))
-}
-
-/// Aperçu d'une URL publique. Les erreurs de validation sont rendues telles
-/// quelles ; les échecs réseau reprennent le message journalisé de Tauri.
-pub async fn fetch_link_preview(url: &str) -> Result<LinkPreview, String> {
-    fetch_link_preview_allowing_private(url, false).await
-}
-
-/// Comme [`fetch_link_preview`], avec l'exception du mode aperçu. `allow_private`
-/// n'est jamais vrai dans un binaire de production : les appelants le gardent
-/// derrière `cfg!(debug_assertions)` et une variable d'environnement dédiée.
+/// Previews a public URL. Validation errors are returned as they are. `allow_private`
+/// is never true in a release build: callers keep it behind `cfg!(debug_assertions)`
+/// and a dedicated environment variable.
 pub async fn fetch_link_preview_allowing_private(
     url: &str,
     allow_private: bool,
@@ -285,7 +249,7 @@ async fn fetch_link_preview_inner(
 ) -> Result<LinkPreview, Box<dyn std::error::Error>> {
     let client = if allow_private { fixture_client() } else { client() };
 
-    // oEmbed d'abord : YouTube & co. bloquent le scraping.
+    // oEmbed first: YouTube and others block scraping.
     if let Some(preview) = try_oembed(client, url, allow_private).await {
         return Ok(preview);
     }
@@ -299,8 +263,8 @@ async fn fetch_link_preview_inner(
         .header("Accept-Language", "en-US,en;q=0.9")
         .send()
         .await?;
-    // Les redirections sont déjà validées une à une par le client ; l'adresse
-    // finale l'est encore ici, garde de dernier recours.
+    // The client already checks each redirection; the final address is checked
+    // here too, as a last guard.
     validate_preview_url_with(resp.url().as_str(), allow_private).map_err(|error| {
         Box::new(std::io::Error::new(std::io::ErrorKind::InvalidInput, error))
             as Box<dyn std::error::Error>
@@ -312,7 +276,7 @@ async fn fetch_link_preview_inner(
     }
 
     let bytes = resp.bytes().await?;
-    // Limite de 512 Kio, tronquée comme dans le client Tauri.
+    // Limit of 512 KiB.
     let body = if bytes.len() > 512 * 1024 {
         String::from_utf8_lossy(&bytes[..512 * 1024]).into_owned()
     } else {
@@ -332,29 +296,19 @@ async fn fetch_link_preview_inner(
     })
 }
 
-/// Extrait `og:*` (propriété ou nom), avec `<title>` en repli. Fonction pure :
-/// les fixtures HTML la testent sans réseau.
+/// Extracts `og:*` (property or name), with `<title>` as a fallback. Pure
+/// function: the HTML fixtures test it without network.
 pub fn parse_og(html: &str) -> HtmlMetadata {
-    // `scraper::Html` n'est pas `Send` : il ne doit pas vivre au travers d'un
-    // `.await`. Ici tout est synchrone.
+    // `scraper::Html` is not `Send`: it must not live across an `.await`.
+    // Everything is synchronous here.
     let document = scraper::Html::parse_document(html);
 
     let og = |tag: &str| -> Option<String> {
-        for attr in &["property", "name"] {
-            if let Ok(selector) =
-                scraper::Selector::parse(&format!("meta[{}=\"{}\"]", attr, tag))
-            {
-                if let Some(element) = document.select(&selector).next() {
-                    if let Some(content) = element.value().attr("content") {
-                        let trimmed = content.trim();
-                        if !trimmed.is_empty() {
-                            return Some(trimmed.to_string());
-                        }
-                    }
-                }
-            }
-        }
-        None
+        ["property", "name"].iter().find_map(|attr| {
+            let selector = scraper::Selector::parse(&format!("meta[{attr}=\"{tag}\"]")).ok()?;
+            let content = document.select(&selector).next()?.value().attr("content")?.trim();
+            (!content.is_empty()).then(|| content.to_string())
+        })
     };
 
     let title = og("og:title").or_else(|| {
@@ -376,7 +330,7 @@ pub fn parse_og(html: &str) -> HtmlMetadata {
     }
 }
 
-/// Endpoint oEmbed connu pour cette URL, s'il y en a un.
+/// oEmbed endpoint known for this URL, if any.
 pub fn oembed_endpoint(url: &str) -> Option<String> {
     let encoded = urlencoding::encode(url);
     if url.contains("youtube.com/") || url.contains("youtu.be/") {
@@ -396,8 +350,8 @@ pub fn oembed_endpoint(url: &str) -> Option<String> {
     }
 }
 
-/// Convertit une réponse oEmbed en aperçu ; `None` si ni titre ni auteur.
-/// Fonction pure, testée sur une charge réelle.
+/// Turns an oEmbed answer into a preview; `None` without a title or author.
+/// Pure function, tested on a real payload.
 pub fn parse_oembed(json: &Value) -> Option<LinkPreview> {
     let title = json["title"].as_str().map(str::to_string);
     let author = json["author_name"].as_str().map(str::to_string);
@@ -439,7 +393,8 @@ mod tests {
         validate_preview_url, validate_preview_url_with, PublicResolver,
     };
 
-    /// Attend un futur sans runtime : la résolution tourne sur son propre fil.
+    /// Waits for a future without a runtime: the resolution runs on its own
+    /// thread.
     fn block_on<F: std::future::Future>(future: F) -> F::Output {
         struct Unpark(std::thread::Thread);
         impl std::task::Wake for Unpark {

@@ -21,6 +21,7 @@
 //! disconnected camera makes the read fail and the function returns a short
 //! error, never a panic (`lib.rs` wraps the call in `catch_unwind`).
 use crate::abi::*;
+use crate::shared::*;
 use anyhow::{Context, Result};
 use ffmpeg_next as ffmpeg;
 use std::ffi::c_void;
@@ -208,13 +209,12 @@ pub fn list() -> Result<Vec<CameraDevice>> {
             &mut list,
         )
     };
-    // dshow répond AVERROR(EIO) quand aucun périphérique vidéo n'existe
-    // (« Could not enumerate video devices (or none found) ») : une machine
-    // sans webcam a une liste vide, pas une erreur.
-    // AVERROR(EIO) : EIO vaut 5 dans le CRT Windows comme en POSIX.
+    // dshow answers AVERROR(EIO) when there is no video device ("Could not
+    // enumerate video devices (or none found)"): a machine without a webcam has
+    // an empty list, not an error. EIO is 5 in the Windows CRT as in POSIX.
     if code == -5 {
         if !list.is_null() {
-            // SAFETY: liste allouée par FFmpeg, libérée une seule fois.
+            // SAFETY: list allocated by FFmpeg, freed once.
             unsafe { ffmpeg::ffi::avdevice_free_list_devices(&mut list) };
         }
         return Ok(Vec::new());
@@ -407,7 +407,7 @@ fn copy_i420(frame: &ffmpeg::Frame, out: &mut Vec<u8>) -> Result<(u32, u32)> {
     let width = raw.width as usize;
     let height = raw.height as usize;
     anyhow::ensure!(
-        width >= 2 && height >= 2 && width % 2 == 0 && height % 2 == 0,
+        width >= 2 && height >= 2 && width.is_multiple_of(2) && height.is_multiple_of(2),
         "Invalid I420 camera frame dimensions"
     );
     let chroma_width = width / 2;
@@ -540,24 +540,16 @@ pub fn capture(
     context.set_threading(ffmpeg::codec::threading::Config {
         kind: ffmpeg::codec::threading::Type::Slice,
         count: 0,
-        ..Default::default()
     });
     let codec = ffmpeg::decoder::find(context.id()).context("Camera codec unavailable")?;
     let mut decoder = context.decoder().open_as(codec).context("Open camera decoder")?;
     let mut graph = None;
     let mut buffer = Vec::new();
     let mut frame = unsafe { ffmpeg::Frame::empty() };
-    let mut receive = |decoder: &mut ffmpeg::decoder::Opened| -> Result<bool> {
+    let mut decoded = |decoder: &mut ffmpeg::decoder::Opened| -> Result<bool> {
         loop {
-            match decoder.receive_frame(&mut frame) {
-                Err(ffmpeg::Error::Eof) => return Ok(true),
-                Err(ffmpeg::Error::Other { errno }) if errno == ffmpeg::error::EAGAIN => {
-                    return Ok(true);
-                }
-                Err(error) => {
-                    return Err(anyhow::Error::from(error).context("Decode camera frame"));
-                }
-                Ok(()) => {}
+            if !receive(decoder, &mut frame)? {
+                return Ok(true);
             }
             if graph.is_none() {
                 graph = Some(camera_graph(&frame, time_base)?);
@@ -576,29 +568,26 @@ pub fn capture(
         }
     };
     loop {
-        if unsafe { cancel(cancel_user) } != 0 {
+        if stopped(cancel, cancel_user) {
             return Ok(());
         }
-        let mut packet = ffmpeg::Packet::empty();
-        match packet.read(&mut input) {
-            Err(ffmpeg::Error::Eof) => break,
-            Err(error) => {
-                return Err(anyhow::Error::from(error).context(format!("Read camera {device}")));
-            }
-            Ok(()) => {}
-        }
+        let Some(packet) =
+            read_packet(&mut input).with_context(|| format!("Read camera {device}"))?
+        else {
+            break;
+        };
         if packet.stream() != index {
             continue;
         }
         decoder
             .send_packet(&packet)
             .context("Send camera packet")?;
-        if !receive(&mut decoder)? {
+        if !decoded(&mut decoder)? {
             return Ok(());
         }
     }
     decoder.send_eof().context("Finish camera decoder")?;
-    if !receive(&mut decoder)? {
+    if !decoded(&mut decoder)? {
         return Ok(());
     }
     if let Some(graph) = &mut graph {
@@ -618,9 +607,6 @@ mod tests {
     use super::*;
     use std::path::Path;
 
-    unsafe extern "C" fn never_cancel(_: *mut c_void) -> i32 {
-        0
-    }
     unsafe extern "C" fn count(_: *mut c_void, _: *const CameraFrame) -> i32 {
         1
     }
@@ -641,7 +627,7 @@ mod tests {
         // Hardware-independent: no /dev/video, just the production
         // `camera_graph` on a synthetic frame. It is the check that catches a
         // filter list missing from the FFmpeg build actually shipped:
-        // `build-ffmpeg-lite.sh` omitted `pad`, and the real preview failed on
+        // one build once omitted `pad`, and the real preview failed on
         // `Parse camera filter graph: Invalid argument` with
         // `No option name near '1280:720:(ow-iw)/2:(oh-ih)/2'`.
         crate::decode::initialize().unwrap();

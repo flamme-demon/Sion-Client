@@ -15,9 +15,7 @@ import { defautsDeContraste } from "../../themes/contrast";
 import { ACCENTS_PROPOSES, tokensAccent } from "../../themes/accent";
 import type { Theme } from "../../themes/types";
 import { UpdateSettings } from "./UpdateSettings";
-import { SUR_ANDROID } from "../../utils/plateforme";
 import { purgerCachesApplication } from "../../services/purgeCache";
-
 
 type SettingsTab = "general" | "audio" | "channel" | "advanced";
 
@@ -32,7 +30,7 @@ export function SettingsPanel() {
   const [purgingCache, setPurgingCache] = useState(false);
   const [purgeCacheError, setPurgeCacheError] = useState(false);
 
-  // --- Apparence (thèmes) ---
+  // --- Appearance (themes) ---
   const themeId = useThemeStore((s) => s.themeId);
   const customThemes = useThemeStore((s) => s.customThemes);
   const setThemeId = useThemeStore((s) => s.setThemeId);
@@ -43,11 +41,13 @@ export function SettingsPanel() {
   const themeFileRef = useRef<HTMLInputElement>(null);
   const [themeMsg, setThemeMsg] = useState<{ ok: boolean; text: string; avertissement?: boolean } | null>(null);
   const allThemes = [...BUILTIN_THEMES, ...customThemes];
-  // Aperçu au survol d'une vignette, après un court arrêt : balayer la liste
-  // ne doit pas faire clignoter toute l'interface d'un thème à l'autre.
+  // Preview when hovering a thumbnail, after a short stop: sweeping over the
+  // list must not make the whole interface flicker from one theme to the other.
   const apercuRef = useRef<number | undefined>(undefined);
-  /** Lance un aperçu après l'arrêt, ou rétablit tout de suite le choix
-   *  enregistré (`null`). */
+  /**
+   * Starts a preview after the stop, or restores the saved choice at once
+   * (`null`).
+   */
   const planifierApercu = (apercu: (() => void) | null) => {
     window.clearTimeout(apercuRef.current);
     if (!apercu) {
@@ -57,11 +57,11 @@ export function SettingsPanel() {
     apercuRef.current = window.setTimeout(apercu, 150);
   };
   const survolerTheme = (theme: Theme | null) => planifierApercu(theme ? () => previewTheme(theme) : null);
-  /** `hex` : une pastille ; `null` : la pastille « du thème ». */
+  /** `hex`: a swatch; `null`: the "from the theme" swatch. */
   const survolerAccent = (hex: string | null) => planifierApercu(() => previewTheme(null, hex));
   const themeActif = allThemes.find((th) => th.id === themeId) ?? BUILTIN_THEMES[0];
   const primaireDuTheme = resolveThemeTokens(themeActif)["color-primary"];
-  // Réglages fermés pendant un aperçu : le thème choisi revient.
+  // Settings closed during a preview: the chosen theme comes back.
   useEffect(() => () => {
     window.clearTimeout(apercuRef.current);
     previewTheme(null);
@@ -78,8 +78,8 @@ export function SettingsPanel() {
         return;
       }
       upsertCustomTheme(parsed.theme);
-      // Importé quand même — l'utilisateur reste maître —, mais prévenu
-      // qu'une partie du texte se lira mal.
+      // Imported anyway, the user decides, but warned that part of the text
+      // will be hard to read.
       const defauts = defautsDeContraste(resolveThemeTokens(parsed.theme));
       if (defauts.length > 0) {
         const pire = defauts[0];
@@ -104,8 +104,8 @@ export function SettingsPanel() {
   };
 
   const handleThemeExport = () => {
-    // WebKitGTK n'expose pas toujours navigator.clipboard : textarea +
-    // execCommand, l'implémentation la plus compatible, déclenchée par le clic.
+    // navigator.clipboard is not always exposed: textarea + execCommand, the
+    // most compatible way, triggered by the click.
     try {
       const ta = document.createElement("textarea");
       ta.value = themeToJson(getActiveTheme());
@@ -133,8 +133,6 @@ export function SettingsPanel() {
   const setAutoJoinVoice = useSettingsStore((s) => s.setAutoJoinVoice);
   const enableGifs = useSettingsStore((s) => s.enableGifs);
   const setEnableGifs = useSettingsStore((s) => s.setEnableGifs);
-  const screenShareAudio = useSettingsStore((s) => s.screenShareAudio);
-  const setScreenShareAudio = useSettingsStore((s) => s.setScreenShareAudio);
   const voiceChannelSounds = useSettingsStore((s) => s.voiceChannelSounds);
   const setVoiceChannelSounds = useSettingsStore((s) => s.setVoiceChannelSounds);
   const muteSoundsWhenDeafened = useSettingsStore((s) => s.muteSoundsWhenDeafened);
@@ -196,7 +194,7 @@ export function SettingsPanel() {
   // Tab definitions
   const tabs: { id: SettingsTab; label: string; icon: string }[] = [
     { id: "general", label: t("settings.tabGeneral"), icon: "⚙" },
-    { id: "audio", label: t("settings.tabAudio"), icon: "🎧" },
+    { id: "audio", label: t("common.audio"), icon: "🎧" },
     { id: "channel", label: t("settings.tabChannel"), icon: "#" },
     { id: "advanced", label: t("settings.tabAdvanced"), icon: "🔧" },
   ];
@@ -242,7 +240,7 @@ export function SettingsPanel() {
 
         {/* === GENERAL === */}
         {activeTab === "general" && (<>
-          {/* Apparence — thèmes en fichiers JSON (import/export, cf. §3 de la roadmap) */}
+          {/* Appearance: themes as JSON files (import/export) */}
           <div style={{ background: 'var(--color-surface-container)', borderRadius: 16, padding: 16 }}>
             <div style={{ fontSize: 14, color: 'var(--color-on-surface)', marginBottom: 10 }}>{t("settings.appearance")}</div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -299,7 +297,7 @@ export function SettingsPanel() {
                 );
               })}
             </div>
-            {/* Couleur d'accent : par-dessus le thème, quel qu'il soit. */}
+            {/* Accent colour: on top of the theme, whichever it is. */}
             <div style={{ fontSize: 13, color: 'var(--color-on-surface)', margin: '14px 0 8px' }}>{t("settings.accent")}</div>
             <div role="radiogroup" aria-label={t("settings.accent")} style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
               {[{ id: "theme", hex: null as string | null }, ...ACCENTS_PROPOSES].map((a, i) => {
@@ -329,13 +327,14 @@ export function SettingsPanel() {
                     >
                       {choisi ? "✓" : ""}
                     </button>
-                    {/* Un filet sépare l'accent du thème, le défaut, des pastilles. */}
+                    {/* A thin line separates the accent of the theme, the default,
+                        from the swatches. */}
                     {i === 0 && <span aria-hidden style={{ width: 1, height: 20, background: 'var(--color-outline-variant)' }} />}
                   </Fragment>
                 );
               })}
-              {/* Couleur libre : le sélecteur du système, sous une pastille
-                  arc-en-ciel. Une couleur hors pastilles la montre choisie. */}
+              {/* Free colour: the picker of the system, under a rainbow swatch.
+                  A colour outside the swatches shows it as chosen. */}
               <label
                 title={t("settings.accentCustom")}
                 style={{
@@ -424,16 +423,6 @@ export function SettingsPanel() {
                 <div style={toggleDotStyle(joinMuted)} />
               </button>
             </div>
-
-            <div style={rowStyle}>
-              <div style={{ marginRight: 12 }}>
-                <div style={{ fontSize: 14, color: 'var(--color-on-surface)' }}>{t("settings.screenShareAudio")}</div>
-                <div style={{ fontSize: 12, color: 'var(--color-on-surface-variant)', marginTop: 2 }}>{t("settings.screenShareAudioDesc")}</div>
-              </div>
-              <button onClick={() => setScreenShareAudio(!screenShareAudio)} style={toggleStyle(screenShareAudio)}>
-                <div style={toggleDotStyle(screenShareAudio)} />
-              </button>
-            </div>
           </div>
         </>)}
 
@@ -441,7 +430,7 @@ export function SettingsPanel() {
         {activeTab === "channel" && (<>
           {/* ---- TEXTE ---- */}
           <div style={{ fontWeight: 700, fontSize: 11, color: 'var(--color-on-surface-variant)', letterSpacing: '0.08em', textTransform: 'uppercase', padding: '0 4px 2px' }}>
-            {t("settings.channelTextSection")}
+            {t("common.text")}
           </div>
           {/* Notification slider */}
           <div style={{ background: 'var(--color-surface-container)', borderRadius: 16, padding: 16 }}>
@@ -456,7 +445,7 @@ export function SettingsPanel() {
               return (
                 <div>
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
-                    <div style={{ fontSize: 14, color: 'var(--color-on-surface)' }}>{t("settings.notificationMode")}</div>
+                    <div style={{ fontSize: 14, color: 'var(--color-on-surface)' }}>{t("settings.notifications")}</div>
                     <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--color-primary)' }}>{titles[notificationMode]}</span>
                   </div>
                   <div style={{ position: 'relative', height: 32, display: 'flex', alignItems: 'center', cursor: 'pointer', padding: '0 6px' }}
@@ -499,24 +488,20 @@ export function SettingsPanel() {
 
           {/* ---- VOCAL ---- */}
           <div style={{ fontWeight: 700, fontSize: 11, color: 'var(--color-on-surface-variant)', letterSpacing: '0.08em', textTransform: 'uppercase', padding: '8px 4px 2px' }}>
-            {t("settings.channelVoiceSection")}
+            {t("common.voice")}
           </div>
 
-          {/* Meeting transcription (local whisper) — model + language. The
-              model is fetched on first use; the button just pre-downloads. */}
-          {SUR_ANDROID && (
-            <div style={{ background: 'var(--color-surface-container)', borderRadius: 16, padding: 16 }}>
-              <div style={rowStyle}>
-                <div style={{ marginRight: 12 }}>
-                  <div style={{ fontSize: 14, color: 'var(--color-on-surface)' }}>{t("settings.partagesReseauMobile")}</div>
-                  <div style={{ fontSize: 12, color: 'var(--color-on-surface-variant)', marginTop: 2 }}>{t("settings.partagesReseauMobileDesc")}</div>
-                </div>
-                <button onClick={() => setPartagesVideoReseauMobile(!partagesVideoReseauMobile)} style={toggleStyle(partagesVideoReseauMobile)}>
-                  <div style={toggleDotStyle(partagesVideoReseauMobile)} />
-                </button>
+          <div style={{ background: 'var(--color-surface-container)', borderRadius: 16, padding: 16 }}>
+            <div style={rowStyle}>
+              <div style={{ marginRight: 12 }}>
+                <div style={{ fontSize: 14, color: 'var(--color-on-surface)' }}>{t("settings.partagesReseauMobile")}</div>
+                <div style={{ fontSize: 12, color: 'var(--color-on-surface-variant)', marginTop: 2 }}>{t("settings.partagesReseauMobileDesc")}</div>
               </div>
+              <button onClick={() => setPartagesVideoReseauMobile(!partagesVideoReseauMobile)} style={toggleStyle(partagesVideoReseauMobile)}>
+                <div style={toggleDotStyle(partagesVideoReseauMobile)} />
+              </button>
             </div>
-          )}
+          </div>
           <div style={{ background: 'var(--color-surface-container)', borderRadius: 16, padding: 16 }}>
             <div style={voiceChannelSounds ? { ...rowStyle, marginBottom: 8 } : rowStyle}>
               <div style={{ marginRight: 12 }}>
@@ -545,7 +530,7 @@ export function SettingsPanel() {
             ]).map(renderCueRow)}
           </div>
 
-          {/* ---- SONS D'ÉVÉNEMENTS (toujours actifs, personnalisables) ---- */}
+          {/* ---- EVENT SOUNDS (always on, can be customised) ---- */}
           <div style={{ fontWeight: 700, fontSize: 11, color: 'var(--color-on-surface-variant)', letterSpacing: '0.08em', textTransform: 'uppercase', padding: '8px 4px 2px' }}>
             {t("settings.eventSoundsSection")}
           </div>

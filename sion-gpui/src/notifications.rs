@@ -13,11 +13,11 @@ pub fn should_notify(mode: &str, direct: bool, mention: bool, reply: bool, voice
     }
 }
 
-/// Le robot d'administration de Continuwuity, reconnu à sa partie locale
-/// exacte : `@conduit:`, `@conduwuit:` ou `@continuwuity:`. Le client Tauri
-/// filtre l'expéditeur (`isAdminBot`, `senderId.includes("conduit")`) en plus
-/// de la salle, parce que deux salles peuvent contenir le robot — la salle
-/// d'administration et le MP avec lui — et que l'élection n'en désigne qu'une.
+/// The administration bot of Continuwuity, recognised by its exact local part:
+/// `@conduit:`, `@conduwuit:` or `@continuwuity:`. The sender is checked in
+/// addition to the room, because two rooms may contain the bot (the
+/// administration room and the direct message with it) and the election only
+/// designates one.
 pub fn is_admin_bot(user: &str) -> bool {
     let local = user
         .split(':')
@@ -30,22 +30,21 @@ pub fn is_admin_bot(user: &str) -> bool {
     )
 }
 
-/// Ce qu'on sait du message à annoncer : le salon d'administration élu par le
-/// cœur et la présence du robot dans la salle, comme `isAdminRoomNotif` côté
-/// Tauri (`botDansLaSalle || roomId === findAdminRoom()`).
+/// What is known of the message to announce: the administration room elected by
+/// the core and the presence of the bot in the room.
 #[derive(Clone, Copy)]
 pub struct MessageContext<'a> {
     pub room: &'a str,
     pub admin_room: Option<&'a str>,
     pub bot_present: bool,
     pub sender: &'a str,
-    /// Salon de session de transcription : jamais annoncé ni sonné.
+    /// Transcription session room: never announced nor rung.
     pub transcript: bool,
 }
 
 impl MessageContext<'_> {
-    /// Salon d'administration, salle où répond le robot, message du robot ou
-    /// salon de transcription : rien à annoncer.
+    /// Administration room, room where the bot answers, message of the bot or
+    /// transcription room: nothing to announce.
     pub fn excluded(&self) -> bool {
         self.admin_room == Some(self.room)
             || self.bot_present
@@ -54,14 +53,14 @@ impl MessageContext<'_> {
     }
 }
 
-/// Son de message : même exclusion que l'alerte, sans le réglage de
-/// notification (Tauri ne sonne pas non plus dans le salon d'administration).
+/// Message sound: same exclusion as the alert, without the notification
+/// setting.
 pub fn should_cue(context: MessageContext<'_>) -> bool {
     !context.excluded()
 }
 
-/// Notification système : l'exclusion du salon d'administration d'abord, puis
-/// le réglage (MP, mentions, réponses, salon vocal).
+/// System notification: the exclusion of the administration room first, then
+/// the setting (direct messages, mentions, replies, voice room).
 pub fn should_alert(
     context: MessageContext<'_>,
     mode: &str,
@@ -73,8 +72,8 @@ pub fn should_alert(
     !context.excluded() && should_notify(mode, direct, mention, reply, voice)
 }
 
-/// Message visé par une notification. Ses champs ne sont relus que par le
-/// service Linux (clic, réponse) : ailleurs, `Service::show` refuse.
+/// Message targeted by a notification. Its fields are only read by the Linux
+/// service (click, reply): elsewhere, `Service::show` refuses.
 #[derive(Clone)]
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub struct Target {
@@ -90,8 +89,8 @@ pub struct Service {
 }
 
 impl Service {
-    /// Notifications du bureau disponibles ici (Linux seulement pour
-    /// l'instant) : une annonce qui ne peut pas s'afficher n'est pas faite.
+    /// Desktop notifications available here (Linux only for now): an
+    /// announcement that cannot be shown is not made.
     pub const SUPPORTED: bool = cfg!(target_os = "linux");
 
     #[cfg(target_os = "linux")]
@@ -209,14 +208,14 @@ mod linux {
                     reply = replies.next() => {
                         let Some(reply) = reply else { break };
                         let Ok(args) = reply.args() else { continue };
-                        (args.id, Some(args.text.to_owned()))
+                        (args.id, Some(args.text))
                     }
                     _ = events.closed() => break,
                 };
                 let Some(inner) = weak.upgrade() else { break };
                 let target = inner.targets.lock_or_recover().0.get(&id).cloned();
-                if let Some(target) = target {
-                    if events
+                if let Some(target) = target
+                    && events
                         .send(Event::Notification {
                             target,
                             reply: text,
@@ -226,7 +225,6 @@ mod linux {
                     {
                         break;
                     }
-                }
             }
         });
         Ok(inner)
@@ -234,7 +232,7 @@ mod linux {
 
     impl Inner {
         pub async fn show(&self, title: &str, body: &str, target: Target) -> anyhow::Result<()> {
-            let mut actions = vec!["default", t("download.open")];
+            let mut actions = vec!["default", t("common.open")];
             let mut hints = HashMap::from([
                 ("desktop-entry", Value::from("com.sion.gpui")),
                 ("category", Value::from("im.received")),
@@ -312,14 +310,14 @@ mod tests {
         assert!(transcript.excluded());
         assert!(!should_cue(transcript));
         assert!(!should_alert(transcript, "all", true, true, true, true));
-        // Salon ordinaire : inchangé.
+        // Ordinary room: unchanged.
         let ordinaire = context("!general:sion.test", None, false, "@alice:sion.test");
         assert!(!ordinaire.excluded());
         assert!(should_cue(ordinaire));
     }
 
-    /// Les robots sont reconnus à leur partie locale, jamais à un fragment de
-    /// l'identifiant : `@conduitfan:` n'est pas le robot du serveur.
+    /// The bots are recognised by their local part, never by a fragment of the
+    /// identifier: `@conduitfan:` is not the bot of the server.
     #[test]
     fn admin_bots_are_recognised_by_their_exact_local_part() {
         for bot in [
@@ -341,29 +339,29 @@ mod tests {
         }
     }
 
-    /// Reprise exacte de Tauri : ni notification ni son dans le salon
-    /// d'administration, dans une salle où répond le robot, ni pour un message
-    /// du robot — même en mode « tout » et même pour un MP.
+    /// Neither a notification nor a sound in the administration room, in a room
+    /// where the bot answers, nor for a message of the bot, even in the
+    /// "everything" mode and even for a direct message.
     #[test]
     fn the_admin_room_and_the_bot_never_alert_or_ring() {
         let admin_room = context("!admin", Some("!admin"), true, "@greg:sion.test");
         assert!(!should_alert(admin_room, "all", true, true, true, true));
         assert!(!should_cue(admin_room));
 
-        // Le MP avec le robot : l'élection ne désigne que la salle admin, mais
-        // l'expéditeur suffit à faire taire l'alerte.
+        // Direct message with the bot: the election only designates the admin
+        // room, but the sender is enough to silence the alert.
         let bot_sender = context("!mp-robot", Some("!admin"), false, "@conduit:sion.test");
         assert!(!should_alert(bot_sender, "all", true, true, true, true));
         assert!(!should_cue(bot_sender));
 
-        // Une salle où le robot répond aux commandes : même un humain n'y
-        // déclenche rien.
+        // A room where the bot answers the commands: even a human triggers
+        // nothing there.
         let bot_room = context("!mp-robot", Some("!admin"), true, "@camille:sion.test");
         assert!(!should_alert(bot_room, "all", true, true, true, true));
         assert!(!should_cue(bot_room));
 
-        // Un salon ordinaire garde le réglage : le son passe, l'alerte suit le
-        // mode.
+        // An ordinary room keeps the setting: the sound plays, the alert
+        // follows the mode.
         let normal = context("!general", Some("!admin"), false, "@camille:sion.test");
         assert!(should_cue(normal));
         assert!(!should_alert(normal, "all", false, false, false, false));

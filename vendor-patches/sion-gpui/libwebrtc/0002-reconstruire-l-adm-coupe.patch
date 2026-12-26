@@ -15,8 +15,8 @@ index 422ea00..dc7e6c3 100644
          self.sys_handle.audio_device().release_platform_adm()
      }
  
-+    /// Sion : reconstruit l'ADM de la plateforme quand le serveur audio a
-+    /// coupé sa connexion, puis reprend la lecture et la capture en cours.
++    /// Sion: rebuilds the ADM of the platform when the audio server cut its
++    /// connection, then resumes the playback and the capture in progress.
 +    pub fn restart_platform_adm(&self) -> bool {
 +        self.sys_handle.audio_device().restart_platform_adm()
 +    }
@@ -32,8 +32,8 @@ index 8e50457..7ed57ad 100644
          fn release_platform_adm(&self);
          fn platform_adm_ref_count(&self) -> i32;
          fn is_platform_adm_active(&self) -> bool;
-+        // Sion : reconstruit l'ADM de la plateforme (connexion au serveur
-+        // audio coupée) et reprend la lecture et la capture en cours.
++        // Sion: rebuilds the ADM of the platform (connection to the audio
++        // server cut) and resumes the playback and the capture in progress.
 +        fn restart_platform_adm(&self) -> bool;
      }
  

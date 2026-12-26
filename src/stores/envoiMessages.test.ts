@@ -1,5 +1,4 @@
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { definirMoteur } from "../services/moteur";
+import { beforeEach, expect, it, vi } from "vitest";
 import { fusionnerEchos } from "./echosMessages";
 
 const envois = vi.hoisted(() => ({ texte: vi.fn(), reponse: vi.fn() }));
@@ -13,17 +12,14 @@ vi.mock("../services/voiceChannelSounds", () => ({ playPokeCue: vi.fn() }));
 vi.mock("../services/adminCommandService", () => ({ findAdminRoom: vi.fn() }));
 vi.mock("./useAppStore", () => ({ useAppStore: { getState: () => ({}), subscribe: vi.fn() } }));
 vi.mock("./useSettingsStore", () => ({ useSettingsStore: { getState: () => ({}), subscribe: vi.fn() } }));
-vi.mock("../utils/messageCache", () => ({ setCachedRoom: vi.fn(), appendCachedEventIds: vi.fn(), clearCache: vi.fn() }));
 vi.mock("@tauri-apps/plugin-log", () => ({ info: vi.fn() }));
 
 import { useMatrixStore } from "./useMatrixStore";
 beforeEach(() => {
-  definirMoteur("rust");
   envois.texte.mockReset(); envois.reponse.mockReset();
   useMatrixStore.getState().reset();
   useMatrixStore.setState({ currentUserId: "@moi:hs" });
 });
-afterEach(() => definirMoteur("js"));
 function attente() {
   let resolve!: (resultat: { event_id: string }) => void;
   let reject!: (erreur: Error) => void;

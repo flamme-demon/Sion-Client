@@ -52,8 +52,8 @@ def main():
     args = parser.parse_args()
     destination = ROOT / "sion-gpui/artifacts/video-native"
     destination.mkdir(parents=True, exist_ok=True)
-    # Aucun programme ffmpeg : le reel de mesure est un artefact produit une
-    # fois (ou fourni par --fixture), comme les fixtures des contrôles.
+    # No ffmpeg program: the measuring reel is an artifact produced once (or
+    # given with --fixture), like the fixtures of the checks.
     video = args.fixture or destination / "benchmark-1080p.mkv"
     if not video.is_file():
         raise SystemExit(f"Reel de mesure absent : {video} (fournir --fixture)")

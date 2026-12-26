@@ -1,8 +1,10 @@
 import type { ChatMessage } from "../types/matrix";
 
-/** Un fil complet peut arriver avant l'accusé HTTP, ou entre deux envois.
- *  Seuls les échos encore absents du fil sont gardés ; jamais de comparaison
- *  par texte, car deux messages identiques peuvent être envoyés de suite. */
+/**
+ * A complete thread may arrive before the HTTP acknowledgement, or between two
+ * sendings. Only the echoes still missing from the thread are kept; never
+ * compared by text, since two identical messages may be sent in a row.
+ */
 export function fusionnerEchos(avant: ChatMessage[], fil: ChatMessage[]): ChatMessage[] {
   const ids = new Set(fil.map((m) => m.eventId ?? m.id));
   const transactions = new Set(fil.filter((m) => m.transactionId).map((m) => `${m.senderId}/${m.transactionId}`));
@@ -12,8 +14,11 @@ export function fusionnerEchos(avant: ChatMessage[], fil: ChatMessage[]): ChatMe
   return echos.length ? [...fil, ...echos] : fil;
 }
 
-/** L'accusé fournit un vrai ID : le message reste visible sans attendre la
- *  synchro. Si elle l'a déjà remplacé, on conserve son contenu serveur. */
+/**
+ * The acknowledgement gives a real ID: the message stays visible without
+ * waiting for the synchronisation. If that has already replaced it, its server
+ * content is kept.
+ */
 export function confirmerEcho(messages: ChatMessage[], transaction: string, eventId: string): ChatMessage[] {
   const echo = messages.find((m) => m.localEcho && m.transactionId === transaction);
   if (!echo) return messages;

@@ -44,7 +44,7 @@ def main():
         def command(action, **fields):
             (f.profile/"preview-inline-command.json").write_text(json.dumps({"action":action,**fields}))
         def measured(key):
-            """Borne volatile : chat.rs purge `file-`/`message-` à chaque frame."""
+            """Volatile bounds: chat.rs purges `file-`/`message-` at each frame."""
             for _ in range(80):
                 try:
                     return f.bounds(key)
@@ -110,7 +110,8 @@ def main():
         report["last_frame_seek"]=state()
         f.capture("end-paused")
         f.click("inline-pause-row")
-        # Fin de la vidéo : retour à l'aperçu et à son ▶ rond, sans croix.
+        # End of the video: back to the preview and its round ▶, without a close
+        # button.
         f.wait(lambda:state() is None,"The finished video did not go back to its poster")
         f.wait(lambda:"video-inline-file" in f.load("preview-layout.json"),"Poster play button missing after the end")
         f.capture("ended-poster")
@@ -143,10 +144,9 @@ def main():
         command("wide-sidebar")
         f.wait(lambda:f.bounds("workspace")[2]==1200. and f.bounds("channels")[2]>=420.,"Wide sidebar fixture did not apply")
         header=f.bounds("header")
-        # Le bouton « membres » n'est plus le dernier de l'en-tête : le menu du
-        # salon (⋯) occupe le bord droit. On vise l'icône par sa distance au
-        # bord et on vérifie que le panneau s'ouvre, au lieu d'un -22 qui
-        # tombait sur le menu.
+        # The "members" button is not the last one of the header: the room menu
+        # (⋯) takes the right edge. The icon is targeted by its distance to the
+        # edge and the opening of the panel is checked.
         for offset in (40, 56, 72):
             f.point(header[0]+header[2]-offset,header[1]+header[3]/2)
             f.xdo("click",1)
@@ -166,7 +166,7 @@ def main():
             b=f.bounds(control)
             assert c[0]<=b[0] and b[0]+b[2]<=c[0]+c[2]+1,(control,b,c)
         header=f.bounds("header")
-        # Refermer : même icône (le ⋯ occupe le bord droit, comme à l'ouverture).
+        # Close: same icon (the ⋯ takes the right edge, as when opening).
         for offset in (40, 56, 72):
             f.point(header[0]+header[2]-offset,header[1]+header[3]/2)
             f.xdo("click",1)
@@ -210,8 +210,9 @@ def main():
         assert not state()["fullscreen"] and not state()["paused"]
         f.click("inline-close-row")
         f.wait(lambda:state() is None,"Closing retained the player")
-        # La trace est republiée à chaque frame : attendre la ligne avant de
-        # comparer sa hauteur, sinon une lecture en pleine purge la croit absente.
+        # The trace is published again at each frame: wait for the line before
+        # comparing its height, or a reading in the middle of the purge believes
+        # it missing.
         f.wait(lambda:"file-inline-48" in f.load("preview-layout.json"),"Attachment row missing after closing")
         assert measured("file-inline-48") == before,"Closing changed the attachment height"
         f.capture("closed")

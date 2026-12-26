@@ -23,7 +23,7 @@ class _Info(ctypes.Structure):
 
 
 def media(path):
-    """Durée et types de flux par le module natif, jamais par ffprobe."""
+    """Duration and stream types from the native module, never from ffprobe."""
     module = ctypes.CDLL(str(MODULE), mode=os.RTLD_NOW | os.RTLD_LOCAL | os.RTLD_DEEPBIND)
     info = _Info()
     error = ctypes.create_string_buffer(2048)
@@ -55,19 +55,18 @@ def exercise(window, process, log, destination):
             state='indisponible'
         try:
             f.capture('wait-failed')
-        except Exception as error:  # fenêtre disparue (plantage) : le message prime
+        except Exception as error:  # window gone (crash): the message comes first
             state+=f' ; capture impossible : {error!r}'
         raise AssertionError(f'{message} ; état : {state}')
     def click(name, parent=None, effect=None, error='Contrôle sans effet : '):
         if not name.startswith('video-'):
             return f.click(name, parent)
-        # `preview-layout.json` est réécrit pendant chaque trame : une lecture
-        # peut tomber au milieu d'une écriture. Le rectangle d'un contrôle est
-        # écrit par sa propre peinture, donc une lecture qui le contient est
-        # utilisable même si la trame n'est pas terminée. On clique, puis on
-        # vérifie l'effet et on reclique : exiger deux lectures identiques
-        # échouait sous Lavapipe (~2 trames/s) parce que la seconde tombait
-        # toujours dans la peinture suivante.
+        # `preview-layout.json` is rewritten during each frame: a reading may
+        # fall in the middle of a write. The rectangle of a control is written
+        # by its own paint, so a reading that holds it can be used even if the
+        # frame is not finished. Click, then check the effect and click again:
+        # requiring two identical readings failed under Lavapipe (~2 frames/s)
+        # because the second always fell in the next paint.
         for _ in range(6):
             for _ in range(40):
                 try:
@@ -99,10 +98,10 @@ def exercise(window, process, log, destination):
     def focused(field):
         return lambda: bool(video()) and video()['focus'][field] is True
     def switch_auto(enabled):
-        # La ligne « video-import-auto » est republiée à chaque trame ; son
-        # interrupteur de 44 px occupe son extrémité droite. Attendre deux
-        # trames aux mêmes bornes avant de viser : un premier rendu peut
-        # précéder le centrage de la modale, et le clic manquerait alors.
+        # The "video-import-auto" line is published again at each frame; its 44
+        # px switch takes its right end. Wait for two frames with the same
+        # bounds before aiming: a first render may come before the dialog is
+        # centred, and the click would miss.
         for _ in range(6):
             wait(lambda:video() and video()['request'] is None,'Bascule pendant une requête')
             if video().get('auto_import') == enabled: break
@@ -140,13 +139,13 @@ def exercise(window, process, log, destination):
         wait(lambda:video() and video()['ready'] is True and video()['request'] is None,'Détection indisponible')
         switch_auto(not manual)
     def fill(key, text, closes=False):
-        # La modale est repeinte à chaque frappe (~2 trames/s sous Lavapipe) :
-        # les touches sont traitées en file et un long URL met plusieurs
-        # secondes à apparaître. Attendre la valeur exacte, puis retenter la
-        # saisie entière si le champ a perdu le focus ; jamais l'accepter
-        # partielle. En automatique, l'import peut fermer la modale avant la
-        # trame qui publierait la valeur : la pièce jointe en attente prouve
-        # alors que la saisie a bien été prise.
+        # The dialog is repainted at each keystroke (~2 frames/s under
+        # Lavapipe): the keys are handled in a queue and a long URL takes
+        # several seconds to appear. Wait for the exact value, then type it all
+        # again if the field lost the focus; never accept it partial. In
+        # automatic mode, the import may close the dialog before the frame that
+        # would publish the value: the pending attachment then proves that the
+        # typing was taken.
         field={'video-url':'url'}[key]
         for _ in range(4):
             if not focused(field)():
@@ -183,14 +182,14 @@ def exercise(window, process, log, destination):
         try:
             wait(lambda:video() and video()['info'] is not None and video()['request'] is None,'Analyse absente')
         except AssertionError as error:
-            # Le texte de la sonde (ex. « Sortie du processus trop
-            # volumineuse ») est la cause à rapporter, pas seulement l'absence.
+            # The text of the probe (e.g. "Process output too large") is the
+            # cause to report, not only the absence.
             current=video() or {}
             raise AssertionError(f'{error} : erreur={current.get("error")!r} phase={current.get("phase")!r}') from error
     def geometry(name):
-        # Après un redimensionnement, une trame peut être rendue sans la
-        # modale : un simple mouvement de souris force un repaint (le fond ne
-        # ferme la modale qu'au clic), puis on attend les quatre bornes.
+        # After a resize, a frame may be rendered without the dialog: a mere
+        # mouse move forces a repaint (the background only closes the dialog on
+        # a click), then wait for the four bounds.
         deadline=time.monotonic()+4
         layout={}
         while time.monotonic()<deadline:
@@ -206,9 +205,8 @@ def exercise(window, process, log, destination):
         assert 'video-import-dialog' in layout, ('modale absente', name, sorted(layout)[:12], len(layout))
         missing=[key for key in ('video-cancel','video-download') if key not in layout]
         assert not missing, ('contrôles absents', name, missing)
-        # Lecture atomique : la disposition est réécrite à chaque trame, et une
-        # trame de redimensionnement peut omettre l'overlay ; mélanger deux
-        # lectures donnait des KeyError aléatoires.
+        # Atomic reading: the layout is rewritten at each frame, and a resize
+        # frame may omit the overlay; mixing two readings gave random KeyErrors.
         dialog,footer,body=layout['video-import-dialog'],layout['video-import-footer'],layout['video-import-body']
         workspace=layout['workspace']
         assert 490<=dialog[2]<=501 and dialog[3]<=workspace[3]-31,(dialog,workspace)
@@ -228,15 +226,15 @@ def exercise(window, process, log, destination):
         wait(lambda:f.status()['frame']>=frame,'Rendu non achevé')
     calls_path=Path(os.environ['SION_GPUI_TEST_YTDLP']).with_suffix('.calls')
     def calls(): return [json.loads(x) for x in calls_path.read_text().splitlines()]
-    # Le journal du faux yt-dlp est partagé entre les scénarios FR et EN :
-    # les gardes « avant consentement » ne regardent que ce scénario.
+    # The log of the fake yt-dlp is shared between the FR and EN scenarios: the
+    # "before consent" guards only look at this scenario.
     session_start=len(calls())
     def is_probe(call):
         args=call.get('args',[])
         return '--print' in args or '--dump-json' in args
     def no_import_work():
-        # Brouillons en cours (découpe, conversion) et vidéo téléchargée pour
-        # le découpeur, avec son dossier de travail : rien ne doit survivre.
+        # Running drafts (trim, conversion) and video downloaded for the
+        # trimmer, with its working folder: nothing may survive.
         imports=f.profile/'cache/imports'
         return (not any((f.profile/'drafts').glob('video-import-*'))
                 and not (imports.is_dir() and any(imports.iterdir())))
@@ -245,8 +243,9 @@ def exercise(window, process, log, destination):
         current=video()
         return bool(current) and current.get('source') is not None and current['request'] is None
     def drag(record, dx):
-        """Glisse une poignée du découpeur par un vrai geste souris, sur un
-        rectangle stable (deux lectures identiques)."""
+        """Drags a handle of the trimmer with a real mouse action, on a stable
+        rectangle (two identical readings).
+        """
         for _ in range(60):
             try:
                 b=f.load('preview-layout.json')[record]
@@ -262,11 +261,12 @@ def exercise(window, process, log, destination):
             f.xdo('mousemove','--window',window,round(x+dx*step/8),round(y));time.sleep(.05)
         f.xdo('mouseup',1);time.sleep(.3)
     def attach(tag=None):
-        """« Importer » ouvre le découpeur sur la vidéo entière, toute
-        sélectionnée ; seul « Joindre » ajoute l'extrait au brouillon."""
+        """"Import" opens the trimmer on the whole video, all selected; only
+        "Attach" adds the excerpt to the draft.
+        """
         wait(trimmer_ready,'Découpeur absent après le téléchargement',30)
         assert not files(),'Pièce jointe ajoutée avant « Joindre »'
-        # La source arrive avant la trame qui peint le découpeur.
+        # The source arrives before the frame that paints the trimmer.
         keys=('video-trim-screen','board-trim-overview','board-trim-lane','video-attach','video-excerpt-size')
         def painted():
             layout=f.load('preview-layout.json')
@@ -322,7 +322,7 @@ def exercise(window, process, log, destination):
             f.xdo('click',5); time.sleep(.12)
         time.sleep(.6)
     def bar_ink(png,rect):
-        """Pixels de la bande droite du corps qui diffèrent du fond du corps."""
+        """Pixels of the right band of the body that differ from its background."""
         image=Image.open(png).convert('L');pixels=image.load()
         x0=max(0,int(rect[0]+rect[2]-7));x1=min(image.width,int(rect[0]+rect[2]-1))
         y0=max(0,int(rect[1]+4));y1=min(image.height,int(rect[1]+rect[3]-4))
@@ -350,8 +350,8 @@ def exercise(window, process, log, destination):
     probe_args=probes[-1]['args']
     assert '--simulate' in probe_args and '--print' in probe_args and '--dump-json' not in probe_args,probe_args
     assert '--output-na-placeholder' in probe_args and '--ignore-config' in probe_args,probe_args
-    # Erreur courte : vrai clic Analyser sur une source en échec ; 5 crans ne
-    # déplacent ni le champ ni l'erreur, le pied reste fixe et la course est nulle.
+    # Short error: real Analyse click on a failing source; 5 notches move neither
+    # the field nor the error, the footer stays fixed and the travel is zero.
     fill('video-url','https://sion.test/failure');click('video-analyze', effect=analyze_started)
     wait(lambda:video()['error'] and video()['request'] is None,'Erreur non rendue')
     before=snapshot('video-url','video-error','video-import-footer','video-import-body')
@@ -371,16 +371,15 @@ def exercise(window, process, log, destination):
         close();(destination/'report.json').write_text(json.dumps({'english':True,'formats':4,'scroll':True}));return
     for width,height in [(950,650),(800,650)]:
         f.xdo('windowsize','--sync',window,width,height)
-        # La modale n'est réenregistrée qu'à la trame qui suit le
-        # redimensionnement : attendre que la disposition peigne la nouvelle
-        # taille avant de lire ses bornes.
+        # The dialog is only recorded again on the frame after the resize: wait
+        # until the layout paints the new size before reading its bounds.
         wait(lambda width=width,height=height: f.bounds('workspace')[2:]==[float(width),float(height)], 'Fenêtre non repeinte après redimensionnement')
         geometry(f'formats-{width}')
     f.xdo('windowsize','--sync',window,1440,900)
     wait(lambda: f.bounds('workspace')[2:]==[1440.0,900.0], 'Fenêtre non restaurée')
-    # La modale n'est repeinte qu'après le redimensionnement : attendre que sa
-    # boîte soit recentrée sur la nouvelle largeur, sinon le clic suivant vise
-    # les bornes de l'ancienne trame et peut tomber sur le voile (qui ferme).
+    # The dialog is only repainted after the resize: wait until its box is
+    # centred on the new width, or the next click aims at the bounds of the old
+    # frame and may fall on the veil (which closes).
     def restored():
         layout=f.load('preview-layout.json')
         dialog,workspace=layout['video-import-dialog'],layout['workspace']
@@ -392,11 +391,11 @@ def exercise(window, process, log, destination):
     wait(lambda:video() and video()['phase']=='download' and video()['progress'] is not None,'Progression absente')
     assert not files(),'Envoi ou ajout avant la fin du téléchargement'
     wait(trimmer_ready,'Découpeur absent après le téléchargement',30)
-    # Par défaut, toute la vidéo est sélectionnée.
+    # By default, the whole video is selected.
     wait(lambda:trim().get('duration',0)>3,'Découpeur sans durée')
     assert trim()['start']==0 and abs(trim()['end']-trim()['duration'])<0.01,trim()
     assert abs(video()['source']['duration']-trim()['duration'])<0.01,(video()['source'],trim())
-    # La source arrive une trame avant que la modale s'élargisse au découpeur.
+    # The source arrives one frame before the dialog widens for the trimmer.
     wait(lambda:595<=f.load('preview-layout.json')['video-import-dialog'][2]<=601,'Largeur du découpeur')
     attach('trimmer-default')
     imported=files()[0]
@@ -408,8 +407,8 @@ def exercise(window, process, log, destination):
     click('remove-attachment-'+imported['id']);wait(lambda:not files(),'Retrait sans effet')
     wait(lambda:not Path(imported['path']).exists(),'Fichier privé conservé après retrait')
 
-    # Import automatique : un lien reconnu sonde puis télécharge seul, sans
-    # bouton « Analyser » ni confirmation de la liste.
+    # Automatic import: a recognised link probes then downloads by itself,
+    # without an "Analyse" button or a confirmation of the list.
     open_dialog(manual=False)
     assert video()['auto_import'] is True,video()
     assert 'video-analyze' not in f.load('preview-layout.json'),'Bouton Analyser visible en automatique'
@@ -427,9 +426,9 @@ def exercise(window, process, log, destination):
     f.capture('auto-imported-draft')
     click('remove-attachment-'+auto_file['id']);wait(lambda:not files(),'Retrait sans effet')
 
-    # Lien saisi aussitôt la modale ouverte, pendant la détection de yt-dlp
-    # (lente au premier lancement) : le champ l'accepte, la détection n'est
-    # pas annulée, et l'import automatique part dès qu'elle répond.
+    # Link typed as soon as the dialog opens, during the detection of yt-dlp
+    # (slow at the first start): the field accepts it, the detection is not
+    # cancelled, and the automatic import starts as soon as it answers.
     config_file=Path(os.environ['SION_GPUI_TEST_YTDLP']).with_suffix('.json')
     config=json.loads(config_file.read_text())
     config_file.write_text(json.dumps({**config,'version_delay':4}))
@@ -450,8 +449,8 @@ def exercise(window, process, log, destination):
     assert len([c for c in early if is_probe(c)])==1,('une sonde attendue',early)
     click('remove-attachment-'+files()[0]['id']);wait(lambda:not files(),'Retrait sans effet')
 
-    # Au-delà du plafond, l'automatique rend la main : la liste reste et aucun
-    # téléchargement ne part avant le clic sur « Importer ».
+    # Beyond the limit, the automatic mode gives control back: the list stays
+    # and no download starts before the click on "Import".
     open_dialog(manual=False)
     mark=len(calls())
     fill('video-url','https://sion.test/oversize')
@@ -468,10 +467,9 @@ def exercise(window, process, log, destination):
     assert 'audio' in kinds and abs(duration-4)<0.2,('remux confirmé invalide',duration,kinds)
     click('remove-attachment-'+oversized['id']);wait(lambda:not files(),'Retrait sans effet')
 
-    # Instagram : première analyse anonyme, refus réel, puis relance consentie
-    # d'un clic sur un navigateur, avec un profil explicite saisi sous
-    # « Avancé ». Les deux flux de téléchargement doivent recevoir exactement
-    # la même source.
+    # Instagram: first anonymous analysis, real refusal, then a new run agreed
+    # to by a click on a browser, with an explicit profile typed under
+    # "Advanced". Both download streams must receive exactly the same source.
     refusal={'Instagram demande une connexion pour cette publication.',
              'Instagram requires a login for this post.'}
     access_denied={"Ce profil Edge n'est pas connecté à Instagram. Connecte-toi à Instagram dans ce profil puis réessaie, ou choisis-en un autre.",
@@ -483,11 +481,11 @@ def exercise(window, process, log, destination):
     assert video()['browser_authorized'] is False,video()
     no_cookie_before_opt_in()
     assert url_arguments(instagram_calls()[-1])==[instagram],instagram_calls()[-1]
-    # Une seule lecture complète (le pied est peint après le corps : une
-    # relecture peut tomber au milieu d'une trame).
+    # A single complete reading (the footer is painted after the body: a second
+    # reading may fall in the middle of a frame).
     layout=snapshot('video-browser-panel','video-browser-chrome','video-browser-advanced','video-attach-local')
-    # Un seul message (le titre du panneau), le profil replié sous « Avancé »,
-    # et pas de bouton « Importer » sans rien à importer.
+    # A single message (the title of the panel), the profile folded under
+    # "Advanced", and no "Import" button when there is nothing to import.
     assert 'video-error' not in layout,'Refus affiché deux fois'
     assert 'video-browser-profile' not in layout,'Profil déplié sans « Avancé »'
     assert 'video-download' not in layout,'« Importer » sans analyse'
@@ -498,7 +496,7 @@ def exercise(window, process, log, destination):
     f.key('ctrl+a');f.xdo('type','--clearmodifiers','--delay',20,'Profil 1')
     wait(lambda:bool(video()) and video()['profile_set'] is True,'Profil navigateur non saisi')
     mark=len(calls())
-    # Le clic sur le navigateur est le consentement : il relance aussitôt.
+    # The click on the browser is the consent: it starts again at once.
     click('video-browser-chrome', effect=analyze_started)
     assert video()['browser']=='chrome',video()
     wait(lambda:video() and video()['info'] is not None and video()['request'] is None,'Analyse navigateur absente')
@@ -523,8 +521,8 @@ def exercise(window, process, log, destination):
     chosen=files()[0]
     click('remove-attachment-'+chosen['id']);wait(lambda:not files(),'Retrait sans effet')
 
-    # Paramètres de partage et fragment : seule l'URL canonique validée part
-    # vers yt-dlp ; le profil reste facultatif.
+    # Sharing parameters and fragment: only the validated canonical URL goes to
+    # yt-dlp; the profile stays optional.
     marked='https://www.instagram.com/reels/SyntheticReel2/?igsh=tracking#fragment'
     open_dialog();fill('video-url',marked);click('video-analyze', effect=analyze_started)
     wait(lambda:video() and video()['error'] and video()['request'] is None,'Refus Instagram non rendu')
@@ -538,8 +536,8 @@ def exercise(window, process, log, destination):
     assert '#' not in str(probes[-1]['args']) and '?' not in str(probes[-1]['args']),probes[-1]
     close()
 
-    # Refus d'audience même authentifié : message lisible, aucune relance
-    # automatique et aucun téléchargement lancé.
+    # Refusal by audience even when signed in: readable message, no automatic
+    # new run and no download started.
     open_dialog();fill('video-url','https://www.instagram.com/reels/denied/')
     click('video-analyze', effect=analyze_started)
     wait(lambda:video() and video()['error'] and video()['request'] is None,'Refus Instagram non rendu')
@@ -556,7 +554,7 @@ def exercise(window, process, log, destination):
     f.capture('instagram-browser-denied')
     close()
 
-    # Changer l'URL annule la relance en cours et efface le consentement.
+    # Changing the URL cancels the running attempt and erases the consent.
     open_dialog();fill('video-url','https://www.instagram.com/reels/delayed-probe')
     click('video-analyze', effect=analyze_started)
     wait(lambda:video() and video()['error'] and video()['request'] is None,'Refus Instagram non rendu')
@@ -574,9 +572,9 @@ def exercise(window, process, log, destination):
         and video()['url']=='https://www.instagram.com/reels/delayed-probex',('Résultat tardif',video())
     close()
 
-    # Rouvrir la même URL ne réutilise jamais le consentement précédent : le
-    # dernier navigateur qui a marché pour Instagram (Vivaldi) est seulement
-    # présélectionné, rien ne part avant un clic.
+    # Opening the same URL again never reuses the previous consent: the last
+    # browser that worked for Instagram (Vivaldi) is only preselected, nothing
+    # starts before a click.
     mark=len(calls())
     open_dialog();fill('video-url',instagram);click('video-analyze', effect=analyze_started)
     wait(lambda:video() and video()['error'] and video()['request'] is None,'Refus Instagram non rendu')
@@ -584,7 +582,8 @@ def exercise(window, process, log, destination):
     assert video()['video_sites']=={'instagram':{'browser':'vivaldi','profile':False,'always':False}},video()
     assert not [c for c in calls()[mark:] if cookie_source(c) is not None],'Consentement navigateur réutilisé'
     assert url_arguments(instagram_calls()[-1])==[instagram],instagram_calls()[-1]
-    # Repli local : même sélecteur que le trombone, sans envoi ni import.
+    # Local fallback: same picker as the paperclip, without sending or
+    # importing.
     picker=f.profile/'preview-attachment-picker.json';picker.unlink(missing_ok=True)
     click('video-attach-local');wait(lambda:video() is None,'Repli local sans fermeture')
     assert picker.is_file(),'Sélecteur de fichiers non ouvert'
@@ -593,10 +592,10 @@ def exercise(window, process, log, destination):
     assert not files(),'Repli local a ajouté un fichier sans choix'
     f.capture('instagram-attach-local')
 
-    # TikTok, navigateur à plusieurs profils : la liste s'affiche et rien ne
-    # part avant le clic sur un profil. Le profil qui marche est retenu pour
-    # TikTok seulement, et « Toujours » fait passer la vidéo TikTok suivante
-    # directement par lui, sans essai anonyme ni question.
+    # TikTok, browser with several profiles: the list is shown and nothing
+    # starts before the click on a profile. The profile that works is kept for
+    # TikTok only, and "Always" sends the next TikTok video directly through it,
+    # without an anonymous attempt or a question.
     tiktok='https://www.tiktok.com/@sion.test/video/7300000000000000001'
     tiktok_refusal={'TikTok demande une connexion pour cette publication.',
                     'TikTok requires a login for this post.'}
@@ -633,24 +632,24 @@ def exercise(window, process, log, destination):
     layout=snapshot('video-browser-using','video-browser-change')
     assert 'video-browser-panel' not in layout,'Question reposée malgré « Toujours »'
     f.capture('tiktok-always')
-    # « Changer » rouvre le choix sans rien relancer.
+    # "Change" opens the choice again without starting anything.
     mark=len(calls())
     click('video-browser-change', effect=lambda:video()['info'] is None)
     snapshot('video-browser-panel','video-browser-brave')
     time.sleep(.4)
     assert not calls()[mark:],('« Changer » a relancé yt-dlp',calls()[mark:])
     close()
-    # Instagram n'a pas « Toujours » : son refus repose la question.
+    # Instagram has no "Always": its refusal asks again.
     mark=len(calls())
     open_dialog();fill('video-url',instagram);click('video-analyze', effect=analyze_started)
     wait(lambda:video() and video()['error'] and video()['request'] is None,'Refus Instagram non rendu')
     assert not [c for c in calls()[mark:] if cookie_source(c) is not None],'Profil TikTok utilisé pour Instagram'
     close()
-    # X sert aux visiteurs sans compte une « pierre tombale » muette pour un
-    # tweet sensible ou restreint, que yt-dlp traduit en « No video could be
-    # found in this tweet » : le choix du navigateur s'ouvre, avec le titre
-    # prudent (réservé aux comptes connectés, ou sans vidéo), sans cookies
-    # lus ni jargon de yt-dlp affiché.
+    # X gives visitors without an account a silent "tombstone" for a sensitive
+    # or restricted post, which yt-dlp translates as "No video could be found in
+    # this tweet": the choice of the browser opens, with the careful title
+    # (reserved to signed-in accounts, or without a video), without reading
+    # cookies or showing yt-dlp jargon.
     tweet='https://x.com/sion_test/status/2134728555065991668?s=20'
     mark=len(calls())
     open_dialog();fill('video-url',tweet);click('video-analyze', effect=analyze_started)
@@ -658,18 +657,18 @@ def exercise(window, process, log, destination):
     assert video()['error'] in {'X demande une connexion pour cette publication.',
                                 'X requires a login for this post.'},video()['error']
     assert video()['browser_site']=='x' and video()['browser_hidden'] is True,video()
-    # (Bornes périmées gardées par preview-layout.json : l'absence du
-    # bandeau d'erreur se vérifie sur la capture.)
+    # (Stale bounds kept by preview-layout.json: the absence of the error banner
+    # is checked on the capture.)
     snapshot('video-browser-panel','video-browser-title','video-browser-firefox')
     assert not [c for c in calls()[mark:] if cookie_source(c) is not None],'Cookies lus sans choix pour X'
     f.capture('x-hidden-tweet')
     close()
-    # Paramètres › Modèles et outils : les deux sites retenus, sans nom ni
-    # dossier de profil dans les préférences lisibles. « Toujours » se
-    # décoche depuis la ligne, « Oublier » n'efface que son site.
+    # Settings › Models and tools: both remembered sites, without the name or
+    # folder of a profile in the readable preferences. "Always" is unticked from
+    # the line, "Forget" only erases its site.
     def sites(): return f.load('preferences.json').get('video_sites',{})
-    # (Hors « video-* », `click` ne vérifie pas d'effet : attentes explicites,
-    # les préférences s'écrivent 500 ms après le dernier changement.)
+    # (Outside "video-*", `click` checks no effect: explicit waits, the
+    # preferences are written 500 ms after the last change.)
     click('profile-settings')
     wait(lambda:'settings-nav-tools' in f.load('preview-layout.json'),'Paramètres non ouverts')
     click('settings-nav-tools')
@@ -685,8 +684,8 @@ def exercise(window, process, log, destination):
     f.capture('video-sites-settings-after')
     f.key('Escape');wait(lambda:'settings-nav-tools' not in f.load('preview-layout.json'),'Paramètres non fermés')
 
-    # Vidéo longue : aucune plage à saisir avant le téléchargement ; la vidéo
-    # entière s'ouvre dans le découpeur, et l'extrait se choisit au glisser.
+    # Long video: no range to type before the download; the whole video opens in
+    # the trimmer, and the excerpt is chosen by dragging.
     open_dialog();probe('https://sion.test/long')
     layout=f.load('preview-layout.json')
     assert 'video-start' not in layout and 'video-end' not in layout,'Champs Début/Fin encore affichés'
@@ -709,8 +708,8 @@ def exercise(window, process, log, destination):
         lane=f.load('preview-layout.json')['board-trim-lane'];view=trim()['view']
         x=lane[0]+lane[2]*(seconds-view[0])/(view[1]-view[0])
         f.xdo('mousemove','--window',window,round(x),round(lane[1]+lane[3]/2))
-    # Un clic pose le curseur et rend le clavier au découpeur : I fixe le
-    # début, Maj+→ avance d'une seconde, O fixe la fin.
+    # A click places the cursor and gives the keyboard back to the trimmer: I
+    # sets the start, Shift+→ moves one second forward, O sets the end.
     target=trim()['start']+(trim()['end']-trim()['start'])*.4
     point_lane(target);f.xdo('click',1)
     wait(lambda:abs(trim()['cursor']-target)<.6,'Clic sans curseur')
@@ -719,8 +718,8 @@ def exercise(window, process, log, destination):
     f.key('shift+Right');f.key('shift+Right')
     wait(lambda:abs(trim()['cursor']-(cursor+2))<.01,'Maj+→ ne déplace pas le curseur')
     f.key('o');wait(lambda:abs(trim()['end']-(cursor+2))<.01,'O ne fixe pas la fin')
-    # Molette sur la piste : zoom autour du pointeur et cadre dans la
-    # mini-carte ; « Tout voir » revient à toute la vidéo.
+    # Wheel on the track: zoom around the pointer and frame in the mini map;
+    # "See all" goes back to the whole video.
     point_lane(cursor+1);f.xdo('click',4);f.xdo('click',4)
     wait(lambda:trim().get('zoomed') is True,'La molette ne zoome pas')
     wait(lambda:'board-trim-viewport' in f.load('preview-layout.json'),'Cadre de la vue absent de la mini-carte')
@@ -728,20 +727,20 @@ def exercise(window, process, log, destination):
     zoomed=trim()['view']
     f.click('board-trim-zoom-all')
     wait(lambda:trim().get('zoomed') is False,'« Tout voir » sans effet')
-    # Décoché, « Tout voir » rend le zoom réglé à la molette, tel quel.
+    # Unticked, "See all" gives back the zoom set with the wheel, as it was.
     f.click('board-trim-zoom-all')
     wait(lambda:trim().get('zoomed') is True,'« Tout voir » décoché ne rezoome pas')
     assert all(abs(a-b)<.01 for a,b in zip(trim()['view'],zoomed)),('Zoom non conservé',zoomed,trim()['view'])
     f.key('0')
     wait(lambda:trim().get('zoomed') is False,'La touche 0 ne montre pas tout')
-    # Depuis la vue entière, un seul + va droit au zoom mémorisé.
+    # From the whole view, a single + goes straight to the remembered zoom.
     f.click('board-trim-zoom-in')
     wait(lambda:trim().get('zoomed') is True,'Le + ne zoome pas depuis la vue entière')
     assert all(abs(a-b)<.01 for a,b in zip(trim()['view'],zoomed)),('Le + ignore le zoom mémorisé',zoomed,trim()['view'])
     f.key('0')
     wait(lambda:trim().get('zoomed') is False,'La touche 0 ne montre pas tout')
-    # Maintenir une poignée sans bouger : loupe de 3 s autour du bord,
-    # refermée au relâché, sans rien changer à la sélection.
+    # Holding a handle without moving: 3 s magnifier around the edge, closed on
+    # release, without changing the selection.
     before=(trim()['start'],trim()['end'])
     handle=f.load('preview-layout.json')['board-trim-right']
     f.xdo('mousemove','--window',window,round(handle[0]+handle[2]/2),round(handle[1]+handle[3]/2))
@@ -751,15 +750,15 @@ def exercise(window, process, log, destination):
     f.xdo('mouseup',1)
     wait(lambda:trim().get('loupe') is False and trim().get('zoomed') is False,'Loupe non refermée')
     assert (trim()['start'],trim()['end'])==before,('La loupe a changé la sélection',before,trim())
-    # Début tapé dans le relevé (m:ss), appliqué par Entrée.
+    # Start typed in the readout (m:ss), applied by Enter.
     f.click('board-trim-start-input');time.sleep(.3);f.key('ctrl+a')
     f.xdo('type','--window',window,'--clearmodifiers','--delay','60','0:03')
     f.key('Return')
     wait(lambda:abs(trim()['start']-3)<.01,'Début tapé non appliqué')
     wait(lambda:(trim().get('inputs') or [None])[0]=='0:03.0','Champ Début non resynchronisé')
     start,end=trim()['start'],trim()['end']
-    # « ▶ Lire » part du curseur (posé au début par le temps tapé) jusqu'à la
-    # fin de la sélection (intention locale sous Xvfb, sans périphérique).
+    # "▶ Play" goes from the cursor (set at the start by the typed time) to the
+    # end of the selection (local intent under Xvfb, without a device).
     audition=f.profile/'preview-sound-audition.json';audition.unlink(missing_ok=True)
     f.click('board-trim-play')
     wait(lambda:json.loads(audition.read_text())['start']==start and json.loads(audition.read_text())['end']==end,'Lecture de la sélection absente')
@@ -770,7 +769,7 @@ def exercise(window, process, log, destination):
     click('remove-attachment-'+file['id']);wait(lambda:not files(),'Retrait sans effet')
     wait(no_import_work,'Vidéo du découpeur conservée après « Joindre »')
 
-    # Fermer le découpeur abandonne la vidéo téléchargée.
+    # Closing the trimmer drops the downloaded video.
     open_dialog();probe('https://sion.test/video')
     click('video-download', effect=downloading)
     wait(trimmer_ready,'Découpeur absent',30)
@@ -833,23 +832,23 @@ def exercise(window, process, log, destination):
         open_dialog();probe('https://sion.test/video')
     close()
     assert no_import_work() and descendants_stopped()
-    # Aucune option de navigateur ne doit jamais accompagner un autre hôte :
-    # seuls les liens canoniques Instagram et TikTok de ce scénario en portent,
-    # les autres URLs restent anonymes.
+    # No browser option may ever go with another host: only the canonical
+    # Instagram and TikTok links of this scenario carry some, the other URLs
+    # stay anonymous.
     def site_url(call):
         return [a for a in call.get('args',[]) if str(a).startswith(
             ('https://www.instagram.com/','https://www.tiktok.com/@'))]
     assert not [c for c in calls() if cookie_source(c) is not None and not site_url(c)],(
         'Option navigateur envoyée hors des sites autorisés',
         [c for c in calls() if cookie_source(c) is not None and not site_url(c)])
-    # Fenêtre basse + vrai contenu long : la molette descend, le pied reste
-    # fixe, et la barre réelle se peint au survol de sa bande.
+    # Low window + really long content: the wheel goes down, the footer stays
+    # fixed, and the real bar is painted when its band is hovered.
     f.xdo('windowsize','--sync',window,800,420)
     wait(lambda: f.bounds('workspace')[2:]==[800.0,420.0], 'Fenêtre non repeinte')
     open_dialog();probe('https://sion.test/long')
-    # La sonde remplit la liste après le premier rendu : attendre que la boîte
-    # et le pied ne bougent plus, sinon la croissance du corps serait imputée
-    # à la molette.
+    # The probe fills the list after the first render: wait until the box and
+    # the footer no longer move, or the growth of the body would be attributed
+    # to the wheel.
     previous=None
     deadline=time.monotonic()+6
     while time.monotonic()<deadline:
@@ -864,9 +863,9 @@ def exercise(window, process, log, destination):
     body=before['video-import-body'];footer=before['video-import-footer']
     wheel_body()
     deadline=time.monotonic()+4
-    # Les sondes lisent le handle au rendu : la première trame après la sonde
-    # connaît encore l'ancienne géométrie. Un cran de molette force la trame
-    # qui publie la course réelle (et c'est le geste testé).
+    # The probes read the handle at render: the first frame after the probe
+    # still knows the old geometry. A wheel notch forces the frame that
+    # publishes the real travel (and it is the tested action).
     while time.monotonic()<deadline and course('offset')<=0: time.sleep(.1)
     after=snapshot('video-url','video-import-body','video-import-footer')
     maximum=course('max')
@@ -905,10 +904,10 @@ if __name__=='__main__':
     calls=fake.with_suffix('.calls');calls.write_text('')
     fake.with_suffix('.json').write_text(json.dumps({'video':str(source_vp9),'audio':str(tone),'long_video':str(long),'long_audio':str(long_tone),'log':str(calls)}))
     os.environ['SION_GPUI_TEST_VIDEO']=str(source);os.environ['SION_GPUI_TEST_YTDLP']=str(fake)
-    # Tous les navigateurs « présents », quelle que soit la machine de test.
-    # (Une valeur vide déjà posée garde la vraie détection, pour une capture.)
+    # All the browsers are "present", whatever the test machine. (An empty value
+    # already set keeps the real detection, for a capture.)
     os.environ.setdefault('SION_GPUI_TEST_BROWSERS','firefox,chrome,brave,vivaldi,chromium,edge')
-    # Profils fictifs pour Brave seulement : les autres partent d'un clic.
+    # Fictitious profiles for Brave only: the others start with one click.
     os.environ.setdefault('SION_GPUI_TEST_BROWSER_PROFILES','brave=Perso,Travail')
     for scenario in ['parity-video-import','parity-video-import-en']:
         destination=root/scenario;destination.mkdir(parents=True,exist_ok=True)

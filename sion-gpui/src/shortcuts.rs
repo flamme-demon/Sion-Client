@@ -15,17 +15,17 @@ pub fn is_current(generation: u64) -> bool {
     GENERATION.load(Ordering::Acquire) == generation
 }
 
-/// Actions vocales : si le système en refuse une, tout repasse par la
-/// fenêtre (`ShortcutsActive(false)`). Les sons, les mèmes et les bascules
-/// de boards refusés sont seulement signalés (`ShortcutsRefused`).
+/// Voice actions: when the system refuses one, everything goes through the
+/// window again (`ShortcutsActive(false)`). The refused sounds, memes and board
+/// toggles are only reported (`ShortcutsRefused`).
 pub const VOICE_ACTIONS: [&str; 3] = ["mute", "deafen", "push"];
 pub const TOGGLE_SOUNDBOARD: &str = "board-toggle-sound";
 pub const TOGGLE_MEMEBOARD: &str = "board-toggle-meme";
 const SOUND_PREFIX: &str = "board-sound:";
 const MEME_PREFIX: &str = "board-meme:";
 
-/// Un raccourci à enregistrer : action rendue par `Event::Shortcut`, nom
-/// montré par le bureau (portail), combinaison `gpui::Keystroke`.
+/// A shortcut to register: action returned by `Event::Shortcut`, name shown by
+/// the desktop (portal), `gpui::Keystroke` combination.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Binding {
     pub action: String,
@@ -43,12 +43,12 @@ impl Binding {
     }
 }
 
-/// Action d'un raccourci de son ou de mème.
+/// Action of a sound or meme shortcut.
 pub fn board_action(meme: bool, id: &str) -> String {
     format!("{}{id}", if meme { MEME_PREFIX } else { SOUND_PREFIX })
 }
 
-/// Son (`false`) ou mème (`true`) visé par une action, avec son identifiant.
+/// Sound (`false`) or meme (`true`) targeted by an action, with its identifier.
 pub fn board_target(action: &str) -> Option<(bool, &str)> {
     action
         .strip_prefix(SOUND_PREFIX)
@@ -132,8 +132,8 @@ async fn portal(
 ) -> anyhow::Result<()> {
     use ashpd::desktop::global_shortcuts::{GlobalShortcuts, NewShortcut};
     use futures_util::StreamExt;
-    // Le portail identifie Sion par son lanceur (deep_links.rs), qui déclare
-    // aussi les liens `matrix:` et `sion:`.
+    // The portal identifies Sion by its launcher (deep_links.rs), which also
+    // declares the `matrix:` and `sion:` links.
     crate::deep_links::register_desktop_entry()?;
     let _ = ashpd::register_host_app("com.sion.gpui".parse()?).await;
     let portal = tokio::select! { result = GlobalShortcuts::new() => result?, _ = &mut cancel => return Ok(()) };
@@ -219,8 +219,8 @@ async fn portal(
     Ok(())
 }
 
-/// Tout ce qu'il faut enregistrer, dans l'ordre : voix, bascules des boards,
-/// puis sons et mèmes. Une combinaison vide n'est jamais enregistrée.
+/// Everything to register, in order: voice, board toggles, then sounds and
+/// memes. An empty combination is never registered.
 pub fn bindings(preferences: &crate::config::Preferences) -> Vec<Binding> {
     let mut list = Vec::new();
     let mut add = |action: String, label: String, key: &str| {
@@ -256,7 +256,7 @@ pub fn bindings(preferences: &crate::config::Preferences) -> Vec<Binding> {
     );
     add(
         TOGGLE_MEMEBOARD.into(),
-        t("gpui.boardShortcuts.toggleMemeboard").into(),
+        t("memeboard.disable").into(),
         &preferences.memeboard_shortcut,
     );
     for entry in &preferences.board_shortcuts {
@@ -286,8 +286,8 @@ pub fn bindings(preferences: &crate::config::Preferences) -> Vec<Binding> {
     list
 }
 
-/// Combinaison utilisable en raccourci global : Ctrl, Alt ou Super, ou une
-/// touche de fonction seule. Une touche simple bloquerait la saisie.
+/// Combination usable as a global shortcut: Ctrl, Alt or Super, or a function
+/// key alone. A plain key would block typing.
 pub fn global_combo(key: &gpui::Keystroke) -> bool {
     key.modifiers.control
         || key.modifiers.alt
@@ -295,8 +295,7 @@ pub fn global_combo(key: &gpui::Keystroke) -> bool {
         || key.key.starts_with('f') && key.key[1..].parse::<u8>().is_ok()
 }
 
-/// Combinaison lisible (`Ctrl+Maj+B`, `F6`), pour les cartes et les
-/// Paramètres.
+/// Readable combination (`Ctrl+Shift+B`, `F6`), for the cards and the Settings.
 pub fn display(key: &str) -> String {
     if key.is_empty() {
         return String::new();
@@ -326,9 +325,9 @@ pub fn display(key: &str) -> String {
 
 #[cfg(any(test, target_os = "linux"))]
 fn shortcut_id(action: &str, key: &str) -> String {
-    // Sons et mèmes : l'identifiant d'événement (`$…`, parfois `:serveur`)
-    // est réduit à des caractères sûrs pour la configuration du bureau.
-    // `mute`, `deafen` et `push` gardent leur identifiant d'avant.
+    // Sounds and memes: the event identifier (`$…`, sometimes `:server`) is
+    // reduced to characters that are safe for the configuration of the desktop.
+    // `mute`, `deafen` and `push` keep their earlier identifier.
     let action: String = action
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') { c } else { '-' })
@@ -361,8 +360,8 @@ fn portal_trigger(key: &str) -> String {
         .collect::<Vec<_>>()
         .join("+")
 }
-/// Système de l'hôte pour lire un raccourci saisi (`Keystroke::parse`
-/// n'accepte plus que des chaînes statiques).
+/// System of the host to read a typed shortcut (`Keystroke::parse` only accepts
+/// static strings now).
 pub fn host_os() -> gpui::OperatingSystem {
     if cfg!(target_os = "windows") {
         gpui::OperatingSystem::Windows
@@ -373,7 +372,7 @@ pub fn host_os() -> gpui::OperatingSystem {
     }
 }
 
-/// Raccourci configuré (texte de l'utilisateur), lu pour l'hôte.
+/// Configured shortcut (text of the user), read for the host.
 pub fn parse(configured: &str) -> Option<gpui::Keystroke> {
     gpui::Keystroke::parse_with_os(configured, host_os()).ok()
 }
@@ -440,8 +439,8 @@ mod tests {
         assert_eq!(board_target(&list[3].action), Some((false, "$son:sion.test")));
         assert_eq!(board_target(&board_action(true, "$m")), Some((true, "$m")));
         assert_eq!(board_target("mute"), None);
-        // Deux sons sur la même touche n'existent pas ; deux touches pour le
-        // même son non plus : l'identifiant du portail reste unique.
+        // Two sounds on the same key do not exist, nor do two keys for the same
+        // sound: the portal identifier stays unique.
         assert_ne!(
             shortcut_id(&board_action(false, "$a"), "ctrl-1"),
             shortcut_id(&board_action(false, "$b"), "ctrl-2")

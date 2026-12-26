@@ -1,26 +1,26 @@
-//! Liens d'invitation ouverts depuis le système : `matrix:` (MSC2312),
-//! `sion:` (page https://join.sionchat.fr) et liens matrix.to ou de la page
-//! Sion passés en argument.
+//! Invitation links opened from the system: `matrix:` (MSC2312), `sion:`
+//! (https://join.sionchat.fr page) and matrix.to or Sion page links passed as
+//! an argument.
 //!
-//! Un seul Sion par profil (verrou `profile.lock`, main.rs) : le navigateur
-//! relance Sion avec le lien, ce second processus le confie à la fenêtre
-//! ouverte puis s'arrête. Le canal est privé à l'utilisateur : socket Unix
-//! dans `$XDG_RUNTIME_DIR` (Linux), tube nommé refusant les clients distants
-//! (Windows). Une ligne UTF-8 par lancement : le lien, ou rien pour ramener
-//! la fenêtre au premier plan ; la fenêtre répond `ok`.
+//! A single Sion per profile (`profile.lock` lock, main.rs): the browser starts
+//! Sion again with the link, this second process hands it to the open window
+//! then stops. The channel is private to the user: Unix socket in
+//! `$XDG_RUNTIME_DIR` (Linux), named pipe that refuses the remote clients
+//! (Windows). One UTF-8 line per start: the link, or nothing to bring the
+//! window to the front; the window answers `ok`.
 //!
-//! Sous Linux, Sion se déclare lui-même gestionnaire des deux schémas
-//! (`~/.local/share/applications/com.sion.gpui.desktop`) : une AppImage n'a
-//! pas d'installeur. Sous Windows, l'installeur NSIS écrit les clés.
+//! On Linux, Sion declares itself as the handler of both schemes
+//! (`~/.local/share/applications/com.sion.gpui.desktop`): an AppImage has no
+//! installer. On Windows, the NSIS installer writes the keys.
 use crate::backend::Event;
 use std::path::Path;
 use std::time::Duration;
 
-/// Un lien réel tient en quelques centaines d'octets (`MAX_ADRESSE_OCTETS`).
+/// A real link fits in a few hundred bytes (`MAX_ADRESSE_OCTETS`).
 const MAX_MESSAGE: usize = 8 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(3);
 
-/// Lien pris en charge : schémas Matrix et Sion, pages matrix.to et Sion.
+/// Supported link: Matrix and Sion schemes, matrix.to and Sion pages.
 pub fn is_link(text: &str) -> bool {
     let text = text.trim();
     ["matrix:", "sion:", "https://matrix.to/", crate::backend::LIEN_SION]
@@ -32,8 +32,8 @@ pub fn is_link(text: &str) -> bool {
         })
 }
 
-/// Premier argument qui est un lien (le navigateur passe `%U`, l'installeur
-/// Windows `"%1"`). Les options du harnais (`--preview=…`) sont ignorées.
+/// First argument that is a link (the browser passes `%U`, the Windows
+/// installer `"%1"`). The options of the harness (`--preview=…`) are ignored.
 pub fn link_from_args(args: impl IntoIterator<Item = String>) -> Option<String> {
     args.into_iter()
         .skip(1)
@@ -41,10 +41,10 @@ pub fn link_from_args(args: impl IntoIterator<Item = String>) -> Option<String> 
         .find(|argument| is_link(argument) && argument.len() <= MAX_MESSAGE)
 }
 
-/// Contenu reçu : `None` s'il est illisible ou trop long, `Some(None)` pour
-/// « montre-toi », `Some(Some(lien))` pour un lien. Une ligne qui n'est pas
-/// un lien pris en charge vaut un simple réveil : rien d'autre n'est
-/// exécuté sur la foi d'un autre processus.
+/// Received content: `None` when it is unreadable or too long, `Some(None)` for
+/// "show yourself", `Some(Some(link))` for a link. A line that is not a
+/// supported link counts as a simple wake-up: nothing else is run on the word
+/// of another process.
 fn parse_message(bytes: &[u8]) -> Option<Option<String>> {
     if bytes.len() > MAX_MESSAGE {
         return None;
@@ -60,8 +60,8 @@ fn message(link: Option<&str>) -> Vec<u8> {
     line
 }
 
-/// Nom stable du canal d'un profil : deux profils (essais, aperçus) ne se
-/// parlent jamais.
+/// Stable name of the channel of a profile: two profiles (tests, previews)
+/// never talk to each other.
 fn endpoint_name(directory: &Path) -> String {
     use sha2::{Digest, Sha256};
     let directory = directory.canonicalize().unwrap_or_else(|_| directory.to_path_buf());
@@ -72,8 +72,8 @@ fn endpoint_name(directory: &Path) -> String {
 
 #[cfg(unix)]
 fn socket_path(directory: &Path) -> std::path::PathBuf {
-    // `$XDG_RUNTIME_DIR` est privé (0700) et vidé à la déconnexion ; sinon
-    // le profil lui-même, privé lui aussi.
+    // `$XDG_RUNTIME_DIR` is private (0700) and emptied at logout; otherwise the
+    // profile itself, private too.
     match std::env::var_os("XDG_RUNTIME_DIR")
         .map(std::path::PathBuf::from)
         .filter(|runtime| runtime.is_dir())
@@ -88,8 +88,9 @@ fn pipe_name(directory: &Path) -> String {
     format!(r"\\.\pipe\{}", endpoint_name(directory))
 }
 
-/// Confie le lien (ou un simple réveil) au Sion déjà ouvert sur ce profil.
-/// `false` si personne ne répond : version sans canal, ou fenêtre bloquée.
+/// Hands the link (or a simple wake-up) to the Sion already open on this
+/// profile. `false` when nobody answers: version without a channel, or frozen
+/// window.
 pub fn forward(directory: &Path, link: Option<&str>) -> bool {
     match send(directory, &message(link)) {
         Ok(answer) => answer.starts_with(b"ok"),
@@ -116,8 +117,8 @@ fn send(directory: &Path, line: &[u8]) -> std::io::Result<Vec<u8>> {
 #[cfg(windows)]
 fn send(directory: &Path, line: &[u8]) -> std::io::Result<Vec<u8>> {
     use std::io::{Read, Write};
-    // ERROR_PIPE_BUSY : l'instance du tube vient d'être prise, la suivante
-    // arrive aussitôt.
+    // ERROR_PIPE_BUSY: the pipe instance has just been taken, the next one
+    // arrives at once.
     const PIPE_BUSY: i32 = 231;
     let name = pipe_name(directory);
     let mut tries = 0;
@@ -132,8 +133,8 @@ fn send(directory: &Path, line: &[u8]) -> std::io::Result<Vec<u8>> {
         }
     };
     pipe.write_all(line)?;
-    // Une lecture de tube Windows n'a pas de délai : elle part dans un fil
-    // dont on n'attend la réponse que `TIMEOUT`.
+    // Reading a Windows pipe has no timeout: it runs on a thread whose answer
+    // is only awaited for `TIMEOUT`.
     let (sender, receiver) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let mut answer = [0u8; 16];
@@ -145,9 +146,9 @@ fn send(directory: &Path, line: &[u8]) -> std::io::Result<Vec<u8>> {
         .map_err(|_| std::io::Error::from(std::io::ErrorKind::TimedOut))?
 }
 
-/// Écoute les lancements suivants sur ce profil, pour toute la vie de
-/// l'application. Appelé une fois le verrou du profil obtenu : un canal
-/// laissé par un Sion arrêté brutalement est périmé et remplacé.
+/// Listens to the next starts on this profile, for the whole life of the
+/// application. Called once the profile lock is held: a channel left by a Sion
+/// that was killed is stale and replaced.
 pub fn listen(directory: &Path, runtime: &tokio::runtime::Runtime, events: async_channel::Sender<Event>) {
     #[cfg(unix)]
     {
@@ -206,7 +207,7 @@ pub fn listen(directory: &Path, runtime: &tokio::runtime::Runtime, events: async
                     }
                     continue;
                 }
-                // Une nouvelle instance du tube attend avant de servir celle-ci.
+                // A new pipe instance waits before this one is served.
                 let next = match create(false) {
                     Ok(next) => next,
                     Err(error) => {
@@ -254,9 +255,9 @@ where
     }
 }
 
-/// Lanceur du bureau (Linux) : nom, icône et schémas `matrix:` et `sion:`.
-/// Il vise l'AppImage elle-même, pas son montage temporaire. Le portail des
-/// raccourcis globaux identifie aussi Sion par ce fichier.
+/// Desktop launcher (Linux): name, icon and `matrix:` and `sion:` schemes. It
+/// targets the AppImage itself, not its temporary mount. The global shortcuts
+/// portal also identifies Sion by this file.
 #[cfg(target_os = "linux")]
 pub fn desktop_entry(executable: &Path) -> String {
     let executable = executable
@@ -281,9 +282,9 @@ pub fn desktop_entry(executable: &Path) -> String {
     )
 }
 
-/// Écrit le lanceur et son icône, puis rafraîchit l'index des types MIME
-/// si le lanceur a changé : le navigateur propose alors Sion pour les liens
-/// `matrix:` sans le choisir à la place de l'utilisateur.
+/// Writes the launcher and its icon, then refreshes the MIME type index when
+/// the launcher has changed: the browser then offers Sion for the `matrix:`
+/// links without choosing it in place of the user.
 #[cfg(target_os = "linux")]
 pub fn register_desktop_entry() -> anyhow::Result<()> {
     let data = directories::BaseDirs::new()
@@ -308,7 +309,7 @@ pub fn register_desktop_entry() -> anyhow::Result<()> {
         return Ok(());
     }
     std::fs::write(&path, entry)?;
-    // Absent sur certains bureaux : GLib relit alors les lanceurs lui-même.
+    // Missing on some desktops: GLib then reads the launchers by itself.
     if let Ok(mut child) = std::process::Command::new("update-desktop-database")
         .arg(&applications)
         .stdout(std::process::Stdio::null())
@@ -344,7 +345,7 @@ mod tests {
             link_from_args(args(&["sion-gpui", "https://join.sionchat.fr/#/!a:b"])).as_deref(),
             Some("https://join.sionchat.fr/#/!a:b")
         );
-        // Le programme lui-même n'est jamais pris pour un lien.
+        // The program itself is never taken for a link.
         assert_eq!(link_from_args(args(&["matrix:roomid/a:b"])), None);
         assert_eq!(link_from_args(args(&["sion-gpui", "https://example.com/", "matrix:"])), None);
         assert!(is_link("MATRIX:r/a:b"));
@@ -356,12 +357,12 @@ mod tests {
     fn a_message_carries_one_link_or_only_wakes_the_window() {
         assert_eq!(parse_message(&message(Some("matrix:r/a:b"))), Some(Some("matrix:r/a:b".into())));
         assert_eq!(parse_message(&message(None)), Some(None));
-        // Ce qui n'est pas un lien pris en charge ne fait que réveiller.
+        // What is not a supported link only wakes up.
         assert_eq!(parse_message(b"--uninstall\n"), Some(None));
         assert_eq!(parse_message(b"matrix:r/a:b\nautre chose\n"), Some(Some("matrix:r/a:b".into())));
         assert_eq!(parse_message(&[0xff, 0xfe, b'\n']), None);
         assert_eq!(parse_message(&vec![b'a'; 9000]), None);
-        // Un retour à la ligne glissé dans le lien ne fabrique pas deux messages.
+        // A line break slipped into the link does not make two messages.
         assert_eq!(message(Some("matrix:r/a:b\nmatrix:r/c:d")), b"matrix:r/a:bmatrix:r/c:d\n");
     }
 
@@ -407,7 +408,7 @@ mod tests {
             }
             _ => panic!("événement inattendu"),
         }
-        // Un simple relancement ramène la fenêtre sans lien.
+        // A simple restart brings the window back without a link.
         assert!(super::forward(directory.path(), None));
         assert!(matches!(
             runtime.block_on(receiver.recv()).unwrap(),

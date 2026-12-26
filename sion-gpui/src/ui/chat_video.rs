@@ -6,17 +6,18 @@ use crate::{
     ytdlp::{Browser, BrowserAccess},
 };
 
-/// Extrait le plus court que le découpeur de la vidéo du chat accepte.
+/// Shortest excerpt accepted by the trimmer of the video of the chat.
 const CHAT_VIDEO_MIN_SECONDS: f64 = 1.0;
-/// Hauteur de l'écran du découpeur : la vidéo s'y adapte sans déformation.
+/// Height of the screen of the trimmer: the video fits in it without
+/// distortion.
 const CHAT_VIDEO_SCREEN_HEIGHT: f32 = 240.;
-/// Largeur du dialogue pendant le découpage (sinon 500 px) : une piste plus
-/// large rend les poignées plus précises sur une vidéo longue.
+/// Width of the dialog while trimming (otherwise 500 px): a wider track makes
+/// the handles more precise on a long video.
 const CHAT_VIDEO_TRIM_WIDTH: f32 = 600.;
 
-/// Consentement local à cette boîte de dialogue et à cette URL exacte. Le
-/// choix ne survit ni à une modification d'URL, ni à la fermeture, ni à un
-/// changement de salon/compte ; il n'est jamais redemandé automatiquement.
+/// Consent local to this dialog and to this exact URL. The choice survives
+/// neither a change of URL, nor the closing, nor a change of room/account; it
+/// is never asked for again automatically.
 struct AuthorizedBrowser {
     url: String,
     access: BrowserAccess,
@@ -24,21 +25,23 @@ struct AuthorizedBrowser {
 }
 
 struct BrowserRetry {
-    /// Site du lien refusé : textes du panneau et mémoire du profil.
+    /// Site of the refused link: texts of the panel and memory of the profile.
     site: Site,
     browser: Option<Browser>,
     error: Option<String>,
     authorized: Option<AuthorizedBrowser>,
-    /// Navigateurs présents sur l'appareil, relevés à l'ouverture du panneau.
+    /// Browsers present on the device, listed when the panel opens.
     browsers: Vec<crate::browser_presence::PresentBrowser>,
-    /// « Autre profil » déplié : champ du dossier ou du nom du profil.
+    /// "Other profile" unfolded: field of the folder or the name of the
+    /// profile.
     advanced: bool,
-    /// Case « Toujours utiliser ce profil pour ce site ».
+    /// "Always use this profile for this site" box.
     always: bool,
-    /// Sonde partie d'office avec le profil « Toujours » du site : le panneau
-    /// ne s'affiche qu'en cas d'échec.
+    /// Probe started at once with the "Always" profile of the site: the panel
+    /// only shows on a failure.
     auto: bool,
-    /// Refus muet de X : tweet réservé aux comptes connectés, ou sans vidéo.
+    /// Silent refusal of X: post reserved to connected accounts, or without a
+    /// video.
     hidden: bool,
 }
 
@@ -58,12 +61,13 @@ impl BrowserRetry {
     }
 }
 
-/// Instantané du panneau pour le rendu (l'état reste emprunté sinon).
+/// Snapshot of the panel for the render (the state would stay borrowed
+/// otherwise).
 struct RetryView {
     site: Site,
     browser: Option<Browser>,
     error: Option<String>,
-    /// Source consentie, et si son analyse a abouti.
+    /// Allowed source, and whether its analysis succeeded.
     access: Option<(BrowserAccess, bool)>,
     browsers: Vec<crate::browser_presence::PresentBrowser>,
     advanced: bool,
@@ -83,8 +87,8 @@ enum RequestKind {
     Other,
 }
 
-/// Cible de la requête réellement en vol. Le consentement et la vérification
-/// se font sur cette cible, jamais sur le champ d'URL qui a pu changer.
+/// Target of the request really in flight. The consent and the check are made
+/// on this target, never on the URL field, which may have changed.
 struct PendingRequest {
     kind: RequestKind,
     url: String,
@@ -95,20 +99,20 @@ pub(super) struct VideoImport {
     owner: String,
     url: Entity<InputState>,
     profile: Entity<InputState>,
-    /// Vidéo téléchargée en entier, ouverte dans le découpeur. La lâcher
-    /// (fermeture, changement de salon ou de compte) la supprime.
+    /// Video downloaded in full, opened in the trimmer. Dropping it (closing,
+    /// change of room or account) deletes it.
     source: Option<FetchedSource>,
     retry: Option<BrowserRetry>,
     probe_browser: bool,
     pending: Option<PendingRequest>,
-    /// Import automatique demandé : la sonde enchaîne elle-même le
-    /// téléchargement au lieu d'attendre la confirmation de la liste.
+    /// Automatic import requested: the probe chains the download itself instead
+    /// of waiting for the list to be confirmed.
     auto: bool,
-    /// Jeton de la frappe en cours : chaque changement d'URL l'incrémente,
-    /// ce qui invalide la relance différée déjà programmée.
+    /// Token of the current typing: each change of the URL increments it, which
+    /// invalidates the delayed retry already scheduled.
     auto_generation: u64,
-    /// Longueur de l'URL au changement précédent : un lien arrivé d'un bloc
-    /// (collage) se sonde sans attendre la fin d'une frappe.
+    /// Length of the URL at the previous change: a link that arrives in one go
+    /// (paste) is probed without waiting for the end of the typing.
     url_len: usize,
     _subscriptions: Vec<Subscription>,
     pub request: Option<u64>,
@@ -140,8 +144,8 @@ impl SionApp {
                 self.backend.dispatch(Action::CancelChatVideo(id));
             }
             if video.source.is_some() {
-                // La lecture lâche le fichier avant sa suppression (Windows
-                // refuse d'effacer un fichier ouvert).
+                // The playback releases the file before it is deleted (Windows
+                // refuses to erase an open file).
                 self.stop_import_audition("close");
                 self.clear_import_trim();
             }
@@ -149,15 +153,15 @@ impl SionApp {
         }
     }
 
-    /// Le dialogue montre le découpeur sur la vidéo téléchargée.
+    /// The dialog shows the trimmer on the downloaded video.
     pub(super) fn chat_video_trimming(&self) -> bool {
         self.chat_video
             .as_ref()
             .is_some_and(|video| video.source.is_some())
     }
 
-    /// Ouvre le découpeur des mèmes sur la vidéo entière : toute la vidéo est
-    /// sélectionnée, lecture, images et forme d'onde comme pour un mème.
+    /// Opens the trimmer of the memes on the whole video: all of it is
+    /// selected, with playback, frames and waveform as for a meme.
     fn open_chat_video_trimmer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some((path, duration)) = self
             .chat_video
@@ -178,13 +182,14 @@ impl SionApp {
         self.start_import_trim_peaks(path.clone(), duration, window, cx);
         self.start_import_trim_frames(path, duration, window, cx);
         self.refresh_meme_still(window, cx);
-        // « Importer », qui avait le focus, disparaît avec le découpeur : sans
-        // focus rendu à la fenêtre, Échap ne fermerait plus la boîte.
+        // "Import", which had the focus, disappears with the trimmer: without
+        // giving the focus back to the window, Escape would no longer close the
+        // dialog.
         self.focus.focus(window, cx);
     }
 
-    /// « Joindre » : l'extrait choisi (rien n'est coupé quand toute la vidéo
-    /// reste sélectionnée), converti si la limite du serveur l'exige.
+    /// "Attach": the chosen excerpt (nothing is cut when the whole video stays
+    /// selected), converted when the limit of the server requires it.
     pub(super) fn attach_chat_video(&mut self, cx: &Context<Self>) {
         let _ = cx;
         let Some(video) = &self.chat_video else {
@@ -242,7 +247,7 @@ impl SionApp {
         let url =
             cx.new(|cx| InputState::new(window, cx).placeholder(t("extAudio.urlPlaceholder")));
         let profile = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(t("extVideo.browserProfilePlaceholder"))
+            InputState::new(window, cx).placeholder(t("common.default"))
         });
         let mut subscriptions =
             vec![cx.subscribe_in(&url, window, |this, _, event, window, cx| {
@@ -253,10 +258,10 @@ impl SionApp {
                             {
                                 video.changes += 1;
                             }
-                            // Seule une requête sur l'ancien lien (sonde,
-                            // téléchargement) est périmée. La détection de
-                            // yt-dlp continue : elle reprendra le lien saisi
-                            // pendant qu'elle tournait (`auto_resume_detect`).
+                            // Only a request on the old link (probe, download)
+                            // is stale. The detection of yt-dlp goes on: it
+                            // will resume the link typed while it was running
+                            // (`auto_resume_detect`).
                             if matches!(video.phase, "probe" | "download") {
                                 if let Some(id) = video.request.take() {
                                     this.backend.dispatch(Action::CancelChatVideo(id));
@@ -271,8 +276,8 @@ impl SionApp {
                             video.error = None;
                             video.retry = None;
                             video.auto = false;
-                            // Une frappe invalide la relance programmée, même
-                            // quand cette URL-ci est inutilisable.
+                            // A keystroke invalidates the scheduled retry, even
+                            // when this URL is unusable.
                             video.auto_generation = video.auto_generation.wrapping_add(1);
                             let generation = video.auto_generation;
                             let value = video.url.read(cx).value().trim().to_owned();
@@ -282,8 +287,9 @@ impl SionApp {
                             if this.preferences.video_import_auto
                                 && crate::chat_video::url(&value).is_ok()
                             {
-                                // 700 ms : le temps de finir de taper un lien
-                                // sans lancer de sonde. Collé, il est complet.
+                                // 700 ms: the time to finish typing a link
+                                // without starting a probe. When pasted, it is
+                                // complete.
                                 let delay = if pasted { 0 } else { 700 };
                                 cx.spawn_in(window, async move |this, cx| {
                                     cx.background_executor()
@@ -322,8 +328,8 @@ impl SionApp {
                             retry.error = None;
                             retry.authorized = None;
                         }
-                        // Changer le profil invalide l'analyse qui aurait pu
-                        // être obtenue avec l'ancien choix.
+                        // Changing the profile invalidates the analysis that
+                        // may have been obtained with the old choice.
                         video.info = None;
                         video.height = None;
                         video.error = None;
@@ -433,16 +439,15 @@ impl SionApp {
             step,
         });
     }
-    /// « Importer » : la vidéo entière est téléchargée puis ouverte dans le
-    /// découpeur, toute sélectionnée ; l'utilisateur garde un passage ou la
-    /// joint telle quelle.
+    /// "Import": the whole video is downloaded then opened in the trimmer,
+    /// entirely selected; the user keeps a passage or attaches it as it is.
     pub(super) fn download_chat_video(&mut self, cx: &Context<Self>) {
         self.download_chat_video_as(false, cx);
     }
 
-    /// Import automatique : la meilleure qualité sous la limite, jointe sans
-    /// passer par le découpeur (une vidéo longue n'est jamais choisie seule,
-    /// voir `Info::auto_pick`).
+    /// Automatic import: the best quality under the limit, attached without
+    /// going through the trimmer (a long video is never chosen alone, see
+    /// `Info::auto_pick`).
     fn download_chat_video_direct(&mut self, cx: &Context<Self>) {
         self.download_chat_video_as(true, cx);
     }
@@ -512,22 +517,22 @@ impl SionApp {
         self.start_chat_video(step);
     }
 
-    /// Toute analyse depuis le bouton « Analyser » repart en anonyme : un
-    /// consentement navigateur antérieur n'est jamais réutilisé implicitement.
+    /// Any analysis from the "Analyse" button starts anonymously again: an
+    /// earlier browser consent is never reused implicitly.
     pub(super) fn analyze_chat_video(&mut self, cx: &Context<Self>) {
         self.probe_chat_video(false, cx);
     }
 
-    /// Import automatique : même remise à zéro que « Analyser », mais la
-    /// sonde est marquée pour enchaîner elle-même le téléchargement.
+    /// Automatic import: same reset as "Analyse", but the probe is marked to
+    /// chain the download itself.
     pub(super) fn auto_import_chat_video(&mut self, cx: &Context<Self>) {
         self.probe_chat_video(true, cx);
     }
 
     fn probe_chat_video(&mut self, auto: bool, cx: &Context<Self>) {
         if let Some(video) = &self.chat_video {
-            // Une relance en cours ne doit pas être dépouillée de son
-            // consentement par une entrée clavier concurrente.
+            // A retry in progress must not lose its consent because of a
+            // concurrent keystroke.
             if video.request.is_some() {
                 return;
             }
@@ -540,7 +545,7 @@ impl SionApp {
             video.height = None;
             video.error = None;
             video.auto = auto;
-            // Une intention explicite remplace la relance différée en attente.
+            // An explicit intent replaces the waiting delayed retry.
             video.auto_generation = video.auto_generation.wrapping_add(1);
         }
         let url = self.video_url(cx);
@@ -550,8 +555,8 @@ impl SionApp {
             }
             return;
         }
-        // Profil « Toujours » retenu pour ce site : la sonde part d'office
-        // avec lui, sans essai anonyme ni question.
+        // "Always" profile remembered for this site: the probe starts at once
+        // with it, without an anonymous attempt nor a question.
         if let Some((address, access)) = self.always_access(&url) {
             let mut retry = BrowserRetry::new(self, access.site());
             retry.browser = Some(access.browser());
@@ -574,8 +579,8 @@ impl SionApp {
         self.start_chat_video(Step::Probe { url });
     }
 
-    /// Relance différée : elle ne tire que si la frappe, le champ et l'état de
-    /// la requête sont restés ceux qui l'ont programmée.
+    /// Delayed retry: it only fires when the typing, the field and the state of
+    /// the request are still those that scheduled it.
     fn auto_import_debounced(&mut self, generation: u64, value: String, cx: &mut Context<Self>) {
         let Some(video) = &self.chat_video else {
             return;
@@ -591,9 +596,9 @@ impl SionApp {
         self.auto_import_chat_video(cx);
     }
 
-    /// Bascule depuis le dialogue : en automatique avec un lien valide et
-    /// aucune analyse affichée, la sonde repart tout de suite ; en manuel, le
-    /// bouton « Analyser » réapparaît au rendu suivant.
+    /// Switch in the dialog: in automatic mode with a valid link and no
+    /// analysis displayed, the probe starts again at once; in manual mode, the
+    /// "Analyse" button comes back at the next render.
     pub(super) fn video_import_auto_changed(&mut self, cx: &mut Context<Self>) {
         if self.preferences.video_import_auto {
             let url = self.video_url(cx);
@@ -614,8 +619,8 @@ impl SionApp {
         }
     }
 
-    /// Clic sur un navigateur : relance aussitôt avec lui (profil saisi, seul
-    /// profil ou aucun de lisible), ou affiche la liste de ses profils.
+    /// Click on a browser: tries again with it at once (typed profile, only
+    /// profile or none readable), or shows the list of its profiles.
     pub(super) fn pick_chat_video_browser(&mut self, browser: Browser, cx: &Context<Self>) {
         let Some(video) = &self.chat_video else {
             return;
@@ -644,7 +649,7 @@ impl SionApp {
         }
     }
 
-    /// Clic sur un profil de la liste.
+    /// Click on a profile of the list.
     pub(super) fn pick_chat_video_profile(
         &mut self,
         browser: Browser,
@@ -681,14 +686,14 @@ impl SionApp {
             }
             None => None,
         };
-        // Cochée après une analyse réussie : le choix vaut tout de suite.
+        // Ticked after a successful analysis: the choice holds at once.
         if let Some((access, always)) = verified {
             self.remember_video_site(&access, always);
         }
     }
 
-    /// « Changer » : l'analyse obtenue avec ce profil est oubliée et le choix
-    /// du navigateur revient, sans rien relancer.
+    /// "Change": the analysis obtained with this profile is forgotten and the
+    /// choice of the browser comes back, without starting anything.
     pub(super) fn change_chat_video_browser(&mut self) {
         let Some(video) = &mut self.chat_video else {
             return;
@@ -717,8 +722,8 @@ impl SionApp {
         }
     }
 
-    /// Relance explicitement consentie : elle seule construit une source de
-    /// cookies, et uniquement pour l'URL actuellement affichée et son site.
+    /// Explicitly allowed retry: the only one that builds a cookie source, and
+    /// only for the URL currently displayed and its site.
     fn launch_chat_video_browser(&mut self, access: BrowserAccess, cx: &Context<Self>) {
         let auto = self.preferences.video_import_auto;
         let Some(video) = &self.chat_video else {
@@ -749,7 +754,7 @@ impl SionApp {
             video.info = None;
             video.height = None;
             video.error = None;
-            // Une sonde consentie qui aboutit continue l'import automatique.
+            // An allowed probe that succeeds goes on with the automatic import.
             video.auto = auto;
         }
         self.start_chat_video(Step::ProbeBrowser {
@@ -758,8 +763,8 @@ impl SionApp {
         });
     }
 
-    /// Repli local : même sélecteur de fichiers que le trombone du compositeur,
-    /// puis la pièce jointe reste une simple mise en brouillon.
+    /// Local fallback: same file picker as the paperclip of the composer, then
+    /// the attachment stays a simple draft.
     pub(super) fn attach_local_chat_video(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.cancel_chat_video();
         self.act(UiAction::Close, window, cx);
@@ -798,17 +803,17 @@ impl SionApp {
         let browser_probe = std::mem::take(&mut video.probe_browser);
         let mut auto_download = None;
         let mut resume_auto = false;
-        // Panneau ouvert par ce refus (site), profil qui vient de marcher.
+        // Panel opened by this refusal (site), profile that has just worked.
         let mut opened: Option<Site> = None;
         let mut remember: Option<(BrowserAccess, bool)> = None;
         match result {
             Err(error) => {
-                // Un échec rend la main : la prochaine tentative repassera
-                // par une intention explicite (frappe, bouton).
+                // A failure gives the hand back: the next attempt will go
+                // through an explicit intent (typing, button).
                 video.auto = false;
-                // Seule une sonde échouée peut ouvrir la relance. Une erreur
-                // de téléchargement ne doit jamais rendre un consentement
-                // possible pour une autre cible que celle réellement sondée.
+                // Only a failed probe can open the retry. A download error must
+                // never allow a consent for another target than the one really
+                // probed.
                 let probe_failure = pending.as_ref().is_some_and(|pending| {
                     matches!(pending.kind, RequestKind::Probe | RequestKind::ProbeBrowser)
                 });
@@ -823,8 +828,8 @@ impl SionApp {
                     if authenticated || refusal.is_some() {
                         match (&mut video.retry, refusal) {
                             (None, Some(site)) => {
-                                // Présélection et case lues après ce bloc :
-                                // `self` est déjà emprunté ici.
+                                // Preselection and box read after this block:
+                                // `self` is already borrowed here.
                                 opened = Some(site);
                                 video.retry = Some(BrowserRetry {
                                     site,
@@ -840,8 +845,8 @@ impl SionApp {
                             }
                             (Some(retry), _) => {
                                 retry.error = None;
-                                // Le profil « Toujours » a échoué : le choix
-                                // s'affiche, avec la raison.
+                                // The "Always" profile failed: the choice is
+                                // displayed, with the reason.
                                 retry.auto = false;
                             }
                             (None, None) => {}
@@ -850,10 +855,10 @@ impl SionApp {
                         video.retry = None;
                     }
                 }
-                // Le stderr anonyme de l'extracteur peut citer des options de
-                // cookies : l'interface ne montre qu'un message stable. Un
-                // échec authentifié est déjà un message localisé fixe et le
-                // reste, y compris pour le même refus d'audience.
+                // The anonymous stderr of the extractor may quote cookie
+                // options: the interface only shows a stable message. An
+                // authenticated failure already is a fixed localised message
+                // and stays so, for the same audience refusal too.
                 video.error = Some(match refusal.filter(|_| !authenticated) {
                     Some(site) => login_required_message(site),
                     None => error,
@@ -862,9 +867,9 @@ impl SionApp {
             Ok(Imported::Ready { installed, limit }) => {
                 video.ready = Some(installed);
                 video.limit = limit;
-                // Un lien collé pendant la détection initiale a été ignoré
-                // faute de pouvoir sonder : on le reprend maintenant que la
-                // détection a répondu.
+                // A link pasted during the initial detection was ignored since
+                // it could not be probed: resume it now that the detection has
+                // answered.
                 resume_auto = auto_resume_detect(
                     installed,
                     self.preferences.video_import_auto,
@@ -874,8 +879,8 @@ impl SionApp {
                 );
             }
             Ok(Imported::Info(info)) => {
-                if browser_probe {
-                    if let (Some(pending), Some(retry)) = (
+                if browser_probe
+                    && let (Some(pending), Some(retry)) = (
                         pending.as_ref().filter(|pending| {
                             pending.kind == RequestKind::ProbeBrowser
                         }),
@@ -891,7 +896,6 @@ impl SionApp {
                             remember = Some((authorized.access.clone(), always));
                         }
                     }
-                }
                 let auto = std::mem::take(&mut video.auto);
                 let pick = info.auto_pick(video.limit);
                 let current = video.url.read(cx).value().trim().to_owned();
@@ -961,9 +965,9 @@ impl SionApp {
             .child(self.record_bounds(id))
     }
 
-    /// Interrupteur du dialogue : automatique = sonde et téléchargement dès le
-    /// lien, manuel = bouton « Analyser » comme avant. Grisé pendant une
-    /// requête, et la bascule elle-même est alors refusée.
+    /// Switch of the dialog: automatic = probe and download as soon as there is
+    /// a link, manual = "Analyse" button. Greyed out during a request, and the
+    /// switch itself is then refused.
     fn auto_import_switch(&self, busy: bool, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
         div()
@@ -1031,8 +1035,8 @@ impl SionApp {
             auto: retry.auto,
             hidden: retry.hidden,
         });
-        // Une sonde partie d'office avec le profil « Toujours » ne montre que
-        // la ligne « Connexion … · Changer » ; un échec rouvre le choix.
+        // A probe started at once with the "Always" profile only shows the
+        // "Signing in … · Change" line; a failure opens the choice again.
         let retry_visible = retry
             .as_ref()
             .is_some_and(|retry| !(retry.auto && error.is_none()))
@@ -1059,9 +1063,9 @@ impl SionApp {
                     Input::new(&inputs[index])
                         .appearance(false)
                         .bordered(false)
-                        // Pendant la détection de yt-dlp (1 à 2 s au premier
-                        // lancement), le lien se colle déjà : il est sondé
-                        // dès qu'elle répond.
+                        // During the detection of yt-dlp (1 to 2 s at the first
+                        // start), the link can already be pasted: it is probed
+                        // as soon as the detection answers.
                         .disabled(
                             disabled
                                 || trimming
@@ -1072,10 +1076,10 @@ impl SionApp {
                 .child(self.record_bounds(id))
         };
         let body_max = (window.viewport_size().height - px(160.)).max(px(100.));
-        // Le padding vit dans le contenu en flux normal, jamais sur la zone
-        // défilante : GPUI calcule le maximum sur l'union des enfants directs
-        // puis y rajoute le padding de la zone, ce qui donnait 32 px de course
-        // fantôme (et une barre) sur un formulaire qui tenait.
+        // The padding lives in the content in the normal flow, never on the
+        // scrolling area: GPUI computes the maximum on the union of the direct
+        // children then adds the padding of the area, which gave 32 px of ghost
+        // travel (and a bar) on a form that fitted.
         let mut content = div()
             .flex()
             .flex_col()
@@ -1083,8 +1087,8 @@ impl SionApp {
             .px(px(20.))
             .py(px(16.));
         if let (Some((duration, size)), Some(info)) = (source, &info) {
-            // Vidéo téléchargée : écran, puis le découpeur des mèmes. Tout
-            // est sélectionné au départ : « Joindre » envoie la vidéo entière.
+            // Downloaded video: screen, then the trimmer of the memes.
+            // Everything is selected at first: "Attach" sends the whole video.
             content = content
                 .child(div().text_size(px(12.)).text_color(p.muted).child(format!(
                     "{} · {}",
@@ -1147,8 +1151,8 @@ impl SionApp {
                     cx,
                 ));
         } else {
-            // En automatique, le champ occupe toute la largeur : plus de
-            // bouton « Analyser », la sonde part dès le lien reconnu.
+            // In automatic mode, the field takes the whole width: no "Analyse"
+            // button, the probe starts as soon as the link is recognised.
             let mut url_row = div()
                 .flex()
                 .gap(px(6.))
@@ -1178,8 +1182,8 @@ impl SionApp {
                 );
             }
             content = content.child(self.auto_import_switch(busy, cx));
-            if let (None, Some(retry)) = (&info, retry.as_ref().filter(|retry| retry.auto && busy)) {
-                if let Some((access, _)) = &retry.access {
+            if let (None, Some(retry)) = (&info, retry.as_ref().filter(|retry| retry.auto && busy))
+                && let Some((access, _)) = &retry.access {
                     content = content.child(self.render_browser_using(
                         BrowserFlow::Chat,
                         "video-browser-using",
@@ -1189,15 +1193,14 @@ impl SionApp {
                         cx,
                     ));
                 }
-            }
             if let Some(info) = &info {
                 content = content.child(div().text_size(px(12.)).text_color(p.muted).child(format!(
                     "{} · {}",
                     info.title,
                     format_duration(info.duration)
                 )));
-                if let Some(retry) = &retry {
-                    if let Some((access, true)) = &retry.access {
+                if let Some(retry) = &retry
+                    && let Some((access, true)) = &retry.access {
                         content = content.child(self.render_browser_using(
                             BrowserFlow::Chat,
                             "video-browser-using",
@@ -1207,7 +1210,6 @@ impl SionApp {
                             cx,
                         ));
                     }
-                }
                 if height.is_some() {
                     let full = info
                         .options
@@ -1275,8 +1277,8 @@ impl SionApp {
                     );
             }
         }
-        // Avec le panneau de connexion, l'erreur y est affichée : le refus
-        // d'Instagram ne s'affiche pas deux fois (bandeau puis titre).
+        // With the sign-in panel, the error is shown there: the refusal of
+        // Instagram does not show twice (banner then title).
         if let Some(error) = error.clone().filter(|_| !retry_visible) {
             content = content.child(
                 div()
@@ -1323,33 +1325,9 @@ impl SionApp {
                 _ => t("extVideo.phaseDownload"),
             };
             content = content
+                .child(progress_label(label, percent))
                 .child(
-                    div()
-                        .flex()
-                        .justify_between()
-                        .text_size(px(12.))
-                        .child(label)
-                        .child(
-                            percent
-                                .map(|p| format!("{p}%"))
-                                .unwrap_or_else(|| "…".into()),
-                        ),
-                )
-                .child(
-                    div()
-                        .relative()
-                        .h(px(8.))
-                        .rounded_full()
-                        .overflow_hidden()
-                        .bg(p.highest)
-                        .child(
-                            div()
-                                .h_full()
-                                .w(relative(percent.unwrap_or(0) as f32 / 100.))
-                                .rounded_full()
-                                .bg(p.accent),
-                        )
-                        .child(self.record_bounds("video-progress")),
+                    self.progress_bar("video-progress", percent)
                 );
         }
         let handle = self.scroll_handle("video-import-body");
@@ -1357,9 +1335,8 @@ impl SionApp {
         let maximum = f32::from(handle.max_offset().y).max(0.);
         let offset = (-f32::from(handle.offset().y)).clamp(0., maximum);
         let total = view + maximum;
-        // La sonde et la barre sont des frères absolus de la zone défilante :
-        // dans la zone, elles seraient translatées avec le contenu et
-        // compteraient dans la taille du contenu.
+        // The probe and the bar are absolute siblings of the scrolling area:
+        // inside it, they would move with the content and count in its size.
         let body = div()
             .relative()
             .flex()
@@ -1443,9 +1420,9 @@ impl SionApp {
                         &handle,
                     )),
             );
-        // « Importer » n'apparaît qu'avec quelque chose à importer : une
-        // analyse affichée, un import en cours ou, en automatique, un échec
-        // ordinaire à relancer. Le panneau de connexion a ses propres choix.
+        // "Import" only appears with something to import: a displayed analysis,
+        // an import in progress or, in automatic mode, an ordinary failure to
+        // retry. The sign-in panel has its own choices.
         let import_visible = !trimming
             && ready != Some(false)
             && (info.is_some()
@@ -1486,19 +1463,19 @@ impl SionApp {
                     .gap(px(8.))
                     .child(self.video_button(
                         "video-cancel",
-                        t("poll.cancel"),
+                        t("common.cancel"),
                         UiAction::Close,
                         true,
                         false,
                         cx,
                     ))
                     .when(trimming, |d| {
-                        // L'extrait choisi part dans le brouillon ; rien n'est
-                        // envoyé avant « Envoyer ».
+                        // The chosen excerpt goes to the draft; nothing is sent
+                        // before "Send".
                         d.child(self.video_button(
                             "video-attach",
                             if matches!(phase, "prepare" | "convert") {
-                                t("gpui.videoAttaching")
+                                t("common.preparing")
                             } else {
                                 t("gpui.videoAttach")
                             },
@@ -1509,8 +1486,9 @@ impl SionApp {
                         ))
                     })
                     .when(import_visible, |d| {
-                        // Sans analyse affichée, le bouton relance la sonde
-                        // automatique : c'est le même geste que coller un lien.
+                        // Without a displayed analysis, the button starts the
+                        // automatic probe again: the same gesture as pasting a
+                        // link.
                         let automatic = info.is_none() && auto;
                         d.child(self.video_button(
                             "video-download",
@@ -1619,10 +1597,10 @@ impl SionApp {
     }
 }
 
-/// Reprise après la détection initiale : le lien affiché n'a pas encore pu
-/// être sondé (la requête de détection occupait le créneau). Elle n'est
-/// permise qu'avec l'import automatique, l'outil installé, aucune analyse
-/// affichée et une URL encore valide.
+/// Resumption after the initial detection: the displayed link could not be
+/// probed yet (the detection request occupied the slot). Only allowed with the
+/// automatic import, the installed tool, no displayed analysis and a URL that
+/// is still valid.
 fn auto_resume_detect(
     installed: bool,
     auto: bool,
@@ -1633,10 +1611,10 @@ fn auto_resume_detect(
     installed && auto && idle && !has_info && crate::chat_video::url(url).is_ok()
 }
 
-/// Décision pure de l'import automatique : la sonde doit être celle du champ
-/// affiché et proposer un format qui tient sous le plafond. Une URL modifiée
-/// entre-temps, une sonde manuelle ou un format inconnu laissent la liste à
-/// confirmer par l'utilisateur.
+/// Pure decision of the automatic import: the probe must be that of the
+/// displayed field and offer a format that fits under the limit. A URL changed
+/// in the meantime, a manual probe or an unknown format leave the list to be
+/// confirmed by the user.
 fn auto_download_height(
     auto: bool,
     pending: Option<&PendingRequest>,
@@ -1665,7 +1643,7 @@ fn auto_download_height(
     }
 }
 
-/// « Instagram demande une connexion pour cette publication. »
+/// "Instagram asks for a sign-in for this post."
 pub(super) fn login_required_message(site: Site) -> String {
     t_args("gpui.videoSites.loginRequired", &[("site", site.label().to_owned())])
 }
@@ -1784,8 +1762,9 @@ mod tests {
             false,
             "https://sion.test/a.mp4"
         ));
-        // Ni en manuel, ni sans outil, ni pendant une requête, ni quand une
-        // analyse est déjà affichée, ni pour un texte qui n'est pas un lien.
+        // Neither in manual mode, nor without the tool, nor during a request,
+        // nor when an analysis is already displayed, nor for a text that is not
+        // a link.
         assert!(!auto_resume_detect(
             true,
             false,
@@ -1824,8 +1803,8 @@ mod tests {
             auto_download_height(true, Some(&request), "https://sion.test/a.mp4", Some(720)),
             Some(720)
         );
-        // L'utilisateur a changé de lien pendant la sonde : on ne télécharge
-        // jamais la cible de l'ancienne requête.
+        // The user changed the link during the probe: never download the target
+        // of the old request.
         assert_eq!(
             auto_download_height(true, Some(&request), "https://sion.test/b.mp4", Some(720)),
             None
@@ -1843,7 +1822,7 @@ mod tests {
             auto_download_height(true, Some(&request), "https://sion.test/a.mp4", None),
             None
         );
-        // Une sonde de téléchargement ne relance jamais un import automatique.
+        // A download probe never starts an automatic import again.
         let download = pending(RequestKind::Download, "https://sion.test/a.mp4");
         assert_eq!(
             auto_download_height(true, Some(&download), "https://sion.test/a.mp4", Some(720)),

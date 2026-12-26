@@ -1,37 +1,30 @@
-//! Messages d'un salon — port de `extractMessagesFromEvents`
-//! (src/stores/useMatrixStore.ts), avec les tests de
-//! `src/stores/extractMessages.test.ts` portés à l'identique.
+//! Messages of a room.
 //!
-//! Pur : l'adaptateur (`fil.rs`) fournit les événements, déjà déchiffrés
-//! quand c'est possible, dans l'ordre chronologique. Les noms, avatars et URL
-//! de médias viennent de rappels fournis par l'appelant.
+//! Pure: the adapter (`fil.rs`) provides the events, already decrypted when
+//! possible, in chronological order. Names, avatars and media URLs come from
+//! callbacks given by the caller.
 //!
-//! Les éditions suivent matrix-js-sdk (`MatrixEvent.getContent()`) : la
-//! dernière édition de l'auteur remplace TOUT le contenu du message, type
-//! compris (un « poke » corrigé devient un texte), qu'elle soit dans le fil
-//! ou groupée par le serveur (`unsigned.m.relations`).
+//! Edits: the last edit by the author replaces the WHOLE content of the
+//! message, type included (a corrected "poke" becomes a text), whether it is in
+//! the thread or bundled by the server (`unsigned.m.relations`).
 //!
-//! Différences VOULUES avec le moteur JS :
-//! - la miniature d'une image chiffrée (`info.thumbnail_file`) : le JS ne
-//!   savait pas la déchiffrer et n'en affichait aucune ; le cœur Rust la sert
-//!   déchiffrée ;
-//! - une réponse éditée reste une réponse : la spec garde la relation
-//!   d'origine, le JS la perdait ;
-//! - une « édition » envoyée par quelqu'un d'autre que l'auteur est ignorée :
-//!   le JS en affichait le texte (usurpation possible).
+//! - an edited reply stays a reply: the specification keeps the original
+//!   relation;
+//! - an "edit" sent by someone other than the author is ignored: it would allow
+//!   impersonation.
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde::Serialize;
 use serde_json::Value;
 
-/// Plafond par salon : on garde les plus récents (`MAX_MESSAGES_PER_ROOM`).
+/// Limit per room: the most recent ones are kept.
 pub(crate) const MAX_MESSAGES_PAR_SALON: usize = 500;
-const TEXTE_INDECHIFFRABLE: &str = "🔒 Message chiffré (clé de déchiffrement manquante)";
+pub const TEXTE_INDECHIFFRABLE: &str = "🔒";
 const DEBUT_SONDAGE: [&str; 2] = ["m.poll.start", "org.matrix.msc3381.poll.start"];
 const REPONSE_SONDAGE: [&str; 2] = ["m.poll.response", "org.matrix.msc3381.poll.response"];
 const FIN_SONDAGE: [&str; 2] = ["m.poll.end", "org.matrix.msc3381.poll.end"];
 
-/// Un événement du fil, tel que l'adaptateur l'a lu.
+/// An event of the thread, as read by the adapter.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct EvenementBrut {
     pub type_: String,
@@ -40,16 +33,16 @@ pub(crate) struct EvenementBrut {
     pub transaction_id: Option<String>,
     pub expediteur: String,
     pub ts: i64,
-    /// Échec de déchiffrement (clé manquante).
+    /// Decryption failure (missing key).
     pub echec_dechiffrement: bool,
     /// Redaction metadata survives even when an old bundled edit is present.
     pub supprime: bool,
     pub redacts: Option<String>,
-    /// Dernière édition, groupée par le serveur dans `unsigned`.
+    /// Last edit, bundled by the server in `unsigned`.
     pub edition_groupee: Option<Box<EvenementBrut>>,
 }
 
-/// Cible d'une édition (`m.replace`), si l'événement en est une.
+/// Target of an edit (`m.replace`), when the event is one.
 fn cible_edition(contenu: &Value) -> Option<&str> {
     (contenu.pointer("/m.relates_to/rel_type")?.as_str()? == "m.replace")
         .then(|| contenu.pointer("/m.relates_to/event_id")?.as_str())
@@ -70,16 +63,14 @@ fn evenements_supprimes(evenements: &[EvenementBrut]) -> HashSet<&str> {
     ids
 }
 
-/// Contenu en vigueur de chaque message édité : le `m.new_content` de la
-/// dernière édition de son auteur (à égalité d'horodatage, la plus tardive
-/// dans le fil), comme `Relations.getLastReplacement` de matrix-js-sdk.
+/// Content in force of each edited message: the `m.new_content` of the last
+/// edit by its author (on equal dates, the latest in the thread).
 fn contenus_en_vigueur(evenements: &[EvenementBrut]) -> HashMap<&str, &Value> {
     let supprimes = evenements_supprimes(evenements);
     let auteurs: HashMap<&str, &str> = evenements.iter().filter(|e| !supprimes.contains(e.id.as_str())).map(|e| (e.id.as_str(), e.expediteur.as_str())).collect();
     let mut retenues: HashMap<&str, (i64, &Value)> = HashMap::new();
     let groupees = evenements.iter().filter_map(|e| e.edition_groupee.as_deref());
-    // Les éditions groupées d'abord : celles du fil, plus récentes ou égales,
-    // passent devant.
+    // Bundled edits first: those of the thread, more recent or equal, win.
     for edition in groupees.chain(evenements.iter()) {
         if !est_message(edition) || supprimes.contains(edition.id.as_str()) {
             continue;
@@ -97,26 +88,26 @@ fn contenus_en_vigueur(evenements: &[EvenementBrut]) -> HashMap<&str, &Value> {
     retenues.into_iter().map(|(cible, (_, nouveau))| (cible, nouveau)).collect()
 }
 
-/// Où trouver un média : l'adaptateur en tire une URL servie par Rust.
+/// Where to find a media: the adapter turns it into a URL served by Rust.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum SourceMedia {
     Mxc(String),
-    /// Fichier chiffré : le JSON `EncryptedFile` complet (url, clé, iv…),
-    /// qui ne quitte jamais Rust.
+    /// Encrypted file: the full `EncryptedFile` JSON (url, key, iv…), which
+    /// never leaves Rust.
     Chiffre(Value),
 }
 
-/// Nom affiché et URL d'avatar d'un utilisateur, s'ils sont connus.
+/// Display name and avatar URL of an account, when known.
 pub(crate) type Profil<'a> = &'a dyn Fn(&str) -> (Option<String>, Option<String>);
 
-/// Rappels fournis par l'appelant.
+/// Callbacks given by the caller.
 pub(crate) struct Contexte<'a> {
     pub profil: Profil<'a>,
-    /// URL d'un média ; `vignette` demande la miniature serveur (600×400).
+    /// URL of a media; `vignette` asks for the server thumbnail (600×400).
     pub url: &'a dyn Fn(&SourceMedia, bool) -> Option<String>,
 }
 
-// ── Miroirs des types TypeScript (src/types/matrix.ts) ────────────────────────
+// --- Mirrors of the TypeScript types (src/types/matrix.ts) ---
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -178,8 +169,8 @@ pub struct Sondage {
     pub ends_ts: Option<i64>,
 }
 
-/// Place d'un message dans un fil (`m.thread`) : la racine du fil, résolue
-/// depuis les messages chargés quand elle l'est.
+/// Place of a message in a thread (`m.thread`): the root of the thread,
+/// resolved from the loaded messages when it is one of them.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DansFil {
@@ -190,25 +181,25 @@ pub struct DansFil {
     pub root_user: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub root_text: Option<String>,
-    /// `m.in_reply_to` n'est qu'un repli pour les clients sans fils
-    /// (`is_falling_back`) : `reply_to` reste rempli pour eux, mais ce n'est
-    /// pas une vraie réponse.
+    /// `m.in_reply_to` is only a fallback for clients without threads
+    /// (`is_falling_back`): `reply_to` stays filled for them, but it is not a
+    /// real reply.
     pub falling_back: bool,
 }
 
-/// Résumé d'un fil, porté par son message de départ : les réponses chargées.
+/// Summary of a thread, carried by its first message: the loaded replies.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ResumeFil {
     pub count: usize,
-    /// Auteurs des réponses, du plus récent au plus ancien, sans doublon.
+    /// Authors of the replies, most recent first, without duplicates.
     pub participants: Vec<String>,
     pub latest_event_id: String,
     pub latest_ts: i64,
 }
 
-/// Miroir de `ChatMessage`, sans `time` : l'heure affichée est calculée par
-/// l'interface à partir de `ts`, dans le fuseau et le format de l'utilisateur.
+/// Mirror of `ChatMessage`, without `time`: the interface computes the
+/// displayed time from `ts`, in the time zone and format of the user.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Message {
@@ -243,9 +234,9 @@ pub struct Message {
     pub thread_summary: Option<ResumeFil>,
 }
 
-// ── Utilitaires JS portés ─────────────────────────────────────────────────────
+// --- Helpers ---
 
-/// Vérité au sens de JavaScript.
+/// Truth in the JavaScript sense.
 fn vrai(v: Option<&Value>) -> bool {
     match v {
         None | Some(Value::Null) => false,
@@ -256,7 +247,7 @@ fn vrai(v: Option<&Value>) -> bool {
     }
 }
 
-/// Chaîne non vide, sinon `None` (le `a || b` de JavaScript).
+/// Non-empty string, else `None` (`a || b` in JavaScript).
 fn chaine(v: Option<&Value>) -> Option<String> {
     v.and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_owned)
 }
@@ -265,8 +256,8 @@ fn entier(v: Option<&Value>) -> Option<i64> {
     v.and_then(|x| x.as_i64().or_else(|| x.as_f64().map(|f| f as i64)))
 }
 
-/// `extractReplyQuoteBody` : la citation d'un repli de réponse
-/// (`> <@user:hs> texte`), quand l'original n'est pas chargé.
+/// The quote of a reply fallback (`> <@user:hs> texte`), when the original is
+/// not loaded.
 pub(crate) fn citation_de_repli(corps: &str) -> Option<String> {
     let lignes: Vec<&str> = corps.split('\n').take_while(|l| l.starts_with("> ")).map(|l| &l[2..]).collect();
     let premiere = lignes.first()?;
@@ -280,7 +271,7 @@ pub(crate) fn citation_de_repli(corps: &str) -> Option<String> {
     (!assemble.is_empty()).then(|| assemble.to_owned())
 }
 
-/// `stripReplyFallback` : retire la citation et la ligne vide qui suit.
+/// Removes the quote and the empty line after it.
 pub(crate) fn sans_repli(corps: &str) -> String {
     let lignes: Vec<&str> = corps.split('\n').collect();
     let mut i = lignes.iter().take_while(|l| l.starts_with("> ")).count();
@@ -290,7 +281,7 @@ pub(crate) fn sans_repli(corps: &str) -> String {
     lignes[i..].join("\n")
 }
 
-/// `stripMxReply` : retire les blocs `<mx-reply>…</mx-reply>` (casse ignorée).
+/// Removes the `<mx-reply>…</mx-reply>` blocks (case ignored).
 pub(crate) fn sans_mx_reply(html: &str) -> String {
     let bas = html.to_ascii_lowercase();
     let mut sortie = String::with_capacity(html.len());
@@ -312,7 +303,7 @@ fn texte_m(noeud: Option<&Value>) -> String {
         .to_owned()
 }
 
-/// `parsePollStartContent` : formes stable et instable.
+/// Stable and unstable forms.
 pub(crate) fn lire_debut_sondage(contenu: &Value) -> Option<Sondage> {
     let debut = contenu.get("m.poll.start").or_else(|| contenu.get("org.matrix.msc3381.poll.start"))?;
     let reponses = debut.get("answers")?.as_array()?;
@@ -372,7 +363,7 @@ fn nouveau(ev: &EvenementBrut, ctx: &Contexte, texte: String) -> Message {
     }
 }
 
-/// Racine du fil d'un contenu (`rel_type: m.thread`), si c'en est un.
+/// Thread root of a content (`rel_type: m.thread`), when it is in one.
 fn racine_du_contenu(contenu: &Value) -> Option<&str> {
     let relation = contenu.get("m.relates_to")?;
     (relation.get("rel_type")?.as_str()? == "m.thread")
@@ -381,8 +372,8 @@ fn racine_du_contenu(contenu: &Value) -> Option<&str> {
         .filter(|racine| !racine.is_empty())
 }
 
-/// Place d'un message dans son fil, la racine cherchée parmi les messages
-/// déjà extraits (elle les précède toujours).
+/// Place of a message in its thread, the root being looked for among the
+/// messages already extracted (it always comes before them).
 fn dans_fil(contenu: &Value, msgs: &[Message]) -> Option<DansFil> {
     let racine = racine_du_contenu(contenu)?;
     let origine = msgs.iter().find(|m| m.id == racine);
@@ -399,7 +390,7 @@ fn dans_fil(contenu: &Value, msgs: &[Message]) -> Option<DansFil> {
     })
 }
 
-/// Résumé de chaque fil, posé sur son message de départ s'il est chargé.
+/// Summary of each thread, set on its first message when loaded.
 fn resumer_fils(msgs: &mut [Message]) {
     let mut resumes: HashMap<String, ResumeFil> = HashMap::new();
     for m in msgs.iter() {
@@ -423,8 +414,8 @@ fn resumer_fils(msgs: &mut [Message]) {
     }
 }
 
-/// Racine du fil où doit aller une réponse à `cible` : le fil de `cible`,
-/// ou celui dont `cible` est le départ. `None` pour un message ordinaire.
+/// Root of the thread a reply to `cible` must go to: the thread of `cible`, or
+/// the one `cible` starts. `None` for an ordinary message.
 pub(crate) fn racine_de_reponse(evenements: &[EvenementBrut], cible: &str) -> Option<String> {
     let supprimes = evenements_supprimes(evenements);
     if let Some(racine) = evenements
@@ -441,8 +432,9 @@ pub(crate) fn racine_de_reponse(evenements: &[EvenementBrut], cible: &str) -> Op
         .then(|| cible.to_owned())
 }
 
-/// Dernier message du fil lancé par `racine`, hors supprimés : la cible de
-/// repli (`is_falling_back`) d'un message envoyé au fil sans viser de réponse.
+/// Last message of the thread started by `racine`, without the deleted ones:
+/// the fallback target (`is_falling_back`) of a message sent to the thread
+/// without a target reply.
 pub(crate) fn dernier_du_fil(evenements: &[EvenementBrut], racine: &str) -> Option<String> {
     let supprimes = evenements_supprimes(evenements);
     evenements
@@ -453,7 +445,7 @@ pub(crate) fn dernier_du_fil(evenements: &[EvenementBrut], racine: &str) -> Opti
         .map(|ev| ev.id.clone())
 }
 
-/// Miniature jointe au message : on demande cette petite image directement.
+/// Thumbnail attached to the message: this small picture is requested directly.
 fn vignette_fournie(info: &Value, ctx: &Contexte) -> Option<String> {
     if let Some(fichier) = info.get("thumbnail_file").filter(|f| f.is_object()) {
         return (ctx.url)(&SourceMedia::Chiffre(fichier.clone()), false);
@@ -462,7 +454,7 @@ fn vignette_fournie(info: &Value, ctx: &Contexte) -> Option<String> {
     (ctx.url)(&SourceMedia::Mxc(miniature.to_owned()), false)
 }
 
-/// Sans miniature fournie, le serveur peut en fabriquer pour une image.
+/// Without an attached thumbnail, the server can make one for a picture.
 fn vignette(source: &SourceMedia, info: &Value, ctx: &Contexte) -> Option<String> {
     vignette_fournie(info, ctx).or_else(|| match source {
         SourceMedia::Mxc(_) => (ctx.url)(source, true),
@@ -470,7 +462,7 @@ fn vignette(source: &SourceMedia, info: &Value, ctx: &Contexte) -> Option<String
     })
 }
 
-/// Le contenu d'édition, avec la relation d'origine (réponse) gardée.
+/// Content of the edit, with the original relation (reply) kept.
 fn remplacer(ev: &EvenementBrut, nouveau: &Value) -> Value {
     let mut contenu = nouveau.clone();
     if let (Some(objet), Some(relation)) = (contenu.as_object_mut(), ev.contenu.get("m.relates_to")) {
@@ -479,7 +471,7 @@ fn remplacer(ev: &EvenementBrut, nouveau: &Value) -> Value {
     contenu
 }
 
-/// Contenu affiché d'un événement du fil, éditions appliquées.
+/// Displayed content of an event of the thread, edits applied.
 pub(crate) fn contenu_affiche(evenements: &[EvenementBrut], ev: &EvenementBrut) -> Value {
     if ev.supprime || evenements_supprimes(evenements).contains(ev.id.as_str()) {
         return Value::Object(Default::default());
@@ -504,7 +496,7 @@ pub(crate) fn extraire(evenements: &[EvenementBrut], ctx: &Contexte) -> Vec<Mess
         }
         let contenu = remplace.as_ref().unwrap_or(&ev.contenu);
 
-        // ── Sondages (MSC3381) : début → message ; réponses et fin → agrégat.
+        // --- Polls (MSC3381): start → message; answers and end → totals ---
         if DEBUT_SONDAGE.contains(&type_) {
             if let Some(sondage) = lire_debut_sondage(contenu) {
                 let mut m = nouveau(ev, ctx, sondage.question.clone());
@@ -539,11 +531,11 @@ pub(crate) fn extraire(evenements: &[EvenementBrut], ctx: &Contexte) -> Vec<Mess
             continue;
         }
 
-        // Le contenu clair fait foi (un événement déchiffré peut garder le
-        // type `m.room.encrypted`).
+        // The clear content decides (a decrypted event may keep the type
+        // `m.room.encrypted`).
         let est_message = type_ == "m.room.message" || vrai(contenu.get("msgtype"));
-        // Une édition n'est pas un message : son contenu est déjà appliqué
-        // au message d'origine.
+        // An edit is not a message: its content is already applied to the
+        // original one.
         if est_message && cible_edition(&ev.contenu).is_some() {
             continue;
         }
@@ -551,9 +543,8 @@ pub(crate) fn extraire(evenements: &[EvenementBrut], ctx: &Contexte) -> Vec<Mess
         if type_ == "m.room.message" && ev.echec_dechiffrement {
             let mut m = nouveau(ev, ctx, TEXTE_INDECHIFFRABLE.into());
             m.msgtype = Some("m.encrypted".into());
-            // Indéchiffrable, mais une édition de l'auteur est lisible (le
-            // moteur JS envoyait ses éditions en clair) : son texte remplace
-            // le substitut, le type reste « m.encrypted » — comme le JS.
+            // Undecryptable, but an edit by the author is readable: its text
+            // replaces the placeholder, the type stays `m.encrypted`.
             if let Some(r) = &remplace {
                 if let Some(t) = chaine(r.get("body")) {
                     m.text = t;
@@ -576,7 +567,7 @@ pub(crate) fn extraire(evenements: &[EvenementBrut], ctx: &Contexte) -> Vec<Mess
             "m.text" | "m.notice" | "m.emote" | "m.poke" => {
                 let Some(corps) = chaine(contenu.get("body")) else { continue };
 
-                // Réponse : résolue depuis les messages chargés, sinon citation de repli.
+                // Reply: resolved from the loaded messages, else fallback quote.
                 let reponse = chaine(contenu.pointer("/m.relates_to/m.in_reply_to/event_id")).map(|cible| {
                     let origine = msgs.iter().find(|m| m.id == cible);
                     let texte_origine = origine.map(|o| o.text.clone()).filter(|t| !t.is_empty());
@@ -680,7 +671,7 @@ pub(crate) fn extraire(evenements: &[EvenementBrut], ctx: &Contexte) -> Vec<Mess
         m.edited = Some(true);
     }
 
-    // Réactions (m.annotation), rattachées aux messages chargés.
+    // Reactions (m.annotation), attached to the loaded messages.
     for ev in evenements.iter().filter(|e| e.type_ == "m.reaction" && !supprimes.contains(e.id.as_str())) {
         let relation = ev.contenu.get("m.relates_to");
         if relation.and_then(|r| r.get("rel_type")).and_then(Value::as_str) != Some("m.annotation") {
@@ -711,7 +702,7 @@ pub(crate) fn extraire(evenements: &[EvenementBrut], ctx: &Contexte) -> Vec<Mess
         }
     }
 
-    // Avant le plafond : une racine gardée compte aussi ses réponses.
+    // Before the limit: a kept root also counts its replies.
     resumer_fils(&mut msgs);
 
     if msgs.len() > MAX_MESSAGES_PAR_SALON {
@@ -722,7 +713,6 @@ pub(crate) fn extraire(evenements: &[EvenementBrut], ctx: &Contexte) -> Vec<Mess
 
 #[cfg(test)]
 mod tests {
-    //! `src/stores/extractMessages.test.ts`, cas par cas.
     use super::*;
     use serde_json::json;
     use std::sync::atomic::{AtomicU32, Ordering};
@@ -775,8 +765,8 @@ mod tests {
         e
     }
 
-    // Même simulacre que le test JS : Alice est membre, les médias sont servis
-    // sous https://hs.test/media/<serveur>/<id>.
+    // Alice is a member, media are served under
+    // https://hs.test/media/<serveur>/<id>.
     fn extraire_(evs: &[EvenementBrut]) -> Vec<Message> {
         let profil = |id: &str| if id == "@alice:hs" { (Some("Alice".to_owned()), None) } else { (None, None) };
         let url = |s: &SourceMedia, _vignette: bool| match s {
@@ -848,7 +838,7 @@ mod tests {
                 falling_back: true,
             })
         );
-        // Le repli reste lisible pour les clients sans fils (Tauri).
+        // The fallback stays readable for clients without threads.
         assert_eq!(m[1].reply_to.as_ref().map(|r| r.event_id.as_str()), Some("$racine"));
         assert_eq!(m[1].thread_summary, None);
         let resume = m[0].thread_summary.as_ref().unwrap();
@@ -939,7 +929,7 @@ mod tests {
         assert_eq!(extraire_(&[racine, lou])[0].thread_summary, None);
     }
 
-    // — éditions
+    // --- Edits ---
 
     #[test]
     fn edition_appliquee_sans_doublon() {
@@ -986,7 +976,7 @@ mod tests {
 
     #[test]
     fn edition_remplace_tout_le_contenu() {
-        // Comme `getContent()` de matrix-js-sdk : un « poke » corrigé devient un texte.
+        // A corrected "poke" becomes a text.
         let orig = avec_id(ev("m.room.message", json!({ "msgtype": "m.poke", "body": "👉 Poke!" })), "$p");
         let m = extraire_(&[orig, edition("$p", json!({ "msgtype": "m.text", "body": "👉 Poke!", "format": "org.matrix.custom.html", "formatted_body": "<b>Poke</b>" }))]);
         assert_eq!((m[0].msgtype.as_deref(), m[0].formatted_body.as_deref()), (Some("m.text"), Some("<b>Poke</b>")));
@@ -998,7 +988,7 @@ mod tests {
         let mut e1 = edition("$o", json!({ "msgtype": "m.text", "body": "b" }));
         e1.ts += 2;
         let mut e2 = edition("$o", json!({ "msgtype": "m.text", "body": "c" }));
-        e2.ts += 1; // arrivée après, mais plus ancienne : ignorée
+        e2.ts += 1; // arrived later but older: ignored
         let intrus = de(edition("$o", json!({ "msgtype": "m.text", "body": "usurpé" })), "@bob:hs");
         let m = extraire_(&[orig, e1, e2, intrus]);
         assert_eq!((m.len(), m[0].text.as_str()), (1, "b"));
@@ -1057,7 +1047,7 @@ mod tests {
         assert!(extraire_(&[edit]).is_empty());
     }
 
-    // — réponses
+    // --- Replies ---
 
     const CORPS_REPONSE: &str = "> <@alice:hs> message original\n\nma réponse";
 
@@ -1088,7 +1078,7 @@ mod tests {
         assert_eq!(m[0].text, "ma réponse");
     }
 
-    // — réactions
+    // --- Reactions ---
 
     fn reaction(cible: &str, cle: &str, qui: &str) -> EvenementBrut {
         de(ev("m.reaction", json!({ "m.relates_to": { "rel_type": "m.annotation", "event_id": cible, "key": cle } })), qui)
@@ -1116,7 +1106,7 @@ mod tests {
         assert!(extraire_(&[reaction("$absent", "👍", "@alice:hs")]).is_empty());
     }
 
-    // — médias
+    // --- Media ---
 
     #[test]
     fn fichier_chiffre_sans_cle_cote_interface() {
@@ -1130,7 +1120,7 @@ mod tests {
         )]);
         let p = &m[0].attachments.as_ref().unwrap()[0];
         assert_eq!((p.url.as_str(), p.name.as_str(), p.size, p.width, p.height), ("https://hs.test/media/hs/abc", "photo.png", 1234, Some(10), Some(20)));
-        // Écart voulu avec le JS : aucune clé ne part vers l'interface.
+        // No key goes to the interface.
         assert!(!serde_json::to_string(&m[0]).unwrap().contains("secret"));
     }
 
@@ -1267,7 +1257,7 @@ mod tests {
         assert!(m[0].poll.as_ref().unwrap().votes.is_empty());
     }
 
-    // — utilitaires de repli
+    // --- Fallback helpers ---
 
     #[test]
     fn citation_multiligne() {

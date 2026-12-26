@@ -1,5 +1,5 @@
-//! Affichage des écrans d'entrée : une colonne de 416 px, à côté de la
-//! mascotte quand la fenêtre est assez large.
+//! Display of the entry screens: a 416 px column, next to the mascot when the
+//! window is wide enough.
 use super::*;
 use gpui_component::{
     checkbox::Checkbox,
@@ -8,10 +8,10 @@ use gpui_component::{
 
 const ASIDE: f32 = 420.;
 const COLUMN: f32 = 416.;
-/// En dessous, la mascotte laisse sa place au formulaire.
+/// Below it, the mascot leaves its place to the form.
 const WIDE: f32 = 900.;
 
-/// Champ de saisie : sa clé, ce qui l'entoure et son état.
+/// Input field: its key, what surrounds it and its state.
 #[derive(Default)]
 struct Field<'a> {
     key: &'a str,
@@ -19,11 +19,11 @@ struct Field<'a> {
     before: Option<AnyElement>,
     after: Option<AnyElement>,
     refused: bool,
-    /// Ligne d'aide et sa couleur.
+    /// Help line and its colour.
     hint: Option<(String, Hsla)>,
 }
 
-/// Une porte telle qu'on l'annonce.
+/// A door as it is announced.
 struct DoorText {
     icon: IconName,
     title: &'static str,
@@ -32,7 +32,7 @@ struct DoorText {
     short: &'static str,
 }
 
-/// Écran d'attente : ce que la personne doit faire ailleurs.
+/// Waiting screen: what the person has to do elsewhere.
 struct Waiting {
     icon: IconName,
     title: String,
@@ -98,12 +98,12 @@ fn door_text(porte: Porte, server: &str, page: &str) -> DoorText {
     DoorText { icon, title, alone, text, short }
 }
 
-/// Étapes annoncées pour une porte.
+/// Steps announced for a door.
 fn door_steps(porte: Porte) -> Vec<&'static str> {
     if matches!(porte.genre, GenrePorte::Navigateur | GenrePorte::Fournisseur) {
-        return vec![t("entry.steps.server"), t("entry.steps.browser")];
+        return vec![t("boards.server"), t("entry.steps.browser")];
     }
-    let mut steps = vec![t("entry.steps.server"), t("entry.steps.account")];
+    let mut steps = vec![t("boards.server"), t("entry.accountTitle")];
     if porte.exigences.courriel {
         steps.push(t("entry.steps.mail"));
     }
@@ -113,7 +113,7 @@ fn door_steps(porte: Porte) -> Vec<&'static str> {
     steps
 }
 
-/// « é », l'espace… : les caractères refusés, tels qu'on les nomme.
+/// "é", the space…: the refused characters, as they are named.
 fn named_characters(characters: &[char]) -> String {
     characters
         .iter()
@@ -162,7 +162,7 @@ impl SionApp {
             })
             .children(content)
             .child(self.record_bounds("login-form"));
-        // Le lien d'invitation en attente se pose en bas de la fenêtre.
+        // The waiting invitation link sits at the bottom of the window.
         let bottom = if self.incoming_links.pending.is_some() { 110. } else { 40. };
         let main = div()
             .id("login-scroll")
@@ -219,7 +219,7 @@ impl SionApp {
             .into_any_element()
     }
 
-    /// Langue de Sion, réglable avant toute connexion.
+    /// Language of Sion, can be set before any sign-in.
     fn login_language(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
         let view = cx.entity().downgrade();
@@ -235,7 +235,7 @@ impl SionApp {
             .rounded(px(10.))
             .text_size(px(13.))
             .text_color(p.muted)
-            .tooltip(t("entry.language").to_owned())
+            .tooltip(t("settings.language").to_owned())
             .child(
                 div()
                     .flex()
@@ -274,7 +274,7 @@ impl SionApp {
             .into_any_element()
     }
 
-    /// Barre d'étapes, propre à la façon d'entrer du serveur.
+    /// Bar of steps, specific to the way to get in of the server.
     fn entry_steps(&self, steps: &[&str], current: usize) -> AnyElement {
         let p = self.palette;
         div()
@@ -353,8 +353,8 @@ impl SionApp {
             .into_any_element()
     }
 
-    /// Bouton principal, en pilule. Inactif, il ne réagit plus et se fond
-    /// dans l'écran.
+    /// Main button, as a pill. When inactive, it no longer reacts and blends
+    /// into the screen.
     pub(super) fn entry_button(&self, id: &'static str, label: &str, action: UiAction, enabled: bool, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
         let base = if enabled {
@@ -373,7 +373,7 @@ impl SionApp {
             .into_any_element()
     }
 
-    /// Second choix de l'écran : même taille, contour seul.
+    /// Second choice of the screen: same size, outline only.
     fn outlined_button(&self, id: &'static str, label: &str, action: UiAction, enabled: bool, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
         let base = if enabled {
@@ -394,7 +394,7 @@ impl SionApp {
             .into_any_element()
     }
 
-    /// « ou avec », entre deux traits.
+    /// "or with", between two lines.
     fn entry_divider(&self, text: &str) -> AnyElement {
         let p = self.palette;
         let line = || div().flex_1().h(px(1.)).bg(p.outline_variant);
@@ -425,7 +425,7 @@ impl SionApp {
             .into_any_element()
     }
 
-    /// « Déjà un compte ? Se connecter », en bas du formulaire.
+    /// "Already have an account? Sign in", at the bottom of the form.
     fn entry_switch(&self, cx: &mut Context<Self>) -> AnyElement {
         let (question, id, label) = if self.register {
             (t("entry.haveAccount"), "register-signin", t("entry.signInTitle"))
@@ -443,7 +443,7 @@ impl SionApp {
             .into_any_element()
     }
 
-    /// Icône, titre et texte ; sur fond plein pour un message.
+    /// Icon, title and text; on a filled background for a message.
     fn entry_message(&self, key: &str, icon: IconName, title: &str, text: String, colors: Option<(Hsla, Hsla)>) -> AnyElement {
         let p = self.palette;
         div()
@@ -471,7 +471,7 @@ impl SionApp {
             .into_any_element()
     }
 
-    /// Refus du serveur, juste au-dessus du bouton qui l'a provoqué.
+    /// Refusal of the server, right above the button that caused it.
     fn entry_refusal(&self) -> Option<AnyElement> {
         let p = self.palette;
         self.login.error.as_ref().map(|error| {
@@ -491,7 +491,7 @@ impl SionApp {
         })
     }
 
-    /// Aucun serveur saisi : rien à demander ni à annoncer.
+    /// No server typed: nothing to ask nor to announce.
     fn no_server(&self) -> bool {
         self.login.probe_target.as_deref() == Some("")
     }
@@ -499,10 +499,10 @@ impl SionApp {
     fn server_field(&self, window: &Window, cx: &App) -> AnyElement {
         let p = self.palette;
         let (dot, state) = match &self.login.entries {
-            None => (p.yellow, t("entry.serverChecking").to_owned()),
+            None => (p.yellow, t("common.checking").to_owned()),
             Some(entries) if !entries.joignable => (p.error, t("entry.serverUnreachable").to_owned()),
             Some(entries) => {
-                // Le numéro de version ne dit rien à la personne.
+                // The version number tells the person nothing.
                 let software = entries.logiciel.as_deref().and_then(|name| name.split_whitespace().next());
                 (p.green, software.unwrap_or(t("entry.serverReachable")).to_owned())
             }
@@ -521,11 +521,11 @@ impl SionApp {
             .child(self.record_bounds("login-server-state"))
             .into_any_element();
         let after = Some(after).filter(|_| !self.no_server());
-        let field = Field { key: "login-server", label: t("entry.server"), after, ..Default::default() };
+        let field = Field { key: "login-server", label: t("boards.server"), after, ..Default::default() };
         self.entry_field(field, &self.server, window, cx)
     }
 
-    /// Le serveur ne répond pas encore, ou pas du tout.
+    /// The server does not answer yet, or not at all.
     fn server_silence(&self) -> Option<AnyElement> {
         let p = self.palette;
         match &self.login.entries {
@@ -550,7 +550,7 @@ impl SionApp {
     }
 
     fn password_field(&self, hint: Option<(String, Hsla)>, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let label = if self.login.show_password { t("entry.hide") } else { t("entry.show") };
+        let label = if self.login.show_password { t("common.hide") } else { t("common.show") };
         let after = self
             .bare_control("login-show-password", UiAction::Entry(EntryAction::ShowPassword), cx)
             .relative()
@@ -563,11 +563,11 @@ impl SionApp {
             .child(label)
             .child(self.record_bounds("login-show-password"))
             .into_any_element();
-        let field = Field { key: "login-password", label: t("entry.password"), after: Some(after), hint, ..Default::default() };
+        let field = Field { key: "login-password", label: t("common.password"), after: Some(after), hint, ..Default::default() };
         self.entry_field(field, &self.password, window, cx)
     }
 
-    /// Un bouton par fournisseur de compte du serveur.
+    /// One button per account provider of the server.
     fn provider_buttons(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let providers = &self.login.entries.as_ref()?.connexion.fournisseurs;
         if providers.is_empty() {
@@ -579,7 +579,7 @@ impl SionApp {
         let mut row = div().flex().flex_wrap().gap(px(10.));
         for (index, provider) in providers.iter().enumerate() {
             let name = provider.nom.clone().unwrap_or_else(|| t("entry.providerUnnamed").to_owned());
-            // À la connexion, « ou avec » précède déjà les noms.
+            // At the sign-in, "or with" already precedes the names.
             let label = if self.register || provider.nom.is_none() {
                 t_args("entry.continueWith", &[("provider", name)])
             } else {
@@ -612,7 +612,8 @@ impl SionApp {
             self.entry_title(t("entry.signInTitle"), Some(t("entry.signInSubtitle"))),
             self.qr_button(cx),
         ];
-        // Un refus du QR code se lit sous son bouton, pas sous le formulaire.
+        // A refusal of the QR code is read under its button, not under the
+        // form.
         rows.extend(self.entry_refusal().filter(|_| self.login.qr_refused));
         rows.push(self.entry_divider(t("entry.qr.or")));
         rows.push(self.server_field(window, cx));
@@ -630,8 +631,8 @@ impl SionApp {
             let working = self.login_working();
             let filled = !self.username.read(cx).value().trim().is_empty() && !self.password.read(cx).value().is_empty();
             let label = match (reachable, by_page) {
-                _ if self.no_server() => t("entry.continue"),
-                (false, _) => t("entry.retry"),
+                _ if self.no_server() => t("common.continue"),
+                (false, _) => t("common.retry"),
                 _ if working => t("entry.signingIn"),
                 (true, true) => t("entry.continueBrowser"),
                 (true, false) => t("entry.signInTitle"),
@@ -653,7 +654,7 @@ impl SionApp {
         rows
     }
 
-    /// Domaine de la page du serveur ; à défaut, le serveur lui-même.
+    /// Domain of the page of the server; failing that, the server itself.
     fn entry_page(&self, cx: &App) -> String {
         let page = self.login.entries.as_ref().and_then(|entries| entries.page.clone());
         page.unwrap_or_else(|| self.login_server(cx))
@@ -704,8 +705,8 @@ impl SionApp {
         }
         match entries.portes.as_slice() {
             [] => {}
-            // Une seule façon d'entrer : elle s'annonce, il n'y a rien à
-            // choisir. Une invitation périmée dit déjà ce qu'il faut.
+            // A single way to get in: it is announced, there is nothing to
+            // choose. An expired invitation already says what is needed.
             [seule] => {
                 if !self.login.spent {
                     let door = door_text(*seule, &server, &page);
@@ -733,13 +734,13 @@ impl SionApp {
             let checking = self.login.token_check == TokenCheck::Checking;
             let missing = self.login.wants_token() && self.registration_token.read(cx).value().trim().is_empty();
             let label = if !entries.joignable && !self.no_server() {
-                t("entry.retry")
+                t("common.retry")
             } else if checking {
-                t("entry.serverChecking")
+                t("common.checking")
             } else if porte.is_some_and(|porte| porte.genre == GenrePorte::Navigateur) {
                 t("entry.continueBrowser")
             } else {
-                t("entry.continue")
+                t("common.continue")
             };
             let enabled = !checking && !missing && !self.no_server() && !self.login_working();
             actions = actions.child(self.entry_button("register-next", label, UiAction::RegisterNext, enabled, cx));
@@ -749,7 +750,7 @@ impl SionApp {
         rows
     }
 
-    /// « Ce serveur te laisse choisir » : une carte par façon d'entrer.
+    /// "This server lets you choose": one card per way to get in.
     fn door_choice(&self, portes: &[Porte], server: &str, page: &str, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
         let mut list = div().flex().flex_col().gap(px(10.)).child(
@@ -807,7 +808,7 @@ impl SionApp {
         list.into_any_element()
     }
 
-    /// Ce que l'identifiant saisi vaut, en une phrase.
+    /// What the typed identifier is worth, in one sentence.
     fn name_hint(&self, state: &NameState, cx: &App) -> (String, Hsla) {
         let p = self.palette;
         let args = [("name", nom_inscription(&self.username.read(cx).value())), ("server", self.login_server(cx))];
@@ -816,7 +817,7 @@ impl SionApp {
             NameState::Forbidden(characters) => {
                 (t_args("entry.usernameForbidden", &[("chars", named_characters(characters))]), p.error)
             }
-            NameState::Checking => (t("entry.serverChecking").to_owned(), p.muted),
+            NameState::Checking => (t("common.checking").to_owned(), p.muted),
             NameState::Free => (t_args("entry.usernameFree", &args[..1]), p.green),
             NameState::Taken => (t_args("entry.usernameTaken", &args), p.error),
             NameState::Refused(reason) => {
@@ -827,7 +828,7 @@ impl SionApp {
         }
     }
 
-    /// Règles du mot de passe, cochées au fil de la frappe.
+    /// Rules of the password, ticked while typing.
     fn password_rules(&self, entries: &Entrees, cx: &App) -> AnyElement {
         let p = self.palette;
         let checks = entries.politique.verifier(&self.password.read(cx).value());
@@ -943,7 +944,7 @@ impl SionApp {
         rows
     }
 
-    /// Conditions du serveur : une case, et chaque document à lire.
+    /// Terms of the server: a box, and each document to read.
     fn terms_row(&self, entries: &Entrees, server: &str, cx: &mut Context<Self>) -> AnyElement {
         let language = crate::i18n::language();
         let mut documents = div().flex().flex_wrap().gap_x(px(14.)).pl(px(26.));
@@ -985,7 +986,7 @@ impl SionApp {
             .into_any_element()
     }
 
-    /// Pastille, titre et texte d'un écran d'attente.
+    /// Badge, title and text of a waiting screen.
     pub(super) fn waiting_head(&self, icon: IconName, title: &str, text: &str) -> AnyElement {
         let p = self.palette;
         div()
@@ -1034,7 +1035,7 @@ impl SionApp {
         ]
     }
 
-    /// La personne finit ailleurs : sa boîte mail, ou son navigateur.
+    /// The person finishes elsewhere: their mailbox, or their browser.
     fn waiting_rows(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let p = self.palette;
         let cancel = |id: &'static str, label: &str| (id, label.to_owned(), UiAction::Entry(EntryAction::Cancel));
@@ -1054,7 +1055,7 @@ impl SionApp {
                 text: t_args("entry.captchaText", &[("server", self.login_server(cx))]),
                 note: None,
                 main: reopen,
-                other: cancel("login-cancel", t("entry.cancel")),
+                other: cancel("login-cancel", t("common.cancel")),
             },
             _ => Waiting {
                 icon: IconName::Globe,
@@ -1062,7 +1063,7 @@ impl SionApp {
                 text: t_args("entry.browserText", &[("page", self.entry_page(cx))]),
                 note: None,
                 main: reopen,
-                other: cancel("login-cancel", t("entry.cancel")),
+                other: cancel("login-cancel", t("common.cancel")),
             },
         };
         let mut rows = Vec::new();
@@ -1078,7 +1079,7 @@ impl SionApp {
         rows
     }
 
-    /// Compte créé, qu'un admin doit encore accepter.
+    /// Created account, which an admin still has to accept.
     fn approval_rows(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let p = self.palette;
         let Some(pending) = &self.login.pending else { return Vec::new() };
@@ -1091,7 +1092,7 @@ impl SionApp {
             (None, None) => None,
         };
         let title = if pending.fresh { t("entry.approvalNewTitle") } else { t("entry.approvalTitle") };
-        let check = if pending.checking { t("entry.approvalChecking") } else { t("entry.approvalCheck") };
+        let check = if pending.checking { t("common.checking") } else { t("entry.approvalCheck") };
         let waiting = Waiting {
             icon: IconName::Hourglass,
             title: title.to_owned(),

@@ -1,63 +1,59 @@
-//! Application versionnée des effets caméra — une seule logique pour la
-//! modale d'aperçu et la page Paramètres → Caméra.
+//! Versioned application of the camera effects: a single logic for the preview
+//! dialog and the Settings → Camera page.
 //!
-//! Tauri sérialise les demandes (`cameraEffectsService.ts` file d'attente) et
-//! ne mémorise le réglage qu'une fois la commande native réussie ; un échec
-//! réaffiche l'état sauvegardé. Le port GPUI reprend ces règles en Rust pur :
-//! la version croissante rejette les réponses périmées, le succès seul met à
-//! jour `applied`, et un échec rend la dernière configuration réellement
-//! appliquée. La commande moteur persiste ce même couple.
+//! The growing version rejects the stale answers, only a success updates
+//! `applied`, and a failure gives back the last configuration really applied.
+//! The engine command persists this same pair.
 
 use crate::sync_ext::LockExt;
 use serde_json::{Value, json};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
-/// Configuration effective des effets webcam : seule autorité après la
-/// première application. Les préférences persistées ne servent qu'à
-/// l'amorçage, au premier besoin ; une capture ne les relit jamais.
+/// Effective configuration of the webcam effects: the only authority after the
+/// first application. The persisted preferences only serve the bootstrap, when
+/// first needed; a capture never reads them again.
 #[derive(Clone, Debug)]
 pub struct EffectiveCamEffects {
-    /// Version de la demande qui a produit ces réglages (0 = amorçage).
+    /// Version of the request that gave these settings (0 = bootstrap).
     pub version: u64,
-    /// Réglages réellement installés par le moteur, bornes comprises.
+    /// Settings really installed by the engine, limits included.
     pub settings: sion_camera_effects::Settings,
-    /// Révision du moteur au moment du commit : une différence signale une
-    /// dérive (travail périmé ou reconfiguration externe) à réparer.
+    /// Revision of the engine at the commit: a difference signals a drift
+    /// (stale work or external reconfiguration) to repair.
     pub revision: u64,
 }
 
-/// Résultat d'une demande d'application.
+/// Result of a request.
 #[derive(Debug)]
 pub enum ApplyOutcome {
-    /// Le moteur porte cette configuration, enregistrée sous cette version.
+    /// The engine carries this configuration, recorded under this version.
     Applied(EffectiveCamEffects),
-    /// Version déjà satisfaite : rien n'a été reconfiguré.
+    /// Version already satisfied: nothing was reconfigured.
     Stale,
-    /// Une demande plus récente a été déclarée pendant le travail : rien
-    /// n'est enregistré, la demande gagnante configurera le moteur.
+    /// A more recent request was declared during the work: nothing is recorded,
+    /// the winning request will configure the engine.
     Superseded,
-    /// Le moteur a refusé (fond local absent, etc.) : l'ancienne
-    /// configuration reste active et la version n'avance pas.
+    /// The engine refused (missing local background, etc.): the old
+    /// configuration stays active and the version does not move.
     Failed(String),
 }
 
-/// Autorité en mémoire, sérialisée par un verrou : amorçage et applications
-/// ne peuvent pas s'entrelacer. Toutes les méthodes appellent le moteur et
-/// doivent être exécutées sur un job bloquant, jamais sur le fil GPUI ni
-/// dans un callback.
+/// In-memory authority, serialised by a lock: bootstrap and applications cannot
+/// interleave. All the methods call the engine and must run on a blocking job,
+/// never on the GPUI thread or in a callback.
 pub struct CameraEffectsAuthority {
-    /// Réglages persistés du lancement, défauts joints comme l'UI.
+    /// Persisted settings of the start, defaults included like the UI.
     bootstrap: sion_camera_effects::Settings,
     state: Mutex<Option<EffectiveCamEffects>>,
-    /// Dernière version déclarée par une demande, avant même son travail :
-    /// un résultat plus ancien ne doit jamais être enregistré.
+    /// Last version declared by a request, even before its work: an older
+    /// result must never be recorded.
     requested: AtomicU64,
 }
 
 impl CameraEffectsAuthority {
-    /// `stored` est lu **une seule fois** : `Preferences::camera_settings`
-    /// au démarrage. Un objet partiel reçoit les défauts Tauri.
+    /// `stored` is read **only once**: `Preferences::camera_settings` at
+    /// startup. A partial object receives the defaults.
     pub fn new(stored: Value) -> Self {
         let bootstrap = serde_json::from_value::<sion_camera_effects::Settings>(normalized(stored))
             .unwrap_or_default();
@@ -72,8 +68,8 @@ impl CameraEffectsAuthority {
         self.state.lock_or_recover()
     }
 
-    /// Installe `settings` sous `version` et rend ce que le moteur a
-    /// réellement retenu (flou borné, etc.). À appeler verrou tenu.
+    /// Installs `settings` under `version` and returns what the engine really
+    /// kept (bounded blur, etc.). To call with the lock held.
     fn install(
         &self,
         control: &sion_camera_effects::Control,
@@ -88,16 +84,16 @@ impl CameraEffectsAuthority {
         })
     }
 
-    /// Amène le moteur à la configuration effective, une seule fois.
+    /// Brings the engine to the effective configuration, only once.
     ///
-    /// - premier besoin : applique l'amorçage persisté ;
-    /// - moteur dérivé (révision changée par un travail périmé) : réinstalle
-    ///   la configuration mémorisée, jamais une préférence relue ;
-    /// - moteur déjà à cette révision : ne reconfigure pas, donc aucune
-    ///   révision gratuite ni nouvelle revision au redémarrage.
+    /// - first need: applies the persisted bootstrap;
+    /// - drifted engine (revision changed by stale work): installs the
+    ///   remembered configuration again, never a preference read again;
+    /// - engine already at this revision: does not reconfigure, so no needless
+    ///   revision nor a new one at restart.
     ///
-    /// Un amorçage invalide (fond local absent) rend l'erreur : l'appelant
-    /// garde l'échec et ne retombe pas sur des réglages par défaut.
+    /// An invalid bootstrap (missing local background) returns the error: the
+    /// caller keeps the failure and does not fall back to default settings.
     pub fn ensure(
         &self,
         control: &sion_camera_effects::Control,
@@ -107,8 +103,8 @@ impl CameraEffectsAuthority {
             if control.revision() == installed.revision {
                 return Ok(installed.clone());
             }
-            // Dérive : le moteur a bougé sans que l'autorité l'enregistre.
-            // On réinstalle la dernière vraie configuration, même version.
+            // Drift: the engine moved without the authority recording it. The
+            // last real configuration is installed again, same version.
             let repaired = self.install(control, installed.version, &installed.settings)?;
             *state = Some(repaired.clone());
             return Ok(repaired);
@@ -118,9 +114,9 @@ impl CameraEffectsAuthority {
         Ok(installed)
     }
 
-    /// Applique une demande versionnée. Le contrôle de version et le commit
-    /// se font sous le même verrou que `ensure` ; un résultat dont la
-    /// version n'est plus la dernière déclarée n'est jamais enregistré.
+    /// Applies a versioned request. The version check and the commit happen
+    /// under the same lock as `ensure`; a result whose version is no longer the
+    /// last declared one is never recorded.
     pub fn apply(
         &self,
         control: &sion_camera_effects::Control,
@@ -129,18 +125,17 @@ impl CameraEffectsAuthority {
     ) -> ApplyOutcome {
         self.requested.fetch_max(version, Ordering::AcqRel);
         let mut state = self.lock();
-        if let Some(installed) = state.as_ref() {
-            if version <= installed.version {
+        if let Some(installed) = state.as_ref()
+            && version <= installed.version {
                 return ApplyOutcome::Stale;
             }
-        }
         match control.configure(settings) {
             Ok(()) => {}
             Err(error) => return ApplyOutcome::Failed(error),
         }
-        // Verrou encore tenu : une demande plus récente déjà déclarée rend
-        // ce travail obsolète. On n'enregistre ni version ni réglages ; la
-        // demande gagnante prend le verrou juste après.
+        // Lock still held: a more recent request already declared makes this
+        // work obsolete. Neither version nor settings are recorded; the winning
+        // request takes the lock right after.
         if self.requested.load(Ordering::Acquire) > version {
             return ApplyOutcome::Superseded;
         }
@@ -153,33 +148,33 @@ impl CameraEffectsAuthority {
         ApplyOutcome::Applied(effective)
     }
 
-    /// Déclare une demande plus récente sans l'exécuter : reproduit l'état
-    /// réel où une commande plus récente a déjà pris date pendant qu'un
-    /// ancien travail configure encore le moteur.
+    /// Declares a more recent request without running it: reproduces the real
+    /// state where a newer command has already taken its turn while an old one
+    /// still configures the engine.
     #[cfg(test)]
     pub fn declare_request(&self, version: u64) {
         self.requested.fetch_max(version, Ordering::AcqRel);
     }
 }
 
-/// Nombre d'effets tels que Tauri les énumère (`CameraEffectsPanel.tsx`).
+/// Backgrounds, in the order in which they are offered.
 pub const BACKGROUNDS: [&str; 5] = ["none", "blur", "aurora", "sion", "image"];
 pub const FILTERS: [&str; 5] = ["none", "mono", "cinema", "vhs", "pixel"];
 pub const ACCESSORIES: [&str; 4] = ["none", "glasses", "moustache", "laugh"];
 
-/// Réglages éditables et dernière configuration confirmée par le moteur.
+/// Editable settings and last configuration confirmed by the engine.
 #[derive(Clone, Debug, PartialEq)]
 pub struct EffectsFlow {
-    /// Version de la dernière demande émise.
+    /// Version of the last request sent.
     pub version: u64,
-    /// Version du dernier succès enregistré (0 = amorçage). Un succès
-    /// intermédiaire, plus récent que celui-ci mais pas encore la dernière
-    /// demande, prouve ce que le moteur porte réellement : il doit être
-    /// persisté sans pour autant remplacer une édition en préparation.
+    /// Version of the last recorded success (0 = bootstrap). An intermediate
+    /// success, more recent than this one but not the last request yet, proves
+    /// what the engine really carries: it must be persisted without replacing
+    /// an edit being prepared.
     pub confirmed_version: u64,
-    /// Réglages affichés (peuvent différer de `applied` pendant l'envoi).
+    /// Displayed settings (may differ from `applied` during the sending).
     pub editing: Value,
-    /// Dernière configuration dont le moteur a confirmé l'application.
+    /// Last configuration whose application the engine confirmed.
     pub applied: Value,
 }
 
@@ -194,19 +189,19 @@ impl EffectsFlow {
         }
     }
 
-    /// Ouvre une demande : version nouvelle, édition immédiate. Rend la
-    /// version à joindre à la commande moteur.
+    /// Opens a request: new version, immediate edit. Returns the version to
+    /// attach to the engine command.
     pub fn request(&mut self, settings: Value) -> u64 {
         self.version += 1;
         self.editing = settings;
         self.version
     }
 
-    /// Succès d'une version plus récente que le dernier confirmé. Le retour
-    /// dit si la configuration doit être persistée : un succès intermédiaire
-    /// (une demande plus récente est déjà partie) représente bien l'état du
-    /// moteur et doit l'être. Seul l'ACK de la dernière demande remplace
-    /// toutefois `editing` ; une réponse déjà confirmée est ignorée.
+    /// Success of a version more recent than the last confirmed one. The result
+    /// tells whether the configuration must be persisted: an intermediate
+    /// success (a more recent request has already left) does represent the
+    /// state of the engine and must be. Only the ACK of the last request
+    /// replaces `editing`; an answer already confirmed is ignored.
     pub fn applied(&mut self, version: u64, settings: Value) -> bool {
         if version <= self.confirmed_version || version > self.version {
             return false;
@@ -219,9 +214,9 @@ impl EffectsFlow {
         true
     }
 
-    /// Échec : seulement s'il porte la dernière version demandée et qu'elle
-    /// n'est pas déjà confirmée. L'édition revient à la dernière
-    /// configuration réellement appliquée et l'erreur est rendue.
+    /// Failure: only when it carries the last requested version and is not
+    /// already confirmed. The edit goes back to the last configuration really
+    /// applied and the error is returned.
     pub fn failed(&mut self, version: u64, error: String) -> Option<String> {
         if version != self.version || version <= self.confirmed_version {
             return None;
@@ -230,15 +225,14 @@ impl EffectsFlow {
         Some(error)
     }
 
-    /// Retour arrière local (fermeture, import annulé) : rien n'est envoyé.
+    /// Local rollback (closing, cancelled import): nothing is sent.
     pub fn rollback(&mut self) {
         self.editing = self.applied.clone();
     }
 }
 
-/// Complète un objet persisté partiel avec les défauts Tauri
-/// (`savedCameraEffects` : `{...DEFAULT_CAMERA_EFFECTS, ...stored}`), pour
-/// qu'un premier réglage n'efface pas le flou ou l'accent mémorisés.
+/// Completes a partial persisted object with the defaults, so that a first
+/// setting does not erase the remembered blur or accent.
 pub fn normalized(settings: Value) -> Value {
     let mut defaults = serde_json::to_value(sion_camera_effects::Settings::default())
         .unwrap_or_else(|_| json!({}));
@@ -250,8 +244,8 @@ pub fn normalized(settings: Value) -> Value {
     defaults
 }
 
-/// Un réglage complet avec l'accent du thème, comme `CameraEffectsPanel.tsx`
-/// qui réécrit `--color-primary` avant chaque application.
+/// A complete setting with the accent of the theme, written again before each
+/// application.
 pub fn with_accent(mut settings: Value, tokens: &std::collections::BTreeMap<String, String>) -> Value {
     if let Some(primary) = tokens.get("primary").filter(|value| valid_hex(value)) {
         settings["accent"] = json!(primary);
@@ -271,8 +265,8 @@ pub fn blur_step(current: u8, delta: i8) -> u8 {
     next.clamp(4, 24) as u8
 }
 
-/// Réinitialisation : tous les effets par défaut, mais le fond personnel
-/// importé (chemin et nom) est conservé — `CameraEffectsPanel.tsx:85`.
+/// Reset: all the effects by default, but the imported personal background
+/// (path and name) is kept.
 pub fn reset_keeping_background(mut settings: Value) -> Value {
     let path = settings
         .get("backgroundPath")
@@ -296,8 +290,8 @@ pub fn reset_keeping_background(mut settings: Value) -> Value {
     settings
 }
 
-/// Change un réglage dans l'objet JSON persisté. `device` n'est pas un effet :
-/// il est mémorisé par `Preferences::camera_device`, jamais ici.
+/// Changes a setting in the persisted JSON object. `device` is not an effect:
+/// it is remembered by `Preferences::camera_device`, never here.
 pub fn patch(mut settings: Value, key: &str, value: Value) -> Value {
     if let Some(object) = settings.as_object_mut() {
         object.insert(key.to_owned(), value);
@@ -305,10 +299,10 @@ pub fn patch(mut settings: Value, key: &str, value: Value) -> Value {
     settings
 }
 
-/// Capture sans image utilisable : Tauri laisse « Activer » inerte. Une erreur
-/// de **publication** (réseau) rend la même tentative prête et retentable :
-/// elle garde son message mais ne bloque pas le bouton. Une erreur locale
-/// (périphérique, import) bloque.
+/// Capture without a usable frame: "Enable" stays inert. A **publication**
+/// error (network) leaves the same attempt ready to be tried again: it keeps
+/// its message but does not block the button. A local error (device, import)
+/// blocks.
 pub fn can_activate(phase: crate::camera_state::CameraPhase, awaiting: bool, local_error: Option<&str>) -> bool {
     phase == crate::camera_state::CameraPhase::Ready && !awaiting && local_error.is_none()
 }
@@ -351,39 +345,39 @@ mod tests {
         let first = flow.request(patch(settings(), "filter", json!("mono")));
         let second = flow.request(patch(settings(), "filter", json!("vhs")));
         assert!(first < second);
-        // La réponse de la première demande arrive après la seconde : elle
-        // décrit ce que le moteur porte réellement, donc elle se persiste.
+        // The answer of the first request arrives after the second: it
+        // describes what the engine really carries, so it is persisted.
         assert!(flow.applied(first, patch(settings(), "filter", json!("mono"))));
         assert_eq!(flow.applied["filter"], "mono");
-        // La sélection en préparation reste intacte.
+        // The selection being prepared stays intact.
         assert_eq!(flow.editing["filter"], "vhs");
-        // Un doublon de ce même ACK ne persiste plus rien.
+        // A duplicate of this same ACK no longer persists anything.
         assert!(!flow.applied(first, patch(settings(), "filter", json!("cinema"))));
         assert_eq!(flow.applied["filter"], "mono");
-        // Seul l'ACK de la dernière demande remplace l'édition.
+        // Only the ACK of the last request replaces the edit.
         assert!(flow.applied(second, patch(settings(), "filter", json!("vhs"))));
         assert_eq!(flow.editing["filter"], "vhs");
     }
 
     #[test]
     fn un_ack_flou_arrive_apres_une_demande_image_echouee_reste_effectif() {
-        // Séquence rapportée : Aurore amorcée, Flou accepté par le moteur,
-        // puis l'UI demande Image avant d'avoir traité l'ACK Flou.
+        // Sequence: Aurora as the bootstrap, Blur accepted by the engine, then
+        // the UI asks for Image before it handled the Blur ACK.
         let mut flow = EffectsFlow::new(patch(settings(), "background", json!("aurora")));
         let blur = flow.request(patch(settings(), "background", json!("blur")));
         let image = flow.request(patch(settings(), "background", json!("image")));
-        // Succès intermédiaire : le moteur porte Flou, il faut le persister,
-        // sans remplacer la préparation Image.
+        // Intermediate success: the engine carries Blur, which must be
+        // persisted without replacing the Image being prepared.
         assert!(flow.applied(blur, patch(settings(), "background", json!("blur"))));
         assert_eq!(flow.applied["background"], "blur");
         assert_eq!(flow.editing["background"], "image");
-        // Image échoue (fond personnel invalide) : retour au dernier réglage
-        // réellement installé, Flou, jamais l'Aurore d'avant.
+        // Image fails (invalid personal background): back to the last setting
+        // really installed, Blur, never the earlier Aurora.
         let error = flow.failed(image, "fond personnel introuvable".into());
         assert_eq!(error.as_deref(), Some("fond personnel introuvable"));
         assert_eq!(flow.editing["background"], "blur");
         assert_eq!(flow.applied["background"], "blur");
-        // Un ACK plus ancien, déjà confirmé, ne change plus rien.
+        // An older ACK, already confirmed, no longer changes anything.
         assert!(!flow.applied(blur, patch(settings(), "background", json!("aurora"))));
         assert_eq!(flow.applied["background"], "blur");
         assert_eq!(flow.editing["background"], "blur");
@@ -394,13 +388,13 @@ mod tests {
         let mut flow = EffectsFlow::new(settings());
         let blur = flow.request(patch(settings(), "blur", json!(16)));
         let vhs = flow.request(patch(settings(), "filter", json!("vhs")));
-        // Le succès Flou arrive alors que VHS est déjà préparé : il confirme
-        // le moteur sans toucher la sélection affichée.
+        // The Blur success arrives while VHS is already prepared: it confirms
+        // the engine without touching the displayed selection.
         assert!(flow.applied(blur, patch(settings(), "blur", json!(16))));
         assert_eq!(flow.applied["blur"], 16);
         assert_eq!(flow.editing["filter"], "vhs");
         assert_eq!(flow.editing["blur"], 12);
-        // L'ACK de la demande courante, lui, met bien l'édition à jour.
+        // The ACK of the current request does update the edit.
         assert!(flow.applied(vhs, patch(settings(), "filter", json!("vhs"))));
         assert_eq!(flow.editing["filter"], "vhs");
         assert_eq!(flow.applied["filter"], "vhs");
@@ -413,7 +407,7 @@ mod tests {
         let error = flow.failed(version, "image illisible".into());
         assert_eq!(error.as_deref(), Some("image illisible"));
         assert_eq!(flow.editing["background"], "none");
-        // Un échec périmé ne touche ni l'édition ni l'erreur.
+        // A stale failure touches neither the edit nor the error.
         let stale = flow.request(patch(settings(), "blur", json!(16)));
         assert!(flow.failed(version, "tardif".into()).is_none());
         assert_eq!(flow.editing["blur"], 16);
@@ -457,8 +451,8 @@ mod tests {
 
     #[test]
     fn une_erreur_de_publication_reste_retentable() {
-        // `CameraMachine::publish_failed` laisse Ready + error : le bouton doit
-        // rester actif pour réessayer la même capture.
+        // `CameraMachine::publish_failed` leaves Ready + error: the button must
+        // stay active to try the same capture again.
         assert!(can_activate(CameraPhase::Ready, false, None));
         assert!(!can_activate(CameraPhase::Preparing, false, None));
         assert!(!can_activate(CameraPhase::Ready, true, None));
@@ -478,10 +472,9 @@ mod tests {
 
     #[test]
     fn le_choix_flou_survit_a_une_capture_apres_des_preferences_aurore() {
-        // Le défaut rapporté : préférences persistées encore sur Aurore
-        // (Backend séparé non synchronisé), choix Flou accepté par le
-        // moteur, puis nouvelle capture. L'ancienne relecture de
-        // `preferences.camera_settings` réinstallait Aurore.
+        // Persisted preferences still on Aurora (separate backend, not
+        // synchronised), Blur accepted by the engine, then a new capture.
+        // Reading `preferences.camera_settings` again would install Aurora.
         let control = sion_camera_effects::Control::default();
         let authority = CameraEffectsAuthority::new(json!({"background": "aurora"}));
         let chosen = applied(authority.apply(
@@ -495,7 +488,8 @@ mod tests {
         );
         let revision = control.revision();
 
-        // Nouvelle capture : l'autorité rend Flou, le moteur le porte déjà.
+        // New capture: the authority returns Blur, the engine already carries
+        // it.
         let installed = authority.ensure(&control).expect("capture");
         assert_eq!(
             installed.settings.background,
@@ -507,7 +501,7 @@ mod tests {
             control.settings().background,
             sion_camera_effects::BackgroundMode::Blur
         );
-        // Relecture de la même révision : aucune reconfiguration gratuite.
+        // Same revision read again: no needless reconfiguration.
         assert_eq!(control.revision(), revision);
         let again = authority.ensure(&control).expect("capture suivante");
         assert_eq!(control.revision(), revision);
@@ -524,9 +518,9 @@ mod tests {
             control.settings().background,
             sion_camera_effects::BackgroundMode::Aurora
         );
-        // Choix Flou accepté pendant que la capture tourne.
+        // Blur accepted while the capture runs.
         applied(authority.apply(&control, 1, camera_settings(json!({"background": "blur"}))));
-        // Capture suivante : Flou, jamais l'Aurore des préférences.
+        // Next capture: Blur, never the Aurora of the preferences.
         let next = authority.ensure(&control).expect("capture suivante");
         assert_eq!(
             next.settings.background,
@@ -540,12 +534,13 @@ mod tests {
         let authority = CameraEffectsAuthority::new(json!({"background": "aurora"}));
         applied(authority.apply(&control, 2, camera_settings(json!({"background": "blur"}))));
         let revision = control.revision();
-        // Une capture concurrente partie avant le choix relit l'autorité.
+        // A concurrent capture started before the choice reads the authority
+        // again.
         assert_eq!(
             authority.ensure(&control).unwrap().settings.background,
             sion_camera_effects::BackgroundMode::Blur
         );
-        // Réponse périmée du même choix, puis demande plus ancienne.
+        // Stale answer of the same choice, then an older request.
         assert!(matches!(
             authority.apply(&control, 2, camera_settings(json!({"background": "aurora"}))),
             ApplyOutcome::Stale
@@ -566,14 +561,14 @@ mod tests {
         let control = sion_camera_effects::Control::default();
         let authority = CameraEffectsAuthority::new(json!({"background": "aurora"}));
         applied(authority.apply(&control, 1, camera_settings(json!({"background": "blur"}))));
-        // Une demande plus récente a déjà pris date pendant le travail.
+        // A more recent request has already taken its turn during the work.
         authority.declare_request(3);
         assert!(matches!(
             authority.apply(&control, 2, camera_settings(json!({"background": "sion"}))),
             ApplyOutcome::Superseded
         ));
-        // Rien n'a été enregistré : la version reste celle du choix Flou, et
-        // la capture suivante réinstalle la dernière vraie configuration.
+        // Nothing was recorded: the version stays that of the Blur choice, and
+        // the next capture installs the last real configuration again.
         assert_eq!(authority.ensure(&control).unwrap().version, 1);
         assert_eq!(
             control.settings().background,
@@ -590,8 +585,8 @@ mod tests {
         }));
         let error = authority.ensure(&control).expect_err("fond local absent");
         assert!(error.contains("Fond webcam"), "{error}");
-        // Aucun repli : le moteur n'a pas reçu de réglages par défaut et
-        // aucune version n'a été enregistrée.
+        // No fallback: the engine received no default settings and no version
+        // was recorded.
         assert_eq!(
             control.settings().background,
             sion_camera_effects::BackgroundMode::None
@@ -625,7 +620,7 @@ mod tests {
             ApplyOutcome::Failed(error) => assert!(error.contains("Fond webcam"), "{error}"),
             other => panic!("échec attendu, obtenu {other:?}"),
         }
-        // L'ancienne configuration reste active, la version n'avance pas.
+        // The old configuration stays active, the version does not move.
         assert_eq!(
             control.settings().background,
             sion_camera_effects::BackgroundMode::Blur
@@ -644,8 +639,8 @@ mod tests {
             camera_settings(json!({"background": "blur", "blur": 99})),
         ));
         assert_eq!(effective.settings.blur, 24);
-        // L'autorité enregistre l'instantané effectif du moteur, pas la
-        // demande brute (flou demandé à 99, installé à 24).
+        // The authority records the effective snapshot of the engine, not the
+        // raw request (blur asked at 99, installed at 24).
         assert_eq!(
             serde_json::to_value(&effective.settings).expect("sérialisation"),
             serde_json::to_value(control.settings()).expect("sérialisation"),
@@ -655,11 +650,11 @@ mod tests {
 
     #[test]
     fn le_reglage_effectif_atteint_le_vrai_processeur_de_pixels() {
-        // Preuve de bout en bout sans modèle ni réseau : le filtre Mono est
-        // déterministe et ne déclenche ni segmentation ni analyse de visage.
-        // Un pixel rouge doit ressortir gris après `Processor::process`,
-        // c'est-à-dire que la configuration de l'autorité est bien celle
-        // que le processeur applique à l'image.
+        // End-to-end proof without a model or a network: the Mono filter is
+        // deterministic and triggers neither segmentation nor face analysis. A
+        // red pixel must come out grey after `Processor::process`, which means
+        // that the configuration of the authority is the one the processor
+        // applies to the frame.
         let control = std::sync::Arc::new(sion_camera_effects::Control::default());
         let authority = CameraEffectsAuthority::new(json!({"background": "aurora"}));
         applied(authority.apply(

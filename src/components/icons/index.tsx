@@ -447,7 +447,7 @@ export function SignalBarsIcon({ quality, size = 14, className, style }: SignalB
       viewBox="0 0 16 16"
       className={className}
       style={style}
-      aria-label={`Connection quality: ${quality}`}
+      aria-hidden
     >
       {bars.map((b, i) => (
         <rect

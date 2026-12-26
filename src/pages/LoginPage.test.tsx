@@ -9,8 +9,6 @@ const core = vi.hoisted(() => ({
 }));
 const ouvrir = vi.hoisted(() => vi.fn(async () => {}));
 vi.mock("../i18n", () => import("../test/traductions"));
-vi.mock("../services/moteur", () => ({ moteurRust: () => true }));
-vi.mock("../utils/plateforme", () => ({ SUR_ANDROID: true, plateformeLocale: () => "android" }));
 vi.mock("../utils/openExternal", () => ({ openExternalUrl: ouvrir }));
 vi.mock("../services/demarrage", () => ({ terminerDemarrage: vi.fn() }));
 vi.mock("../components/qr/ScannerQr", () => ({ ScannerQr: ({ titre }: { titre: string }) => <div data-scanner>{titre}</div> }));

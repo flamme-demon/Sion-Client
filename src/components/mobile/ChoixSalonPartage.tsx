@@ -10,10 +10,10 @@ import { CloseIcon } from "../icons";
 import { ChannelIcon } from "../sidebar/ChannelIcon";
 import "./ChoixSalonPartage.css";
 
-/** « Envoyer dans… » : le salon où déposer ce qu'une autre application partage. */
+/** "Send to…": the room that receives what another application shares. */
 export function ChoixSalonPartage() {
   const partage = usePartageRecuStore((s) => s.partage);
-  // Un nouveau partage repart d'une recherche vide.
+  // A new share starts from an empty search.
   return partage ? <Choix key={partage.fichiers[0]?.id ?? partage.texte} partage={partage} /> : null;
 }
 
@@ -31,7 +31,7 @@ function Choix({ partage }: { partage: PartageRecu }) {
     if (depot) return;
     setDepot(salon.id);
     const { tropLourds, illisibles } = await deposerPartage(partage, salon);
-    // Un autre partage a pu arriver pendant la lecture : il garde l'écran.
+    // Another share may have arrived during the reading: it keeps the screen.
     if (usePartageRecuStore.getState().partage === partage) oublier();
     const soucis = [
       tropLourds.length && t("shareIn.tooBig", { names: tropLourds.join(", ") }),
@@ -44,7 +44,7 @@ function Choix({ partage }: { partage: PartageRecu }) {
     <div className="sion-partage" role="dialog" aria-modal="true" aria-labelledby="titre-partage">
       <header>
         <h2 id="titre-partage">{t("shareIn.title")}</h2>
-        <button type="button" onClick={oublier} aria-label={t("chat.close")}><CloseIcon /></button>
+        <button type="button" onClick={oublier} aria-label={t("common.close")}><CloseIcon /></button>
       </header>
       <p className="sion-partage-contenu">
         {fichiers.length === 1 ? fichiers[0].nom : fichiers.length > 1 ? t("shareIn.files", { count: fichiers.length }) : texte}
@@ -60,7 +60,7 @@ function Choix({ partage }: { partage: PartageRecu }) {
               <strong>{salon.name}</strong>
               {(salon.isDM || espaces.length > 0) && <small>{salon.isDM ? t("shareIn.direct") : espaces.join(", ")}</small>}
             </span>
-            {depot === salon.id && <small role="status">{t("shareIn.preparing")}</small>}
+            {depot === salon.id && <small role="status">{t("common.preparing")}</small>}
           </button>
         ))}
         {!proposes.length && <p>{t(recherche.trim() ? "shareIn.noMatch" : "shareIn.noRooms")}</p>}

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# vendor/ n'est pas suivi. Après rebase, pull --rebase : régénère les
-# dépendances corrigées si vendor-patches/ a bougé. Rapide sinon (tampons
-# seuls), et jamais bloquant : un échec est signalé, le build le refera.
-# Activé avec les autres hooks : git config core.hooksPath .githooks
+# vendor/ is not tracked. After rebase, pull --rebase: generates the
+# patched dependencies again when vendor-patches/ changed. Quick otherwise
+# (stamps only), and never blocking: a failure is reported, the build does it.
+# Enabled with the other hooks: git config core.hooksPath .githooks
 cd "$(git rev-parse --show-toplevel)" || exit 0
 grep -q '"ensure"' build-scripts/vendor-patches.py 2>/dev/null || exit 0
 python3 build-scripts/vendor-patches.py ensure ||

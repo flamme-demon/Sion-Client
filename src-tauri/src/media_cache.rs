@@ -1,4 +1,4 @@
-//! Cache disque des médias : LRU, expiration et protection des lecteurs.
+//! Disk cache of the media: LRU, expiry and protection of the readers.
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File, FileTimes};
 use std::path::{Path, PathBuf};
@@ -32,8 +32,8 @@ impl Cache {
     pub fn retain(self: &Arc<Self>, path: PathBuf) -> Reader {
         let mut state = self.state.lock().unwrap();
         *state.readers.entry(path.clone()).or_default() += 1;
-        // Les requêtes par plage ne doivent pas provoquer une écriture disque
-        // chacune : une actualisation par minute suffit pour l'ordre LRU.
+        // Range requests must not each cause a disk write: one update per
+        // minute is enough for the LRU order.
         if let Ok(file) = File::open(&path) {
             if file.metadata().and_then(|m| m.modified()).ok()
                 .and_then(|t| t.elapsed().ok()).is_some_and(|age| age >= Duration::from_secs(60)) {
@@ -43,8 +43,8 @@ impl Cache {
         Reader { cache: Arc::clone(self), path }
     }
 
-    /// Les fichiers retenus restent comptés dans le budget. Un fichier trop
-    /// gros actuellement lu peut dépasser le budget jusqu'à sa libération.
+    /// Files in use still count in the budget. A file too large that is being
+    /// read may exceed the budget until it is released.
     pub fn prune(&self, age_max: Duration, max_bytes: u64) -> (usize, u64) {
         let state = self.state.lock().unwrap();
         self.prune_locked(&state, age_max, max_bytes)
@@ -54,7 +54,7 @@ impl Cache {
         let Ok(entries) = fs::read_dir(&self.dir) else { return (0, 0) };
         let now = SystemTime::now();
         let mut files: Vec<_> = entries.flatten().filter_map(|entry| {
-            // Ne suit jamais de lien symbolique ni de sous-dossier.
+            // Never follows a symbolic link or a subfolder.
             let meta = entry.path().symlink_metadata().ok()?;
             if !meta.is_file() { return None; }
             Some((entry.path(), meta.len(), meta.modified().unwrap_or(now)))
@@ -65,9 +65,9 @@ impl Cache {
         for (path, size, date) in files {
             if state.readers.contains_key(&path) { continue; }
             let age = now.duration_since(date).unwrap_or_default();
-            // Un dépôt/préparation est transmis entre plusieurs commandes
-            // IPC : lui laisser le temps d'être envoyé, sans conserver les
-            // anciens fichiers temporaires indéfiniment.
+            // A file left or prepared goes through several IPC commands: it is
+            // given time to be sent, without keeping old temporary files for
+            // ever.
             let name = path.file_name().unwrap_or_default().to_string_lossy();
             let preparing = !name.starts_with("sion_mx_") && age < Duration::from_secs(300);
             if preparing && max_bytes != 0 { continue; }
@@ -100,8 +100,8 @@ impl Drop for Reader {
                 }
             }
         }
-        // Dernière lecture terminée : l'éventuel dépassement peut être
-        // résorbé. Aucun balayage pendant chaque requête d'un lecteur retenu.
+        // Last read finished: the possible excess can be absorbed. No sweep at
+        // each request of a held reader.
         if !state.readers.contains_key(&self.path) {
             self.cache.prune_locked(&state, MAX_AGE, MAX_BYTES);
         }
@@ -127,7 +127,7 @@ pub fn matrix_name(url: &str) -> Option<String> {
     (hex || plain).then(|| format!("sion_mx_{key}"))
 }
 
-// Les baux IPC couvrent aussi les pauses entre deux requêtes HTTP.
+// The IPC leases also cover the pauses between two HTTP requests.
 fn leases() -> &'static Mutex<HashMap<u64, Reader>> {
     static LEASES: OnceLock<Mutex<HashMap<u64, Reader>>> = OnceLock::new();
     LEASES.get_or_init(Default::default)

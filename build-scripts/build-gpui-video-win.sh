@@ -1,29 +1,28 @@
 #!/usr/bin/env bash
-# Sion GPUI - cross-build Linux -> Windows du module video natif.
+# Sion GPUI - Linux -> Windows cross build of the native video module.
 #
-# Compile crates/sion-video en `sion_video.dll` (x86_64-pc-windows-gnu) contre
-# le prefixe FFmpeg 9.0.2 **statique** de build-ffmpeg-static.sh win64, puis
-# depose le module (et lui seul) dans
-# <target>/x86_64-pc-windows-gnu/release/sion-gpui-libs, exactement ce que
-# video_loader cherche sous Windows. La DLL n'importe que des DLL systeme
-# Windows : plus aucune av*/sw*.dll a livrer.
+# Compiles crates/sion-video into `sion_video.dll` (x86_64-pc-windows-gnu) against the
+# **static** FFmpeg 9.0.2 prefix of build-ffmpeg-static.sh win64, then puts the module alone in
+# <target>/x86_64-pc-windows-gnu/release/sion-gpui-libs, where video_loader looks for it on
+# Windows. The DLL only imports system DLLs of Windows: no av*/sw*.dll to ship.
 #
-# La machine Windows ne compile plus ce module : elle ne construit que
-# sion-gpui.exe (MSVC) et empaquette la DLL produite ici.
+# The Windows machine does not compile this module: it only builds sion-gpui.exe (MSVC) and
+# packages the DLL produced here.
 #
-# Variables documentees :
-#   SION_FFMPEG_STATIC_CACHE  cache du build statique (defaut ~/.cache/sion-gpui/ffmpeg-static)
-#   FFMPEG_DIR                prefixe win64 deja construit (saute la construction)
-#   CARGO_TARGET_DIR          dossier de build (defaut <repo>/target-win64)
-#   SION_WIN_TARGET           triple Rust (defaut x86_64-pc-windows-gnu)
-#   SION_WINE_PREFIX          prefix Wine du test de fumee
+# Variables:
+# SION_FFMPEG_STATIC_CACHE  cache of the static build (default
+# ~/.cache/sion-gpui/ffmpeg-static)
+#   FFMPEG_DIR                win64 prefix already built (skips its build)
+#   CARGO_TARGET_DIR          build folder (default <repo>/target-win64)
+#   SION_WIN_TARGET           Rust triple (default x86_64-pc-windows-gnu)
+#   SION_WINE_PREFIX          Wine prefix of the smoke test
 #
-# Usage :
+# Usage:
 #   build-scripts/build-gpui-video-win.sh
-#   build-scripts/build-gpui-video-win.sh --smoke   # + fumee Wine, PATH sans ffmpeg
+#   build-scripts/build-gpui-video-win.sh --smoke   # + Wine smoke test, PATH without ffmpeg
 #
-# Prerequis : rustup target add x86_64-pc-windows-gnu, x86_64-w64-mingw32-gcc,
-# nasm, clang/libclang (bindgen), wine seulement pour --smoke.
+# Requires: rustup target add x86_64-pc-windows-gnu, x86_64-w64-mingw32-gcc, nasm,
+# clang/libclang (bindgen), wine only for --smoke.
 set -euo pipefail
 
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -57,9 +56,9 @@ CARGO_TARGET_DIR="$target_dir" SION_BUILD_JOBS="$jobs" \
 module="$libs_dir/sion_video.dll"
 [[ -f "$module" ]] || { printf 'sion_video.dll non produit : %s\n' "$module" >&2; exit 1; }
 
-# Preuve d'autonomie : la DLL n'importe que des DLL systeme Windows (aucune
-# libstdc++-6/libgcc_s_seh-1/libwinpthread-1, aucune av*/sw*), et n'exporte
-# que l'ABI versionnee sion_video_*.
+# Proof of autonomy: the DLL only imports system DLLs of Windows (no
+# libstdc++-6/libgcc_s_seh-1/libwinpthread-1, no av*/sw*), and only exports the
+# versioned ABI sion_video_*.
 objdump_tool="$(command -v "${rust_target}-objdump" || command -v x86_64-w64-mingw32-objdump || true)"
 if [[ -n "$objdump_tool" ]]; then
   imports="$("$objdump_tool" -p "$module")"
@@ -97,8 +96,8 @@ if "$smoke"; then
   cp "$repo_dir/crates/sion-video/tests/fixtures/fixture-video-h264.mp4" "$run_dir/"
   export WINEPREFIX="${SION_WINE_PREFIX:-${SION_FFMPEG_STATIC_CACHE:-$HOME/.cache/sion-gpui/ffmpeg-static}/wineprefix}"
   export WINEDEBUG=-all
-  # PATH sans ffmpeg/ffprobe/ffplay : le test de fumee ne peut appeler aucun
-  # programme externe. Tous les autres outils restent joignables par liens.
+  # PATH without ffmpeg/ffprobe/ffplay: the smoke test cannot call any external
+  # program. All the other tools stay reachable through links.
   smoke_path="$(mktemp -d "${TMPDIR:-/tmp}/sion-wine-path-XXXXXX")"
   trap 'rm -rf -- "$smoke_path"' EXIT
   IFS=':' read -r -a path_entries <<< "$PATH"

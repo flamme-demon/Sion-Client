@@ -34,11 +34,11 @@ else
   gpui_build=(cargo build --locked --jobs "$gpui_jobs" --bin sion-gpui "${gpui_cargo_args[@]}")
 fi
 if command -v nice >/dev/null 2>&1; then gpui_build=(nice -n 15 "${gpui_build[@]}"); fi
-# --test s'exécute sans programme ffmpeg/ffprobe dans le PATH : la suite doit
-# prouver que le client ne dépend que du module lié. Tous les autres outils du
-# PATH sont conservés sous forme de liens (cargo, rustc, cc, python3…), seuls
-# ffmpeg, ffprobe et ffplay sont omis. SION_TEST_WITH_FFMPEG=1 rétablit le PATH
-# d'origine pour un diagnostic ponctuel.
+# --test runs without an ffmpeg/ffprobe program in the PATH: the suite must
+# prove that the client only depends on the linked module. All the other tools
+# of the PATH are kept as links (cargo, rustc, cc, python3…), only ffmpeg,
+# ffprobe and ffplay are left out. SION_TEST_WITH_FFMPEG=1 gives the original
+# PATH back for a one-off diagnosis.
 if "$gpui_test" && [[ "${SION_TEST_WITH_FFMPEG:-0}" != 1 ]]; then
   gpui_test_path="$(mktemp -d "${TMPDIR:-/tmp}/sion-gpui-path-XXXXXX")"
   trap 'rm -rf -- "$gpui_test_path"' EXIT
@@ -73,12 +73,12 @@ gpui_limited_build() {
     "$@"
   fi
 }
-# Le module video natif est construit a chaque build GPUI sur Linux.
-# Mode par defaut : FFmpeg systeme (dev rapide, aucun telechargement). Pour
-# l'archive, SION_VIDEO_FFMPEG=static lie le FFmpeg 9.0.2 STATIQUE de
-# build-ffmpeg-static.sh (c'est ce que fait package-gpui.sh) ; `btbn` et
-# `lite` sont d'anciens noms, acceptes comme alias. Le module reste isole :
-# aucun symbole FFmpeg dans le binaire LiveKit.
+# The native video module is built with each GPUI build on Linux. Default mode:
+# FFmpeg of the system (fast development, no download). For the archive,
+# SION_VIDEO_FFMPEG=static links the STATIC FFmpeg 9.0.2 of
+# build-ffmpeg-static.sh (that is what package-gpui.sh does); `btbn` and `lite`
+# are former names, accepted as aliases. The module stays isolated: no FFmpeg
+# symbol in the LiveKit binary.
 gpui_video_mode="${SION_VIDEO_FFMPEG:-system}"
 if [[ "$(uname -s)" == Linux && -z "${CARGO_BUILD_TARGET:-}" && "${SION_BUILD_NATIVE_VIDEO:-1}" != 0 ]] && \
     { [[ "$gpui_video_mode" == static || "$gpui_video_mode" == btbn || "$gpui_video_mode" == lite ]] || \
@@ -91,17 +91,16 @@ if [[ "$(uname -s)" == Linux && -z "${CARGO_BUILD_TARGET:-}" && "${SION_BUILD_NA
   gpui_limited_build video nice -n 15 bash "$repo_dir/build-scripts/build-gpui-video.sh" \
     "${gpui_video_args[@]}" "${CARGO_TARGET_DIR:-$repo_dir/src-tauri/target}" "$gpui_profile" "$gpui_jobs"
 fi
-# Garde des avertissements : `--check` et `--test` sont les modes de
-# validation (boucle d'édition et CI), et **tout build release** est validé
-# (paquet, `--build-only`, `--check`) : un avertissement ne doit jamais partir
-# dans un binaire distribué. `SION_DENY_WARNINGS=1` l'étend à n'importe quel
-# mode, ce que la CI pose sur le build de paquet. La sortie cargo y est relue
-# par `check-gpui-warnings.py` : un `warning` dans sion-gpui, sion-matrix ou
-# sion-video fait échouer la commande, pour qu'un avertissement classé ne
-# revienne jamais. Le build de développement (sans option) et le lancement
-# restent permissifs : un `unused` transitoire pendant une édition ne doit pas
-# casser la compilation de l'utilisateur. SION_ALLOW_WARNINGS=1 rétablit le
-# mode permissif en validation (jamais en CI).
+# Guard of the warnings: `--check` and `--test` are the validation modes
+# (editing loop and CI), and **every release build** is validated (package,
+# `--build-only`, `--check`): a warning must never leave in a distributed
+# binary. `SION_DENY_WARNINGS=1` extends it to any mode, which the CI sets on
+# the package build. The cargo output is read there by `check-gpui-warnings.py`:
+# a `warning` in sion-gpui, sion-matrix or sion-video makes the command fail, so
+# that a warning once settled never comes back. The development build (without
+# an option) and the start stay permissive: a passing `unused` during an edit
+# must not break the compilation. SION_ALLOW_WARNINGS=1 gives the permissive
+# mode back in validation (never in CI).
 gpui_warning_log=""
 gpui_warn_guard=false
 if "$gpui_check" || "$gpui_test" || [[ "$gpui_profile" == release ]] || [[ "${SION_DENY_WARNINGS:-0}" == 1 ]]; then

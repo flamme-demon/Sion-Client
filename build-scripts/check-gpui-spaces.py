@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Vérifie la fenêtre « Gérer l'Espace » du client GPUI, sur Xvfb/Lavapipe.
+"""Checks the "Manage the space" window of the GPUI client, on Xvfb/Lavapipe.
 
-Aucun compte, serveur ni périphérique réel : le scénario `parity-spaces` fournit
-un espace administré, un espace sans droits et une invitation. Les mutations
-sont écrites par le hook d'aperçu (`preview-space-actions.jsonl`) et assertées.
+No real account, server or device: the scenario `parity-spaces` provides an
+administered space, a space without rights and an invitation. The mutations are
+written by the preview hook (`preview-space-actions.jsonl`) and asserted.
 """
 import importlib.util
 import json
@@ -48,8 +48,9 @@ def exercise(window, process, log, destination, suffixe=""):
     consommees = {"lignes": 0}
 
     def attendre_action(action, message):
-        """Attend une NOUVELLE action : une mutation identique plus ancienne ne
-        doit pas faire passer le contrôle."""
+        """Waits for a NEW action: an older identical mutation must not make the
+        check pass.
+        """
 
         def arrivee():
             if not actions.exists():
@@ -73,7 +74,7 @@ def exercise(window, process, log, destination, suffixe=""):
         time.sleep(0.15)
 
     def attendre_repos():
-        """Une mutation est ignorée tant qu'une requête d'onglet est en vol."""
+        """A mutation is ignored while a request of the tab is in flight."""
         f.wait(
             lambda: (f.status().get("space") or {}).get("pending") == 0,
             "fenêtre d'espace encore occupée",
@@ -103,29 +104,29 @@ def exercise(window, process, log, destination, suffixe=""):
             f.wait(lambda: not has("space-menu-space-manage"), "menu non refermé")
 
     def ouvrir_menu(espace):
-        """Clic droit réel ; le hook prend le relais si X ne le délivre pas."""
-        # La trace de rectangles est réécrite pendant la frame : attendre que
-        # l'icône de l'espace soit publiée avant de lire ses bornes.
+        """Real right click; the hook takes over if X does not deliver it."""
+        # The trace of rectangles is rewritten during the frame: wait until the
+        # icon of the space is published before reading its bounds.
         f.wait(lambda: f"space-{espace}" in layout(), f"icône de l'espace {espace} absente")
         borne = f.bounds(f"space-{espace}")
         f.point(borne[0] + borne[2] / 2, borne[1] + borne[3] / 2)
         f.xdo("click", 3)
         time.sleep(0.6)
-        # Première entrée commune aux Espaces rejoints et aux invitations.
+        # First entry common to the joined spaces and the invitations.
         if has("space-menu-space-share-invite"):
             return "clic droit"
         command("menu", space=espace)
         f.wait(lambda: has("space-menu-space-share-invite"), "menu contextuel absent")
         return "hook"
 
-    # 0 bis. « Choisir des salons » : recommandations MSC2946 lues dans le
-    #    children_state du parent, espaces puis recommandés puis nom. Fait avant
-    #    le départ de l'espace (étape 9), qui retire l'espace actif du rail.
+    # 0 bis. "Choose rooms": MSC2946 recommendations read in the children_state
+    # of the parent, spaces then recommended then name. Done before leaving the
+    # space (step 9), which removes the active space from the rail.
     if has("space-dialog"):
         command("close")
         f.wait(lambda: not has("space-dialog"), "fenêtre d'espace non refermée")
-    # 0. Demande d'accès en attente : pastille sur l'espace dans le rail, qui
-    #    ouvre directement l'onglet Accès sur la demande.
+    # 0. Pending request to join: badge on the space in the rail, which directly
+    #    opens the Access tab on the request.
     pastille = f"space-knock-badge-{ADMIN}"
     f.wait(lambda: has(pastille), "pastille des demandes d'accès absente du rail")
     assert not has(f"space-knock-badge-{SANS_DROITS}"), "pastille sans demande"
@@ -154,13 +155,13 @@ def exercise(window, process, log, destination, suffixe=""):
         ys,
     )
     dedans("choose-room-!preview-nouveau:sion.test", "choose-dialog")
-    # Enfants sans lien (orphelin) ou sans serveur via : jamais proposés.
+    # Children without a link (orphan) or without a via server: never offered.
     for absent in ("!preview-novia:sion.test", "!preview-orphan:sion.test"):
         for _ in range(5):
             assert f"choose-room-{absent}" not in layout(), absent
             time.sleep(0.05)
-    # Badges : « Recommandé » seulement sur un salon non rejoint recommandé,
-    # « Déjà rejoint » sinon — jamais l'inverse.
+    # Badges: "Recommended" only on a recommended room that is not joined,
+    # "Already joined" otherwise, never the reverse.
     f.wait(
         lambda: has("choose-suggested-!preview-nouveau:sion.test"),
         "badge « Recommandé » absent sur le salon recommandé",
@@ -180,8 +181,8 @@ def exercise(window, process, log, destination, suffixe=""):
             time.sleep(0.05)
     capture("browse")
 
-    # Salon sur demande : pas de case, un bouton qui envoie la demande avec le
-    # `via` du lien ; un salon privé n'est qu'une mention.
+    # Room on request: no checkbox, a button that sends the request with the
+    # `via` of the link; a private room is only a mention.
     assert not has("choose-joined-!preview-demande:sion.test"), "salon sur demande marqué rejoint"
     f.wait(lambda: has("choose-invite-only-!preview-prive:sion.test"), "mention « Sur invitation » absente")
     demande = f.profile / "preview-choose-knock.json"
@@ -195,8 +196,7 @@ def exercise(window, process, log, destination, suffixe=""):
         "demande non mémorisée",
     )
 
-    # « Rejoindre la sélection » porte le `via` du lien `m.space.child` :
-    # même adhésion que `rejoindreAvecVia(r.room_id, r.via)` de Tauri.
+    # "Join the selection" carries the `via` of the `m.space.child` link.
     f.click("choose-room-!preview-nouveau:sion.test")
     time.sleep(0.15)
     f.click("choose-join")
@@ -213,8 +213,8 @@ def exercise(window, process, log, destination, suffixe=""):
     ], payload
     f.wait(lambda: not has("choose-dialog"), "parcours non refermé après l'adhésion")
 
-    # Le bouton de l'onglet Salons de « Gérer l'Espace » ouvre le parcours à la
-    # place de la gestion (Tauri remplace la vue), sans rester dessous.
+    # The button of the Rooms tab of "Manage the space" opens the browser in
+    # place of the management, without staying underneath.
     command("close-browse")
     f.wait(lambda: not has("choose-dialog"), "parcours non refermé")
     command("open", space=ADMIN, tab="rooms")
@@ -226,11 +226,10 @@ def exercise(window, process, log, destination, suffixe=""):
     command("close-browse")
     f.wait(lambda: not has("choose-dialog"), "parcours non refermé au second passage")
 
-    # 1. Menu du clic droit : trois entrées, dans l'ordre du client Tauri.
-    # Le scénario ouvre « Gérer l'Espace » au démarrage pour ses captures ; le
-    # voile de cette fenêtre couvre la fenêtre entière et occulte le rail, donc
-    # on la referme avant le geste : un menu contextuel se vérifie sans modale
-    # au-dessus de lui.
+    # 1. Right-click menu: three entries, in order. The scenario opens "Manage
+    #    the space" at startup for its captures; the veil of this window covers
+    #    the whole window and hides the rail, so it is closed before the action:
+    #    a context menu is checked without a dialog above it.
     if has("space-dialog"):
         command("close")
         f.wait(lambda: not has("space-dialog"), "fenêtre d'espace non refermée")
@@ -245,7 +244,7 @@ def exercise(window, process, log, destination, suffixe=""):
     assert menu[0] >= 0 and menu[0] + menu[2] <= workspace[2], (menu, workspace)
     capture("menu")
 
-    # 2. « Partager l'invitation » copie le lien matrix.to du client Tauri.
+    # 2. "Share the invitation" copies the matrix.to link.
     f.click("space-menu-space-share-invite")
     f.wait(
         lambda: (f.profile / "preview-space-action.json").exists(),
@@ -256,11 +255,11 @@ def exercise(window, process, log, destination, suffixe=""):
     assert copie["link"] == (
         "https://join.sionchat.fr/#/!preview-space%3Asion.test?via=sion.test"
     ), copie["link"]
-    # La copie de l'onglet Accès doit produire un nouvel enregistrement.
+    # The copy of the Access tab must produce a new record.
     (f.profile / "preview-space-action.json").unlink()
     fermer_menu()
 
-    # 3. L'invitation n'affiche pas « Membres ».
+    # 3. The invitation does not show "Members".
     ouvrir_menu(INVITATION)
     assert not has("space-menu-space-members"), "« Membres » proposé pour une invitation"
     assert not has("space-menu-space-manage"), "« Gérer l'Espace » proposé pour une invitation"
@@ -269,8 +268,8 @@ def exercise(window, process, log, destination, suffixe=""):
     capture("menu-invitation")
     fermer_menu()
 
-    # 3 bis. « Inviter quelqu'un sans compte » ouvre Membres, « Pas encore de
-    # compte ? » en tête, avant la liste des membres.
+    # 3 bis. "Invite someone without an account" opens Members, "No account
+    # yet?" at the top, before the list of the members.
     ouvrir_menu(ADMIN)
     f.click("space-menu-space-newcomer")
     f.wait(lambda: has("space-tab-members") and has("space-newcomer") and has("space-members-list"),
@@ -282,7 +281,7 @@ def exercise(window, process, log, destination, suffixe=""):
     command("close")
     f.wait(lambda: not has("space-dialog"), "fenêtre d'espace non refermée après l'invitation sans compte")
 
-    # 4. « Gérer l'Espace » ouvre la fenêtre sur Général.
+    # 4. "Manage the space" opens the window on General.
     ouvrir_menu(ADMIN)
     f.click("space-menu-space-manage")
     f.wait(lambda: has("space-tab-general") and has("space-field-name"), "fenêtre Général absente")
@@ -294,7 +293,7 @@ def exercise(window, process, log, destination, suffixe=""):
     capture("general")
     f.wait(lambda: has("space-status-line"), "ligne de statut absente")
 
-    # 5. Salons : rejoindre avec via, créer, rattacher, retirer.
+    # 5. Rooms: join with via, create, attach, remove.
     f.click("space-tab-rooms")
     f.wait(lambda: has("space-room-create"), "onglet Salons vide")
     assert has("space-rooms-list"), "liste des salons absente"
@@ -316,10 +315,11 @@ def exercise(window, process, log, destination, suffixe=""):
     assert action["fields"]["name"] == "Atelier bis", action
     assert action["fields"]["voice"] is True, action
     assert action["fields"]["public"] is True, action
-    # Le journal est écrit juste avant `space_preview_apply` : viser le bouton
-    # suivant sans attendre le rendu qui suit partirait de la géométrie
-    # d'avant la mutation (`fixture.rs` ne publie le salon créé ni dans les
-    # enfants de l'espace ni dans `self.rooms` : l'effet visible est la frame).
+    # The log is written just before `space_preview_apply`: aiming at the next
+    # button without waiting for the render that follows would use the geometry
+    # from before the mutation (`fixture.rs` publishes the created room neither
+    # in the children of the space nor in `self.rooms`: the visible effect is
+    # the frame).
     f.wait(
         lambda: int((f.profile / "preview-frame-count").read_text()) > avant,
         "aucun rendu après la création du salon",
@@ -338,7 +338,7 @@ def exercise(window, process, log, destination, suffixe=""):
     action = attendre_action("unlink", "retrait non enregistré")
     assert action["target"].startswith("!"), action
 
-    # 6. Bibliothèque : listes, exclusion, rétablissement.
+    # 6. Library: lists, exclusion, restoration.
     f.click("space-tab-library")
     f.wait(lambda: has("space-library-list-0"), "onglet Bibliothèque vide")
     assert not has("space-library-create"), "création proposée alors que la bibliothèque existe"
@@ -366,7 +366,7 @@ def exercise(window, process, log, destination, suffixe=""):
     action = attendre_action("library-moderate", "exclusion non enregistrée")
     assert action["fields"]["action"] in ("expulser", "bannir"), action
 
-    # 7. Membres : rôles, invitations en attente, invitation.
+    # 7. Members: roles, pending invitations, invitation.
     f.click("space-tab-members")
     f.wait(lambda: has("space-role-0-100"), "sélecteur de rôle absent")
     f.wait(lambda: has("space-invitations"), "section des invitations absente")
@@ -374,8 +374,9 @@ def exercise(window, process, log, destination, suffixe=""):
     cliquer_action("space-role-0-100", parent="space-content-members")
     action = attendre_action("role", "changement de rôle non enregistré")
     assert action["fields"]["level"] == 100, action
-    # Sans rien taper : les personnes déjà côtoyées (MP, autres Espaces).
-    # Camille, déjà membre, n'est pas proposée : la première est Yanis.
+    # Without typing anything: the people already met (direct messages, other
+    # spaces). Camille, already a member, is not offered: the first one is
+    # Yanis.
     f.wait(lambda: has("space-invite-known-0"), "suggestions de contacts absentes")
     assert not has("space-invite-known-1"), "un membre de l'Espace est proposé"
     f.click("space-invite-known-0", parent="space-content-members")
@@ -389,7 +390,7 @@ def exercise(window, process, log, destination, suffixe=""):
     action = attendre_action("invite", "invitation non enregistrée")
     assert action["target"] == "@nouveau:sion.test", action
 
-    # 8. Conservation : le panneau existant, dans l'onglet.
+    # 8. Retention: the existing panel, in the tab.
     f.click("space-tab-conservation")
     f.wait(lambda: has("space-conservation-preview"), "panneau de conservation absent")
     capture("conservation")
@@ -399,8 +400,8 @@ def exercise(window, process, log, destination, suffixe=""):
     changes = action["fields"]["changes"][0]
     assert changes["roomId"] == ADMIN and changes["policy"] == {"mode": "days", "days": 14}, changes
 
-    # 9. Accès : qui peut rejoindre, annuaire et demandes (fixture : Paul),
-    # puis copie et confirmation de départ.
+    # 9. Access: who can join, directory and requests (fixture: Paul), then copy
+    #    and confirmation of leaving.
     f.click("space-tab-access")
     f.wait(lambda: has("space-copy"), "section de partage absente")
     f.wait(
@@ -433,7 +434,7 @@ def exercise(window, process, log, destination, suffixe=""):
     assert isinstance(action["fields"]["rooms"], list) and action["fields"]["rooms"], action
     f.wait(lambda: not has("space-tab-general"), "la fenêtre reste ouverte après le départ")
 
-    # 10. Espace sans droits : aucun contrôle d'administration.
+    # 10. Space without rights: no administration control.
     command("open", space=SANS_DROITS, tab="general")
     f.wait(lambda: has("space-identity"), "identité en lecture seule absente")
     assert not has("space-field-name"), "formulaire d'édition visible sans droits"
@@ -457,22 +458,22 @@ def exercise(window, process, log, destination, suffixe=""):
     assert not has("space-field-invite-search"), "invitation visible sans droits"
     capture("sans-droits-members")
 
-    # 11. Invitation : carte compacte (logo, nom, auteur, description),
-    # Accepter / Refuser en pleine largeur, sans onglets.
-    # Un clic sur l'Espace en invitation ouvre sa carte, comme Tauri.
+    # 11. Invitation: compact card (logo, name, author, description), Accept /
+    #    Refuse at full width, without tabs. A click on the invited space opens
+    #    its card.
     command("close")
     f.wait(lambda: not has("space-tab-general"), "fenêtre sans droits toujours ouverte")
     f.click(f"space-{INVITATION}")
     f.wait(lambda: has("space-accept"), "le clic sur l'invitation n'ouvre pas sa carte")
     assert not has("space-tab-general"), "onglets affichés pour une invitation"
     assert has("space-invitation-topic"), "description de l'Espace absente"
-    # Le « ! » de l'invitation dans la barre des Espaces : une vraie pastille.
+    # The "!" of the invitation in the bar of the spaces: a real badge.
     pastille = layout()[f"space-invite-badge-{INVITATION}"]
     assert pastille[2] >= 14 and pastille[3] >= 14, f"pastille d'invitation écrasée : {pastille}"
-    # Et un anneau d'accent autour de l'icône, plus large qu'elle.
+    # And an accent ring around the icon, wider than it.
     anneau, icone = layout()[f"space-invite-ring-{INVITATION}"], layout()[f"space-{INVITATION}"]
     assert anneau[2] > icone[2] and anneau[3] > icone[3], f"anneau d'invitation absent : {anneau} / {icone}"
-    # Boîtes [x, y, largeur, hauteur].
+    # Boxes [x, y, width, height].
     boites = layout()
     carte = boites["space-dialog"]
     assert carte[2] <= 420, f"carte d'invitation trop large : {carte}"
@@ -488,7 +489,7 @@ def exercise(window, process, log, destination, suffixe=""):
     action = attendre_action("join", "acceptation non enregistrée")
     assert action["target"] == INVITATION, action
     assert action["fields"]["via"] == ["sion.test"], action
-    # Accepter fait entrer dans l'Espace : ses salons communs suivent.
+    # Accepting enters the space: its common rooms follow.
     f.wait(lambda: entree.exists(), "salons communs non rejoints après l'acceptation")
     assert json.loads(entree.read_text())["space"] == INVITATION
     command("open", space=INVITATION, tab="general")

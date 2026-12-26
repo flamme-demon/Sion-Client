@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""Sonde de glisser de la carte réunion (diagnostic seulement).
+"""Drag probe of the meeting card (diagnostics only).
 
-Ouvre la carte interne de la fixture `parity-camera-meeting`, fait un vrai
-glisser X de l'en-tête `meeting-drag` (60 pas sur ~1 s) et écrit les
-horodatages du geste à côté de la trace `SION_GPUI_FRAME_TRACE`.
+Opens the internal card of the fixture `parity-camera-meeting`, really drags the
+header `meeting-drag` with X (60 steps over ~1 s) and writes the timestamps of the
+action next to the `SION_GPUI_FRAME_TRACE` trace.
 
-Lancer sous run-gpui-headless.py :
-  SION_PREVIEW_CHAT_MESSAGES=400 python3 build-scripts/probe-gpui-meeting-drag.py \
-      --messages 400 --destination sion-gpui/artifacts/drag-probe/chat400
+To run under run-gpui-headless.py:
+  SION_PREVIEW_CHAT_MESSAGES=400 python3 build-scripts/probe-gpui-meeting-drag.py \\
+    --messages 400 --destination sion-gpui/artifacts/drag-probe/chat400
 """
 import argparse
 import importlib.util
@@ -88,11 +88,11 @@ def exercise(window, process, log, destination):
         card = bounds("meeting-card")
         settled = frames()
 
-    # En-tête : 30 px depuis le bord gauche, 20 px depuis le haut (même point
-    # que check-gpui-meeting.py), hors des boutons de droite.
+    # Header: 30 px from the left edge, 20 px from the top (same point as
+    # check-gpui-meeting.py), outside the buttons on the right.
     ox, oy = card[0] + 30, card[1] + 20
 
-    # Un mouvement avant le bouton pour que la fenêtre connaisse le pointeur.
+    # A move before the button so that the window knows the pointer.
     f.point(ox - 4, oy - 4)
     time.sleep(.08)
     f.point(ox, oy)

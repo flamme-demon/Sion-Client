@@ -1,4 +1,4 @@
-//! Détection locale de parole partagée par Tauri et GPUI.
+//! Local speech detection, shared by Tauri and GPUI.
 pub const RMS_START: f32 = 0.0018;
 /// Silence threshold; hysteresis prevents ambient noise around 0.0005 from latching.
 pub const RMS_SILENCE: f32 = 0.0008;

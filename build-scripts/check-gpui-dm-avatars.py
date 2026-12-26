@@ -1,14 +1,13 @@
 #!/usr/bin/env python3
-"""Avatars et initiales colorées des messages personnels (rail compact et large).
+"""Avatars and coloured initials of the direct messages (compact and wide rail).
 
-Fixture `parity-dm-avatars` : quatre MP sans logo ni avatar (les initiales
-doivent être des pastilles rondes colorées, distinctes et lisibles), un MP dont
-l'avatar du correspondant est une image PNG locale chargée par le cache image,
-et un MP à logo explicite qui doit primer sur cet avatar. La vérification lit
-les rectangles peints (`record_bounds`) et les pixels de la capture : l'ancienne
-initiale blanche flottante sans fond, ou une pastille carrée, est le rouge.
+Fixture `parity-dm-avatars`: four direct rooms without a logo or avatar (the
+initials must be round coloured badges, distinct and readable), one whose contact
+has a local PNG avatar loaded by the picture cache, and one with an explicit logo
+that must win over that avatar. The check reads the painted rectangles
+(`record_bounds`) and the pixels of the capture.
 
-Le scénario ne touche ni compte réel, ni profil distant, ni périphérique.
+The scenario touches no real account, remote profile or device.
 """
 import importlib.util
 import os
@@ -38,17 +37,17 @@ INITIAL_USERS = {
 }
 AVATAR_DM = "!preview-dm-4:sion.test"
 LOGO_DM = "!preview-dm-5:sion.test"
-# FNV-1a : @camille:sion.test = 0x7bdee71b (teinte 3, vert) et
-# @eve:sion.test = 0x383436f8 (teinte 0, rouge). Le logo magenta observé ne
-# peut donc pas être la pastille de repli d'Eve.
+# FNV-1a: @camille:sion.test = 0x7bdee71b (hue 3, green) and @eve:sion.test =
+# 0x383436f8 (hue 0, red). The magenta logo seen cannot therefore be the
+# fallback badge.
 AVATAR_USER = "@camille:sion.test"
 LOGO_USER = "@eve:sion.test"
-AVATAR_RGB = (46, 160, 84)   # PNG synthétique du correspondant, avant décodage
+AVATAR_RGB = (46, 160, 84)   # synthetic PNG of the contact, before decoding
 LOGO_RGB = (196, 54, 148)    # logo explicite, doit gagner
-# `initial_color` (components.rs) : FNV-1a 32 bits de l'identifiant, puis une
-# teinte de cette palette, saturation 0.55 et clarté 0.42. Les fonds observés
-# doivent correspondre à cette valeur exacte : une comparaison desserrée
-# laisserait passer la pastille de repli à la place d'un vrai avatar.
+# `initial_color` (components.rs): 32-bit FNV-1a of the identifier, then a hue
+# of this palette, saturation 0.55 and lightness 0.42. The backgrounds must
+# match this exact value: a loose comparison would let the fallback badge pass
+# for a real avatar.
 HUES = (0.0, 0.08, 0.15, 0.33, 0.47, 0.58, 0.72, 0.85)
 
 
@@ -60,7 +59,7 @@ def fnv1a(text):
 
 
 def fallback_rgb(user):
-    """Couleur de la pastille d'initiale, quantifiée comme `patch`."""
+    """Colour of the initial badge, quantised like `patch`."""
     c = (1 - abs(2 * 0.42 - 1)) * 0.55
     x = c * (1 - abs((HUES[fnv1a(user) % 8] * 6) % 2 - 1))
     m = 0.42 - c / 2
@@ -77,7 +76,7 @@ def distance(a, b):
 
 
 def dominant(image, box, fraction=0.5):
-    """Couleur dominante au centre d'un rectangle (quantification 8 pas)."""
+    """Dominant colour at the centre of a rectangle (quantised in steps of 8)."""
     x, y, width, height = box
     center_x, center_y = x + width / 2, y + height / 2
     half_w = max(1, round(width * fraction / 2))
@@ -96,10 +95,10 @@ def dominant(image, box, fraction=0.5):
 
 
 def patch(image, box, fx, fy, side=4):
-    """Couleur d'un petit carré à une position relative du rectangle.
+    """Colour of a small square at a relative position of the rectangle.
 
-    Les initiales sont peintes au centre : on échantillonne une bande haute
-    pour lire le fond de la pastille, pas le glyphe blanc.
+    The initials are painted at the centre: a high band is sampled to read the
+    background of the badge, not the white glyph.
     """
     x, y, width, height = box
     left = round(x + width * fx - side / 2)
@@ -141,11 +140,11 @@ def check(window, process, log, destination):
         return all(f"dm-tile-list-{room}" in layout() for room in INITIALS + [AVATAR_DM, LOGO_DM])
 
     def images_loaded():
-        # `Event::Image` publie ce fichier après le vrai décodage PNG local.
+        # `Event::Image` publishes this file after the real local PNG decoding.
         return f.load("preview-images.json").get("loaded", 0) >= 2
 
-    # Le scénario démarre sur l'espace : on ouvre les MP par le bouton réel
-    # (et non par l'état injecté), puis on attend le décodage des deux PNG.
+    # The scenario starts on the space: the direct messages are opened with the
+    # real button (not the injected state), then both PNGs are awaited.
     f.click("direct-messages")
     f.wait(lambda: state()["active_space"] == "@dm", "Messages personnels n'ouvre pas les MP")
     f.wait(rows_present, "Les conversations personnelles ne sont pas listées")
@@ -189,7 +188,7 @@ def check(window, process, log, destination):
         assert distance(avatar, logo) >= 100, "avatar et logo peignent la même image"
         print(f"OK large : initiales {sorted(distinct)} ; avatar {avatar} ; logo {logo}", flush=True)
 
-    # Rail compact : mêmes pastilles, mêmes dimensions (20 px), rondes.
+    # Compact rail: same badges, same size (20 px), round.
     f.key("ctrl+b")
     f.wait(lambda: state()["layout"]["sidebar_mode"] == "rail", "Ctrl+B n'a pas réduit le rail")
 
@@ -245,9 +244,9 @@ def check(window, process, log, destination):
         assert distance(avatar, logo) >= 100, "avatar et logo compacts peignent la même image"
         print(f"OK compact : 20 px, teintes identiques, avatar {avatar} et logo {logo} chargés", flush=True)
 
-    # Non-régression des salons : le rail garde ses pilules carrées colorées
-    # avec leur initiale (le conteneur de 20 px est le même, la pilule de
-    # 22 px déborde d'un pixel de chaque côté comme avant).
+    # No regression for rooms: the rail keeps its coloured square pills with
+    # their initial (the 20 px container is the same, the 22 px pill overflows
+    # by one pixel on each side).
     f.click(f"space-{SPACE}")
     f.wait(lambda: state()["active_space"] == SPACE, "L'espace n'a pas remplacé les MP")
     f.wait(lambda: f"compact-icon-{CHANNEL}" in layout(), "Les salons ne sont pas listés dans le rail")
@@ -265,8 +264,8 @@ def check(window, process, log, destination):
         )
     print("OK salons : pilule colorée à initiale inchangée dans le rail", flush=True)
 
-    # Le clic reste une navigation : on revient aux MP, puis on ouvre le
-    # premier d'entre eux depuis le rail compact.
+    # The click stays a navigation: back to the direct messages, then the first
+    # one opens from the compact rail.
     f.click("direct-messages")
     f.wait(lambda: state()["active_space"] == "@dm", "Retour aux MP impossible")
     f.wait(compact_present, "Les MP ont disparu après le retour")

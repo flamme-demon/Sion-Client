@@ -1,10 +1,11 @@
-import { SUR_ANDROID } from "../utils/plateforme";
 
-/** Octets par envoi sous Android : assez petit pour ne pas tenir une vidéo
- *  entière en base64 dans la WebView. */
+/**
+ * Bytes per sending on Android: small enough not to hold a whole video as
+ * base64 in the WebView.
+ */
 export const MORCEAU = 3 * 1024 * 1024;
 
-/** Contenu d'un fichier en base64, seul format que Tauri transmet sous Android. */
+/** Content of a file in base64, the only format Tauri passes on Android. */
 export const enBase64 = (morceau: Blob) => new Promise<string>((ok, refus) => {
   const lecteur = new FileReader();
   lecteur.onload = () => { const url = String(lecteur.result); ok(url.slice(url.indexOf(",") + 1)); };
@@ -12,13 +13,14 @@ export const enBase64 = (morceau: Blob) => new Promise<string>((ok, refus) => {
   lecteur.readAsDataURL(morceau);
 });
 
-/** Dépose un fichier pour une commande qui le lit en Rust ; rend son chemin.
- *  Octets bruts, sauf sous Android : Tauri n'y transmet pas de corps binaire,
- *  le fichier passe donc en morceaux base64, dans l'ordre. */
+/**
+ * Stages a file for a command that reads it in Rust; returns its path. Raw
+ * bytes, except on Android: Tauri passes no binary body there, so the file goes
+ * through as base64 pieces, in order.
+ */
 export async function deposer(fichier: File): Promise<string> {
   const { invoke } = await import("@tauri-apps/api/core");
   const headers = { "x-sion-ext": (fichier.name.split(".").pop() || "bin").toLowerCase() };
-  if (!SUR_ANDROID) return invoke<string>("stage_media", new Uint8Array(await fichier.arrayBuffer()), { headers });
   let chemin: string | null = null;
   let debut = 0;
   do {

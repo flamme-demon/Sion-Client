@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Installe l’extension en mode aperçu uniquement ; jamais de nettoyage réel.
+"""Installs the extension in preview mode only; never a real cleanup.
 
-Sans --apply : vérifications en lecture seule. Nécessite root pour --apply.
-Conserve le binaire fourni par Debian et les credentials du service existant.
+Without --apply: read-only checks. --apply requires root. Keeps the binary
+provided by Debian and the credentials of the existing service.
 """
 import argparse
 import hashlib
@@ -65,8 +65,9 @@ def install(binary, digest, health_url):
     target.chmod(0o755)
     if hashlib.sha256(target.read_bytes()).hexdigest() != digest:
         raise ValueError("L’empreinte du binaire installé a changé pendant la copie")
-    # Une seule ligne ExecStart, les credentials et les limites restent dans
-    # l’unité originale. L’override CLI impose apply=false sur tout env/TOML.
+    # A single ExecStart line: the credentials and the limits stay in the
+    # original unit. The CLI override forces apply=false over any environment or
+    # TOML value.
     DROPIN.parent.mkdir(parents=True, exist_ok=True)
     try:
         DROPIN.write_text(dropin(target))

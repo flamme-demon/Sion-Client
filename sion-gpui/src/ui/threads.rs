@@ -1,59 +1,59 @@
-//! Fils de discussion (`m.thread`). Deux affichages, réglés par personne
-//! (Paramètres › Disposition) :
+//! Threads (`m.thread`). Two displays, set by each user (Settings › Layout):
 //!
-//! - « Conversation » (par défaut) : les réponses d'un fil restent dans le
-//!   salon, à leur heure, avec le nom du fil au-dessus de la bulle ; le
-//!   message de départ porte une ligne « N réponses dans ce fil » ;
-//! - « Fils à part » : les réponses quittent le salon, le départ porte une
-//!   carte de résumé.
+//! - "Conversation" (by default): the replies of a thread stay in the room, at
+//!   their time, with the name of the thread above the bubble; the root message
+//!   carries an "N replies in this thread" line;
+//! - "Separate threads": the replies leave the room, the root carries a summary
+//!   card.
 //!
-//! Ouvrir un fil le montre à la place du salon, dans la même carte : le fil
-//! arrive en fondu par la droite, l'en-tête devient « ‹ # salon › Fil de
-//! Camille » et la saisie du salon écrit dans le fil. Le bouton Fils de
-//! l'en-tête ouvre la liste des fils du salon dans un menu. Le moteur
-//! (`sion_matrix::DansFil`, `ResumeFil`) fournit la place de chaque message ;
-//! « Répondre » garde la réponse dans son fil, côté moteur.
+//! Opening a thread shows it in place of the room, in the same card: the thread
+//! fades in from the right, the header becomes "‹ # room › Thread of Camille"
+//! and the composer of the room writes to the thread. The Threads button of the
+//! header opens the list of the threads of the room in a menu. The engine
+//! (`sion_matrix::DansFil`, `ResumeFil`) provides the place of each message;
+//! "Reply" keeps the reply in its thread, on the side of the engine.
 use super::*;
 use std::ops::Range;
 
-/// Longueur maximale de l'extrait du message de départ, en caractères.
+/// Longest excerpt of the root message, in characters.
 const EXTRAIT_MAX: usize = 40;
 
-/// Fil ouvert à la place du salon, et menu des fils.
+/// Thread open in place of the room, and menu of the threads.
 #[derive(Default)]
 pub(super) struct ThreadPanel {
-    /// Salon et départ du fil ouvert ; montré tant que ce salon est affiché.
+    /// Room and root of the open thread; shown as long as this room is
+    /// displayed.
     pub open: Option<(String, String)>,
     pub scroll: ScrollHandle,
     pub list_scroll: ScrollHandle,
-    /// Messages du fil au dernier rendu : un message de plus (reçu ou
-    /// envoyé) ramène la vue en bas, comme le salon.
+    /// Messages of the thread at the last render: one more message (received or
+    /// sent) brings the view to the bottom, like the room.
     pub seen: Option<usize>,
-    /// Onglet de la liste des fils.
+    /// Tab of the list of the threads.
     pub filter: ThreadFilter,
-    /// Liste des fils ouverte sous le bouton Fils.
+    /// List of the threads open under the Threads button.
     pub menu: bool,
-    /// Ouvertures du menu : relance son fondu.
+    /// Openings of the menu: restarts its fade.
     pub menu_opened: u64,
-    /// Repère du fil avant son ouverture : « Nouveau » se pose avant la
-    /// première réponse plus récente d'une autre personne.
+    /// Marker of the thread before its opening: "New" goes before the first
+    /// more recent reply of another person.
     pub new_since: i64,
-    /// Dernier message du salon à l'ouverture du fil : ceux qui suivent sont
-    /// arrivés pendant la lecture.
+    /// Last message of the room when the thread opened: those that follow
+    /// arrived during the reading.
     pub room_seen: Option<String>,
-    /// Entrées et sorties de fil : relance le fondu.
+    /// Entries into and exits from a thread: restarts the fade.
     pub transition: u64,
-    /// Sens de la dernière transition : vers le fil, ou retour au salon.
+    /// Direction of the last transition: to the thread, or back to the room.
     pub entering: bool,
-    /// Brouillons des fils, par départ (le salon garde le sien).
+    /// Drafts of the threads, by root (the room keeps its own).
     pub drafts: HashMap<String, String>,
-    /// Rang de chaque message (départ, réponses, albums) parmi les enfants
-    /// de la zone qui défile : une citation cliquée y défile.
+    /// Rank of each message (root, replies, albums) among the children of the
+    /// area that scrolls: a clicked quote scrolls to it.
     pub anchors: Vec<(usize, String)>,
 }
 
-/// Onglets de la liste : tous les fils, ceux qu'on suit, ceux qui ont du
-/// nouveau.
+/// Tabs of the list: all the threads, the followed ones, those with something
+/// new.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum ThreadFilter {
     #[default]
@@ -72,7 +72,7 @@ impl ThreadFilter {
     }
 }
 
-/// Activité d'un fil pour soi : suivi, réponses non lues, mention non lue.
+/// Activity of a thread for oneself: followed, unread replies, unread mention.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct ThreadActivity {
     pub followed: bool,
@@ -80,30 +80,31 @@ pub(super) struct ThreadActivity {
     pub mention: bool,
 }
 
-/// Ce qu'il faut pour lire l'activité des fils d'un salon.
+/// What is needed to read the activity of the threads of a room.
 pub(super) struct ThreadReads<'a> {
     pub me: &'a str,
-    /// Repère de lecture de chaque fil, par départ.
+    /// Read marker of each thread, by root.
     pub markers: &'a BTreeMap<String, i64>,
-    /// Suivi choisi à la main.
+    /// Following chosen by hand.
     pub follow: &'a BTreeMap<String, bool>,
-    /// Repère de lecture du salon : celui d'un fil jamais vu.
+    /// Read marker of the room: that of a thread never seen.
     pub room_marker: i64,
-    /// « Fils à part » : les réponses ne se lisent pas dans le salon, seul le
-    /// repère du fil compte. En Conversation, lire le salon lit le fil.
+    /// "Separate threads": the replies are not read in the room, only the
+    /// marker of the thread counts. In Conversation, reading the room reads the
+    /// thread.
     pub separate: bool,
 }
 
-/// Le message mentionne-t-il `me` ? Même règle que les notifications.
+/// Does the message mention `me`? Same rule as the notifications.
 pub(super) fn mentions(message: &Message, me: &str) -> bool {
     let local = me.split(':').next().unwrap_or_default();
     (!local.is_empty() && message.text.contains(local))
         || (!me.is_empty() && message.formatted_body.as_ref().is_some_and(|html| html.contains(me)))
 }
 
-/// Activité du fil lancé par `root`. On le suit si on l'a lancé, si on y a
-/// répondu ou si on y est mentionné, sauf choix contraire (« Suivre »,
-/// « Ne plus suivre »).
+/// Activity of the thread started by `root`. It is followed when the user
+/// started it, replied to it or is mentioned in it, unless chosen otherwise
+/// ("Follow", "Stop following").
 pub(super) fn thread_activity(messages: &[Message], root: &str, reads: &ThreadReads<'_>) -> ThreadActivity {
     let me = reads.me;
     let mut participated = messages
@@ -140,21 +141,21 @@ pub(super) fn thread_activity(messages: &[Message], root: &str, reads: &ThreadRe
     }
 }
 
-/// Un fil du salon, pour la liste du module Fils.
+/// A thread of the room, for the list of the Threads module.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct ThreadEntry {
     pub root_id: String,
     pub root_user: Option<String>,
     pub root_avatar: Option<String>,
     pub root_text: Option<String>,
-    /// Heure du départ, `None` quand il n'est pas chargé.
+    /// Time of the root, `None` when it is not loaded.
     pub root_ts: Option<i64>,
     pub count: usize,
     pub latest_ts: i64,
 }
 
-/// Fils des messages chargés, le plus récemment actif d'abord : les départs
-/// résumés par le moteur, puis ceux dont seules des réponses sont chargées.
+/// Threads of the loaded messages, the most recently active first: the roots
+/// summed up by the engine, then those of which only replies are loaded.
 pub(super) fn thread_entries(messages: &[Message]) -> Vec<ThreadEntry> {
     let mut entries: Vec<ThreadEntry> = Vec::new();
     let mut known: HashMap<&str, usize> = HashMap::new();
@@ -177,7 +178,7 @@ pub(super) fn thread_entries(messages: &[Message]) -> Vec<ThreadEntry> {
             continue;
         };
         match known.get(thread.root_id.as_str()) {
-            // Départ chargé : son résumé compte déjà cette réponse.
+            // Loaded root: its summary already counts this reply.
             Some(&index) if entries[index].root_ts.is_some() => {}
             Some(&index) => {
                 entries[index].count += 1;
@@ -201,7 +202,7 @@ pub(super) fn thread_entries(messages: &[Message]) -> Vec<ThreadEntry> {
     entries
 }
 
-/// Réponses chargées du fil `root`, dans l'ordre du salon.
+/// Loaded replies of the thread `root`, in the order of the room.
 pub(super) fn thread_replies<'a>(
     messages: &'a [Message],
     root: &'a str,
@@ -211,9 +212,9 @@ pub(super) fn thread_replies<'a>(
         .filter(move |message| message.thread.as_ref().is_some_and(|t| t.root_id == root))
 }
 
-/// Ce qu'on sait du fil lancé par `root` : son départ s'il est chargé,
-/// sinon ce qu'en disent ses réponses. Sert à l'écho local d'un message
-/// envoyé au fil (`falling_back` : il ne vise aucune réponse).
+/// What is known about the thread started by `root`: its root when it is
+/// loaded, otherwise what its replies say. Serves the local echo of a message
+/// sent to the thread (`falling_back`: it targets no reply).
 pub(super) fn thread_of_root(messages: &[Message], root: &str) -> sion_matrix::DansFil {
     if let Some(message) = messages.iter().find(|message| message.event_id == root) {
         return sion_matrix::DansFil {
@@ -240,8 +241,8 @@ pub(super) fn thread_of_root(messages: &[Message], root: &str) -> sion_matrix::D
         })
 }
 
-/// Lignes du salon : en mode « Fils à part », une ligne faite seulement de
-/// réponses de fil disparaît (elles vivent dans leur fil).
+/// Lines of the room: in "Separate threads" mode, a line only made of thread
+/// replies disappears (they live in their thread).
 pub(super) fn visible_groups(messages: &[Message], separate: bool) -> Vec<Range<usize>> {
     let mut rows = albums::groups(messages);
     if separate {
@@ -250,9 +251,9 @@ pub(super) fn visible_groups(messages: &[Message], separate: bool) -> Vec<Range<
     rows
 }
 
-/// Messages du salon arrivés après `seen` (son dernier message à
-/// l'ouverture du fil), hors les miens et hors ce fil. En « Fils à part »,
-/// les réponses des autres fils ne sont pas dans le salon.
+/// Messages of the room that arrived after `seen` (its last message when the
+/// thread opened), without the user's own and without this thread. In "Separate
+/// threads", the replies of the other threads are not in the room.
 pub(super) fn room_news(messages: &[Message], seen: Option<&str>, root: &str, me: &str, separate: bool) -> usize {
     let Some(start) = seen.and_then(|seen| messages.iter().position(|message| message.event_id == seen)) else {
         return 0;
@@ -269,9 +270,9 @@ pub(super) fn room_news(messages: &[Message], seen: Option<&str>, root: &str, me
         .count()
 }
 
-/// Fil où part une réponse à `target`, d'après les messages chargés : celui
-/// de la cible, ou celui qu'elle a lancé. Même règle que le moteur
-/// (`racine_de_reponse`), pour l'indication de la saisie et l'écho local.
+/// Thread where a reply to `target` goes, from the loaded messages: that of the
+/// target, or the one it started. Same rule as the engine
+/// (`racine_de_reponse`), for the hint of the composer and the local echo.
 pub(super) fn reply_thread(target: &Message) -> Option<sion_matrix::DansFil> {
     if let Some(thread) = &target.thread {
         return Some(sion_matrix::DansFil {
@@ -291,7 +292,7 @@ pub(super) fn reply_thread(target: &Message) -> Option<sion_matrix::DansFil> {
         })
 }
 
-/// Extrait d'une ligne, coupé au mot quand c'est possible.
+/// One-line excerpt, cut at a word when possible.
 fn extrait(text: &str) -> String {
     let plat = pins::plain_preview(text);
     let plat = plat.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -306,7 +307,7 @@ fn extrait(text: &str) -> String {
     format!("{}…", coupe.trim_end())
 }
 
-/// Nom de l'auteur du départ du fil, s'il est connu.
+/// Name of the author of the root of the thread, when it is known.
 fn root_name(thread: &sion_matrix::DansFil) -> Option<String> {
     thread
         .root_user
@@ -315,7 +316,7 @@ fn root_name(thread: &sion_matrix::DansFil) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// Libellé du fil au-dessus d'une réponse.
+/// Label of the thread above a reply.
 fn tag_label(language: &str, thread: &sion_matrix::DansFil) -> String {
     match root_name(thread) {
         Some(name) => crate::i18n::args_in(language, "gpui.threads.tag", &[("name", name)]),
@@ -327,7 +328,7 @@ fn local(ts: i64) -> Option<chrono::DateTime<chrono::Local>> {
     chrono::DateTime::from_timestamp_millis(ts).map(|date| date.with_timezone(&chrono::Local))
 }
 
-/// « dernière à 09:41 » le jour même, « dernière le 06/11 » avant.
+/// "last one at 09:41" on the same day, "last one on 06/11" before.
 fn latest_label(language: &str, ts: i64, now: i64) -> String {
     let (Some(date), Some(today)) = (local(ts), local(now)) else {
         return String::new();
@@ -347,8 +348,8 @@ fn latest_label(language: &str, ts: i64, now: i64) -> String {
     }
 }
 
-/// Heure d'un message du fil ou d'une ligne de la liste : « 09:41 » le jour
-/// même, « 06/11 09:41 » avant.
+/// Time of a message of the thread or of a line of the list: "09:41" on the
+/// same day, "06/11 09:41" before.
 fn when(ts: i64, now: i64) -> String {
     let (Some(date), Some(today)) = (local(ts), local(now)) else {
         return String::new();
@@ -360,8 +361,8 @@ fn when(ts: i64, now: i64) -> String {
     }
 }
 
-/// « 4 réponses dans ce fil · dernière à 09:41 » (Conversation), ou
-/// « 4 réponses · dernière à 09:41 » (`short` : Fils à part, liste).
+/// "4 replies in this thread · last one at 09:41" (Conversation), or "4 replies
+/// · last one at 09:41" (`short`: Separate threads, list).
 fn summary_label(language: &str, count: usize, latest: &str, short: bool) -> String {
     let count = crate::i18n::args_in(
         language,
@@ -378,21 +379,21 @@ fn summary_label(language: &str, count: usize, latest: &str, short: bool) -> Str
     format!("{count} · {latest}")
 }
 
-/// Forme de la carte du fil sous la bulle de son départ (« Fils à part »).
+/// Shape of the card of the thread under the bubble of its root ("Separate
+/// threads").
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum SummaryCard {
-    /// Visages, « 3 réponses · dernière à 16:56 », dernière réponse.
+    /// Faces, "3 replies · last one at 16:56", last reply.
     Full,
-    /// Sous une bulle étroite : visages et « 3 réponses ».
+    /// Under a narrow bubble: faces and "3 replies".
     Compact,
-    /// Sous une bulle très étroite (capture de téléphone) : icône et « 3 ».
+    /// Under a very narrow bubble (phone capture): icon and "3".
     Mini,
 }
 
-/// Choisit la carte d'après la largeur prévue de la bulle : ≈ 6,4 px par
-/// caractère de la plus longue ligne, largeur de vignette des images, 32 px
-/// de marges. Fichiers, vidéos, sondages et aperçus de lien font toujours
-/// une bulle large.
+/// Chooses the card from the expected width of the bubble: ≈ 6.4 px per
+/// character of the longest line, thumbnail width of the pictures, 32 px of
+/// margins. Files, videos, polls and link previews always make a wide bubble.
 pub(super) fn summary_card(message: &Message, media_width: f32) -> SummaryCard {
     if message.poll.is_some() || crate::links::first_url(&message.text).is_some() {
         return SummaryCard::Full;
@@ -414,7 +415,7 @@ pub(super) fn summary_card(message: &Message, media_width: f32) -> SummaryCard {
     }
 }
 
-/// Indication sous la cible d'une réponse, dans la saisie.
+/// Hint under the target of a reply, in the composer.
 pub(super) fn composer_hint(language: &str, thread: &sion_matrix::DansFil) -> String {
     match root_name(thread) {
         Some(name) => crate::i18n::args_in(language, "gpui.threads.composerHint", &[("name", name)]),
@@ -422,7 +423,7 @@ pub(super) fn composer_hint(language: &str, thread: &sion_matrix::DansFil) -> St
     }
 }
 
-/// Invite de la saisie quand un fil est ouvert.
+/// Prompt of the composer when a thread is open.
 pub(super) fn composer_placeholder(language: &str, thread: &sion_matrix::DansFil) -> String {
     match root_name(thread) {
         Some(name) => crate::i18n::args_in(language, "gpui.threads.composerPlaceholder", &[("name", name)]),
@@ -430,7 +431,7 @@ pub(super) fn composer_placeholder(language: &str, thread: &sion_matrix::DansFil
     }
 }
 
-/// Partie d'une clé de sonde tirée d'un identifiant d'événement.
+/// Part of a probe key drawn from an event identifier.
 fn key_of(event: &str) -> &str {
     event.trim_start_matches('$')
 }
@@ -440,7 +441,7 @@ impl SionApp {
         self.preferences.threads_view == "separate"
     }
 
-    /// Lignes du salon ouvert selon l'affichage des fils.
+    /// Lines of the open room following the display of the threads.
     pub(super) fn chat_groups(&self, messages: &[Message]) -> Vec<Range<usize>> {
         visible_groups(messages, self.threads_separate())
     }
@@ -455,13 +456,14 @@ impl SionApp {
         }
     }
 
-    /// Activité d'un fil du salon ouvert.
+    /// Activity of a thread of the open room.
     pub(super) fn active_thread_activity(&self, root: &str) -> ThreadActivity {
         let room = self.preferences.active_room.as_deref().unwrap_or_default();
         thread_activity(self.active_messages(), root, &self.thread_reads(room))
     }
 
-    /// Fils du salon ouvert selon l'onglet de la liste, avec leur activité.
+    /// Threads of the open room following the tab of the list, with their
+    /// activity.
     pub(super) fn listed_threads(&self) -> Vec<(ThreadEntry, ThreadActivity)> {
         let room = self.preferences.active_room.as_deref().unwrap_or_default();
         let reads = self.thread_reads(room);
@@ -480,7 +482,8 @@ impl SionApp {
             .collect()
     }
 
-    /// Un fil suivi du salon ouvert a-t-il du nouveau ? (point du bouton Fils)
+    /// Does a followed thread of the open room have something new? (dot of the
+    /// Threads button)
     pub(super) fn followed_threads_unread(&self) -> bool {
         let room = self.preferences.active_room.as_deref().unwrap_or_default();
         let reads = self.thread_reads(room);
@@ -490,7 +493,8 @@ impl SionApp {
         })
     }
 
-    /// Retient que tout est lu dans ce fil (affiché à la place du salon).
+    /// Remembers that everything is read in this thread (displayed in place of
+    /// the room).
     pub(super) fn mark_thread_read(&mut self, room: &str, root: &str) {
         let Some(newest) = self
             .timelines
@@ -511,9 +515,9 @@ impl SionApp {
         self.persist();
     }
 
-    /// Fils vus pour la première fois dans ce salon : leur repère part de
-    /// celui du salon, avant qu'il n'avance. Ce qui est arrivé depuis la
-    /// dernière visite reste nouveau, l'historique ne l'est pas.
+    /// Threads seen for the first time in this room: their marker starts from
+    /// that of the room, before it moves. What arrived since the last visit
+    /// stays new, the history does not.
     pub(super) fn init_thread_markers(&mut self, room: &str) {
         let marker = self.room_marker(room);
         let Some(timeline) = self.timelines.get(room) else {
@@ -533,9 +537,9 @@ impl SionApp {
         self.persist();
     }
 
-    /// En Conversation, les réponses de fil se lisent dans le salon : avant
-    /// de passer à « Fils à part », chaque fil connu rattrape le repère de
-    /// son salon, sans quoi tout l'historique lu deviendrait nouveau.
+    /// In Conversation, the thread replies are read in the room: before going
+    /// to "Separate threads", each known thread catches up with the marker of
+    /// its room, otherwise the whole history already read would become new.
     pub(super) fn catch_up_thread_markers(&mut self) {
         let mut changed = false;
         let rooms: Vec<String> = self.timelines.keys().cloned().collect();
@@ -568,9 +572,8 @@ impl SionApp {
         cx.notify();
     }
 
-    /// Départ du fil ouvert à la place du salon affiché.
-    /// Fil ouvert : le départ seul, ou l'album de réponses qui contient
-    /// `event`, comme la vue du fil les groupe.
+    /// Open thread: the root alone, or the album of replies that contains
+    /// `event`, as the view of the thread groups them.
     pub(super) fn thread_album_of(&self, event: &str) -> Option<Vec<Message>> {
         let root = self.open_thread_root()?;
         let messages = self.active_messages();
@@ -593,8 +596,8 @@ impl SionApp {
             .map(|(_, root)| root.as_str())
     }
 
-    /// Invite de la saisie : « Répondre dans le fil de Camille… » dans un
-    /// fil, « Message #salon » sinon.
+    /// Prompt of the composer: "Reply in the thread of Camille…" in a thread,
+    /// otherwise "Message #room".
     pub(super) fn composer_placeholder(&self) -> String {
         if let Some(root) = self.open_thread_root() {
             let info = thread_of_root(self.active_messages(), root);
@@ -605,8 +608,8 @@ impl SionApp {
             .unwrap_or_else(|| "Message".into())
     }
 
-    /// Garde le texte de la saisie là où il a été écrit : le brouillon du
-    /// fil ouvert, sinon celui du salon.
+    /// Keeps the text of the composer where it was written: the draft of the
+    /// open thread, otherwise that of the room.
     pub(super) fn stash_composer(&mut self, cx: &mut Context<Self>) {
         let value = self.composer.read(cx).value().to_string();
         match self.open_thread_root().map(str::to_owned) {
@@ -625,7 +628,8 @@ impl SionApp {
         }
     }
 
-    /// Remet dans la saisie le brouillon et l'invite de la vue affichée.
+    /// Puts the draft and the prompt of the displayed view back in the
+    /// composer.
     fn restore_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let draft = match self.open_thread_root() {
             Some(root) => self.thread_panel.drafts.get(root).cloned(),
@@ -644,9 +648,9 @@ impl SionApp {
         });
     }
 
-    /// Ouvre le fil lancé par `root` à la place du salon : le salon s'efface,
-    /// le fil arrive en fondu et la saisie du salon écrit dans le fil.
-    /// `focus` : la saisie prend la main (Répondre).
+    /// Opens the thread started by `root` in place of the room: the room fades,
+    /// the thread fades in and the composer of the room writes to the thread.
+    /// `focus`: the composer takes the focus (Reply).
     pub(super) fn open_thread(
         &mut self,
         root: String,
@@ -666,7 +670,7 @@ impl SionApp {
                 .get(&root)
                 .copied()
                 .unwrap_or_else(|| self.room_marker(&room));
-            // En Conversation, ce qui a été lu dans le salon l'est aussi ici.
+            // In Conversation, what was read in the room is read here too.
             let new_since = if self.threads_separate() {
                 marker
             } else {
@@ -698,8 +702,8 @@ impl SionApp {
         cx.notify();
     }
 
-    /// Revient au salon : le fil s'efface, la saisie retrouve le brouillon
-    /// du salon.
+    /// Goes back to the room: the thread fades, the composer gets the draft of
+    /// the room back.
     pub(super) fn close_thread(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.thread_panel.open.is_none() {
             return;
@@ -724,8 +728,8 @@ impl SionApp {
         cx.notify();
     }
 
-    /// Messages du salon arrivés depuis l'ouverture du fil (pastille « N
-    /// nouveaux messages dans # salon »).
+    /// Messages of the room that arrived since the thread opened ("N new
+    /// messages in # room" badge).
     pub(super) fn room_news(&self, root: &str) -> usize {
         room_news(
             self.active_messages(),
@@ -736,7 +740,7 @@ impl SionApp {
         )
     }
 
-    /// Pastille d'un fil : « @ toi », « N nouvelles » ou « Suivi ».
+    /// Badge of a thread: "@ you", "N new" or "Followed".
     fn activity_badge(&self, key: &str, activity: ThreadActivity) -> Option<AnyElement> {
         let p = self.palette;
         let (label, strong) = if activity.mention && activity.unread > 0 {
@@ -769,7 +773,7 @@ impl SionApp {
         )
     }
 
-    /// « Suivre » / « Suivi » de l'en-tête du fil.
+    /// "Follow" / "Followed" of the header of the thread.
     fn follow_button(&self, root: &str, followed: bool, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
         let key = format!("thread-follow-{}", key_of(root));
@@ -806,8 +810,8 @@ impl SionApp {
         .into_any_element()
     }
 
-    /// Nom du fil au-dessus de la bulle (Conversation) ; un clic ouvre le
-    /// fil.
+    /// Name of the thread above the bubble (Conversation); a click opens the
+    /// thread.
     pub(super) fn thread_tag(
         &self,
         message_id: &str,
@@ -847,9 +851,9 @@ impl SionApp {
             }))
     }
 
-    /// Sous le message de départ ; un clic ouvre le fil. En « Fils à
-    /// part », une carte : les dernières personnes qui ont répondu, le
-    /// compte, la pastille d'activité et la dernière réponse.
+    /// Under the root message; a click opens the thread. In "Separate threads",
+    /// a card: the last people who replied, the count, the activity badge and
+    /// the last reply.
     pub(super) fn thread_summary_line(
         &mut self,
         message_id: &str,
@@ -884,8 +888,8 @@ impl SionApp {
                 .hover(|d| d.underline())
                 .child(label);
         }
-        // Tiroir sous la bulle : sa teinte, un cran plus sombre (plus clair
-        // au survol), ses couleurs de texte.
+        // Drawer under the bubble: its tint, one step darker (lighter on
+        // hover), its text colours.
         let bubble = if mine { p.accent_container } else { p.high };
         let drawer = Hsla { l: (bubble.l - 0.035).max(0.), ..bubble };
         let hover = Hsla { l: (bubble.l - 0.01).max(0.), ..bubble };
@@ -894,8 +898,8 @@ impl SionApp {
         } else {
             (p.accent, p.muted, p.text)
         };
-        // Coins du bas : arrondis du côté opposé à l'auteur, la pointe de la
-        // bulle (4 px) du sien.
+        // Bottom corners: rounded on the side opposite to the author, the tip
+        // of the bubble (4 px) on theirs.
         let line = line.rounded_bl(px(if mine { 20. } else { 4. })).rounded_br(px(if mine { 4. } else { 20. }));
         let mut faces = div().flex().items_center();
         let faces_shown = match card {
@@ -920,17 +924,17 @@ impl SionApp {
                     .child(self.avatar_tile(url.as_deref(), &name, 20., true)),
             );
         }
-        // Sur la carte, seulement ce qui demande d'y aller (nouveau, @ toi) :
-        // « Suivi » est dans l'en-tête du fil et dans le menu.
+        // On the card, only what asks to go there (new, @ you): "Followed" is
+        // in the header of the thread and in the menu.
         let activity = self.active_thread_activity(root_id);
         let badge = (activity.unread > 0)
             .then(|| self.activity_badge(&format!("thread-badge-summary-{}", key_of(root_id)), activity))
             .flatten();
-        // « 2 réponses » toujours entier ; « · dernière à 16:56 » se coupe
-        // si la carte est étroite (sous une image en portrait).
+        // "2 replies" always whole; "· last one at 16:56" is cut when the card
+        // is narrow (under a portrait picture).
         let count_label = crate::i18n::args_in(language, "gpui.threads.replies", &[("count", summary.count.to_string())]);
         let latest_label = (!latest.is_empty()).then(|| format!(" · {latest}"));
-        // Dernière réponse chargée : « Alex : Top, merci… ».
+        // Last loaded reply: "Alex: Great, thanks…".
         let last = thread_replies(self.active_messages(), root_id).last().map(|reply| {
             let text = Some(pins::plain_preview(&reply.text))
                 .filter(|text| !text.is_empty())
@@ -939,12 +943,12 @@ impl SionApp {
             (reply.user.clone(), text)
         });
         if card != SummaryCard::Full {
-            // Sous une bulle étroite : visages, « 3 réponses » (ou l'icône
-            // des fils et « 3 »), un point s'il y a du nouveau, la flèche.
-            // Le reste en infobulle.
+            // Under a narrow bubble: faces, "3 replies" (or the icon of the
+            // threads and "3"), a dot when there is something new, the arrow.
+            // The rest in a tooltip.
             let tip = match &last {
                 Some((name, text)) => format!("{label}\n{name} : {}", extrait(text)),
-                None => label.clone(),
+                None => label,
             };
             let dot = (activity.unread > 0).then(|| {
                 div()
@@ -1043,8 +1047,8 @@ impl SionApp {
             }))
     }
 
-    /// En-tête de la carte quand un fil est ouvert : retour, « # salon ›
-    /// Fil de Camille · 4 réponses », Suivre.
+    /// Header of the card when a thread is open: back, "# room › Thread of
+    /// Camille · 4 replies", Follow.
     pub(super) fn render_thread_header(
         &mut self,
         room: &Salon,
@@ -1082,7 +1086,7 @@ impl SionApp {
             .gap(px(10.))
             .border_b_1()
             .border_color(p.border)
-            // Même ancre que l'en-tête du salon (bandeau d'erreur, etc.).
+            // Same anchor as the header of the room (error banner, etc.).
             .child(self.record_bounds("header"))
             .child(self.record_bounds("thread-header"))
             .child(
@@ -1149,10 +1153,10 @@ impl SionApp {
             .into_any_element()
     }
 
-    /// Le fil ouvert à la place des messages du salon : le départ mis en
-    /// valeur, puis les réponses avec les bulles du salon, « Nouveau »
-    /// avant la première non lue, et la pastille des messages arrivés dans
-    /// le salon pendant la lecture.
+    /// The open thread in place of the messages of the room: the root
+    /// highlighted, then the replies with the bubbles of the room, "New" before
+    /// the first unread one, and the badge of the messages that arrived in the
+    /// room during the reading.
     pub(super) fn render_thread_dive(
         &mut self,
         room: &Salon,
@@ -1162,7 +1166,7 @@ impl SionApp {
     ) -> AnyElement {
         let p = self.palette;
         let language = crate::i18n::language();
-        // Affiché : lu (écrit seulement quand le repère avance).
+        // Displayed: read (only written when the marker moves).
         self.mark_thread_read(&room.id, root);
         let me = self.user_id().to_owned();
         let root_message = self
@@ -1198,9 +1202,9 @@ impl SionApp {
             .iter()
             .position(|reply| reply.ts > self.thread_panel.new_since && reply.sender_id != me);
 
-        // Chaque message est un enfant direct de la zone qui défile (pour
-        // `scroll_to_item`) ; l'espace du haut garde les messages en bas
-        // quand le fil est court.
+        // Each message is a direct child of the area that scrolls (for
+        // `scroll_to_item`); the space at the top keeps the messages at the
+        // bottom when the thread is short.
         let wrap = |element: AnyElement| div().flex_shrink_0().flex().flex_col().child(element).into_any_element();
         let mut items: Vec<AnyElement> = vec![div().flex_grow(1.).min_h(px(14.)).into_any_element()];
         let mut anchors: Vec<(usize, String)> = vec![];
@@ -1244,7 +1248,7 @@ impl SionApp {
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(p.muted)
                 .child(if total == 0 {
-                    // Nouveau fil : rien à compter encore.
+                    // New thread: nothing to count yet.
                     t("gpui.threads.noReplies").to_owned()
                 } else {
                     crate::i18n::args_in(language, "gpui.threads.replies", &[("count", total.to_string())])
@@ -1253,8 +1257,8 @@ impl SionApp {
                 .child(div().flex_1().h(px(1.)).bg(p.border))
                 .into_any_element(),
         ));
-        // Les images qui se suivent forment un album, comme dans le salon.
-        // La première réponse ne répète pas la date du départ.
+        // The pictures that follow each other form an album, as in the room.
+        // The first reply does not repeat the date of the root.
         let groups = albums::groups(&replies);
         let mut previous = Some((String::new(), root_ts));
         for (row, range) in groups.iter().enumerate() {
@@ -1336,7 +1340,7 @@ impl SionApp {
             .min_h_0()
             .flex()
             .child(self.record_bounds("thread-dive"))
-            // Même ancre que la liste du salon (lecteur intégré, etc.).
+            // Same anchor as the list of the room (built-in player, etc.).
             .child(self.record_bounds("chat-message-list"))
             .when(self.preview_mode, |d| {
                 d.child(self.record_bounds(&format!("thread-view-{}", key_of(root))))
@@ -1360,9 +1364,9 @@ impl SionApp {
             .into_any_element()
     }
 
-    /// Départ du fil, en tête de la vue : le même rendu qu'un message du
-    /// salon (médias, vidéo, sondage, aperçu de lien, actions, menu), dans
-    /// une carte avec « Départ du fil » et sa date.
+    /// Root of the thread, at the top of the view: the same render as a message
+    /// of the room (media, video, poll, link preview, actions, menu), in a card
+    /// with "Start of the thread" and its date.
     fn thread_root_card(
         &mut self,
         message: &Message,
@@ -1378,7 +1382,7 @@ impl SionApp {
             .next()
             .map(|c| c.to_uppercase().chain(chars).collect())
             .unwrap_or_default();
-        // Même jour, auteur vide : ni séparateur de date ni suite.
+        // Same day, empty author: neither a date separator nor a run.
         let row = self.render_chat_message(message.clone(), Some((String::new(), message.ts)), true, None, None, window, cx);
         div()
             .id(SharedString::from(key.clone()))
@@ -1404,8 +1408,9 @@ impl SionApp {
             .into_any_element()
     }
 
-    /// Liste des fils du salon, en menu sous le bouton Fils : onglets Tous /
-    /// Suivis / Non lus, un fil par ligne, la règle du suivi en pied.
+    /// List of the threads of the room, as a menu under the Threads button: All
+    /// / Followed / Unread tabs, one thread per line, the rule of the following
+    /// at the bottom.
     pub(super) fn render_threads_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         if !self.thread_panel.menu || self.open_thread_root().is_some() {
             return div().into_any_element();
@@ -1441,7 +1446,7 @@ impl SionApp {
                     .child(t("gpui.threads.title")),
             );
         for (key, label, value) in [
-            ("all", "gpui.threads.tabAll", ThreadFilter::All),
+            ("all", "common.all", ThreadFilter::All),
             ("followed", "gpui.threads.tabFollowed", ThreadFilter::Followed),
             ("unread", "gpui.threads.tabUnread", ThreadFilter::Unread),
         ] {
@@ -1456,7 +1461,7 @@ impl SionApp {
                     .text_size(px(12.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .when(selected, |d| d.bg(p.accent_container).text_color(p.accent))
-                    // `control` porte déjà son survol.
+                    // `control` already carries its hover.
                     .when(!selected, |d| d.text_color(p.muted))
                     .when(self.preview_mode, |d| d.child(self.record_bounds(&probe)))
                     .child(t(label)),
@@ -1494,7 +1499,8 @@ impl SionApp {
         for (entry, activity) in entries {
             let key = format!("thread-row-{}", key_of(&entry.root_id));
             let badge = self.activity_badge(&format!("thread-badge-row-{}", key_of(&entry.root_id)), activity);
-            // Départ inconnu : pas d'initiale tirée du libellé, l'icône du fil.
+            // Unknown root: no initial drawn from the label, the icon of the
+            // thread.
             let avatar = match &entry.root_user {
                 Some(name) => self.avatar_tile(entry.root_avatar.as_deref(), name, 30., true),
                 None => div()
@@ -1593,7 +1599,7 @@ impl SionApp {
             .overflow_hidden()
             .occlude()
             .on_mouse_down_out(cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                // Le bouton Fils referme lui-même son menu.
+                // The Threads button closes its menu by itself.
                 if !anchor.contains(&event.position) {
                     this.thread_panel.menu = false;
                     cx.notify();
@@ -1626,8 +1632,8 @@ impl SionApp {
 
 #[cfg(test)]
 mod tests {
-    // Pas de `use super::*` : la glob de `gpui` y ferait de `#[test]` la
-    // macro de GPUI.
+    // No `use super::*`: the glob of `gpui` would make `#[test]` the macro of
+    // GPUI.
     use super::{
         composer_hint, composer_placeholder, extrait, latest_label, reply_thread, room_news, summary_label,
         tag_label, thread_activity, thread_entries, thread_of_root, visible_groups, ThreadActivity,
@@ -1703,7 +1709,7 @@ mod tests {
         mentionne[1].formatted_body = Some("<a href=\"https://matrix.to/#/@moi:hs\">Moi</a> tu vois ?".into());
         let activite = thread_activity(&mentionne, "$b", &reads);
         assert_eq!(activite, ThreadActivity { followed: true, unread: 1, mention: true });
-        // Le choix à la main l'emporte.
+        // The choice made by hand wins.
         let non = BTreeMap::from([("$a".to_string(), false)]);
         assert!(!thread_activity(&lance, "$a", &lecture(&nobody, &non, 0, true)).followed);
         let oui = BTreeMap::from([("$b".to_string(), true)]);
@@ -1722,11 +1728,11 @@ mod tests {
         let none = BTreeMap::new();
         let nobody = BTreeMap::new();
         let markers = BTreeMap::from([("$a".to_string(), 25)]);
-        // Fils à part : seul le repère du fil compte.
+        // Separate threads: only the marker of the thread counts.
         assert_eq!(thread_activity(&messages, "$a", &lecture(&markers, &none, 100, true)).unread, 2);
-        // Sans repère : celui du salon.
+        // Without a marker: that of the room.
         assert_eq!(thread_activity(&messages, "$a", &lecture(&nobody, &none, 15, true)).unread, 2);
-        // Conversation : lire le salon lit le fil.
+        // Conversation: reading the room reads the thread.
         assert_eq!(thread_activity(&messages, "$a", &lecture(&markers, &none, 35, false)).unread, 1);
         assert_eq!(thread_activity(&messages, "$a", &lecture(&markers, &none, 100, false)).unread, 0);
     }
@@ -1742,7 +1748,7 @@ mod tests {
         lou.thread = Some(fil("$racine", Some("Camille")));
         let fil = reply_thread(&lou).unwrap();
         assert_eq!((fil.root_id.as_str(), fil.root_user.as_deref()), ("$racine", Some("Camille")));
-        // Une réponse choisie est une vraie réponse, jamais un repli.
+        // A chosen reply is a real reply, never a fallback.
         assert!(!fil.falling_back);
     }
 
@@ -1777,7 +1783,7 @@ mod tests {
             }]);
             message
         };
-        // Capture de téléphone : vignette de 67 px.
+        // Phone capture: 67 px thumbnail.
         assert_eq!(summary_card(&image(300, 900), 400.), SummaryCard::Mini);
         // Portrait moins haut : 133 px.
         assert_eq!(summary_card(&image(600, 900), 400.), SummaryCard::Compact);
@@ -1789,7 +1795,7 @@ mod tests {
             summary_card(&message("$m", "@a:test", "Salut ! Quelqu’un a testé la nouvelle version ce matin ?"), 400.),
             SummaryCard::Full
         );
-        // Un lien (aperçu) ou un fichier : bulle large.
+        // A link (preview) or a file: wide bubble.
         assert_eq!(summary_card(&message("$m", "@a:test", "https://sion.test"), 400.), SummaryCard::Full);
         let mut fichier = image(10, 10);
         fichier.attachments.as_mut().unwrap()[0].mime_type = "application/pdf".into();
@@ -1849,7 +1855,7 @@ mod tests {
             camille,
             reponse("$a", "Alex", "$camille", 10),
             reponse("$b", "Lou", "$camille", 20),
-            // Départ hors des messages chargés : ses réponses font le compte.
+            // Root outside the loaded messages: its replies make the count.
             reponse("$c", "Sam", "$ancien", 30),
             reponse("$d", "Alex", "$ancien", 40),
             message("$e", "Sam", "hors fil"),
@@ -1893,12 +1899,13 @@ mod tests {
         let mut mien = message("$moi", "Moi", "j'arrive");
         mien.sender_id = moi.into();
         messages.push(mien);
-        // Ouvert après Sam : Lou (salon) compte, ma réponse et ce fil non ;
-        // la réponse à un autre fil compte en Conversation seulement.
+        // Opened after Sam: Lou (room) counts, the user's own reply and this
+        // thread do not; the reply to another thread only counts in
+        // Conversation.
         assert_eq!(room_news(&messages, Some("$sam"), "$camille", moi, true), 1);
         assert_eq!(room_news(&messages, Some("$sam"), "$camille", moi, false), 2);
         assert_eq!(room_news(&messages, Some("$moi"), "$camille", moi, true), 0);
-        // Repère inconnu (historique rechargé) : rien plutôt qu'un faux compte.
+        // Unknown marker (reloaded history): nothing rather than a wrong count.
         assert_eq!(room_news(&messages, Some("$perdu"), "$camille", moi, true), 0);
         assert_eq!(room_news(&messages, None, "$camille", moi, true), 0);
     }
@@ -1918,7 +1925,7 @@ mod tests {
         let charge = thread_of_root(&messages, "$camille");
         assert_eq!(charge.root_user.as_deref(), Some("Camille"));
         assert!(charge.falling_back);
-        // Départ non chargé : ce qu'en disent ses réponses.
+        // Root not loaded: what its replies say.
         let ancien = thread_of_root(&messages, "$ancien");
         assert_eq!(ancien.root_user.as_deref(), Some("Camille"));
         assert_eq!(thread_of_root(&messages, "$inconnu").root_user, None);

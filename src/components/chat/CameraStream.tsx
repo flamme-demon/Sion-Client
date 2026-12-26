@@ -40,7 +40,7 @@ export function CameraStream({ streamKey, label }: { streamKey: string; label: s
             ctx.drawImage(image, (w - next.width * scale) / 2, (h - next.height * scale) / 2, next.width * scale, next.height * scale);
           } finally { release(); }
         }
-      } catch { /* La frame suivante remplace celle qui n'a pas été décodée. */ }
+      } catch { /* The next frame replaces the one that was not decoded. */ }
       finally { drawing = false; }
     };
     const close = subscribeVideoFrames(streamKey, (frame) => { void paint(frame); });

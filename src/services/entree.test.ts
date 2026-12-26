@@ -8,9 +8,8 @@ import {
   adresseServeur, caracteresRefuses, codeErreur, courrielComplet, documentPour, lireEntrees, motDePasseAccepte,
   nomInscription, nomServeur, phraseErreur, POLITIQUE_SION, reglesMotDePasse,
 } from "./entree";
-import { definirMoteur } from "./moteur";
 
-// Mêmes cas que les tests de sion-matrix/src/entree.rs.
+// Same cases as the tests of sion-matrix/src/entree.rs.
 describe("règles de saisie", () => {
   it("réduit l'identifiant à ce que le serveur enregistre", () => {
     expect(nomInscription(" Narkowmob ")).toBe("narkowmob");
@@ -27,7 +26,7 @@ describe("règles de saisie", () => {
   it("coche les règles de Sion et du serveur", () => {
     expect(motDePasseAccepte(POLITIQUE_SION, "1234567")).toBe(false);
     expect(motDePasseAccepte(POLITIQUE_SION, "12345678")).toBe(true);
-    // Compté en caractères, pas en unités UTF-16.
+    // Counted in characters, not in UTF-16 units.
     expect(motDePasseAccepte(POLITIQUE_SION, "😀😀😀😀")).toBe(false);
     const stricte = { longueur: 12, chiffre: true, symbole: true, minuscule: true, majuscule: true };
     expect(reglesMotDePasse(stricte, "matrice").map((r) => r.ok)).toEqual([false, false, false, true, false]);
@@ -67,10 +66,8 @@ describe("erreurs", () => {
 
 describe("lireEntrees", () => {
   it("dit le serveur injoignable quand le cœur échoue", async () => {
-    definirMoteur("rust");
     const { invoke } = await import("@tauri-apps/api/core");
     vi.mocked(invoke).mockRejectedValue("délai dépassé");
     expect((await lireEntrees("https://absent.test")).joignable).toBe(false);
-    definirMoteur("js");
   });
 });

@@ -31,6 +31,7 @@
 //! Outputs are created with mode 0600 next to the caller's directory and
 //! removed on failure or cancellation: a partial file is never handed back.
 use crate::abi::*;
+use crate::shared::*;
 use anyhow::{Context, Result};
 use ffmpeg_next as ffmpeg;
 use ffmpeg_next::Rational;
@@ -149,16 +150,6 @@ impl Limits {
     }
 }
 
-unsafe extern "C" fn never_cancel(_: *mut c_void) -> i32 {
-    0
-}
-
-unsafe extern "C" fn never_progress(_: *mut c_void, _: u64, _: u64) {}
-
-fn stopped(cancel: Cancel, user: *mut c_void) -> bool {
-    unsafe { cancel(user) != 0 }
-}
-
 /// Removes every output that was not retained for the caller.
 struct Outputs {
     files: Vec<PathBuf>,
@@ -204,16 +195,6 @@ fn bounded(width: u32, height: u32, side: u32) -> (u32, u32) {
     )
 }
 
-fn input_base(input: &ffmpeg::format::context::Input) -> i64 {
-    // SAFETY: the input context is open for this synchronous call.
-    let value = unsafe { (*input.as_ptr()).start_time };
-    if value == ffmpeg::ffi::AV_NOPTS_VALUE {
-        0
-    } else {
-        value
-    }
-}
-
 fn pix_fmt_name(format: ffmpeg::format::Pixel) -> Result<&'static str> {
     // SAFETY: the pixel format comes from a decoded frame; the returned name is
     // a static C string owned by libavutil.
@@ -244,7 +225,7 @@ fn filter_range(
     mut sink: impl FnMut(&mut ffmpeg::frame::Video, i64) -> Result<()>,
 ) -> Result<bool> {
     let mut context = crate::decode::open_input(input, cancel, cancel_user)?;
-    let base_us = input_base(&context);
+    let base_us = input_start(&context);
     let (index, time_base, parameters) = {
         let stream = context
             .streams()
@@ -363,44 +344,21 @@ fn filter_range(
         pull(graph, sink)
     };
 
-    let mut range_done = false;
-    loop {
-        if stopped(cancel, cancel_user) {
-            return Ok(false);
-        }
-        let mut packet = ffmpeg::Packet::empty();
-        match packet.read(&mut context) {
-            Err(ffmpeg::Error::Eof) => break,
-            Err(error) => return Err(anyhow::Error::from(error).context("Read packet")),
-            Ok(()) => {}
-        }
-        if packet.stream() != index {
-            continue;
-        }
-        decoder.send_packet(&packet).context("Send video packet")?;
+    // Pushes every frame the decoder has ready, up to the end of the range.
+    let mut feed = |decoder: &mut ffmpeg::decoder::Video| -> Result<Step> {
         let mut frame = ffmpeg::frame::Video::empty();
-        loop {
-            match decoder.receive_frame(&mut frame) {
-                Err(ffmpeg::Error::Eof) => break,
-                Err(ffmpeg::Error::Other { errno }) if errno == ffmpeg::error::EAGAIN => break,
-                Err(error) => {
-                    return Err(anyhow::Error::from(error).context("Receive decoded frame"));
-                }
-                Ok(()) => {}
-            }
+        while receive(decoder, &mut frame)? {
             if stopped(cancel, cancel_user) {
-                return Ok(false);
+                return Ok(Step::Cancelled);
             }
             let stamp = frame
                 .pts()
-                .map(|pts| pts.rescale(time_base, (1, 1_000_000)))
-                .unwrap_or(start_us);
+                .map_or(start_us, |pts| pts.rescale(time_base, (1, 1_000_000)));
             if stamp < start_us {
                 continue;
             }
             if stamp >= end_us {
-                range_done = true;
-                break;
+                return Ok(Step::Done);
             }
             let relative = stamp - start_us;
             frame.set_pts(Some(relative.rescale((1, 1_000_000), time_base)));
@@ -411,39 +369,28 @@ fn filter_range(
                 unsafe { (progress)(progress_user, done, total_us) };
             }
         }
-        if range_done {
+        Ok(Step::More)
+    };
+    let mut step = Step::More;
+    while matches!(step, Step::More) {
+        if stopped(cancel, cancel_user) {
+            return Ok(false);
+        }
+        let Some(packet) = read_packet(&mut context)? else {
             break;
+        };
+        if packet.stream() != index {
+            continue;
         }
+        decoder.send_packet(&packet).context("Send video packet")?;
+        step = feed(&mut decoder)?;
     }
-    if !range_done {
+    if matches!(step, Step::More) {
         decoder.send_eof().context("Finish video decoder")?;
-        let mut frame = ffmpeg::frame::Video::empty();
-        loop {
-            match decoder.receive_frame(&mut frame) {
-                Err(ffmpeg::Error::Eof) => break,
-                Err(ffmpeg::Error::Other { errno }) if errno == ffmpeg::error::EAGAIN => break,
-                Err(error) => {
-                    return Err(anyhow::Error::from(error).context("Receive decoded frame"));
-                }
-                Ok(()) => {}
-            }
-            if stopped(cancel, cancel_user) {
-                return Ok(false);
-            }
-            let stamp = frame
-                .pts()
-                .map(|pts| pts.rescale(time_base, (1, 1_000_000)))
-                .unwrap_or(start_us);
-            if stamp < start_us {
-                continue;
-            }
-            if stamp >= end_us {
-                break;
-            }
-            let relative = stamp - start_us;
-            frame.set_pts(Some(relative.rescale((1, 1_000_000), time_base)));
-            push(&mut graph, &frame, &mut sink)?;
-        }
+        step = feed(&mut decoder)?;
+    }
+    if matches!(step, Step::Cancelled) {
+        return Ok(false);
     }
     graph
         .get("in")
@@ -587,7 +534,7 @@ fn quantize_bgra(frame: &ffmpeg::frame::Video) -> Result<ffmpeg::frame::Video> {
         let raw = unsafe { &mut *output.as_mut_ptr() };
         anyhow::ensure!(!raw.data[1].is_null(), "Palette plane missing");
         let palette = unsafe { std::slice::from_raw_parts_mut(raw.data[1], 1024) };
-        for entry in palette.chunks_exact_mut(4) {
+        for entry in palette.as_chunks_mut::<4>().0 {
             entry.copy_from_slice(&[0, 0, 0, 255]);
         }
         palette[0..4].copy_from_slice(&[0, 0, 0, 0]);
@@ -611,7 +558,7 @@ fn quantize_bgra(frame: &ffmpeg::frame::Video) -> Result<ffmpeg::frame::Video> {
     for row in 0..height as usize {
         let line = &source[row * source_stride..row * source_stride + width as usize * 4];
         let target_line = &mut target[row * target_stride..row * target_stride + width as usize];
-        for (pixel, index) in line.chunks_exact(4).zip(target_line.iter_mut()) {
+        for (pixel, index) in line.as_chunks::<4>().0.iter().zip(target_line.iter_mut()) {
             let [blue, green, red, alpha] = [pixel[0], pixel[1], pixel[2], pixel[3]];
             *index = if alpha < 128 {
                 0
@@ -722,33 +669,26 @@ fn thumbnail_frame(
         "Unknown pixel format"
     );
     let mut frame = ffmpeg::frame::Video::empty();
-    'outer: loop {
+    loop {
         if stopped(cancel, cancel_user) {
             anyhow::bail!("Meme preparation cancelled");
         }
-        let mut packet = ffmpeg::Packet::empty();
-        match packet.read(&mut context) {
-            Err(ffmpeg::Error::Eof) => break,
-            Err(error) => return Err(anyhow::Error::from(error).context("Read packet")),
-            Ok(()) => {}
-        }
-        if packet.stream() != index {
-            continue;
-        }
-        decoder.send_packet(&packet)?;
-        loop {
-            match decoder.receive_frame(&mut frame) {
-                Err(ffmpeg::Error::Eof) => break 'outer,
-                Err(ffmpeg::Error::Other { errno }) if errno == ffmpeg::error::EAGAIN => break,
-                Err(error) => {
-                    return Err(anyhow::Error::from(error).context("Receive decoded frame"));
-                }
-                Ok(()) => break 'outer,
+        match read_packet(&mut context)? {
+            Some(packet) if packet.stream() != index => continue,
+            Some(packet) => decoder.send_packet(&packet)?,
+            None => {
+                // A decoder that reorders frames may still hold the only one.
+                decoder.send_eof()?;
+                receive(&mut decoder, &mut frame)?;
+                break;
             }
+        }
+        if receive(&mut decoder, &mut frame)? {
+            break;
         }
     }
     anyhow::ensure!(frame.width() > 0 && frame.height() > 0, "No video frame");
-    let width = frame.width().min(THUMB_WIDTH).max(2);
+    let width = frame.width().clamp(2, THUMB_WIDTH);
     let height = (((f64::from(frame.height()) * f64::from(width)) / f64::from(frame.width())) / 2.)
         .round()
         .max(1.) as u32
@@ -901,16 +841,8 @@ pub fn prepare(
     cancel: Cancel,
     cancel_user: *mut c_void,
 ) -> Result<PreparedMeme> {
-    let cancel = if (cancel as usize) == 0 {
-        never_cancel
-    } else {
-        cancel
-    };
-    let progress = if (progress as usize) == 0 {
-        never_progress
-    } else {
-        progress
-    };
+    let cancel = cancel_or_never(cancel);
+    let progress = progress_or_silent(progress);
     anyhow::ensure!(input.is_file(), "Le fichier source est introuvable");
     let info = crate::decode::info(input).context("Vidéo illisible")?;
     let total = info.duration_ms;
@@ -1018,7 +950,7 @@ pub fn prepare(
             }
             let size = weight(&mp4);
             if size > 0 && size <= limits.max_bytes {
-                selected = Some((mp4.clone(), "video/mp4"));
+                selected = Some((mp4, "video/mp4"));
                 break;
             }
         }
@@ -1073,39 +1005,8 @@ pub fn prepare(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::abi::{Options, VideoFrame};
+    use crate::shared::testing::{Scratch, fixture};
     use std::sync::Mutex;
-
-    struct Scratch(PathBuf);
-
-    impl Scratch {
-        fn new() -> Self {
-            static COUNTER: AtomicU64 = AtomicU64::new(0);
-            let path = std::env::temp_dir().join(format!(
-                "sion-meme-test-{}-{}",
-                std::process::id(),
-                COUNTER.fetch_add(1, Ordering::Relaxed)
-            ));
-            fs::create_dir_all(&path).unwrap();
-            Self(path)
-        }
-
-        fn path(&self) -> &Path {
-            &self.0
-        }
-    }
-
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
-
-    fn fixture(name: &str) -> PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures")
-            .join(name)
-    }
 
     fn prepare_default(input: &Path, directory: &Path) -> Result<PreparedMeme> {
         prepare(

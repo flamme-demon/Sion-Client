@@ -1,15 +1,13 @@
 #!/usr/bin/env python3
-"""Vérifie les règles pures du volet Voix sans compiler l'application.
+"""Checks the pure rules of the Voice panel without compiling the application.
 
-`ui/voice_panel.rs` n'est pas encore déclaré dans `ui/mod.rs` : le module ne
-participe donc pas au build GPUI. Ses règles pures (limite Unicode, libellé,
-choix du modèle, raisons de blocage, correspondance de surface, payloads) sont
-délimitées par deux marqueurs et extraites ici dans un fichier autonome, puis
-compilées par `rustc --test` — sans Cargo, sans réseau, sans GPUI.
+The pure rules of `ui/voice_panel.rs` (Unicode limit, label, choice of the
+model, reasons for blocking, surface matching, payloads) are delimited by two
+markers, extracted here into a standalone file, then compiled by `rustc --test`:
+no Cargo, no network, no GPUI.
 
-Ce n'est pas une couverture d'intégration : le rendu, les entités GPUI et le
-pont `serde_json` ne sont pas exercés. Ils le seront quand la tranche de
-branchement aura déclaré le module.
+This is not integration coverage: the rendering, the GPUI entities and the
+`serde_json` bridge are not exercised.
 """
 
 from __future__ import annotations
@@ -23,8 +21,8 @@ from pathlib import Path
 
 RACINE = Path(__file__).resolve().parent.parent
 SOURCE = RACINE / "sion-gpui" / "src" / "ui" / "voice_panel.rs"
-DEBUT = "// ===== début règles pures (extractible pour rustc --test) ====="
-FIN = "// ===== fin règles pures ====="
+DEBUT = "// ===== start of the pure rules (can be extracted for rustc --test) ====="
+FIN = "// ===== end of the pure rules ====="
 
 
 def extraire(source: str) -> str:
@@ -33,8 +31,8 @@ def extraire(source: str) -> str:
     if debut < 0 or fin < 0 or fin <= debut:
         raise SystemExit(f"marqueurs de règles pures absents de {SOURCE}")
     corps = source[debut + len(DEBUT) : fin]
-    # Le fichier extrait est une racine de crate : `pub(super)` n'y a pas de
-    # parent. La visibilité n'a aucune importance pour le test.
+    # The extracted file is a crate root: `pub(super)` has no parent there. The
+    # visibility does not matter for the test.
     return re.sub(r"\bpub\(super\)\s+", "pub(crate) ", corps)
 
 

@@ -54,7 +54,7 @@ export function ChoixLogoEspace({ image, imageActuelle, onChange }: {
           {image ? <ApercuLogo image={image} description={t("spaces.logoPreview")} />
             : imageActuelle ? <img src={imageActuelle} alt={t("spaces.logoPreview")} /> : <ImageIcon />}
         </span>
-        <span><strong>{t(image || imageActuelle ? "spaces.changeLogo" : "spaces.chooseLogo")}</strong>
+        <span><strong>{t(image || imageActuelle ? "spaces.changeLogo" : "admin.chooseImage")}</strong>
           <small>{image?.name ?? t(imageActuelle ? "spaces.currentLogo" : "spaces.noLogo")}</small></span>
       </button>
       <input ref={fichier} hidden type="file" accept="image/*" aria-label={t("spaces.logo")}

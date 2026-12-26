@@ -6,8 +6,8 @@ target-dir = "../src-tauri/target"
 CUDA_HOME = { value = "/opt/cuda", force = false }
 TRANSCRIBE_CMAKE_ARGS = "-DTRANSCRIBE_USE_SYSTEM_BLAS=OFF -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded"
 
-# CRT MSVC statique (/MT) partout, comme src-tauri/.cargo/config.toml :
-# transcribe.cpp est force en /MT ci-dessus ; sans +crt-static, webrtc-sys
-# compilait en /MD et link.exe echouait (LNK2038 RuntimeLibrary, LNK1169).
+# Static MSVC CRT (/MT) everywhere, like src-tauri/.cargo/config.toml:
+# transcribe.cpp is forced to /MT above; without +crt-static, webrtc-sys
+# compiled as /MD and link.exe failed (LNK2038 RuntimeLibrary, LNK1169).
 [target.'cfg(all(windows, target_env = "msvc"))']
 rustflags = ["-Ctarget-feature=+crt-static"]

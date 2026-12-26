@@ -1,5 +1,5 @@
-//! Le client Matrix et son cycle de vie : connexion d'un nouvel appareil,
-//! reprise de session, déconnexion, et un état de connexion observable.
+//! The Matrix client and its life cycle: sign-in of a new device, session
+//! resume, sign-out, and an observable connection state.
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -36,12 +36,12 @@ pub enum EtatConnexion {
     Connecte {
         utilisateur: String,
         appareil: String,
-        /// Session ouverte sur la page du serveur : mot de passe et appareils
-        /// se gèrent là-bas, pas dans Sion.
+        /// Session opened on the page of the server: password and devices are
+        /// managed there, not in Sion.
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         navigateur: bool,
     },
-    /// Session conservée mais serveur injoignable, ou connexion refusée.
+    /// Session kept but server unreachable, or sign-in refused.
     Erreur { message: String },
 }
 
@@ -53,33 +53,33 @@ pub struct CoeurMatrix {
     entretien_medias: RwLock<()>,
     etat: watch::Sender<EtatConnexion>,
     salons: watch::Sender<Vec<Salon>>,
-    /// Salons dont les membres ou les rôles viennent de changer (synchro).
+    /// Rooms whose members or roles have just changed (sync).
     membres: tokio::sync::broadcast::Sender<String>,
     pub(crate) horloge: Arc<Horloge>,
     fils: Fils,
     pub(crate) confiance: Arc<Confiance>,
     pub(crate) voix: Arc<Voix>,
     pub(crate) sion: Arc<Sion>,
-    /// Entrée en attente d'une personne (navigateur, e-mail) : `entree.rs`.
+    /// Sign-in waiting for someone (browser, e-mail): `entree.rs`.
     pub(crate) passage: Passage,
     pub(crate) autorisation: crate::connexion_qr::Autorisation,
-    /// Boucle de synchro : elle tient les magasins SQLite ouverts, elle doit
-    /// donc s'arrêter AVANT tout effacement ou nouvelle connexion.
+    /// Sync loop: it keeps the SQLite stores open, so it must stop BEFORE any
+    /// deletion or new sign-in.
     synchro: std::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
-    /// Ces tâches peuvent tenir un clone SDK et doivent libérer ses magasins
-    /// avant la déconnexion/fermeture, au même titre que la synchro.
+    /// These tasks may hold a clone of the client and must release its stores
+    /// before signing out or closing, like the sync.
     pub(crate) observateurs: std::sync::Mutex<Option<Vec<tokio::task::JoinHandle<()>>>>,
 }
 
-/// Comment se connecter : mot de passe, ou jeton donné par un autre appareil.
+/// How to sign in: password, or token given by another device.
 enum Identification<'a> {
     MotDePasse { identifiant: &'a str, mot_de_passe: &'a str },
     Jeton(&'a str),
 }
 
-/// Rien d'automatique : le cœur ne doit jamais créer une nouvelle identité
-/// de signature croisée ni une nouvelle sauvegarde sur un compte qui en a
-/// déjà une. Seul un amorçage explicite (tranche T5) le fera.
+/// Nothing automatic: the core must never create a new cross-signing identity
+/// or a new backup on an account that already has one. Only an explicit setup
+/// does.
 fn reglages_chiffrement() -> EncryptionSettings {
     EncryptionSettings {
         auto_enable_cross_signing: false,
@@ -88,22 +88,21 @@ fn reglages_chiffrement() -> EncryptionSettings {
     }
 }
 
-/// Essais de lecture du trousseau à la reprise, deux secondes d'écart.
+/// Attempts at reading the keyring when resuming, two seconds apart.
 const ESSAIS_COFFRE: u32 = 5;
 
-/// Temps laissé aux magasins fermés pour rendre leurs fichiers.
+/// Time given to the closed stores to release their files.
 const ATTENTE_MAGASINS: Duration = Duration::from_secs(5);
 
 fn synchro_immediate() -> SyncSettings {
     synchro::reglages(Duration::ZERO)
 }
 
-/// Les quatre bases SQLite du SDK (état, chiffrement, cache d'événements,
-/// médias). Par défaut chacune ouvre jusqu'à 4 connexions par cœur physique,
-/// et chaque connexion garde jusqu'à 2 Mio de pages en cache toute la session :
-/// 17 connexions ouvertes relevées le 17/12, dont 10 sur la base d'état. Quatre
-/// connexions par base au plus et 512 Kio de cache chacune : le système garde
-/// déjà le fichier en mémoire, les lectures relues restent rapides.
+/// The four SQLite databases of the SDK (state, encryption, event cache,
+/// media). By default each opens up to 4 connections per physical core, and
+/// each connection caches up to 2 MiB of pages for the whole session. Four
+/// connections per database at most and 512 KiB of cache each: the system
+/// already keeps the file in memory, repeated reads stay fast.
 fn config_magasin(chemin: PathBuf, phrase: &str) -> SqliteStoreConfig {
     SqliteStoreConfig::new(chemin)
         .pool_max_size(4)
@@ -114,17 +113,17 @@ fn config_magasin(chemin: PathBuf, phrase: &str) -> SqliteStoreConfig {
 fn politique_medias() -> MediaRetentionPolicy {
     MediaRetentionPolicy::default()
         .with_max_cache_size(Some(250 * 1024 * 1024))
-        // Les grosses vidéos ne doivent pas être dupliquées intégralement
-        // dans SQLite et dans le cache du lecteur.
+        // Large videos must not be duplicated in full in SQLite and in the
+        // cache of the player.
         .with_max_file_size(Some(32 * 1024 * 1024))
         .with_last_access_expiry(Some(Duration::from_secs(24 * 3600)))
-        // Le worker de Sion nettoie chaque minute. Un seul ordonnanceur,
-        // pour que la purge explicite attende réellement la fin du ménage.
+        // The worker of Sion cleans up every minute. A single scheduler, so
+        // that an explicit purge really waits for the end of the cleaning.
         .with_cleanup_frequency(None)
 }
 
 impl CoeurMatrix {
-    /// `dossier` : réservé au cœur (session + magasins SQLite).
+    /// `dossier`: reserved to the core (session + SQLite stores).
     pub fn nouveau(dossier: PathBuf, nom_appareil: impl Into<String>, coffre: Arc<dyn Coffre>) -> Self {
         Self {
             dossier,
@@ -147,14 +146,14 @@ impl CoeurMatrix {
         }
     }
 
-    /// Préfixe des URL de médias (`sion-media://localhost/` par défaut ;
-    /// `http://sion-media.localhost/` sous Windows et Android).
+    /// Prefix of the media URLs (`sion-media://localhost/` by default;
+    /// `http://sion-media.localhost/` on Windows and Android).
     pub fn avec_prefixe_medias(mut self, prefixe: impl Into<String>) -> Self {
         self.fils = Fils::nouveau(Arc::new(Medias::nouveau(prefixe)));
         self
     }
 
-    /// Registre des médias servis par `sion-media`.
+    /// Registry of the media served by `sion-media`.
     pub(crate) fn medias(&self) -> &Medias {
         &self.fils.medias
     }
@@ -163,18 +162,18 @@ impl CoeurMatrix {
         &self.fils
     }
 
-    /// Messages d'un salon, publiés à chaque changement.
+    /// Messages of a room, published at each change.
     pub fn messages(&self) -> tokio::sync::broadcast::Receiver<FilSalon> {
         self.fils.abonner()
     }
 
-    /// Identifiant de chaque salon dont une adhésion ou les niveaux ont
-    /// changé dans une synchro : de quoi relire une liste de membres en cache.
+    /// Identifier of each room whose memberships or power levels changed in a
+    /// sync: tells when to read a cached member list again.
     pub fn membres_modifies(&self) -> tokio::sync::broadcast::Receiver<String> {
         self.membres.subscribe()
     }
 
-    /// Dernière version publiée de tous les fils (chargement initial).
+    /// Last published version of every thread (initial loading).
     pub fn fils_actuels(&self) -> Vec<FilSalon> {
         self.fils.tous()
     }
@@ -185,38 +184,38 @@ impl CoeurMatrix {
         client.get_room(&id).ok_or_else(|| Erreur::Autre(format!("salon inconnu : {id}")))
     }
 
-    /// Remonte l'historique d'un salon ; renvoie « il en reste ».
+    /// Loads older messages of a room; returns whether some remain.
     pub async fn charger_historique(&self, salon: &str) -> Resultat<bool> {
         let salon = self.salon(salon).await?;
-        // En boîte : voir `recursion_limit` dans lib.rs.
+        // Boxed: see `recursion_limit` in lib.rs.
         Box::pin(self.fils.charger_historique(&salon)).await
     }
 
-    /// Résumés des messages épinglés d'un salon, du plus récent au plus ancien.
+    /// Summaries of the pinned messages of a room, newest first.
     pub async fn epingles(&self, salon: &str) -> Resultat<Vec<ResumeEpingle>> {
         let salon = self.salon(salon).await?;
         Ok(Box::pin(self.fils.epingles(&salon)).await)
     }
 
-    /// Un message précis, même hors du fil chargé (aperçu d'un épinglé).
+    /// One message, even outside the loaded thread (preview of a pinned one).
     pub async fn message(&self, salon: &str, evenement: &str) -> Resultat<Option<crate::Message>> {
         let salon = self.salon(salon).await?;
         let id = matrix_sdk::ruma::EventId::parse(evenement).map_err(|e| Erreur::Autre(e.to_string()))?;
         Ok(Box::pin(self.fils.message(&salon, &id)).await)
     }
 
-    /// Accusé de lecture sur le dernier événement du salon.
+    /// Read receipt on the last event of the room.
     pub async fn marquer_lu(&self, salon: &str) -> Resultat<()> {
         Box::pin(fil::marquer_lu(&self.salon(salon).await?)).await;
         Ok(())
     }
 
-    /// Contenu d'un média servi par `sion-media` (déchiffré s'il le faut).
+    /// Content of a media served by `sion-media` (decrypted when needed).
     pub async fn media(&self, cle: &str, vignette: bool) -> Resultat<Vec<u8>> {
         self.media_format(cle, if vignette { FormatMedia::Vignette } else { FormatMedia::Original }).await
     }
 
-    /// Contenu d'un média servi par `sion-media`, au format demandé.
+    /// Content of a media served by `sion-media`, in the requested format.
     pub async fn media_format(&self, cle: &str, format: FormatMedia) -> Resultat<Vec<u8>> {
         let _lecture = self.entretien_medias.read().await;
         let client = self.client().await.ok_or(Erreur::PasDeSession)?;
@@ -230,8 +229,8 @@ impl CoeurMatrix {
         Ok(())
     }
 
-    /// Attendre les téléchargements commencés avant la purge évite qu'ils
-    /// remplissent à nouveau le cache après son effacement.
+    /// Waiting for the downloads started before the purge keeps them from
+    /// filling the cache again.
     pub async fn vider_cache_medias(&self) -> Resultat<()> {
         let _exclusif = self.entretien_medias.write().await;
         let Some(client) = self.client().await else { return Ok(()) };
@@ -244,7 +243,7 @@ impl CoeurMatrix {
         Ok(())
     }
 
-    /// Liste des salons rejoints, republiée à chaque changement.
+    /// List of the joined rooms, published at each change.
     pub fn salons(&self) -> watch::Receiver<Vec<Salon>> {
         self.salons.subscribe()
     }
@@ -253,14 +252,15 @@ impl CoeurMatrix {
         self.salons.borrow().clone()
     }
 
-    /// Écart de l'horloge locale avec le serveur, en minutes (0 sous 5 min).
+    /// Difference between the local clock and the server, in minutes (0 under 5
+    /// min).
     pub fn ecart_horloge_minutes(&self) -> i64 {
         self.horloge.ecart_minutes()
     }
 
     fn lancer_synchro(&self, client: Client) {
-        // MSC4140 : à l'ouverture de session, on relit `/versions` une fois
-        // pour savoir si le serveur sait écrire un départ différé.
+        // MSC4140: when the session opens, `/versions` is read once to know
+        // whether the server can write a delayed departure.
         let voix = self.voix.clone();
         let sonde = client.clone();
         tokio::spawn(async move { voix.detecter_differe(&sonde).await; });
@@ -279,7 +279,7 @@ impl CoeurMatrix {
         }
     }
 
-    /// Arrête la boucle de synchro et attend qu'elle ait lâché le client.
+    /// Stops the sync loop and waits until it has released the client.
     async fn arreter_synchro(&self) {
         let observateurs = self.observateurs.lock().unwrap().take().unwrap_or_default();
         for observateur in &observateurs { observateur.abort(); }
@@ -291,7 +291,7 @@ impl CoeurMatrix {
         }
     }
 
-    /// Fermeture de l'appli : la session est gardée pour la reprise suivante.
+    /// Closing the application: the session is kept for the next start.
     pub async fn fermer(&self) {
         self.passage.annuler();
         let _magasins = self.passage.magasins.lock().await;
@@ -314,8 +314,8 @@ impl CoeurMatrix {
 
     async fn construire(&self, serveur: &str, phrase: &str, url_connue: bool, oauth: bool) -> Resultat<Client> {
         let constructeur = Client::builder();
-        // Les jetons OAuth ne durent que quelques minutes : le SDK les
-        // renouvelle seul. Une session par mot de passe n'en a pas l'usage.
+        // OAuth tokens only last a few minutes: the SDK renews them by itself.
+        // A password session does not need it.
         let constructeur = if oauth { constructeur.handle_refresh_tokens() } else { constructeur };
         let constructeur = if url_connue {
             constructeur.homeserver_url(serveur)
@@ -328,8 +328,7 @@ impl CoeurMatrix {
                 None::<&Path>,
             )
             .with_encryption_settings(reglages_chiffrement())
-            // Partage de l'historique des clés avec un invité (MSC4268),
-            // comme `shareHistoricKeys` du moteur JS.
+            // Shares the history of the keys with someone invited (MSC4268).
             .with_enable_share_history_on_invite(true)
             .build()
             .await?;
@@ -347,20 +346,20 @@ impl CoeurMatrix {
         self.construire(serveur, phrase, false, true).await
     }
 
-    /// Le serveur OAuth remplace le jeton de rafraîchissement à chaque usage :
-    /// le nouveau est enregistré aussitôt, sans quoi la reprise suivante
-    /// présenterait un jeton déjà consommé et perdrait la session.
+    /// The OAuth server replaces the refresh token at each use: the new one is
+    /// saved at once, or the next start would present a used token and lose the
+    /// session.
     fn suivre_les_jetons(&self, client: &Client, phrase: &str) -> Resultat<()> {
         let (dossier, coffre, phrase) = (self.dossier.clone(), self.coffre.clone(), phrase.to_owned());
         let enregistrer = move |client: Client| {
-            // Avant la fin de la connexion, ou après une déconnexion, il n'y a
-            // rien à mettre à jour : la session ne doit pas renaître.
+            // Before the end of the sign-in, or after a sign-out, there is
+            // nothing to update: the session must not come back to life.
             if session::presente(&dossier) {
                 session_du_client(&client, phrase.clone())?.enregistrer(&dossier, &*coffre)?;
             }
             Ok(())
         };
-        // Relecture : seulement si plusieurs programmes partageaient la session.
+        // Reading again: only when several programs share the session.
         let relire = |_: Client| Err("session réservée à un seul programme".into());
         Ok(client.set_session_callbacks(Box::new(relire), Box::new(enregistrer))?)
     }
@@ -380,9 +379,9 @@ impl CoeurMatrix {
         Box::pin(self.connecter_(serveur, Identification::Jeton(jeton))).await
     }
 
-    /// Jeton de connexion à usage unique pour un autre appareil (spec
-    /// `/login/get_token`, ~2 min). Continuwuity exige d'abord le mot de passe
-    /// (UIA, `m.login.password`), comme pour supprimer le compte.
+    /// Single-use sign-in token for another device (`/login/get_token` in the
+    /// specification, ~2 min). Continuwuity first requires the password (UIA,
+    /// `m.login.password`), as to delete the account.
     pub async fn jeton_connexion(&self, mot_de_passe: &str) -> Resultat<(String, u64)> {
         Box::pin(self.jeton_connexion_(mot_de_passe)).await
     }
@@ -441,11 +440,12 @@ impl CoeurMatrix {
         self.conclure(&mut garde, client_connecte, resultat).await
     }
 
-    /// Oublie la session précédente et ses magasins ; rend le verrou du client.
+    /// Forgets the previous session and its stores; returns the lock of the
+    /// client.
     pub(crate) async fn repartir_a_neuf(&self) -> Resultat<MutexGuard<'_, Option<Client>>> {
         self.quitter_voix().await;
         self.arreter_synchro().await;
-        // Nouvelle session : la détection MSC4140 est à refaire (autre serveur).
+        // New session: MSC4140 has to be detected again (another server).
         self.voix.oublier_differe().await;
         let mut garde = self.client.lock().await;
         let ancien = garde.take();
@@ -457,12 +457,12 @@ impl CoeurMatrix {
         Ok(garde)
     }
 
-    /// Efface la session de cet appareil : secrets, fichier et magasins.
+    /// Erases the session of this device: secrets, file and stores.
     ///
-    /// Windows refuse d'effacer un fichier ouvert (Linux l'accepte), et une
-    /// lecture lancée par l'interface peut garder l'ancien client un moment :
-    /// ses magasins sont donc fermés d'autorité. Leurs dernières connexions se
-    /// ferment en arrière-plan, d'où les essais répétés.
+    /// Windows refuses to delete an open file (Linux accepts), and a read
+    /// started by the interface may keep the old client for a while: its stores
+    /// are therefore closed by force. Their last connections close in the
+    /// background, hence the repeated attempts.
     async fn effacer_session(&self, client: Option<Client>) -> Resultat<()> {
         if let Some(client) = client {
             if let Err(e) = Box::pin(client.pause()).await {
@@ -485,12 +485,13 @@ impl CoeurMatrix {
         Ok(())
     }
 
-    /// Fin d'une connexion par le navigateur, le code d'autorisation reçu.
+    /// End of a sign-in through the browser, once the authorisation code is
+    /// received.
     pub(crate) async fn ouvrir_session_oauth(&self, client: Client, retour: matrix_sdk::reqwest::Url, phrase: String) -> Resultat<()> {
         self.finir_session_oauth(client, Some(retour), phrase).await
     }
 
-    /// Fin d'une connexion autorisée par un autre appareil : les jetons sont là.
+    /// End of a sign-in authorised by another device: the tokens are there.
     pub(crate) async fn ouvrir_session_autorisee(&self, client: Client, phrase: String) -> Resultat<()> {
         self.finir_session_oauth(client, None, phrase).await
     }
@@ -504,8 +505,8 @@ impl CoeurMatrix {
                 client.oauth().finish_login(retour.into()).await?;
             }
             client_connecte = Some(client.clone());
-            // Le serveur nomme l'appareil d'après l'application ; ce nom-ci dit
-            // laquelle. Certains serveurs le refusent, sans conséquence.
+            // The server names the device after the application; this name says
+            // which one. Some servers refuse it, harmlessly.
             if let Some(appareil) = client.device_id() {
                 let _ = tokio::time::timeout(Duration::from_secs(10), client.rename_device(appareil, &self.nom_appareil)).await;
             }
@@ -516,8 +517,8 @@ impl CoeurMatrix {
         self.conclure(&mut garde, client_connecte, resultat).await
     }
 
-    /// Connexion abandonnée ou refusée : rien n'en reste sur le disque.
-    /// `client` : celui qui avait été ouvert pour elle.
+    /// Sign-in given up or refused: nothing of it stays on disk. `client`: the
+    /// one opened for it.
     pub(crate) async fn abandonner_connexion(&self, client: Option<Client>, e: &Erreur) {
         if let Err(e) = self.effacer_session(client).await {
             log::error!("[Sion][matrix] restes d'une connexion abandonnée non effacés : {e}");
@@ -552,22 +553,20 @@ impl CoeurMatrix {
         }
     }
 
-    /// Reprend la session sauvegardée. `Ok(false)` s'il n'y en a pas ou si
-    /// elle n'est plus valable (jeton révoqué, magasin disparu) ; hors ligne,
-    /// la session est gardée et l'état passe en erreur.
+    /// Resumes the saved session. `Ok(false)` when there is none or it is no
+    /// longer valid (revoked token, missing store); offline, the session is
+    /// kept and the state becomes an error.
     pub async fn reprendre(&self) -> Resultat<bool> {
-        // Idempotent : une session qui tourne déjà n'est pas relancée. (En
-        // développement, React monte l'écran deux fois : sans cela, la
-        // synchro repartait de zéro au second appel.)
-        // La vérification se fait SOUS le verrou, tenu jusqu'au bout : deux
-        // appels simultanés ne passent pas tous les deux.
+        // Idempotent: a running session is not started again. The check happens
+        // UNDER the lock, held until the end, so two simultaneous calls cannot
+        // both go through.
         let mut garde = self.client.lock().await;
         if garde.is_some() {
             return Ok(true);
         }
         self.arreter_synchro().await;
-        // Un trousseau pas encore prêt au démarrage de la session (KWallet,
-        // GNOME Trousseau) : on lui laisse une dizaine de secondes.
+        // A keyring not ready yet when the desktop session starts (KWallet,
+        // GNOME Keyring) gets about ten seconds.
         let mut essais = 0;
         let session = loop {
             match Session::charger(&self.dossier, &*self.coffre) {
@@ -606,8 +605,8 @@ impl CoeurMatrix {
                 *garde = Some(client);
                 Ok(true)
             }
-            // OAuth : c'est le renouvellement du jeton qui est refusé, le SDK le
-            // signale à part.
+            // OAuth: the renewal of the token is refused, which the SDK reports
+            // separately.
             Err(e) if matches!(e.client_api_error_kind(), Some(ErrorKind::UnknownToken(_)))
                 || matches!(jetons.try_recv(), Ok(SessionChange::UnknownToken(_))) =>
             {
@@ -619,7 +618,8 @@ impl CoeurMatrix {
             Err(e) => {
                 log::warn!("[Sion][matrix] reprise hors ligne : {e}");
                 self.etat.send_replace(EtatConnexion::Erreur { message: e.to_string() });
-                // La boucle réessaie et repassera « connecté » au retour du réseau.
+                // The loop retries and becomes connected again when the network is
+                // back.
                 self.lancer_synchro(client.clone());
                 *garde = Some(client);
                 Ok(true)
@@ -627,8 +627,8 @@ impl CoeurMatrix {
         }
     }
 
-    /// Déconnexion : l'appareil est supprimé côté serveur, puis la session et
-    /// les magasins locaux sont effacés.
+    /// Signing out: the device is deleted on the server, then the session and
+    /// the local stores are erased.
     pub async fn deconnecter(&self) -> Resultat<()> {
         self.passage.annuler();
         let _magasins = self.passage.magasins.lock().await;
@@ -644,9 +644,9 @@ impl CoeurMatrix {
         Ok(())
     }
 
-    /// La session est finie côté serveur : l'écran de connexion revient quoi
-    /// qu'il arrive. Un magasin resté sur le disque est illisible (sa phrase de
-    /// passe est effacée d'abord) et la connexion suivante l'effacera.
+    /// The session is over on the server: the sign-in screen comes back
+    /// whatever happens. A store left on disk is unreadable (its passphrase is
+    /// erased first) and the next sign-in deletes it.
     async fn oublier_session_locale(&self, client: Option<Client>) {
         if let Err(e) = self.effacer_session(client).await {
             log::error!("[Sion][matrix] magasins de l'ancienne session non effacés : {e}");
@@ -658,10 +658,9 @@ impl CoeurMatrix {
         self.etat.send_replace(EtatConnexion::Deconnecte);
     }
 
-    /// Suppression DÉFINITIVE du compte (désactivation Matrix), authentifiée
-    /// par le mot de passe ; `effacer` demande aussi l'effacement des
-    /// messages envoyés. Puis la session locale est oubliée, comme à la
-    /// déconnexion — le jeton ne vaut plus rien.
+    /// PERMANENT deletion of the account (Matrix deactivation), authenticated
+    /// by the password; `effacer` also asks for the sent messages to be erased.
+    /// The local session is then forgotten, as when signing out.
     pub async fn supprimer_compte(&self, mot_de_passe: &str, effacer: bool) -> Resultat<()> {
         Box::pin(self.supprimer_compte_(mot_de_passe, effacer)).await
     }
@@ -669,8 +668,8 @@ impl CoeurMatrix {
     async fn supprimer_compte_(&self, mot_de_passe: &str, effacer: bool) -> Resultat<()> {
         let client = self.client().await.ok_or(Erreur::PasDeSession)?;
         let moi = client.user_id().ok_or(Erreur::PasDeSession)?.to_string();
-        // Premier appel sans authentification : le serveur ouvre la session
-        // UIA (et ne supprime rien).
+        // First call without authentication: the server opens the UIA session
+        // (and deletes nothing).
         let session = match Box::pin(client.account().deactivate(None, None, effacer)).await {
             Ok(_) => None,
             Err(e) => match e.as_uiaa_response() {
@@ -688,9 +687,9 @@ impl CoeurMatrix {
                 auth["session"] = s.into();
             }
             let auth = serde_json::from_value(auth)?;
-            // L'appel en cours est quitté tant que le jeton vaut encore : après,
-            // l'appartenance resterait affichée chez les autres. Un mot de
-            // passe faux fait donc quitter l'appel, rien de plus.
+            // The current call is left while the token is still valid:
+            // afterwards, the membership would stay displayed to the others. A
+            // wrong password therefore leaves the call, nothing more.
             self.quitter_voix().await;
             Box::pin(client.account().deactivate(None, Some(auth), effacer)).await?;
         }
@@ -703,7 +702,7 @@ impl CoeurMatrix {
     }
 }
 
-/// Ce qu'il faut garder de la session ouverte pour la reprendre.
+/// What must be kept of the open session to resume it.
 fn session_du_client(client: &Client, phrase: String) -> Resultat<Session> {
     let meta = client.session_meta().ok_or(Erreur::PasDeSession)?;
     let jetons = client.session_tokens().ok_or(Erreur::PasDeSession)?;
@@ -828,9 +827,7 @@ mod tests {
         use matrix_sdk::ruma::api::MatrixVersion;
         use matrix_sdk::ruma::events::{AnyGlobalAccountDataEvent, GlobalAccountDataEventType};
         use matrix_sdk::ruma::serde::Raw;
-        // Le moindre accès réseau se verrait ici : le serveur n'accepte
-        // aucune connexion attendue (l'ancien GET rendait 404 « Data not
-        // found. », journalisé en ERROR, à chaque menu ouvert).
+        // Any network access would show here: the server accepts no connection.
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
@@ -842,9 +839,9 @@ mod tests {
         let dossier = tempfile::tempdir().unwrap();
         let c = coeur(dossier.path());
         *c.client.lock().await = Some(client.clone());
-        // Jamais ignoré personne : liste vide, sans erreur.
+        // Never ignored anyone: empty list, without an error.
         assert!(tokio::time::timeout(Duration::from_secs(5), c.ignores()).await.expect("ignores() attend le serveur").unwrap().is_empty());
-        // Liste reçue par la synchro : lue telle quelle, triée.
+        // List received through the sync: read as is, sorted.
         let mut changements = matrix_sdk::StateChanges::default();
         changements.account_data.insert(
             GlobalAccountDataEventType::IgnoredUserList,

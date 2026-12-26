@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { useEntreMembresStore } from "../../stores/useEntreMembresStore";
 import type { Personne } from "../../services/matrixCore";
 
-/** Au-delà, un « +N ». */
+/** Beyond that, a "+N". */
 const VISIBLES = 5;
 
 function Pastille({ p }: { p: Personne }) {
@@ -26,7 +26,7 @@ function Pastille({ p }: { p: Personne }) {
   );
 }
 
-/** « Vu par » : les membres dont la lecture s'arrête à ce message. */
+/** "Seen by": the members whose reading stops at this message. */
 export function LecteursMessage({ salon, eventId }: { salon: string; eventId: string }) {
   const { t } = useTranslation();
   const lecteurs = useEntreMembresStore((s) => s.lectures[salon]?.[eventId]);

@@ -110,7 +110,7 @@ impl IconName {
             | Self::PhoneOff => 18.,
             Self::MessageCircle => 24.,
             Self::ChevronLeft | Self::ChevronRight => 22.,
-            // 18 px comme le SVG de `MessageList.tsx`.
+            // 18 px.
             Self::ChevronDown => 18.,
             Self::ExpandSidebar => 28.,
             Self::Sort | Self::Volume2 => 14.,

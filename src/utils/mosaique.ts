@@ -19,9 +19,11 @@ function memeJour(a: number, b: number): boolean {
   return new Date(a).toDateString() === new Date(b).toDateString();
 }
 
-/** Regroupement visuel seulement : les événements et leurs références restent
- * intacts. Une image légendée commence un album, suivi d'images sans légende.
- * Aucun marqueur propre à Sion n'est nécessaire aux clients tiers. */
+/**
+ * Visual grouping only: the events and their references stay intact. A
+ * captioned picture starts an album, followed by pictures without a caption.
+ * Third-party clients need no Sion-specific marker.
+ */
 export function groupesImages(messages: readonly ChatMessage[], debutNonLus = -1): GroupeMessages[] {
   const groupes: GroupeMessages[] = [];
   for (let i = 0; i < messages.length; i++) {
@@ -49,8 +51,10 @@ export function ratioImage(message: ChatMessage): number {
   return Number.isFinite(ratio) && ratio > 0 ? Math.max(.5, Math.min(2, ratio)) : 1;
 }
 
-/** Rangées jointives de 1 à 3 images, avec des hauteurs proches et les
- * proportions du média plutôt qu'un recadrage systématique en carré. */
+/**
+ * Adjoining rows of 1 to 3 pictures, with close heights and the proportions of
+ * the media rather than a systematic square crop.
+ */
 export function lignesMosaique(messages: ChatMessage[]): ChatMessage[][] {
   const couts = new Map<number, { cout: number; lignes: ChatMessage[][] }>();
   const chercher = (debut: number): { cout: number; lignes: ChatMessage[][] } => {

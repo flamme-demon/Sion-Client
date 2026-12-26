@@ -1,10 +1,10 @@
-//! Accès « sur demande » côté modérateurs, partagé par les fenêtres de salon
-//! et d'Espace : liste des demandes (Accepter = inviter, Refuser = expulser
-//! l'adhésion `knock`) et visibilité dans l'annuaire du serveur.
+//! Access "on request" on the moderators' side, shared by the room and space
+//! windows: list of the requests (Accept = invite, Refuse = kick the `knock`
+//! membership) and visibility in the directory of the server.
 use super::*;
 
-/// Fenêtre qui affiche la section : ses mutations passent par
-/// `room_mutate` ou `space_mutate`.
+/// Window that shows the section: its mutations go through `room_mutate` or
+/// `space_mutate`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum AccessHost {
     Room,
@@ -20,17 +20,17 @@ impl AccessHost {
     }
 }
 
-/// Retire une demande traitée de la liste affichée, sans attendre la
-/// relecture (la synchro peut avoir un temps de retard).
+/// Removes a handled request from the displayed list, without waiting for the
+/// next reading (the synchronisation may be a little late).
 pub(super) fn drop_request(overview: &mut Value, key: &str, user: &str) {
     if let Some(requests) = overview.get_mut(key).and_then(Value::as_array_mut) {
         requests.retain(|request| request["userId"].as_str() != Some(user));
     }
 }
 
-/// Une version de salon accepte-t-elle cette règle ? `knock` arrive en v7,
-/// `knock_restricted` en v10 ; une version non numérique (expérimentale)
-/// est laissée au serveur.
+/// Does a room version accept this rule? `knock` arrives in v7,
+/// `knock_restricted` in v10; a non-numeric (experimental) version is left to
+/// the server.
 pub(super) fn room_version_allows(version: &str, rule: &str) -> bool {
     let minimum = match rule {
         "knock" => 7,
@@ -41,7 +41,7 @@ pub(super) fn room_version_allows(version: &str, rule: &str) -> bool {
 }
 
 impl SionApp {
-    /// « Demandes d'accès » : une ligne par personne, avec son message.
+    /// "Requests to join": one line per person, with their message.
     pub(super) fn render_access_requests(
         &self,
         host: AccessHost,
@@ -110,7 +110,7 @@ impl SionApp {
             if can_answer {
                 for (accept, label) in [
                     (true, t("gpui.access.accept")),
-                    (false, t("gpui.access.decline")),
+                    (false, t("common.decline")),
                 ] {
                     let key = format!(
                         "{prefix}-knock-{}-{index}",
@@ -148,8 +148,8 @@ impl SionApp {
         section
     }
 
-    /// « Visible dans Découvrir » : `visible` vaut `None` quand le serveur
-    /// n'a pas répondu (l'interrupteur est alors caché).
+    /// "Visible in Discover": `visible` is `None` when the server did not
+    /// answer (the switch is then hidden).
     pub(super) fn render_directory_switch(
         &self,
         host: AccessHost,
@@ -161,8 +161,8 @@ impl SionApp {
         let p = self.palette;
         let key = format!("{}-directory", host.prefix());
         let control = key.clone();
-        // Comme l'interrupteur des Paramètres : la piste garde sa teinte au
-        // survol au lieu de passer au gris.
+        // Like the switch of the Settings: the track keeps its tint on hover
+        // instead of turning grey.
         let hover = if visible { self.hover_fill(p.accent) } else { p.highest };
         div()
             .flex()
@@ -205,9 +205,9 @@ impl SionApp {
             )
     }
 
-    /// « Qui peut rejoindre l'Espace » : sur invitation ou sur demande. Les
-    /// autres règles (publique, restreinte) restent affichées sans être
-    /// proposées : elles se règlent à la création.
+    /// "Who can join the space": on invitation or on request. The other rules
+    /// (public, restricted) are still shown without being offered: they are set
+    /// at the creation.
     pub(super) fn render_space_join_rule(
         &self,
         current: &str,
@@ -218,7 +218,7 @@ impl SionApp {
         let p = self.palette;
         let mut row = div().flex().flex_wrap().items_center().gap(px(6.));
         for (rule, label) in [
-            ("invite", t("gpui.access.ruleInvite")),
+            ("invite", t("channels.accessInvite")),
             ("knock", t("gpui.access.ruleKnock")),
         ] {
             let selected = current == rule;

@@ -1,6 +1,6 @@
-# Dépendances corrigées par Sion. Chaque dossier `path` est reconstruit
-# depuis crates.io (version + SHA-256) et les patchs de `patches`.
-# Voir build-scripts/vendor-patches.py.
+# Dependencies patched by Sion. Each `path` folder is rebuilt from crates.io
+# (version + SHA-256) and the patches of `patches`.
+# See build-scripts/vendor-patches.py.
 
 [[crate]]
 path = "sion-gpui/vendor/livekit"

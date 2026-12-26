@@ -1,20 +1,19 @@
 #!/usr/bin/env python3
-"""Contrôle la modale d'aperçu privé de la caméra (L2), FR et EN.
+"""Checks the private camera preview dialog, FR and EN.
 
-Aucune webcam réelle : le scénario `parity-camera` simule la capture, les
-trames et la publication, et consigne chaque intention dans
-`preview-camera.json`. Les gestes sont de vrais clics X sur la modale peinte.
-Ce que le harnais prouve : ouverture par le bouton caméra sans publication,
-Activer inerte pendant la préparation, sélecteur mémorisé, échec réseau
-réessayable (modale ouverte, erreur affichée, second essai), fermeture
-automatique au seul ACK de la tentative activée, une publication, zéro arrêt,
-éditeur en direct refermé par ×/Échap sans footer « Terminer » et sans arrêter
-la caméra, ACK rejoué qui ne referme pas une autre modale, Annuler/Échap
-libèrent et largeur 460 px / petit écran. Le panneau d'effets
-est mesuré : onglets et grilles de cartes de largeur et hauteur égales,
-échantillons de 38 px pleine largeur, libellés réservés, Aurore et Sion
-distinctes par les pixels, filtres tous différents (dont un noir et blanc
-gris), et la même règle de tuiles à trois colonnes dans Paramètres → Caméra.
+No real webcam: the scenario `parity-camera` simulates the capture, the frames
+and the publication, and records each intent in `preview-camera.json`. The
+actions are real X clicks on the painted dialog. What the harness proves:
+opening with the camera button without publishing, Enable inert during the
+preparation, remembered selector, network failure that can be retried (dialog
+open, error shown, second attempt), automatic closing on the ACK of the enabled
+attempt only, one publication, no stop, live editor closed by ×/Escape without
+stopping the camera, replayed ACK that does not close another dialog,
+Cancel/Escape release the camera, 460 px width and small screen. The effects
+panel is measured: tabs and card grids of equal width and height, full-width 38
+px samples, reserved labels, Aurora and Sion told apart by their pixels, all
+filters different (one of them in black and white), and the same tile rule in
+Settings → Camera.
 """
 import importlib.util
 import json
@@ -93,7 +92,7 @@ def exercise(window, process, log, destination):
                 and inner[1] + inner[3] <= outer[1] + outer[3] + 1)
 
     def stable_layout():
-        """Trace stable : `record_bounds` est réécrit pendant la peinture."""
+        """Stable trace: `record_bounds` is rewritten during the paint."""
         previous = None
         for _ in range(60):
             try:
@@ -107,13 +106,13 @@ def exercise(window, process, log, destination):
         raise AssertionError("Trace de rectangles instable")
 
     def snapshot(*required, message="Trace de rectangles incomplète"):
-        """Une seule lecture contenant toutes les clés exigées.
+        """A single reading that holds all the required keys.
 
-        `record_bounds` sérialise la carte pendant la peinture : une clé
-        absente d'une lecture peut être une frame partielle (le panneau est
-        purgé puis réécrit clé par clé), pas un contrôle démonté. On exige
-        donc les quatre onglets, le panneau et le contenu mesuré dans LA MÊME
-        lecture, et on rend ce dictionnaire pour les mesures et les clics.
+        `record_bounds` serialises the map during the paint: a key missing from
+        a reading may be a partial frame (the panel is purged then rewritten key
+        by key), not a control taken away. The four tabs, the panel and the
+        measured content are therefore required in THE SAME reading, and this
+        dictionary is returned for the measures and the clicks.
         """
         deadline = time.monotonic() + 8
         data = None
@@ -129,7 +128,7 @@ def exercise(window, process, log, destination):
             f"{message} : {[key for key in required if key not in (data or {})]}")
 
     def click_snapshot(name, *required):
-        """Clique au centre du rectangle lu dans le snapshot complet."""
+        """Clicks at the centre of the rectangle read in the complete snapshot."""
         data = snapshot(name, *required,
                         message=f"Contrôle absent du snapshot complet : {name}")
         target = data[name]
@@ -141,14 +140,14 @@ def exercise(window, process, log, destination):
         time.sleep(.18)
 
     def absent(required, absent, message):
-        """Absence prouvée dans un snapshot qui a peint la suite du parent.
+        """Absence proved in a snapshot that painted what follows in the parent.
 
-        `required` contient un contrôle peint APRÈS la surface testée (le
-        pied de la modale, après le corps) : si ce contrôle est présent et la
-        surface absente dans la même lecture, la frame a bien été peinte en
-        entier et la surface n'est réellement plus montée.
+        `required` holds a control painted AFTER the tested surface (the footer
+        of the dialog, after the body): when this control is present and the
+        surface missing in the same reading, the frame was fully painted and the
+        surface is really gone.
 
-        `absent` accepte des clés exactes et des préfixes terminés par `*`.
+        `absent` accepts exact keys and prefixes ending with `*`.
         """
         def matches(key):
             return any(key == pattern or (pattern.endswith("*")
@@ -174,8 +173,9 @@ def exercise(window, process, log, destination):
         return data[name]
 
     def tile_geometry(prefix, ids, panel, columns, message, padding=0, data=None):
-        """Rangées de cartes : largeur et hauteur identiques, échantillon de
-        38 px pleine largeur, libellé avec réserve de hauteur."""
+        """Rows of cards: identical width and height, full-width 38 px sample,
+        label with a reserved height.
+        """
         widths = []
         heights = []
         for start in range(0, len(ids), columns):
@@ -229,7 +229,7 @@ def exercise(window, process, log, destination):
         return total / max(1, len(data) // 3)
 
     def settled(*names, timeout=8.0):
-        """Deux lectures identiques : une frame de disposition bouge encore."""
+        """Two identical readings: a layout frame still moves."""
         previous = None
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline and process.poll() is None:
@@ -242,12 +242,12 @@ def exercise(window, process, log, destination):
         raise AssertionError(f"Géométrie instable : {list(names)}")
 
     def scroll_to(name):
-        """Défile la rubrique des Paramètres jusqu'à ce que le contrôle soit
-        entièrement visible dans son viewport, sans dormir pour maquiller.
+        """Scrolls the Settings section until the control is fully visible in its
+        viewport, without sleeping to hide anything.
 
-        La position n'est acceptée que si elle est identique sur deux lectures
-        complètes séparées : une frame de défilement en cours donne un
-        rectangle qui bouge encore.
+        The position is only accepted when identical over two separate complete
+        readings: a frame in the middle of a scroll gives a rectangle that still
+        moves.
         """
         previous = None
         for _ in range(24):
@@ -268,8 +268,8 @@ def exercise(window, process, log, destination):
                     continue
             previous = None
             f.point(area[0] + area[2] / 2, area[1] + area[3] - 30)
-            # Une cible au-dessus du viewport (page ouverte en conservant le
-            # défilement de la page précédente) exige la molette vers le haut.
+            # A target above the viewport (page opened while keeping the scroll
+            # of the previous one) requires the wheel upwards.
             above = data is not None and data[name][1] < area[1] + 4
             f.xdo("click", "--repeat", 5, "--delay", 8, 4 if above else 5)
             time.sleep(.2)
@@ -279,7 +279,7 @@ def exercise(window, process, log, destination):
     f.xdo("windowsize", "--sync", window, 1440, 900)
     time.sleep(.4)
 
-    # ── Ouverture : aucune publication, Activer inerte en préparation ──────
+    # --- Opening: no publication, Enable inert during the preparation ---
     f.click("share-camera")
     wait_open()
     f.wait(lambda: "camera-dialog" in layout(), "Modale absente de la trace")
@@ -293,22 +293,22 @@ def exercise(window, process, log, destination):
     assert inside(preview, dialog), "Aperçu hors modale"
     assert preview[2] >= dialog[2] - 60, f"Aperçu trop étroit : {preview}"
 
-    # `camera-activate` est peint mais sans gestionnaire tant que la phase
-    # n'est pas prête : le clic ne doit produire aucune activation.
+    # `camera-activate` is painted but without a handler until the phase is
+    # ready: the click must not enable anything.
     f.click("camera-activate")
     time.sleep(.25)
     assert camera()["activations"] == 0, (
         "Activer a publié une capture encore en préparation")
     assert not camera()["published"], "Publication avant la première image"
 
-    # ── Aperçu privé, image réelle (fixture) et sélecteur ─────────────────
+    # --- Private preview, real picture (fixture) and selector ---
     wait_ready()
     shot = capture("ready")
     assert brightness(shot, box("camera-preview-frame")) > 60, (
         "L'aperçu privé ne peint aucune image")
     assert camera()["stops"] == 0, "L'aperçu a été arrêté sans geste"
 
-    # ── Panneau d'effets L5 : quatre onglets, flou, réinitialisation ──────
+    # --- Effects panel: four tabs, blur, reset ---
     effect_tabs = ("background", "filter", "adjustments", "accessory")
     panel_keys = ("camera-effects-pane",
                   *(f"camera-effect-tab-{tab}" for tab in effect_tabs))
@@ -321,15 +321,15 @@ def exercise(window, process, log, destination):
     data = snapshot("camera-dialog", "camera-effects-toggle",
                     message="Le bouton ✦ manque dans l'aperçu")
     click_snapshot("camera-effects-toggle", "camera-dialog", "camera-effects-toggle")
-    # Une seule lecture qui contient la modale, le panneau ET les quatre
-    # onglets : une lecture antérieure au panneau ou au dernier onglet est une
-    # frame partielle, pas un contrôle absent.
+    # A single reading that holds the dialog, the panel AND the four tabs: a
+    # reading from before the panel or the last tab is a partial frame, not a
+    # missing control.
     data = snapshot("camera-dialog", "camera-effects-toggle", *panel_keys,
                     message="Le panneau d'effets est incomplet")
     dialog = data["camera-dialog"]
     assert abs(dialog[2] - 840) <= 2, f"Modale effets non élargie : {dialog}"
-    # Les quatre onglets sont une grille régulière, pas des boutons de taille
-    # intrinsèque : même largeur, même hauteur, même ligne.
+    # The four tabs form a regular grid, not buttons of intrinsic size: same
+    # width, same height, same line.
     tab_boxes = [data[f"camera-effect-tab-{tab}"] for tab in effect_tabs]
     assert max(value[2] for value in tab_boxes) - min(value[2] for value in tab_boxes) <= 1, (
         f"Onglets d'effets de largeurs inégales : {tab_boxes}")
@@ -338,8 +338,8 @@ def exercise(window, process, log, destination):
     assert max(value[1] for value in tab_boxes) - min(value[1] for value in tab_boxes) <= 1, (
         f"Onglets d'effets hors ligne : {tab_boxes}")
 
-    # Fond : cinq colonnes strictement égales ; Aurore peinte (dégradé + visage)
-    # et Sion distincte par les pixels, échantillons tous visibles.
+    # Background: five strictly equal columns; Aurora painted (gradient + face)
+    # and Sion told apart by its pixels, all the samples visible.
     background_ids = ["none", "blur", "aurora", "sion", "image"]
     background_keys = tile_keys("camera-effect-background", background_ids)
     required = ("camera-dialog", "camera-effects-toggle", *panel_keys,
@@ -349,18 +349,18 @@ def exercise(window, process, log, destination):
     tile_geometry("camera-effect-background", background_ids, pane, 5, "Fond",
                   data=data)
     shot = capture("effects-background")
-    # Les pixels viennent d'être pris : relit la trace APRÈS la capture et
-    # n'accepte que le snapshot complet, pour que les rectangles de
-    # l'échantillonnage soient ceux de l'état peint.
+    # The pixels have just been taken: read the trace AFTER the capture and only
+    # accept the complete snapshot, so that the sampled rectangles are those of
+    # the painted state.
     painted = snapshot(*required, message="Onglet Fond incomplet après capture")
     assert all(painted[key] == data[key] for key in required), (
         "Géométrie du panneau Fond déplacée entre la mesure et la capture")
     none_sample = sample_pixels(shot, "camera-effect-background-none-sample", painted)
     aurora_sample = sample_pixels(shot, "camera-effect-background-aurora-sample", painted)
     sion_sample = sample_pixels(shot, "camera-effect-background-sion-sample", painted)
-    # Le dégradé Aurore est décodé après le premier import de la fenêtre : sous
-    # charge, une capture peut le lire uniforme. Trois lectures bornées, même
-    # oracle de couleurs, jamais une tolérance élargie.
+    # The Aurora gradient is decoded after the first import of the window: under
+    # load a capture may read it as plain. Three bounded readings, same expected
+    # colours, never a wider tolerance.
     for _ in range(2):
         if len(set(aurora_sample.getdata())) >= 12:
             break
@@ -379,8 +379,8 @@ def exercise(window, process, log, destination):
     assert mean_gap(sion_sample, aurora_sample) > 12, (
         "La vignette Sion n'est pas distincte d'Aurore")
 
-    # Onglet Filtre : même grille, et cinq aperçus réellement différents dont
-    # un noir et blanc sans saturation.
+    # Filter tab: same grid, and five really different previews, one of them
+    # black and white without saturation.
     filter_ids = ["none", "mono", "cinema", "vhs", "pixel"]
     filter_keys = tile_keys("camera-effect-filter", filter_ids)
     required = ("camera-dialog", "camera-effects-toggle", *panel_keys,
@@ -408,8 +408,8 @@ def exercise(window, process, log, destination):
     f.wait(lambda: camera()["cameraSettings"].get("filter") == "mono",
            "Le filtre choisi n'est pas persisté après succès")
 
-    # Accessoires : une seule règle de grille (4 colonnes) et des vignettes
-    # distinctes par visage.
+    # Accessories: a single grid rule (4 columns) and distinct thumbnails per
+    # face.
     accessory_ids = ["none", "glasses", "moustache", "laugh"]
     accessory_keys = tile_keys("camera-effect-accessory", accessory_ids)
     click_snapshot("camera-effect-tab-accessory", *panel_keys)
@@ -419,7 +419,7 @@ def exercise(window, process, log, destination):
     tile_geometry("camera-effect-accessory", accessory_ids, pane, 4,
                   "Accessoires", data=data)
 
-    # Réglages : trois rangées pleine largeur, même hauteur.
+    # Settings: three full-width rows of the same height.
     toggle_keys = tuple(f"camera-effect-toggle-{key}"
                         for key in ("light", "autoFrame", "outline"))
     click_snapshot("camera-effect-tab-adjustments", *panel_keys)
@@ -430,9 +430,9 @@ def exercise(window, process, log, destination):
         f"Bascules d'effets de largeurs inégales : {toggles}")
     assert max(value[3] for value in toggles) - min(value[3] for value in toggles) <= 1, (
         f"Bascules d'effets de hauteurs inégales : {toggles}")
-    # `record_bounds` est un canvas `inset_0` : il mesure la boîte de padding,
-    # sans la bordure de 1 px de chaque côté. La rangée est peinte à 44 px
-    # (min_h 44) ; on rend la bordure avant de comparer au seuil produit.
+    # `record_bounds` is an `inset_0` canvas: it measures the padding box,
+    # without the 1 px border on each side. The row is painted at 44 px (min_h
+    # 44); the border is added back before comparing.
     assert min(value[3] + 2 for value in toggles) >= 43, (
         f"Bascule d'effets trop basse : {toggles}")
 
@@ -458,9 +458,11 @@ def exercise(window, process, log, destination):
            and camera()["cameraSettings"].get("background") == "none",
            "La réinitialisation ne revient pas aux effets par défaut")
 
-    # ── Fond vidéo L6 : clic réel, conversion et validation backend ───────
-    # Seul le sélecteur est remplacé par la fixture ; la conversion passe par
-    # `camera_import`, le module natif et `validate_background`.
+    # --- Video background: real click, conversion and validation in the backend
+    # ---
+    #
+    # Only the picker is replaced by the fixture; the conversion goes through
+    # `camera_import`, the native module and `validate_background`.
     f.click("camera-effects-import")
     wait_long(lambda: camera()["effects"].get("backgroundPath"),
               "L'import vidéo n'écrit aucun chemin")
@@ -503,9 +505,9 @@ def exercise(window, process, log, destination):
     assert output.stat().st_mtime_ns == modified, "Le fond validé a été réécrit"
 
     click_snapshot("camera-effects-toggle", "camera-dialog", "camera-effects-toggle")
-    # `camera-cancel` est peint après le corps : sa présence et l'absence de
-    # tout contrôle d'effets dans la même lecture prouvent une frame complète
-    # sans panneau, pas une frame partielle entre purge et repeint.
+    # `camera-cancel` is painted after the body: its presence and the absence of
+    # any effect control in the same reading prove a complete frame without the
+    # panel, not a partial frame between purge and repaint.
     data = absent(("camera-dialog", "camera-effects-toggle", "camera-cancel"),
                   ("camera-effects-pane", "camera-effect-tab-*",
                    "camera-effect-background-*", "camera-effect-filter-*",
@@ -519,8 +521,8 @@ def exercise(window, process, log, destination):
 
     f.click("camera-device")
     time.sleep(.6)
-    # Le menu s'ouvre sur un item variablement sélectionné selon la frame :
-    # trois essais bornés, l'oracle reste la préférence mémorisée.
+    # The menu opens on an item that varies with the frame: three bounded
+    # attempts, the remembered preference stays the reference.
     for steps in (1, 2, 3):
         for _ in range(steps):
             f.key("Down")
@@ -541,7 +543,8 @@ def exercise(window, process, log, destination):
     assert camera()["attempt"] >= 2, "La nouvelle caméra n'a pas de jeton neuf"
     shot = capture("device")
 
-    # ── Activer : échec réessayable puis fermeture auto au seul vrai ACK ───
+    # --- Enable: failure that can be retried, then automatic closing on the
+    # real ACK only ---
     f.click("camera-activate")
     f.wait(lambda: camera()["phase"] == "ready" and camera()["open"],
            "L'échec de publication referme l'aperçu ou le laisse en attente")
@@ -551,7 +554,7 @@ def exercise(window, process, log, destination):
         "Un échec de publication est compté comme publié")
     assert camera()["stops"] == 0, "L'échec a arrêté la capture"
     shot = capture("publish-failed")
-    # Ready + erreur réseau n'est pas un clic mort : le même bouton repart.
+    # Ready + network error is not a dead click: the same button starts again.
     f.click("camera-activate")
     f.wait(lambda: not camera()["open"],
            "La modale ne se ferme pas sur l'ACK de la tentative activée")
@@ -567,13 +570,13 @@ def exercise(window, process, log, destination):
     assert camera()["published"] and camera()["camera"], (
         "La caméra publiée s'est arrêtée après la fermeture")
 
-    # ── Second clic sur le bouton caméra : couper ─────────────────────────
+    # --- Second click on the camera button: stop ---
     f.click("share-camera")
     f.wait(lambda: camera()["stops"] == 1, "Le second clic ne coupe pas la caméra")
     assert not camera()["published"] and not camera()["camera"], (
         "L'état publié survit à la coupure")
 
-    # ── Annuler (bouton) puis Échap : libération complète ─────────────────
+    # --- Cancel (button), then Escape: everything released ---
     f.click("share-camera")
     wait_open()
     wait_ready()
@@ -589,15 +592,15 @@ def exercise(window, process, log, destination):
     f.wait(lambda: not camera()["open"], "Échap ne ferme pas la modale")
     f.wait(lambda: camera()["stops"] == 3, "Échap n'arrête pas la capture")
 
-    # ── Paramètres → Caméra : sa rubrique, 3 colonnes ─────────────────────
+    # --- Settings → Camera: its own section ---
     f.click("profile-settings")
     data = snapshot("settings-panel", message="Les Paramètres ne s'ouvrent pas")
-    # L'entrée Audio → Caméra a disparu : Caméra est une rubrique.
+    # The Audio → Camera entry is gone: Camera is a section.
     f.click("settings-nav-audio")
     f.wait(lambda: (f.status()["settings"] or {}).get("section") == "audio", "Rubrique Audio non ouverte")
     absent(("settings-nav-audio",), ("audio-camera",), "Le lien Audio → Caméra fait doublon avec la rubrique")
-    # Défiler Audio avant d'ouvrir Caméra : la rubrique a son propre handle de
-    # défilement (`settings-camera`) et doit s'ouvrir en haut.
+    # Scroll Audio before opening Camera: the section has its own scroll handle
+    # (`settings-camera`) and must open at the top.
     area = f.bounds("settings-scroll-area")
     f.point(area[0] + area[2] / 2, area[1] + area[3] / 2)
     f.xdo("click", "--repeat", 10, "--delay", 8, 5)
@@ -611,9 +614,9 @@ def exercise(window, process, log, destination):
         f"contenu {data['camera-settings-pane']} sous la zone {area}")
     background_ids = ["none", "blur", "aurora", "sion", "image"]
     settings_background_keys = tile_keys("camera-settings-background", background_ids)
-    # La première rangée est déjà visible après le clic (handle propre à la
-    # page Caméra) ; scroll_to reste l'oracle d'atteignabilité et les appels
-    # suivants (filtres, réglages, reset) prouvent que la page défile encore.
+    # The first row is already visible after the click (handle of the Camera
+    # page); scroll_to stays the proof that it can be reached, and the next
+    # calls (filters, settings, reset) prove that the page still scrolls.
     scroll_to("camera-settings-background-none")
     data = snapshot("settings-content", "camera-settings-pane",
                     *settings_background_keys, "camera-settings-import",
@@ -621,12 +624,12 @@ def exercise(window, process, log, destination):
     panel = data["settings-content"]
     tile_geometry("camera-settings-background", background_ids, panel, 5,
                   "Paramètres/Fond", padding=0, data=data)
-    # Le libellé d'import n'est plus l'ancien « image ou un GIF ».
+    # The import label is no longer "a picture or a GIF".
     source = (ROOT / "sion-gpui/src/ui/settings.rs").read_text()
     assert "choose_an_image_or_gif" not in source, (
         "Libellé d'import obsolète (images/GIF) encore utilisé")
     assert "camera-settings-import" in data, "Bouton d'import absent des Paramètres"
-    # Le fond Flou garde son réglage complet dans la rubrique.
+    # The Blur background keeps its full setting in the section.
     click_snapshot("camera-settings-background-blur",
                    "settings-panel", "camera-settings-pane",
                    *settings_background_keys)
@@ -636,8 +639,8 @@ def exercise(window, process, log, destination):
                     *settings_background_keys, "camera-settings-blur-value",
                     message="Réglage de flou absent des Paramètres")
 
-    # Filtres : mêmes cartes, cinq par rangée comme les fonds, atteintes en
-    # défilant la rubrique (pas de capture d'une rangée hors viewport).
+    # Filters: same cards, five per row like the backgrounds, reached by
+    # scrolling the section (no capture of a row outside the viewport).
     filter_ids = ["none", "mono", "cinema", "vhs", "pixel"]
     settings_filter_keys = tile_keys("camera-settings-filter", filter_ids)
     data = scroll_to("camera-settings-filter-mono")
@@ -652,8 +655,8 @@ def exercise(window, process, log, destination):
     f.wait(lambda: camera()["cameraSettings"].get("filter") == "mono",
            "Le filtre choisi dans les Paramètres n'est pas persisté")
 
-    # Réglages : trois lignes à interrupteur dans un même groupe, les
-    # interrupteurs alignés à droite, de même taille.
+    # Settings: three lines with a switch in one group, the switches aligned on
+    # the right and of the same size.
     toggle_keys = tuple(f"camera-settings-toggle-{key}"
                         for key in ("light", "autoFrame", "outline"))
     data = scroll_to("camera-settings-toggle-outline")
@@ -670,7 +673,7 @@ def exercise(window, process, log, destination):
     assert tops == sorted(tops) and min(b - a for a, b in zip(tops, tops[1:])) >= 40, (
         f"Lignes à interrupteur trop serrées : {toggles}")
 
-    # Réinitialisation toujours disponible depuis les Paramètres.
+    # Reset always available from the Settings.
     data = scroll_to("camera-settings-reset")
     click_snapshot("camera-settings-reset",
                    "settings-panel", "camera-settings-pane", "camera-settings-reset")
@@ -680,7 +683,7 @@ def exercise(window, process, log, destination):
     f.click("close-settings")
     f.wait(lambda: "settings-panel" not in layout(), "La page Paramètres ne se ferme pas")
 
-    # ── Petit écran : 760 px, modale contenue et pied visible ─────────────
+    # --- Small screen: 760 px, dialog contained and footer visible ---
     f.xdo("windowsize", "--sync", window, 760, 620)
     time.sleep(.5)
     f.click("share-camera")
@@ -692,10 +695,12 @@ def exercise(window, process, log, destination):
     footer = box("camera-cancel")
     assert contained(footer, 760, 620), "Pied de modale hors écran à 760x620"
 
-    # ── Molette sur petit écran : le corps défile, le pied reste en place ──
-    # La modale vient de s'ouvrir : attendre que l'aperçu soit prêt fige aussi
-    # « Activer » (le libellé passe de l'état grisé au bouton plein, 2 px de
-    # largeur en moins, ce qui décalerait le pied pendant la mesure).
+    # --- Wheel on a small screen: the body scrolls, the footer stays in place
+    # ---
+    #
+    # The dialog has just opened: waiting until the preview is ready also
+    # settles "Enable" (the label goes from the greyed state to the solid
+    # button, 2 px narrower, which would shift the footer during the measure).
     wait_ready()
     f.click("camera-effects-toggle")
     before = settled("camera-dialog", "camera-effects-toggle", "camera-effects-pane",
@@ -745,7 +750,7 @@ def exercise(window, process, log, destination):
 
 
 def exercise_strip(window, process, log, destination):
-    """Bande caméra L3 : noms, icône, mute/démutage, PiP sans contrôles."""
+    """Camera band: names, icon, mute/unmute, PiP without controls."""
     f = feedback.Fixture(window, process, log, destination)
     english = destination.name.endswith("-en")
     reports = []
@@ -790,7 +795,7 @@ def exercise_strip(window, process, log, destination):
     f.xdo("windowsize", "--sync", window, 1440, 900)
     time.sleep(.5)
 
-    # ── Deux caméras + un partage, sans panneau partage pour les caméras ──
+    # --- Two cameras + one share, without a share panel for the cameras ---
     initial = command("status")
     assert initial["camera_keys"] == [LOCAL, REMOTE], initial["camera_keys"]
     assert initial["share_keys"] == [SHARE], initial["share_keys"]
@@ -815,20 +820,21 @@ def exercise_strip(window, process, log, destination):
         assert abs(tile[2] - 200) <= 2, f"Tuile {label} non 200 px : {tile}"
         assert f"camera-enlarge-{key}" in data, f"Agrandissement absent : {label}"
         assert f"camera-pip-{key}" in data, f"PiP absent : {label}"
-    # ✦ sur la tuile locale publiée, et seulement sur elle.
+    # ✦ on the published local tile, and only on it.
     assert "camera-effects-local" in data, "L'entrée ✦ manque sur la tuile locale"
-    # Aucune commande de son de partage sur une caméra.
+    # No share sound command on a camera.
     assert not any("camera:" in name and name.startswith("share-volume-")
                    for name in layout()), "Un curseur de volume de partage est peint sur une caméra"
 
-    # ── Actions vidéo : glyphes blancs sur fond sombre, masqués au repos ──
-    # Preuve en pixels, pas en géométrie : `Icon::new` résout sa teinte à la
-    # construction, un `text_color`/`group_hover` posé sur le parent ne la
-    # repeint pas. Les deux boutons sont hors survol opaques à zéro.
+    # --- Video actions: white glyphs on a dark background, hidden at rest ---
+    #
+    # Proved by pixels, not by geometry: `Icon::new` resolves its tint when
+    # built, and a `text_color`/`group_hover` set on the parent does not repaint
+    # it. Without a hover both buttons have zero opacity.
     buttons = (f"camera-meeting-{REMOTE}", f"camera-pip-{REMOTE}")
 
     def white_glyph(path, box):
-        """Pixels quasi blancs à l'intérieur de la boîte (glyphe 16 px)."""
+        """Almost white pixels inside the box (16 px glyph)."""
         image = Image.open(path).convert("RGB")
         x, y, width, height = (round(v) for v in box)
         data = image.crop((x + 4, y + 4, x + width - 4, y + height - 4)).tobytes()
@@ -862,9 +868,9 @@ def exercise_strip(window, process, log, destination):
         f"Glyphes d'action illisibles au survol (blancs sur fond sombre) : {shown}")
     shot = captured("initial")
 
-    # ── PiP caméra seule : ni son ni curseur de partage ──────────────────
-    # Premier clic après le redimensionnement : il ne sert qu'à donner le
-    # focus à la surface (même geste que dans les autres contrôles).
+    # --- PiP of a camera alone: neither sound nor share cursor ---
+    #
+    # First click after the resize: it only gives the focus to the surface.
     f.click(f"camera-name-{LOCAL}")
     time.sleep(.2)
     f.click(f"camera-pip-{REMOTE}")
@@ -875,7 +881,7 @@ def exercise_strip(window, process, log, destination):
     assert pip["focus"] == REMOTE, pip
     assert pip["share_controls"] is False, f"Contrôles de partage sur une caméra : {pip}"
     shot = captured("pip")
-    # La tuile quitte la bande pendant que le PiP montre le flux.
+    # The tile leaves the band while the PiP shows the stream.
     f.wait(lambda: f"camera-tile-{REMOTE}" not in layout(), "Tuile encore peinte derrière le PiP")
     command("pip-back")
     for _ in range(20):
@@ -886,7 +892,7 @@ def exercise_strip(window, process, log, destination):
         raise AssertionError("Retour du PiP impossible")
     f.wait(lambda: f"camera-tile-{REMOTE}" in layout(), "La tuile ne revient pas après le PiP")
 
-    # ── Mute → image absente → frame tardive rejetée → démutage ──────────
+    # --- Mute → no picture → late frame rejected → unmute ---
     command("mute")
     f.wait(lambda: f"camera-tile-{REMOTE}" not in layout(), "Le mute ne retire pas la tuile")
     assert not report()["videos"]["remote"], "L'image distante survit au mute"
@@ -913,14 +919,14 @@ def exercise_strip(window, process, log, destination):
     assert report()["names"][REMOTE] == "Camille", report()["names"]
     shot = captured("unmuted")
 
-    # ── Retrait de la caméra distante : partage intact ───────────────────
+    # --- Remote camera removed: share intact ---
     command("remove")
     f.wait(lambda: f"camera-tile-{REMOTE}" not in layout(), "Le retrait ne retire pas la tuile")
     assert report()["share_keys"] == [SHARE], "Le partage dépend de la caméra"
     f.wait(lambda: f"share-volume-tab-{SHARE}" in layout(),
            "Le panneau du partage a disparu avec la caméra")
 
-    # ── Piste locale : privée sans publication, tuile après publication ──
+    # --- Local track: private without a publication, tile after publishing ---
     command("local-stop")
     f.wait(lambda: f"camera-tile-{LOCAL}" not in layout(), "L'arrêt ne retire pas la tuile locale")
     command("local-late-frame")
@@ -931,7 +937,7 @@ def exercise_strip(window, process, log, destination):
     f.wait(lambda: f"camera-tile-{LOCAL}" in layout(), "La publication ne ramène pas la tuile locale")
     assert report()["names"][LOCAL] == ("You" if english else "Toi"), report()["names"]
 
-    # ── 760×620 : bande contenue, nom et PiP atteignables ────────────────
+    # --- 760×620: band contained, name and PiP reachable ---
     f.xdo("windowsize", "--sync", window, 760, 620)
     time.sleep(.5)
     strip = f.bounds("camera-strip")
@@ -940,7 +946,7 @@ def exercise_strip(window, process, log, destination):
     assert tile[0] >= 0 and tile[0] + tile[2] <= 760 + 1, f"Tuile locale rognée : {tile}"
     shot = captured("small")
 
-    # ── ✦ de la tuile locale publiée : même panneau d'effets ─────────────
+    # --- ✦ of the published local tile: same effects panel ---
     f.xdo("windowsize", "--sync", window, 1440, 900)
     time.sleep(.4)
 
@@ -950,8 +956,8 @@ def exercise_strip(window, process, log, destination):
     f.click("camera-effects-local")
     f.wait(lambda: camera_report()["effectsOpen"] is True,
            "La modale ouverte par ✦ n'a pas le panneau d'effets")
-    # Même règle qu'en modale : une seule lecture portant le panneau, les
-    # quatre onglets et le contenu de l'onglet Fond.
+    # Same rule as in the dialog: a single reading with the panel, the four tabs
+    # and the content of the Background tab.
     data = snapshot("camera-dialog", "camera-effects-pane",
                     *(f"camera-effect-tab-{tab}" for tab in
                       ("background", "filter", "adjustments", "accessory")),
@@ -964,14 +970,14 @@ def exercise_strip(window, process, log, destination):
     assert "camera-done" not in layout(), (
         "Le pied « Terminer » est encore peint dans l'éditeur en direct")
     shot = captured("effects")
-    # ACK rejoué de la publication déjà constatée : l'éditeur rouvert ne doit
-    # pas se refermer sur un état qui ne correspond à aucun clic « Activer ».
+    # Replayed ACK of the publication already seen: the reopened editor must not
+    # close on a state that matches no click on "Enable".
     (f.profile / "preview-camera-command.json").write_text(
         json.dumps({"action": "replay-published"}))
     time.sleep(.5)
     assert camera_report()["open"] is True, (
         "Un ACK de publication rejoué a refermé l'éditeur en direct")
-    # × referme l'éditeur : la caméra reste publiée, la tuile reste peinte.
+    # × closes the editor: the camera stays published, the tile stays painted.
     f.click("camera-close")
     f.wait(lambda: not camera_report()["open"],
            "La croix ne referme pas les effets ouverts par ✦")
@@ -979,9 +985,9 @@ def exercise_strip(window, process, log, destination):
         "Fermer l'éditeur en direct a arrêté la caméra")
     assert camera_report()["stops"] == 0, (
         "Fermer l'éditeur en direct a envoyé un arrêt")
-    # `preview_camera.json` est écrit dans le gestionnaire, avant la frame qui
-    # repeint la bande : attendre le retour peint de la tuile, pas un dump
-    # transitoire où elle n'est pas encore peinte.
+    # `preview_camera.json` is written in the handler, before the frame that
+    # repaints the band: wait for the painted return of the tile, not a
+    # transient dump.
     f.wait(lambda: f"camera-tile-{LOCAL}" in layout(),
            "La tuile locale a disparu à la fermeture de l'éditeur")
 
@@ -1000,12 +1006,13 @@ def exercise_strip(window, process, log, destination):
 if __name__ == "__main__":
     if os.environ.get("SION_GPUI_HEADLESS") != "1":
         raise SystemExit("Utiliser run-gpui-headless.py")
-    # Seul le sélecteur est remplacé : le bouton d'import reste un vrai clic et
-    # la conversion/validation emprunte le backend réel.
+    # Only the picker is replaced: the import button stays a real click and the
+    # conversion/validation goes through the real backend.
     os.environ["SION_GPUI_PREVIEW_CAMERA_BACKGROUND"] = str(
         ROOT / "crates/sion-video/tests/fixtures/camera-background-asymmetric.mp4")
-    # Première activation de la fixture en échec réseau réessayable : le second
-    # clic publie. Le drapeau ne concerne pas les scénarios de bande.
+    # The first activation of the fixture fails on the network and can be
+    # retried: the second click publishes. The flag does not concern the band
+    # scenarios.
     os.environ["SION_GPUI_PREVIEW_CAMERA_FAIL_FIRST"] = "1"
     for scenario in SCENARIOS:
         destination = ROOT / "sion-gpui/artifacts/camera-l6" / scenario

@@ -1,46 +1,43 @@
 #!/usr/bin/env python3
-"""Fils de discussion (`m.thread`) : affichages Conversation et Fils à part,
-plongée dans un fil, menu Fils, réglage de Paramètres › Disposition.
+"""Threads (`m.thread`): Conversation and Separate threads displays, entering a thread,
+Threads menu, setting in Settings › Layout.
 
-`parity-threads`, `parity-threads-en`, `parity-threads-separate` et
-`parity-threads-dive` : un fil de quatre réponses lancé par Camille (une
-réaction, une capture, un fichier), un message ordinaire de Sam au milieu,
-une réponse qui me mentionne dans un fil dont le départ n'est pas chargé
-(données fictives). Les deux fils sont lus jusqu'à ma réponse.
+`parity-threads`, `parity-threads-en`, `parity-threads-separate` and
+`parity-threads-dive`: a thread of four replies started by Camille (a reaction, a capture,
+a file), an ordinary message from Sam in the middle, a reply that mentions the user in a
+thread whose root is not loaded (fictitious data). Both threads are read up to the user's
+own reply.
 
-Conversation :
-- chaque réponse du fil porte « Fil de Camille » au-dessus de sa bulle, la
-  réponse orpheline « Dans un fil », ni le départ ni Sam n'en ont ;
-- le repli `is_falling_back` ne s'affiche pas en citation, la vraie réponse à
-  Lou garde la sienne ;
-- un clic sur le nom du fil ouvre le fil à la place du salon : en-tête
-  « ‹ # Général › Fil de Camille », départ mis en valeur, réponses avec les
-  bulles du salon (capture, fichier, réaction), sans nom de fil ;
-- la saisie du salon écrit dans le fil (« Répondre dans le fil de
-  Camille… ») : l'envoi part au fil ; chaque vue garde son brouillon ;
-- la flèche, puis Échap, ramènent au salon ;
-- le menu Fils liste les fils, le plus récemment actif en haut, et en ouvre
-  un ;
-- Répondre à une réponse du fil, ou au départ, annonce « Reste dans le fil de
-  Camille » dans la saisie ; Répondre à Sam ne l'annonce pas ;
-- « 4 réponses dans ce fil » sous le départ ouvre aussi le fil.
+Conversation:
+- each reply of the thread carries "Camille's thread" above its bubble, the orphan reply
+  "In a thread", neither the root nor Sam have one;
+- the `is_falling_back` fallback is not shown as a quote, the real reply to Lou keeps its
+  own;
+- a click on the name of the thread opens it in place of the room: header "‹ # Général ›
+  Camille's thread", root highlighted, replies with the bubbles of the room (capture,
+  file, reaction), without a thread name;
+- the composer of the room writes in the thread ("Reply in Camille's thread…"): the
+  sending goes to the thread; each view keeps its draft;
+- the arrow, then Escape, lead back to the room;
+- the Threads menu lists the threads, the most recently active at the top, and opens one;
+- Reply on a reply of the thread, or on the root, announces "Stays in Camille's thread" in
+  the composer; Reply to Sam does not;
+- "4 replies in this thread" under the root opens the thread too.
 
-Fils à part : les réponses quittent le salon ; la carte de résumé reste sous
-le départ avec « 1 nouvelle » et la dernière réponse, l'en-tête a son point ;
-ouvrir le fil le lit et pose « Nouveau » ; « Suivi » se bascule ; Répondre à
-Sam lance un fil sur son message, l'envoi reste hors du salon ; une pièce
-jointe envoyée depuis le fil part dans le fil ; onglets Tous / Suivis / Non
-lus du menu, « @ toi » sur le vieux fil ; en fenêtre étroite le fil occupe
-toujours la carte.
+Separate threads: the replies leave the room; the summary card stays under the root with
+"1 new" and the last reply, the header has its dot; opening the thread reads it and sets
+"New"; "Following" toggles; Reply to Sam starts a thread on that message, the sending
+stays out of the room; an attachment sent from the thread goes to the thread; All /
+Following / Unread tabs of the menu, "@ you" on the old thread; in a narrow window the
+thread still takes the card.
 
-Plongée : ouvert pendant que Sam écrivait, le fil montre « 1 nouveau message
-dans Général » ; la pastille ramène au salon.
+Entering: opened while Sam was writing, the thread shows "1 new message in Général"; the
+badge leads back to the room.
 
-Paramètres › Disposition : les cartes Conversation et Fils à part changent
-l'affichage enregistré.
+Settings › Layout: the Conversation and Separate threads cards change the saved display.
 
-À lancer sous Xvfb privé :
-    python3 build-scripts/run-gpui-headless.py python3 build-scripts/check-gpui-threads.py
+To run under a private Xvfb: python3 build-scripts/run-gpui-headless.py python3
+build-scripts/check-gpui-threads.py
 """
 import importlib.util
 import json
@@ -75,8 +72,9 @@ class Thread:
                        check=True, timeout=10)
 
     def reveal(self, key, parent="chat-message-list"):
-        """Fait défiler la liste du salon jusqu'à `key`, peinte ou non. Pas
-        encore peinte : on remonte d'abord, puis on redescend."""
+        """Scrolls the list of the room to `key`, painted or not. Not painted yet:
+        up first, then down.
+        """
         f = self.f
         missing = 0
         for _ in range(160):
@@ -101,11 +99,13 @@ class Thread:
         raise AssertionError(f"{key} hors de la vue")
 
     def press_reply(self, message):
-        """Le bouton Répondre est le second de la rangée d'actions, dans le
-        salon ou dans le fil ouvert."""
+        """The Reply button is the second of the row of actions, in the room or in
+        the open thread.
+        """
         key = f"message-actions-row-{message}"
         self.reveal(key, parent="thread-dive" if "thread-dive" in self.layout() else "chat-message-list")
-        # Tracé relu en cours de frame : la sonde peut manquer un instant.
+        # Trace read in the middle of a frame: the probe may be missing for a
+        # moment.
         for _ in range(40):
             box = self.layout().get(key)
             if box:
@@ -124,7 +124,7 @@ class Thread:
         self.f.wait(lambda: self.f.status()["reply"] is None, "la réponse ne s'annule pas")
 
     def opened(self, root, message):
-        """Le fil `root` est ouvert à la place du salon."""
+        """The thread `root` is open in place of the room."""
         self.f.wait(lambda: self.threads()["open"] == f"${root}", message)
         self.f.wait(lambda: f"thread-view-{root}" in self.layout() and "thread-header" in self.layout(),
                     f"fil {root} absent de la carte")
@@ -141,7 +141,7 @@ class Thread:
         self.f.wait(lambda: self.threads()["composer"] == text, f"la saisie ne reçoit pas « {text} »")
 
     def send_in_thread(self, text, root, reply=None):
-        """Saisie du salon, fil ouvert, Entrée : un envoi au fil."""
+        """Composer of the room, thread open, Enter: one sending to the thread."""
         self.f.click("composer-input")
         self.type(text)
         self.f.key("Return")
@@ -162,7 +162,7 @@ def conversation(window, process, log, destination):
     f, layout = t.f, t.layout
     en = t.scenario.endswith("-en")
 
-    # Le salon s'ouvre sur la fin : les dernières réponses d'abord.
+    # The room opens at the end: the last replies first.
     f.wait(lambda: all(f"thread-tag-{m}" in layout() for m in ("threads-3", "threads-5")),
            "nom du fil absent d'une réponse")
     f.wait(lambda: "thread-tag-threads-6" in layout(), "réponse orpheline sans nom de fil")
@@ -174,7 +174,7 @@ def conversation(window, process, log, destination):
     room_placeholder = t.threads()["placeholder"]
     t.capture("fin")
 
-    # Un brouillon du salon, puis le nom du fil ouvre le fil à sa place.
+    # A draft of the room, then the name of the thread opens it in its place.
     f.click("composer-input")
     t.type("Brouillon du salon")
     f.click("thread-tag-threads-5")
@@ -187,7 +187,7 @@ def conversation(window, process, log, destination):
     assert not any(k.startswith("thread-tag-") for k in layout()), "nom du fil répété dans le fil"
     for other in ("threads-4", "threads-6"):
         assert f"message-{other}" not in layout(), f"{other} n'est pas dans ce fil"
-    # Le départ en tête, puis la capture, la réaction et le fichier.
+    # The root at the top, then the capture, the reaction and the file.
     t.reveal("thread-root-threads-0", parent="thread-dive")
     t.capture("depart")
     t.reveal("attachment-threads-2", parent="thread-dive")
@@ -197,10 +197,10 @@ def conversation(window, process, log, destination):
     assert "file-threads-3" in layout() or "attachment-threads-3" in layout(), "fichier absent du fil"
     t.capture("fil")
 
-    # La saisie du salon écrit dans le fil, sans viser de réponse.
+    # The composer of the room writes in the thread, without targeting a reply.
     t.send_in_thread("Je confirme", "threads-0")
     t.capture("envoi")
-    # Brouillon propre au fil, puis retour : celui du salon revient.
+    # Draft of the thread's own, then back: that of the room returns.
     t.type("Brouillon du fil")
     f.click("thread-back")
     t.closed("la flèche ne ramène pas au salon")
@@ -208,7 +208,7 @@ def conversation(window, process, log, destination):
     assert t.threads()["placeholder"] == room_placeholder, t.threads()["placeholder"]
     assert t.threads()["drafts"].get("$threads-0") == "Brouillon du fil", t.threads()["drafts"]
 
-    # Le menu Fils liste les fils, le plus récemment actif en haut.
+    # The Threads menu lists the threads, the most recently active at the top.
     f.click("header-threads")
     f.wait(lambda: t.threads()["menu"] and "threads-menu" in layout(), "le bouton Fils n'ouvre pas le menu")
     f.wait(lambda: all(f"thread-row-{r}" in layout() for r in ("threads-0", "threads-ancien")),
@@ -224,14 +224,14 @@ def conversation(window, process, log, destination):
     t.opened("threads-0", "le menu n'ouvre pas le fil")
     f.wait(lambda: t.threads()["composer"] == "Brouillon du fil", "le brouillon du fil est perdu")
     assert not t.threads()["menu"], "le menu reste ouvert sur le fil"
-    # Échap revient au salon.
+    # Escape goes back to the room.
     f.click("composer-input")
     f.key("ctrl+a")
     f.key("BackSpace")
     f.key("Escape")
     t.closed("Échap ne ramène pas au salon")
 
-    # Le menu ouvre aussi le vieux fil, dont le départ n'est pas chargé.
+    # The menu also opens the old thread, whose root is not loaded.
     f.click("header-threads")
     f.wait(lambda: "thread-row-threads-ancien" in layout(), "vieux fil absent du menu")
     f.click("thread-row-threads-ancien")
@@ -240,7 +240,7 @@ def conversation(window, process, log, destination):
     f.click("thread-room-link")
     t.closed("« # Général » ne ramène pas au salon")
 
-    # Répondre : dans le fil pour un message de fil, citation sinon.
+    # Reply: in the thread for a message of a thread, a quote otherwise.
     f.wait(lambda: "composer-input" in layout(), "saisie absente")
     f.click("composer-input")
     f.key("ctrl+a")
@@ -259,7 +259,8 @@ def conversation(window, process, log, destination):
     t.capture("saisie-ordinaire")
     t.cancel()
 
-    # Le résumé sous le départ ouvre le fil. On remonte en haut du salon.
+    # The summary under the root opens the thread. Scroll up to the top of the
+    # room.
     lst = f.bounds("chat-message-list")
     f.point(lst[0] + lst[2] / 2, lst[1] + lst[3] / 2)
     for _ in range(40):
@@ -272,7 +273,7 @@ def conversation(window, process, log, destination):
     f.click("thread-summary-threads-0")
     t.opened("threads-0", "le résumé n'ouvre pas le fil")
 
-    # Dans le fil, Répondre à une réponse la cite et reste dans le fil.
+    # In the thread, Reply on a reply quotes it and stays in the thread.
     t.reveal("message-actions-row-threads-2", parent="thread-dive")
     t.reply_to("threads-2")
     t.send_in_thread("Bien vu", "threads-0", reply="$threads-2")
@@ -291,22 +292,24 @@ def separate(window, process, log, destination):
         assert f"message-threads-{i}" not in layout(), f"réponse de fil restée dans le salon : threads-{i}"
     assert not any(k.startswith("thread-tag-") for k in layout()), "nom de fil dans le salon en Fils à part"
     f.wait(lambda: "thread-summary-threads-0" in layout(), "résumé absent sous le départ")
-    # Lu jusqu'à ma réponse : la dernière d'Alex est nouvelle, le vieux fil me mentionne.
+    # Read up to the user's own reply: the last one from Alex is new, the old thread
+    # mentions the user.
     f.wait(lambda: "thread-badge-summary-threads-0" in layout(), "pastille « 1 nouvelle » absente du résumé")
     f.wait(lambda: "header-threads-unread" in layout(), "point des fils suivis absent de l'en-tête")
     rows = {r["root"]: r for r in t.threads()["rows"]}
     assert rows["$threads-0"]["unread"] == 1 and rows["$threads-0"]["followed"], rows
     assert rows["$threads-ancien"]["mention"] and rows["$threads-ancien"]["followed"], rows
     before = t.threads()["markers"]["$threads-0"]
-    # Le résumé est un tiroir collé sous la bulle, à sa largeur.
+    # The summary is a drawer set against the bottom of the bubble, at its
+    # width.
     card, bubble = layout()["thread-summary-threads-0"], layout()["bubble-threads-0"]
-    # (bordure d’1 px de la carte non comptée par sa sonde)
+    # (1 px border of the card not counted by its probe)
     assert abs(card[0] - bubble[0]) <= 1 and abs(card[2] - bubble[2]) <= 2, \
         f"carte de résumé décalée de sa bulle : {card} / {bubble}"
     assert abs(card[1] - (bubble[1] + bubble[3])) <= 1, f"tiroir décollé de sa bulle : {card} / {bubble}"
     t.capture("salon")
 
-    # Ouvrir le fil le lit ; « Nouveau » précède la réponse d'Alex.
+    # Opening the thread reads it; "New" comes before Alex's reply.
     f.click("thread-summary-threads-0")
     t.opened("threads-0", "le résumé n'ouvre pas le fil")
     f.wait(lambda: all(f"message-threads-{i}" in layout() for i in (3, 5)), "réponse absente du fil")
@@ -318,7 +321,7 @@ def separate(window, process, log, destination):
            "le fil ouvert reste non lu")
     t.capture("fil")
 
-    # « Suivi » se bascule et s'enregistre.
+    # "Following" toggles and is saved.
     f.click("thread-follow-threads-0")
     f.wait(lambda: t.threads()["follow"].get("$threads-0") is False, "« Suivi » ne désactive pas le suivi")
     f.wait(lambda: f.load("preferences.json").get("thread_follow", {}).get("$threads-0") is False,
@@ -326,7 +329,7 @@ def separate(window, process, log, destination):
     f.click("thread-follow-threads-0")
     f.wait(lambda: t.threads()["follow"].get("$threads-0") is True, "« Suivre » ne réactive pas le suivi")
 
-    # Une pièce jointe envoyée depuis le fil part dans le fil.
+    # An attachment sent from the thread goes to the thread.
     sequence = 0
 
     def command(**value):
@@ -352,7 +355,7 @@ def separate(window, process, log, destination):
     command(op="finish", ok=True)
     f.wait(lambda: not f.status()["attachments"]["files"], "l'envoi de la pièce jointe ne s'achève pas")
 
-    # Retour, puis Répondre à Sam lance un fil sur son message.
+    # Back, then Reply to Sam starts a thread on that message.
     f.click("thread-back")
     t.closed("la flèche ne ramène pas au salon")
     t.press_reply("threads-4")
@@ -365,13 +368,13 @@ def separate(window, process, log, destination):
     time.sleep(0.4)
     assert not any(k.startswith("message-pending-") for k in layout()), "envoi au fil affiché dans le salon"
 
-    # Répondre au départ d'un fil y retourne.
+    # Replying to the root of a thread goes back to it.
     t.press_reply("threads-0")
     t.opened("threads-0", "Répondre au départ n'ouvre pas son fil")
     f.click("thread-back")
     t.closed("la flèche ne ramène pas au salon")
 
-    # Onglets du menu.
+    # Tabs of the menu.
     f.click("header-threads")
     f.wait(lambda: "thread-badge-row-threads-ancien" in layout(), "« @ toi » absent du vieux fil")
     t.capture("menu")
@@ -384,13 +387,13 @@ def separate(window, process, log, destination):
            "l'onglet Suivis doit garder les fils suivis")
     f.click("threads-tab-all")
     f.wait(lambda: t.threads()["filter"] == "All", "l'onglet Tous ne revient pas")
-    # Un clic hors du menu le ferme, sans rouvrir.
+    # A click outside the menu closes it, without opening it again.
     chat = layout()["chat-message-list"]
     f.point(chat[0] + 40, chat[1] + chat[3] - 40)
     f.xdo("click", 1)
     f.wait(lambda: not t.threads()["menu"] and "threads-menu" not in layout(), "le clic extérieur laisse le menu")
 
-    # Fenêtre étroite : le fil occupe toujours la carte de conversation.
+    # Narrow window: the thread still takes the conversation card.
     f.click("header-threads")
     f.wait(lambda: "thread-row-threads-ancien" in layout(), "menu absent")
     f.click("thread-row-threads-ancien")
@@ -417,10 +420,10 @@ def dive(window, process, log, destination):
         f"pastille mal placée : {pill} / {view}"
     time.sleep(0.6)
     t.capture("pastille")
-    # Le départ est un message comme dans le salon, sans son résumé.
+    # The root is a message like in the room, without its summary.
     t.reveal("message-threads-0", parent="thread-dive")
     assert inside(layout(), "message-threads-0", "thread-root-threads-0"), "départ hors de sa carte"
-    # Deux images de Lou à la suite : un album, qui ouvre la galerie.
+    # Two pictures from Lou in a row: an album, which opens the gallery.
     t.reveal("album-cell-threads-album", parent="thread-dive")
     assert "album-threads-2" in layout() and inside(layout(), "album-threads-2", "thread-dive"), \
         "les deux images du fil ne forment pas un album"
@@ -430,7 +433,7 @@ def dive(window, process, log, destination):
     f.key("Escape")
     f.wait(lambda: f.status()["gallery"] is None, "Échap ne ferme pas la galerie")
     assert t.threads()["open"] == "$threads-0", "fermer la galerie a fermé le fil"
-    # Une citation mène à son message dans le fil, pas dans le salon.
+    # A quote leads to its message in the thread, not in the room.
     t.reveal("reply-threads-3", parent="thread-dive")
     view = layout()["thread-dive"]
     f.click("reply-threads-3", parent="thread-dive")
@@ -451,7 +454,7 @@ def compact(window, process, log, destination):
         key = f"thread-summary-{message}"
         t.reveal(key)
         box, bubble = layout()[key], layout()[f"bubble-{message}"]
-        # Bordure d'1 px de la carte non comptée par sa sonde.
+        # 1 px border of the card not counted by its probe.
         assert box[2] <= bubble[2] + 2, f"carte de {message} plus large que sa bulle : {box} / {bubble}"
         assert abs(box[1] - (bubble[1] + bubble[3])) <= 1, f"tiroir de {message} décollé de sa bulle : {box} / {bubble}"
         if mine:
@@ -460,8 +463,8 @@ def compact(window, process, log, destination):
             assert abs(box[0] - bubble[0]) <= 1, f"{message} : carte pas à gauche"
         return box, bubble
 
-    # Ma capture en portrait : icône et « 2 » ; la question de Sam :
-    # « 1 réponse » ; le départ de Camille garde la carte complète.
+    # The user's portrait capture: icon and "2"; Sam's question: "1 reply";
+    # Camille's root keeps the full card.
     portrait, image = card("threads-portrait", True)
     assert image[2] < 120, f"vignette en portrait inattendue : {image}"
     card("threads-court", False)

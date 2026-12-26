@@ -16,8 +16,10 @@ import org.json.JSONObject
 class MainActivity : TauriActivity() {
 
   companion object {
-    /** Interface vivante (WebView créé) : c'est elle qui notifie, avec le
-     *  texte déchiffré ; le service ntfy ne prend le relais que sans elle. */
+    /**
+     * Live interface (WebView created): it shows the notifications, with the
+     * decrypted text; the ntfy service only takes over without it.
+     */
     @Volatile var vivante = false
     @Volatile var auPremierPlan = false
     private const val DEMANDE_NOTIFICATIONS = 4243
@@ -27,23 +29,25 @@ class MainActivity : TauriActivity() {
   private var voiceAudioReceiver: BroadcastReceiver? = null
   private var cachedWebView: WebView? = null
   private var mediaChromeClient: MediaWebChromeClient? = null
-  /** Appels à rejouer dans la page dès qu'elle est prête (toucher d'une
-   *  notification, réponse tapée dedans). */
+  /**
+   * Calls replayed in the page once it is ready (tapped notification, reply
+   * typed in it).
+   */
   private val enAttente = ArrayList<String>()
   private var rejeuEnCours = false
-  /** Liens d'invitation à confier à la page (`window.__SION_LIEN__`), posé
-   *  même sans session : c'est l'écran d'inscription qui les attend. */
+  /**
+   * Invitation links for the page (`window.__SION_LIEN__`), set even without a
+   * session: the sign-up screen waits for them.
+   */
   private val liensEnAttente = ArrayList<String>()
   private var rejeuLiensEnCours = false
   private val partageRecu = PartageRecu(this)
 
-  // Le pont `__SION__` doit être posé AVANT le chargement de la page : un
-  // objet ajouté ensuite n'apparaît qu'au chargement suivant. Posé par un
-  // `post` qui cherchait le WebView, il arrivait trop tard dans la version
-  // de publication (plus rapide que celle de dev) : plus de contrôle du
-  // micro — entrée en vocal sans autorisation, plantage de libwebrtc — ni de
-  // push, pour toute la session (beta 4, 30/09). wry appelle ce crochet à la
-  // création du WebView, avant de charger la page.
+  // The `__SION__` bridge must be set BEFORE the page loads: an object added
+  // later only appears at the next load. Set too late, the page had no
+  // microphone control and no push for the whole session, and joining a call
+  // without the permission crashed libwebrtc. wry calls this hook when the
+  // WebView is created, before loading the page.
   override fun onWebViewCreate(webView: WebView) {
     super.onWebViewCreate(webView)
     cachedWebView = webView
@@ -56,8 +60,8 @@ class MainActivity : TauriActivity() {
       { mediaChromeClient?.backCallback?.handleOnBackPressed() },
     ), "__SION_NAVIGATION__")
     webView.settings.mediaPlaybackRequiresUserGesture = false
-    // Wry pose son WebChromeClient APRÈS ce crochet : l'envelopper au tour
-    // suivant, sinon il écraserait notre client.
+    // wry sets its WebChromeClient AFTER this hook: wrap it on the next turn,
+    // or it would overwrite ours.
     webView.post {
       webView.webChromeClient?.let { original ->
         mediaChromeClient = MediaWebChromeClient(this, webView, original).also {
@@ -69,11 +73,11 @@ class MainActivity : TauriActivity() {
   }
 
   override fun onCreate(savedInstanceState: Bundle?) {
-    // Avant Tauri : le moteur Matrix fait ses premières requêtes dès le
-    // démarrage, et la voix a besoin de WebRTC côté Java.
+    // Before Tauri: the Matrix core sends its first requests at startup, and
+    // voice needs WebRTC on the Java side.
     SionNatif.initialiser(applicationContext)
-    // Avant Tauri aussi : son module de notifications lit l'intention au
-    // chargement, quand la page n'écoute pas encore.
+    // Before Tauri too: its notification module reads the intent when it loads,
+    // before the page listens.
     if (savedInstanceState == null) {
       reprendreNotificationInterface(intent)
       transmettreLien(intent)
@@ -82,16 +86,16 @@ class MainActivity : TauriActivity() {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
     vivante = true
-    // Android 13+ : sans cette autorisation, aucune notification — ni
-    // message, ni appel en cours (29/09 : jamais demandée).
+    // Android 13+: without this permission there is no notification at all,
+    // neither for messages nor for the current call.
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
       checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
     ) {
       requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), DEMANDE_NOTIFICATIONS)
     }
 
-    // Navigation demandée par une notification, une fois le WebView là
-    // (le pont `__SION__`, lui, est posé dans `onWebViewCreate`).
+    // Navigation asked for by a notification, once the WebView is there (the
+    // `__SION__` bridge is set in `onWebViewCreate`).
     window.decorView.post(object : Runnable {
       override fun run() {
         val webView = cachedWebView ?: findWebView()
@@ -144,11 +148,9 @@ class MainActivity : TauriActivity() {
     return super.dispatchKeyEvent(event)
   }
 
-  // Plus de court-circuit de onPause/onStop pendant un appel : il gardait le
-  // WebView éveillé pour la voix JS (1.x). La voix vit désormais en Rust,
-  // tenue par le service d'appel ; ce contournement (réflexion, reprise
-  // forcée du WebView pendant l'arrêt) coïncidait avec des plantages du
-  // WebView à l'extinction de l'écran en plein appel (29/09).
+  // onPause/onStop run normally during a call: the voice lives in Rust, held by
+  // the call service, and keeping the WebView awake crashed it when the screen
+  // turned off.
 
   override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
     super.onRequestPermissionsResult(requestCode, permissions, grantResults)
@@ -196,8 +198,10 @@ class MainActivity : TauriActivity() {
     transmettrePartage(intent)
   }
 
-  /** « Partager » vers Sion : la page demande dans quel salon. L'application
-   *  d'origine peut être lente à répondre, d'où le fil à part. */
+  /**
+   * "Share" to Sion: the page asks which room. The original application may be
+   * slow to answer, hence the separate thread.
+   */
   private fun transmettrePartage(intent: Intent?) {
     if (intent == null || depuisRecentes(intent)) return
     if (intent.action != Intent.ACTION_SEND && intent.action != Intent.ACTION_SEND_MULTIPLE) return
@@ -208,12 +212,12 @@ class MainActivity : TauriActivity() {
   }
 
   /**
-   * Invitation à créer un compte : `https://join.sionchat.fr/inscription#…`
-   * (App Links, `web/join/.well-known/assetlinks.json`) ou
-   * `sion:inscription?…`. La page la lit par le cœur Rust, qui refuse tout
-   * autre lien. Ou retour du navigateur après une connexion sur la page du
-   * serveur : `fr.sionchat.join.sion:/retour?…`. Jamais journalisés : le token
-   * crée un compte, le code de retour ouvre une session.
+   * Invitation to create an account: `https://join.sionchat.fr/inscription#…`
+   * (App Links, `web/join/.well-known/assetlinks.json`) or
+   * `sion:inscription?…`. The page reads it through the Rust core, which
+   * refuses any other link. Or back from the browser after signing in on the
+   * page of the server: `fr.sionchat.join.sion:/retour?…`. Never logged: the
+   * token creates an account, the return code opens a session.
    */
   private fun transmettreLien(intent: Intent?) {
     if (intent == null || depuisRecentes(intent) || intent.action != Intent.ACTION_VIEW) return
@@ -252,9 +256,11 @@ class MainActivity : TauriActivity() {
     webView.post(poller)
   }
 
-  /** Relancé depuis les applis récentes, Android redonne l'intention
-   *  d'origine, extras compris : une notification déjà traitée (une réponse
-   *  déjà envoyée !) ne doit pas l'être une seconde fois. */
+  /**
+   * Restarted from the recent applications, Android hands over the original
+   * intent, extras included: a notification already handled (a reply already
+   * sent!) must not be handled twice.
+   */
   private fun depuisRecentes(intent: Intent) =
     intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
 
@@ -263,7 +269,7 @@ class MainActivity : TauriActivity() {
     val roomId = intent.getStringExtra("open_room_id") ?: return
     android.util.Log.i("SionPush", "handleNotificationIntent: roomId=$roomId")
     intent.removeExtra("open_room_id")
-    // Jusqu'au message lui-même, pas seulement le salon.
+    // Down to the message itself, not only the room.
     val eventId = intent.getStringExtra("open_event_id")
     intent.removeExtra("open_event_id")
 
@@ -275,12 +281,11 @@ class MainActivity : TauriActivity() {
   }
 
   /**
-   * Notification posée par l'interface (`tauri-plugin-notification`),
-   * touchée ou répondue. Le module la transmet à la page par un événement,
-   * sans le garder : appli fermée, la page n'écoutait pas encore, et le
-   * toucher n'ouvrait rien — une réponse tapée dans la notification se
-   * perdait. Lue ici, retirée de l'intention pour que le module ne la
-   * transmette pas en double, puis rejouée dans la page une fois prête.
+   * Notification posted by the interface (`tauri-plugin-notification`), tapped
+   * or replied to. The module forwards it to the page as an event, without
+   * keeping it: with the application closed, the page was not listening yet,
+   * and a typed reply was lost. Read here, removed from the intent so that the
+   * module does not forward it twice, then replayed in the page once ready.
    */
   private fun reprendreNotificationInterface(intent: Intent?) {
     if (intent == null || depuisRecentes(intent)) return
@@ -309,7 +314,7 @@ class MainActivity : TauriActivity() {
     }
   }
 
-  /** Rejoue `appel` dans la page dès que ses points d'entrée existent. */
+  /** Replays `appel` in the page as soon as its entry points exist. */
   private fun appelerPage(appel: String) {
     enAttente.add(appel)
     rejouer()

@@ -1,48 +1,48 @@
-// Memeboard — de courtes vidéos qui surgissent par-dessus l'écran de tout le
-// salon vocal, jeux compris.
+// Memeboard: short videos that pop up for the whole voice room.
 //
-// Calquée sur la soundboard, dont elle partage le salon Matrix : les memes y
-// sont des messages `m.video` (ou `m.image` pour un GIF) marqués
-// `com.sion.meme`, que la soundboard — qui ne lit que les `m.audio` — ignore.
-// Mêmes invitations, même modération, aucun salon de plus à créer.
+// Built like the soundboard, whose Matrix room it shares: the memes are
+// `m.video` messages (or `m.image` for a GIF) marked `com.sion.meme`, which the
+// soundboard, reading only `m.audio`, ignores. Same invitations, same
+// moderation, no extra room to create.
 //
-// Le déclenchement passe par le canal de données de la voix, comme la
-// soundboard. Le meme s'affiche dans Sion, au premier plan seulement
-// (`useMemePopStore`) ; l'import (découpe, réencodage) se fait dans le client
-// bureau (GPUI).
-import { findSoundboardRoom, getMatrixClient, mxcToHttp } from "./matrixService";
+// They are triggered through the data channel of the voice, like the
+// soundboard. The meme shows inside Sion, in the foreground only
+// (`useMemePopStore`); the import (cut, re-encoding) is done in the desktop
+// client (GPUI).
+import { findSoundboardRoom } from "./matrixService";
 import * as core from "./matrixCore";
-import { moteurRust } from "./moteur";
 import { urlMeme } from "./memeCache";
-import { fetchSoundboardMessages } from "./soundboardService";
 import {
   bytesToB64,
   extendVoiceNativeSoundboardBadge,
   voiceNativePublishData,
 } from "./voiceNativeService";
 import { useAppStore } from "../stores/useAppStore";
+import { useAuthStore } from "../stores/useAuthStore";
+import { useMatrixStore } from "../stores/useMatrixStore";
 import { useSettingsStore } from "../stores/useSettingsStore";
 import { normaliserCategorie } from "../utils/categories";
 
 export const MEMEBOARD_TOPIC = "sion-memeboard";
-const NAMESPACE = "com.sion.meme";
 
-/** Durée maximale d'un meme — la même borne qu'impose Rust à l'affichage. */
+/** Longest duration of a meme: the same limit Rust imposes on the display. */
 export const MEME_DUREE_MAX_MS = 10_000;
 
-/** Délai minimal entre deux memes d'une même personne. Appliqué à l'envoi ET
- *  à la réception : un client modifié ne peut pas inonder les autres. */
+/**
+ * Shortest delay between two memes of the same person. Applied when sending AND
+ * when receiving: a modified client cannot flood the others.
+ */
 export const MEME_DELAI_MS = 5_000;
 
 export interface MemeEntry {
   eventId: string;
   mxcUrl: string;
-  /** Aperçu animé (WebP) pour la grille ; image fixe à défaut. */
+  /** Animated preview (WebP) for the grid; still picture otherwise. */
   apercuMxc: string | null;
   label: string;
   category: string;
   emoji: string | null;
-  /** Multiplicateur de volume propre au meme, 1 = niveau d'origine. */
+  /** Volume multiplier of the meme itself, 1 = original level. */
   gain: number;
   durationMs: number | null;
   largeur: number | null;
@@ -51,99 +51,29 @@ export interface MemeEntry {
   timestamp: number;
 }
 
-interface ContenuMeme {
-  msgtype?: string;
-  body?: string;
-  url?: string;
-  info?: {
-    duration?: number;
-    w?: number;
-    h?: number;
-    thumbnail_url?: string;
-  };
-  [NAMESPACE]?: {
-    label?: string;
-    category?: string;
-    emoji?: string | null;
-    gain_pct?: number;
-  };
-  "m.relates_to"?: { rel_type?: string };
-}
-
-function lireMeme(ev: {
-  getId: () => string | undefined;
-  getContent: () => ContenuMeme;
-  getSender: () => string | null;
-  getTs: () => number;
-}): MemeEntry | null {
-  const id = ev.getId();
-  if (!id) return null;
-  const contenu = ev.getContent();
-  const meta = contenu[NAMESPACE];
-  if (!meta || !contenu.url?.startsWith("mxc://")) return null;
-  if (contenu["m.relates_to"]?.rel_type === "m.replace") return null;
-  const gain = typeof meta.gain_pct === "number" && Number.isFinite(meta.gain_pct)
-    ? Math.max(0, Math.min(3, meta.gain_pct / 100))
-    : 1;
-  return {
-    eventId: id,
-    mxcUrl: contenu.url,
-    apercuMxc: contenu.info?.thumbnail_url ?? null,
-    label: meta.label || contenu.body || "meme",
-    category: normaliserCategorie(meta.category),
-    emoji: meta.emoji || null,
-    gain,
-    durationMs: contenu.info?.duration ?? null,
-    largeur: contenu.info?.w ?? null,
-    hauteur: contenu.info?.h ?? null,
-    senderId: ev.getSender() || "",
-    timestamp: ev.getTs() || 0,
-  };
-}
-
-/** Tous les memes du salon, du plus récent au plus ancien. */
+/** All the memes of the room, newest first. */
 export async function listMemes(): Promise<MemeEntry[]> {
-  if (moteurRust()) {
-    const salon = await findSoundboardRoom("vocal");
-    if (!salon) return [];
-    return (await core.memes(salon)).map((m) => ({ ...m, category: normaliserCategorie(m.category) }));
-  }
-  const client = getMatrixClient();
-  if (!client) return [];
-  const roomId = await findSoundboardRoom("vocal");
-  if (!roomId) return [];
-  const room = client.getRoom(roomId);
-  if (!room) return [];
-  const evenements = await fetchSoundboardMessages(client, room);
-  const memes: MemeEntry[] = [];
-  for (const ev of evenements) {
-    const meme = lireMeme(ev as never);
-    if (meme) memes.push(meme);
-  }
-  return memes.sort((a, b) => b.timestamp - a.timestamp);
+  const salon = await findSoundboardRoom("vocal");
+  if (!salon) return [];
+  return (await core.memes(salon)).map((m) => ({ ...m, category: normaliserCategorie(m.category) }));
 }
 
-/** URL que Rust rapatrie puis donne à ffmpeg — jamais passée à ffmpeg telle
- *  quelle, voir `lecteur_video::ramener_en_local`. */
+/** URL of a media; an mxc is resolved by the player itself. */
 export function urlMedia(mxc: string): string | null {
-  if (moteurRust()) {
-    // Le lecteur natif résout lui-même un mxc par le cœur.
-    return mxc;
-  }
-  return mxcToHttp(mxc);
+  return mxc;
 }
 
 async function jouerLocalement(source: string, gain: number, emetteur: string | null): Promise<void> {
-  // Pas de fenêtre système par-dessus les autres applis : le meme s'affiche
-  // dans Sion, au premier plan seulement. Depuis la mémoire (blob), la vidéo
-  // démarre en ~60 ms au lieu de 240 à 390 ms par l'adresse média (`memeCache`).
+  // The meme shows inside Sion, in the foreground only. From memory (blob), the
+  // video starts in ~60 ms instead of 240 to 390 ms through the media address
+  // (`memeCache`).
   const url = source.startsWith("mxc://") ? await urlMeme(source) : source;
   if (!url) return;
   const { useMemePopStore } = await import("../stores/useMemePopStore");
   useMemePopStore.getState().montrer({ url, volume: gain * useSettingsStore.getState().memeboardVolume, emetteur });
 }
 
-/** Dernier meme de chaque personne, pour le délai anti-rafale. */
+/** Last meme of each person, for the flood delay. */
 const derniers = new Map<string, number>();
 
 function tropTot(qui: string, maintenant = Date.now()): boolean {
@@ -153,9 +83,9 @@ function tropTot(qui: string, maintenant = Date.now()): boolean {
   return false;
 }
 
-/** Temps restant avant de pouvoir relancer un meme soi-même, en ms. */
+/** Time left before the user can start a meme again, in ms. */
 export function delaiRestantMs(maintenant = Date.now()): number {
-  const moi = getMatrixClient()?.getUserId() || "moi";
+  const moi = useMatrixStore.getState().currentUserId || "moi";
   const avant = derniers.get(moi);
   return avant === undefined ? 0 : Math.max(0, MEME_DELAI_MS - (maintenant - avant));
 }
@@ -164,24 +94,23 @@ const encodeur = new TextEncoder();
 const decodeur = new TextDecoder();
 
 /**
- * Déclenche un meme : chez soi, et chez tout le salon vocal.
+ * Triggers a meme: for oneself, and for the whole voice room.
  *
- * Rend faux quand le délai anti-rafale n'est pas écoulé — le panneau le dit
- * plutôt que de laisser croire à une panne.
+ * Returns false when the flood delay has not elapsed: the panel says so rather
+ * than suggesting a failure.
  */
 export async function declencherMeme(meme: MemeEntry): Promise<boolean> {
-  const client = getMatrixClient();
-  const moi = client?.getUserId() || "moi";
+  const moi = useMatrixStore.getState().currentUserId || "moi";
   if (tropTot(moi)) return false;
   const source = urlMedia(meme.mxcUrl);
   if (!source) throw new Error("URL du meme introuvable");
-  const nom = client?.getUser(moi)?.displayName || moi;
-  // Sa propre fenêtre d'abord : le réseau ne doit pas retarder celui qui
-  // appuie. Rust ignore la demande en sourdine.
+  const nom = useAuthStore.getState().credentials?.displayName || moi;
+  // One's own display first: the network must not delay the person who presses.
+  // Nothing is shown when deafened.
   await jouerLocalement(source, meme.gain, nom);
   if (useAppStore.getState().connectedVoiceChannel) {
-    // `emoji` et une durée toujours chiffrée : Rust en tire le badge 🎬 que
-    // l'émetteur se pose à lui-même, les pairs le posant de leur côté.
+    // `emoji` and a duration always as a number: Rust derives from them the 🎬
+    // badge that the sender sets on itself, the peers setting it on their side.
     const paquet = encodeur.encode(JSON.stringify({
       mxc: meme.mxcUrl,
       emoji: "🎬",
@@ -194,10 +123,10 @@ export async function declencherMeme(meme: MemeEntry): Promise<boolean> {
 }
 
 /**
- * Meme reçu d'un pair par le canal de données.
+ * Meme received from a peer through the data channel.
  *
- * En sourdine, rien du tout — ni image ni son : Rust le vérifie aussi, mais
- * inutile de rapatrier la vidéo pour rien.
+ * Deafened, nothing at all, neither picture nor sound: no need to fetch the
+ * video for nothing.
  */
 export async function recevoirMeme(payload: Uint8Array, emetteur: string, nom: string): Promise<void> {
   const reglages = useSettingsStore.getState();
@@ -216,38 +145,32 @@ export async function recevoirMeme(payload: Uint8Array, emetteur: string, nom: s
     ? Math.max(0, Math.min(3, donnees.gain))
     : 1;
   await jouerLocalement(source, gain, nom);
-  // Le rond de l'expéditeur s'anime dans la liste du salon, comme pour un son.
+  // The ring of the sender is animated in the list of the room, as for a sound.
   const duree = typeof donnees.duration === "number" ? donnees.duration : MEME_DUREE_MAX_MS;
   void extendVoiceNativeSoundboardBadge(emetteur, Math.min(duree, MEME_DUREE_MAX_MS), "🎬")
     .catch(() => { /* badge accessoire */ });
 }
 
-/** Renomme un meme ou change son emoji — cœur Rust seulement. */
+/** Renames a meme or changes its emoji. */
 export async function modifierMeme(eventId: string, label: string, emoji: string | null, categorie?: string): Promise<void> {
-  if (!moteurRust()) throw new Error("Édition des memes réservée au moteur Rust");
   return core.modifierMeme(eventId, label, emoji, categorie === undefined ? undefined : normaliserCategorie(categorie), await bibliothequeRequise());
 }
 
-/** Supprime un meme (rédaction Matrix) — l'auteur, ou un modérateur. */
+/** Deletes a meme (Matrix redaction): the author, or a moderator. */
 export async function supprimerMeme(eventId: string): Promise<void> {
-  if (moteurRust()) {
-    return core.supprimerDuSoundboard(eventId, await bibliothequeRequise());
-  }
-  const client = getMatrixClient();
-  if (!client) throw new Error("Matrix client not initialized");
-  const roomId = await findSoundboardRoom("vocal");
-  if (!roomId) throw new Error("Soundboard room not created");
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  await (client as any).redactEvent(roomId, eventId);
+  return core.supprimerDuSoundboard(eventId, await bibliothequeRequise());
 }
 
-/** Retire tous les memes à l'écran — la memeboard vient d'être coupée. */
+/**
+ * Removes all the memes from the screen: the memeboard has just been turned
+ * off.
+ */
 export async function arreterMemes(): Promise<void> {
   const { useMemePopStore } = await import("../stores/useMemePopStore");
   useMemePopStore.getState().vider();
 }
 
-/** Réservé aux tests : oublie les délais anti-rafale. */
+/** For the tests only: forgets the flood delays. */
 export function __reinitialiserDelais(): void {
   derniers.clear();
 }

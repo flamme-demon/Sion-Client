@@ -1,17 +1,16 @@
-//! Écart entre l'horloge locale et celle du serveur — port de
-//! `src/services/serverClock.ts`.
+//! Difference between the local clock and that of the server.
 //!
-//! Mesuré sur l'en-tête HTTP `Date` d'une réponse du serveur, JAMAIS sur
-//! l'horodatage d'un événement : un vieil événement ne dit rien de l'heure
-//! courante. Seule exception, à sens unique : un événement daté dans le futur
-//! prouve un retard local. Sert à juger l'expiration des participants vocaux —
-//! une horloge fausse vidait sinon la liste (cas réel du 29/07/2026).
+//! Measured on the HTTP `Date` header of an answer of the server, NEVER on the
+//! date of an event: an old event says nothing about the current time. One
+//! exception, one way only: an event dated in the future proves that the local
+//! clock is late. Used to judge the expiry of the call participants, whose list
+//! a wrong clock would otherwise empty.
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-/// En deçà, l'écart est du bruit (l'en-tête `Date` est à la seconde).
+/// Below this, the difference is noise (the `Date` header is to the second).
 pub(crate) const TOLERANCE_MS: i64 = 5 * 60 * 1000;
-/// Une mesure se refait au bout de dix minutes.
+/// A measure is taken again after ten minutes.
 const VALIDITE: Duration = Duration::from_secs(10 * 60);
 
 pub(crate) fn maintenant_local() -> i64 {
@@ -20,9 +19,9 @@ pub(crate) fn maintenant_local() -> i64 {
 
 #[derive(Default)]
 pub(crate) struct Horloge {
-    /// (écart local − serveur en ms, instant de la mesure)
+    /// (local − server difference in ms, time of the measure)
     mesure: Mutex<Option<(i64, Instant)>>,
-    /// Retard local prouvé par un horodatage futur (négatif), à défaut de mesure.
+    /// Local delay proved by a future date (negative), for lack of a measure.
     retard_prouve: Mutex<i64>,
 }
 
@@ -34,7 +33,8 @@ impl Horloge {
         }
     }
 
-    /// L'heure du serveur, estimée — l'heure locale si l'écart est faible.
+    /// Estimated time of the server; the local time when the difference is
+    /// small.
     pub fn maintenant_serveur(&self) -> i64 {
         let ecart = self.ecart_ms();
         let local = maintenant_local();
@@ -45,7 +45,8 @@ impl Horloge {
         }
     }
 
-    /// Écart arrondi à la minute, 0 sous la tolérance (bandeau de l'interface).
+    /// Difference rounded to the minute, 0 within the tolerance (banner of the
+    /// interface).
     pub fn ecart_minutes(&self) -> i64 {
         let ecart = self.ecart_ms();
         if ecart.abs() > TOLERANCE_MS {
@@ -55,8 +56,8 @@ impl Horloge {
         }
     }
 
-    /// Un horodatage serveur plus avancé que l'horloge locale (au-delà de la
-    /// tolérance) prouve un retard local.
+    /// A server date ahead of the local clock (beyond the tolerance) proves a
+    /// local delay.
     pub fn noter_horodatage(&self, ts: i64) {
         if ts <= 0 {
             return;
@@ -80,12 +81,12 @@ impl Horloge {
         }
     }
 
-    /// Mesure l'écart sur `GET /_matrix/client/versions`. Hors ligne : on
-    /// garde la mesure précédente.
+    /// Measures the difference on `GET /_matrix/client/versions`. Offline: the
+    /// previous measure is kept.
     pub async fn sonder(&self, base: &str) {
         let url = format!("{}/_matrix/client/versions", base.trim_end_matches('/'));
         let avant = maintenant_local();
-        let Ok(reponse) = matrix_sdk::reqwest::Client::new().get(&url).send().await else { return };
+        let Ok(reponse) = crate::gestion::client_http().get(&url).send().await else { return };
         let apres = maintenant_local();
         let Some(date) = reponse.headers().get(matrix_sdk::reqwest::header::DATE) else { return };
         let Ok(date) = date.to_str() else { return };
@@ -103,14 +104,14 @@ mod tests {
     fn sous_la_tolerance_on_garde_l_heure_locale() {
         let h = Horloge::default();
         let t = maintenant_local();
-        h.enregistrer(t, t, t - 60_000); // une minute : du bruit
+        h.enregistrer(t, t, t - 60_000); // one minute: noise
         assert_eq!(h.ecart_minutes(), 0);
         assert!((h.maintenant_serveur() - maintenant_local()).abs() < 1000);
     }
 
     #[test]
     fn horloge_en_avance_de_dix_heures_corrigee() {
-        // Le cas de pierre, 29/07/2026 : horloge locale +10 h.
+        // Local clock ten hours ahead.
         let h = Horloge::default();
         let t = maintenant_local();
         let dix_heures = 10 * 3600 * 1000;
@@ -124,7 +125,7 @@ mod tests {
         let h = Horloge::default();
         h.noter_horodatage(maintenant_local() + 2 * 3600 * 1000);
         assert_eq!(h.ecart_minutes(), -120);
-        // Un vieil événement ne prouve rien.
+        // An old event proves nothing.
         let h2 = Horloge::default();
         h2.noter_horodatage(maintenant_local() - 30 * 24 * 3600 * 1000);
         assert_eq!(h2.ecart_minutes(), 0);

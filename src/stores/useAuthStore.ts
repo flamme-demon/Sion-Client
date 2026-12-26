@@ -6,17 +6,15 @@ import { useAdminStore } from "./useAdminStore";
 import { useBienvenueStore } from "./useBienvenueStore";
 import { useRecentEmojisStore } from "./useRecentEmojisStore";
 import { oublierReglagesDuCompte } from "./useSettingsStore";
-import { mirrorSessionToAppData } from "../services/sessionPersist";
-import { moteurRust } from "../services/moteur";
 import { viderCachesRendusMessages } from "../utils/cacheRendusMessages";
 import { codeErreur, nomServeur, phraseErreur, type DemandeCompte } from "../services/entree";
 
-const STORAGE_KEY = "sion_auth_credentials";
-/** Moteur Rust : clé distincte, sans jeton (il reste dans le cœur), jamais
- *  recopiée hors de la webview (`sessionPersist` ne connaît que la clé JS).
- *  En développement, les deux moteurs partagent le même `localStorage`. */
+/**
+ * Only the identifiers of the interface, without a token (it stays in the
+ * core), never copied out of the webview.
+ */
 const STORAGE_KEY_RUST = "sion_auth_credentials_rust";
-const cleStockage = () => (moteurRust() ? STORAGE_KEY_RUST : STORAGE_KEY);
+const cleStockage = () => (STORAGE_KEY_RUST);
 
 // Module-level password cache for UIA callback during cross-signing bootstrap
 // NEVER persisted — only kept in memory during the login flow
@@ -24,12 +22,12 @@ let cachedLoginPassword: string | null = null;
 export function getCachedLoginPassword(): string | null { return cachedLoginPassword; }
 export function clearCachedLoginPassword(): void { cachedLoginPassword = null; }
 
-// Déconnexion en cours (appel quitté, push retiré, puis session fermée) : une
-// nouvelle connexion l'attend, sinon cette fermeture tomberait sur elle.
+// Sign-out in progress (call left, push removed, then session closed): a new
+// sign-in waits for it, or this closing would fall on it.
 let deconnexionEnCours: Promise<void> = Promise.resolve();
 
-// Connexion par le QR code d'un autre appareil : la vérification est lancée
-// d'elle-même dès que le cœur sait l'appareil non vérifié.
+// Sign-in with the QR code of another device: the verification starts by itself
+// as soon as the core knows that the device is not verified.
 let verificationApresConnexion = false;
 export function consommerVerificationApresConnexion(): boolean {
   const v = verificationApresConnexion;
@@ -42,26 +40,29 @@ interface AuthState {
   isLoading: boolean;
   error: string | null;
   recoveryKey: string | null; // Temporary, NOT persisted
-  /** Compte en attente de la validation d'un admin. */
+  /** Account waiting for the approval of an admin. */
   isSuspended: boolean;
-  /** Ce compte vient d'être créé ici : l'écran d'attente le dit. */
+  /** This account has just been created here: the waiting screen says so. */
   compteCree: boolean;
-  /** Moteur Rust : le trousseau du système n'a pas rendu la session (verrouillé,
-   *  pas encore prêt). Elle est intacte : on propose de réessayer plutôt que
-   *  de se reconnecter, ce qui créerait un nouvel appareil. */
+  /**
+   * The keyring of the system did not return the session (locked, not ready
+   * yet). It is intact: offer to try again rather than to sign in again, which
+   * would create a new device.
+   */
   keyringUnavailable: boolean;
 
   login: (homeserver: string, username: string, password: string) => Promise<void>;
-  /** Moteur Rust : connexion par le jeton lu dans le QR code d'un autre
-   *  appareil du compte (connexionQr.ts). */
+  /**
+   * Sign-in with the token read in the QR code of another device of the account
+   * (connexionQr.ts).
+   */
   loginJeton: (homeserver: string, jeton: string) => Promise<void>;
   register: (homeserver: string, demande: DemandeCompte) => Promise<void>;
-  /** Moteur Rust : entre par la page du serveur, ou d'un fournisseur. */
+  /** Enters through the page of the server, or of a provider. */
   entrerParNavigateur: (homeserver: string, fournisseur: { id?: string } | null, creer: boolean) => Promise<void>;
   checkSuspendedStatus: () => Promise<void>;
   restoreSession: () => Promise<void>;
   logout: () => void;
-  setLiveKitConfig: (url: string, apiKey: string, apiSecret: string) => void;
   updateCredentials: (partial: Partial<AuthCredentials>) => void;
   setRecoveryKey: (key: string) => void;
   clearError: () => void;
@@ -69,9 +70,6 @@ interface AuthState {
 
 function saveCredentials(credentials: AuthCredentials) {
   localStorage.setItem(cleStockage(), JSON.stringify(credentials));
-  // Mirror outside the webview profile so a localStorage purge
-  // doesn't force a re-login. Fire-and-forget; no-op on web.
-  if (!moteurRust()) void mirrorSessionToAppData();
 }
 
 function loadCredentials(): AuthCredentials | null {
@@ -86,24 +84,21 @@ function loadCredentials(): AuthCredentials | null {
 
 function clearCredentials() {
   localStorage.removeItem(cleStockage());
-  // Reflect the cleared state in the app-data mirror too (logout must not
-  // leave a stale session that re-hydrates on next boot).
-  if (!moteurRust()) void mirrorSessionToAppData();
 }
 
-/** Moteur Rust : identifiants de l'interface une fois le cœur connecté (après
- *  connexion, inscription ou reprise). Le jeton reste dans le cœur. */
+/**
+ * Identifiers of the interface once the core is connected (after signing in,
+ * signing up or resuming). The token stays in the core.
+ */
 async function identifiantsRust(homeserver: string | undefined, precedents: Partial<AuthCredentials> | null): Promise<AuthCredentials | null> {
   const { etatConnexion } = await import("../services/matrixCore");
   const etat = await etatConnexion();
-  // Hors ligne à la reprise : la session est gardée, on repart des derniers
-  // identifiants connus.
+  // Offline when resuming: the session is kept, start from the last known
+  // identifiers.
   const userId = etat.etat === "connecte" ? etat.utilisateur : precedents?.userId;
   if (!userId) return null;
-  // Des identifiants d'un AUTRE compte ne servent à rien ici — et leur nom
-  // d'affichage finirait poussé sur celui-ci (vu le 27/09 : le compte de test
-  // renommé du nom de la session JS, en développement où les deux moteurs
-  // partagent le même stockage).
+  // Identifiers of ANOTHER account are useless here, and their display name
+  // would end up pushed onto this one.
   if (precedents?.userId && precedents.userId !== userId) precedents = null;
   const deviceId = etat.etat === "connecte" ? etat.appareil : (precedents?.deviceId ?? "");
   const displayName = precedents?.displayName && precedents.displayName !== userId
@@ -122,8 +117,10 @@ async function identifiantsRust(homeserver: string | undefined, precedents: Part
 }
 
 export const useAuthStore = create<AuthState>((set, get) => {
-  /** Moteur Rust : entre par `travail`, puis ouvre la session. L'attente
-   *  d'une validation est lue avant d'afficher l'application. */
+  /**
+   * Enters through `travail`, then opens the session. Whether an approval is
+   * awaited is read before the application shows.
+   */
   const entrerRust = async (homeserver: string, motDePasse: string | null, creer: boolean, travail: () => Promise<void>) => {
     set({ isLoading: true, error: null });
     await deconnexionEnCours;
@@ -138,7 +135,7 @@ export const useAuthStore = create<AuthState>((set, get) => {
       if (creer) useBienvenueStore.getState().commencer(credentials.userId);
       set({ credentials, isLoading: false, isSuspended, compteCree: creer });
     } catch (err) {
-      // Abandonnée par la personne : rien à lui apprendre.
+      // Given up by the person: nothing to tell them.
       const annulee = codeErreur(err) === "M_SION_ANNULEE";
       set({ error: annulee ? null : mapMatrixError(err, homeserver, creer), isLoading: false });
       throw err;
@@ -154,48 +151,8 @@ export const useAuthStore = create<AuthState>((set, get) => {
   keyringUnavailable: false,
 
   login: async (homeserver, username, password) => {
-    if (moteurRust()) {
-      const core = await import("../services/matrixCore");
-      return entrerRust(homeserver, password, false, () => core.connecter(homeserver, username, password));
-    }
-    set({ isLoading: true, error: null });
-    await deconnexionEnCours;
-    try {
-      // Cache password for UIA callback during cross-signing bootstrap
-      cachedLoginPassword = password;
-      const client = await matrixService.initMatrixClient({
-        homeserverUrl: homeserver,
-        userId: username,
-        password,
-      });
-
-      const userId = client.getUserId() || username;
-      const deviceId = client.getDeviceId() || "";
-
-      // Fetch real display name from profile
-      let displayName = userId;
-      const profileName = await matrixService.fetchDisplayName(userId);
-      if (profileName) displayName = profileName;
-
-      // Fetch avatar URL
-      const avatarUrl = await matrixService.getAvatarUrl(userId);
-
-      const credentials: AuthCredentials = {
-        homeserverUrl: homeserver,
-        userId,
-        accessToken: client.getAccessToken() || "",
-        deviceId,
-        displayName,
-        avatarUrl: avatarUrl || undefined,
-        ...getLiveKitFromExisting(get().credentials),
-      };
-
-      saveCredentials(credentials);
-      set({ credentials, isLoading: false });
-    } catch (err) {
-      set({ error: mapMatrixError(err), isLoading: false });
-      throw err;
-    }
+    const core = await import("../services/matrixCore");
+    return entrerRust(homeserver, password, false, () => core.connecter(homeserver, username, password));
   },
 
   loginJeton: async (homeserver, jeton) => {
@@ -210,7 +167,7 @@ export const useAuthStore = create<AuthState>((set, get) => {
       saveCredentials(credentials);
       set({ credentials, isLoading: false });
     } catch (err) {
-      // Jeton refusé : expiré (~2 min) ou déjà servi.
+      // Refused token: expired (~2 min) or already used.
       const refuse = typeof err === "string" && /\bM_(FORBIDDEN|INVALID_TOKEN|UNAUTHORIZED)\b/.test(err);
       set({ error: refuse ? i18n.t("qr.loginTokenInvalid") : mapMatrixError(err), isLoading: false });
       throw err;
@@ -218,22 +175,9 @@ export const useAuthStore = create<AuthState>((set, get) => {
   },
 
   register: async (homeserver, demande) => {
-    if (moteurRust()) {
-      // Le cœur s'inscrit puis se connecte comme nouvel appareil.
-      const core = await import("../services/matrixCore");
-      return entrerRust(homeserver, demande.motDePasse, true, () => core.inscrire(homeserver, demande));
-    }
-    set({ isLoading: true, error: null });
-    await deconnexionEnCours;
-    try {
-      await matrixService.registerUser(homeserver, demande.identifiant, demande.motDePasse, undefined, demande.jeton);
-      // Auto-login after registration
-      await get().login(homeserver, demande.identifiant, demande.motDePasse);
-      set({ isSuspended: await matrixService.checkSuspended(), compteCree: true });
-    } catch (err) {
-      set({ error: mapMatrixError(err, homeserver, true), isLoading: false });
-      throw err;
-    }
+    // The core signs up then signs in as a new device.
+    const core = await import("../services/matrixCore");
+    return entrerRust(homeserver, demande.motDePasse, true, () => core.inscrire(homeserver, demande));
   },
 
   entrerParNavigateur: async (homeserver, fournisseur, creer) => {
@@ -247,73 +191,31 @@ export const useAuthStore = create<AuthState>((set, get) => {
   },
 
   restoreSession: async () => {
-    if (moteurRust()) {
-      // La session fait foi dans le cœur (fichier + coffre du système).
-      set({ isLoading: true, error: null, keyringUnavailable: false });
-      try {
-        const { reprendre } = await import("../services/matrixCore");
-        if (!(await reprendre())) {
-          clearCredentials();
-          set({ isLoading: false, credentials: null });
-          return;
-        }
-        const precedents = loadCredentials();
-        const { info } = await import("@tauri-apps/plugin-log");
-        void info(`[Sion][auth] reprise (moteur Rust) : identifiants locaux de ${precedents?.userId ?? "personne"}`).catch(() => {});
-        const credentials = await identifiantsRust(undefined, precedents);
-        if (!credentials) {
-          set({ isLoading: false, credentials: null });
-          return;
-        }
-        saveCredentials(credentials);
-        set({ credentials, isLoading: false });
-        if (await matrixService.checkSuspended().catch(() => false)) set({ isSuspended: true });
-      } catch (err) {
-        set({ error: mapMatrixError(err), isLoading: false, credentials: null, keyringUnavailable: estTrousseauIndisponible(err) });
-      }
-      return;
-    }
-    const saved = loadCredentials();
-    if (!saved || !saved.accessToken) return;
-
-    set({ isLoading: true, error: null });
+    // The session of the core is the one that counts (file + keyring of the
+    // system).
+    set({ isLoading: true, error: null, keyringUnavailable: false });
     try {
-      const client = await matrixService.initMatrixClient({
-        homeserverUrl: saved.homeserverUrl,
-        userId: saved.userId,
-        accessToken: saved.accessToken,
-        deviceId: saved.deviceId,
-      });
-      // Update deviceId in credentials if it was missing
-      const deviceId = client.getDeviceId();
-      if (deviceId && deviceId !== saved.deviceId) {
-        saved.deviceId = deviceId;
-        saveCredentials(saved);
+      const { reprendre } = await import("../services/matrixCore");
+      if (!(await reprendre())) {
+        clearCredentials();
+        set({ isLoading: false, credentials: null });
+        return;
       }
-      // Don't fetch displayName from server here — we keep the local value.
-      // It will be pushed to the server AFTER the initial sync completes
-      // (see useMatrixStore sync handler) to avoid being overwritten by
-      // stale m.room.member events during sync.
-      if (!saved.displayName || saved.displayName === saved.userId) {
-        const profileName = await matrixService.fetchDisplayName(saved.userId);
-        if (profileName) saved.displayName = profileName;
+      const precedents = loadCredentials();
+      const { info } = await import("@tauri-apps/plugin-log");
+      void info(`[Sion][auth] reprise (moteur Rust) : identifiants locaux de ${precedents?.userId ?? "personne"}`).catch(() => {});
+      const credentials = await identifiantsRust(undefined, precedents);
+      if (!credentials) {
+        set({ isLoading: false, credentials: null });
+        return;
       }
-      // Always refresh avatarUrl from server
-      const avatarUrl = await matrixService.getAvatarUrl(saved.userId);
-      if (avatarUrl) {
-        saved.avatarUrl = avatarUrl;
-      }
-      if (saved.displayName || saved.avatarUrl) {
-        saveCredentials(saved);
-      }
-      set({ credentials: saved, isLoading: false });
-      // Check if account is suspended
-      const suspended = await matrixService.checkSuspended();
-      if (suspended) set({ isSuspended: true });
+      saveCredentials(credentials);
+      set({ credentials, isLoading: false });
+      if (await matrixService.checkSuspended().catch(() => false)) set({ isSuspended: true });
     } catch (err) {
-      clearCredentials();
-      set({ error: mapMatrixError(err), isLoading: false, credentials: null });
+      set({ error: mapMatrixError(err), isLoading: false, credentials: null, keyringUnavailable: estTrousseauIndisponible(err) });
     }
+    return;
   },
 
   logout: () => {
@@ -323,10 +225,10 @@ export const useAuthStore = create<AuthState>((set, get) => {
       localStorage.setItem("sion_last_homeserver", creds.homeserverUrl);
       localStorage.setItem("sion_last_username", creds.userId);
     }
-    // Dans l'ordre, AVANT de fermer la session : quitter l'appel (le
-    // téléphone déconnecté restait dans l'appel, entendu et affiché — 30/09),
-    // puis retirer le push, qui a besoin de la session. Lancés en parallèle,
-    // la session partait d'abord et le push restait déclaré.
+    // In order, BEFORE closing the session: leave the call (the signed-out
+    // phone would stay in it, heard and shown), then remove the push, which
+    // needs the session. Started in parallel, the session would go first and
+    // the push would stay declared.
     deconnexionEnCours = (async () => {
       const [{ useAppStore }, voix, android, push, reprise] = await Promise.all([
         import("./useAppStore"),
@@ -335,7 +237,8 @@ export const useAuthStore = create<AuthState>((set, get) => {
         import("../services/pushService"),
         import("../services/reconnexionVocale"),
       ]);
-      // Une reprise en cours rejoindrait l'appel avec la session suivante.
+      // A resumption in progress would join the call again with the next
+      // session.
       reprise.arreterReconnexion();
       if (useAppStore.getState().connectedVoiceChannel) await voix.cleanupVoiceOnKick().catch(() => {});
       android.stopVoiceService();
@@ -345,7 +248,7 @@ export const useAuthStore = create<AuthState>((set, get) => {
     })()
       .catch(() => {})
       .then(() => matrixService.logout());
-    // Plus aucun média déchiffré sur le disque après la déconnexion.
+    // No decrypted media left on the disk after signing out.
     void import("@tauri-apps/api/core")
       .then(({ invoke }) => invoke("vider_medias_temporaires"))
       .catch(() => {});
@@ -355,14 +258,6 @@ export const useAuthStore = create<AuthState>((set, get) => {
     useBienvenueStore.getState().finir();
     useAdminStore.getState().reset();
     set({ credentials: null, error: null, recoveryKey: null, isSuspended: false, compteCree: false });
-  },
-
-  setLiveKitConfig: (url, apiKey, apiSecret) => {
-    const credentials = get().credentials;
-    if (!credentials) return;
-    const updated = { ...credentials, livekitUrl: url, livekitApiKey: apiKey, livekitApiSecret: apiSecret };
-    saveCredentials(updated);
-    set({ credentials: updated });
   },
 
   updateCredentials: (partial) => {
@@ -379,12 +274,12 @@ export const useAuthStore = create<AuthState>((set, get) => {
   };
 });
 
-/** Erreur `CoffreIndisponible` du cœur (voir `sion-matrix/src/lib.rs`). */
+/** `CoffreIndisponible` error of the core (see `sion-matrix/src/lib.rs`). */
 function estTrousseauIndisponible(err: unknown): boolean {
   return /trousseau du système indisponible/.test(String(err));
 }
 
-/** Refus en une phrase ; à défaut, le message reçu. */
+/** Refusal in one sentence; otherwise, the received message. */
 function mapMatrixError(err: unknown, homeserver = "", creer = false): string {
   const t = i18n.t.bind(i18n);
   if (estTrousseauIndisponible(err)) return t("auth.errorKeyringUnavailable");
@@ -407,8 +302,8 @@ function getLiveKitFromExisting(credentials: AuthCredentials | null) {
   };
 }
 
-// Les transformations du chat ne doivent pas conserver le texte d'une session
-// fermée, ni le partager avec un autre compte ou un autre serveur.
+// The transformations of the chat must neither keep the text of a closed
+// session, nor share it with another account or another server.
 const arreterCacheRendus = useAuthStore.subscribe((etat, avant) => {
   if (etat.credentials?.userId !== avant.credentials?.userId
     || etat.credentials?.homeserverUrl !== avant.credentials?.homeserverUrl) viderCachesRendusMessages();

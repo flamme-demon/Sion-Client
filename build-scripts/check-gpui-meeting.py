@@ -1,17 +1,16 @@
 #!/usr/bin/env python3
-"""Réunion caméras + partages (L7a) : vraie carte interne, sélecteur et PiP.
+"""Meeting with cameras and shares: real internal card, selector and PiP.
 
-La fixture `parity-camera-meeting[-en]` publie deux caméras et quatre
-partages (six flux, donc au-delà de l'ancien plafond de quatre). Tous les
-gestes sont de vrais clics X sur la surface peinte ; le rapport
-`preview-meeting-report.json` donne le mode, la sélection, le focus, le
-catalogue et les handles PiP. Aucune webcam ni session réelle.
+The fixture `parity-camera-meeting[-en]` publishes two cameras and four shares.
+All the actions are real X clicks on the painted surface; the report
+`preview-meeting-report.json` gives the mode, the selection, the focus, the
+catalog and the PiP handles. No real webcam or session.
 
-Le message du fil est remplacé par un long lien (`SION_PREVIEW_MODAL_LINK`)
-pour prouver que la carte flottante capte le clic et la molette : un clic
-sur sa vidéo n'ouvre pas l'URL peinte dessous (`SION_GPUI_TEST_OPEN_URL_LOG`)
-et la molette ne défile pas le chat. Le bouton maison du PiP système est
-cliqué pour de vrai dans la seconde fenêtre (pastille en haut à droite).
+The message of the thread is replaced by a long link (`SION_PREVIEW_MODAL_LINK`)
+to prove that the floating card captures the click and the wheel: a click on its
+video does not open the URL painted below (`SION_GPUI_TEST_OPEN_URL_LOG`) and
+the wheel does not scroll the chat. The home button of the system PiP is really
+clicked in the second window (badge at the top right).
 """
 import importlib.util
 import json
@@ -30,7 +29,8 @@ SCENARIOS = ("parity-camera-meeting", "parity-camera-meeting-en")
 LOCAL = "camera:local-preview"
 REMOTE = "camera:@camille:sion.test:APPAREIL"
 SHARES = ["@alex:sion.test", "@bruno:sion.test", "@chloe:sion.test", "@dina:sion.test"]
-# Lien long peint sous la carte : tout clic qui traverse la carte l'ouvre.
+# Long link painted under the card: any click that goes through the card opens
+# it.
 URL = "https://sion.example.org/lien-sous-carte"
 BODY = "message-body-modal-link-0"
 
@@ -63,7 +63,7 @@ def exercise(window, process, log, destination):
         return f.load("preview-layout.json")
 
     def bounds(name):
-        """Rectangle d'une clé, en tolérant une frame partielle de la trace."""
+        """Rectangle of a key, tolerating a partial frame of the trace."""
         for _ in range(40):
             try:
                 return f.bounds(name)
@@ -75,12 +75,12 @@ def exercise(window, process, log, destination):
         return f.capture(f"meeting-{name}")
 
     def tap(name):
-        """Clic réel sur un contrôle de la carte.
+        """Real click on a control of the card.
 
-        La trace `preview-layout.json` est réécrite par morceaux pendant une
-        frame ; un déplacement de pointeur en déclenche une nouvelle et peut
-        publier une carte partielle. On lit donc le rectangle une fois, on
-        vise son centre et on clique, sans re-lire pendant le geste.
+        The trace `preview-layout.json` is rewritten in pieces during a frame; a
+        pointer move starts a new one and may publish a partial card. The
+        rectangle is therefore read once, its centre is targeted and clicked,
+        without reading again in between.
         """
         f.wait(lambda: name in layout(), f"Contrôle absent : {name}")
         box = bounds(name)
@@ -92,7 +92,7 @@ def exercise(window, process, log, destination):
     def selected():
         return report()["selected"]
 
-    # ── Journal des ouvertures d'URL et gestes bruts ─────────────────────
+    # --- Log of the opened URLs and raw actions ---
     def opens():
         try:
             lines = (destination / "url-opens.log").read_text().splitlines()
@@ -114,15 +114,14 @@ def exercise(window, process, log, destination):
                 and rect[1] <= point[1] <= rect[1] + rect[3])
 
     def drag(x, y, dx, dy, steps=6):
-        """Vrai glisser : bouton tenu, six mouvements, relâchement collé au
-        dernier.
+        """Real drag: button held, six moves, release right after the last one.
 
-        Le bouton se relâche sans laisser de frame entre le dernier mouvement
-        et le `mouseup` : c'est le cas qui laissait la carte 12–20 px en
-        retrait avant que le relâchement n'applique sa propre position.
+        The button is released without leaving a frame between the last move and
+        the `mouseup`: the release must apply its own position, or the card
+        stays 12-20 px behind.
         """
-        # Un petit écart puis le retour : le pointeur a bougé avant le
-        # bouton, condition pour que la fenêtre connaisse sa position.
+        # A small move then back: the pointer moved before the button, so the
+        # window knows its position.
         f.point(x - 4, y - 4)
         time.sleep(.08)
         f.point(x, y)
@@ -149,17 +148,17 @@ def exercise(window, process, log, destination):
         time.sleep(.3)
 
     def pip_windows():
-        """Fenêtres d'incrustation visibles (xdotool échoue sans résultat)."""
+        """Visible picture-in-picture windows (xdotool fails without a result)."""
         result = subprocess.run(["xdotool", "search", "--name", "incrustation"],
                                 capture_output=True, text=True, timeout=5)
         return result.stdout.split()
 
     def house(pip_window):
-        """Clic réel sur la maison du PiP : pastille en haut à droite.
+        """Real click on the home button of the PiP: badge at the top right.
 
-        `popout::pip_controls` pose la pastille à 8 px du bord, boutons de
-        24 px : la maison est toujours suivie du seul plein écran, donc son
-        centre est à `largeur - 52`, `24` (avec ou sans contrôles de partage).
+        `popout::pip_controls` puts the badge 8 px from the edge, with 24 px
+        buttons: the home button is always followed by the full screen one only,
+        so its centre is at `width - 52`, `24` (with or without share controls).
         """
         shell = f.xdo("getwindowgeometry", "--shell", pip_window)
         geometry = dict(line.split("=", 1) for line in shell.splitlines() if "=" in line)
@@ -180,7 +179,7 @@ def exercise(window, process, log, destination):
     f.xdo("windowsize", "--sync", window, 760, 620)
     time.sleep(.6)
 
-    # ── Catalogue : six flux, jamais l'aperçu privé non publié ───────────
+    # --- Catalog: six streams, never the unpublished private preview ---
     initial = command("status")
     assert [s["key"] for s in initial["catalog"]] == [LOCAL, REMOTE, *SHARES], (
         f"Catalogue instable : {initial['catalog']}")
@@ -195,9 +194,9 @@ def exercise(window, process, log, destination):
     f.wait(lambda: "share-meeting" in layout(), "Bouton réunion absent du partage")
     shot = captured("initial")
 
-    # ── Caméra agrandie : détacher referme l'agrandissement ──────────────
-    # `CameraStrip.tsx` : `detach` et `detachSystem` font `setSelected(null)`
-    # avant d'ouvrir le PiP ; sinon la même caméra reste peinte en grand.
+    # --- Enlarged camera: detaching closes the enlargement ---
+    #
+    # Otherwise the same camera stays painted large.
     for bouton, mode in (("camera-expanded-meeting", "internal"),
                          ("camera-expanded-pip", "pip")):
         f.wait(lambda: f"camera-enlarge-{REMOTE}" in layout(), "Tuile caméra absente")
@@ -228,7 +227,7 @@ def exercise(window, process, log, destination):
             print("OK agrandissement : PiP système ouvert, agrandissement refermé, "
                   "tuile rendue par la maison", flush=True)
 
-    # ── Ouverture par la tuile caméra : carte 560×370, flux rendus ───────
+    # --- Opened from the camera tile: 560×370 card, streams rendered ---
     tap(f"camera-meeting-{LOCAL}")
     f.wait(lambda: report()["mode"] == "internal", "La carte interne ne s'ouvre pas")
     opened = report()
@@ -240,17 +239,18 @@ def exercise(window, process, log, destination):
     assert len(opened["selected"]) == 6, opened["selected"]
     assert opened["camera_keys"] == [], "Une caméra reste peinte dans la bande pendant la réunion"
     assert opened["share_keys"] == [], "Un partage reste peint dans le panneau pendant la réunion"
-    # Une tuile par flux, dans la carte.
+    # One tile per stream, in the card.
     for key in (LOCAL, REMOTE, *SHARES):
         f.wait(lambda key=key: f"meeting-tile-{key}" in layout(), f"Tuile absente : {key}")
         assert bounds(f"meeting-tile-{key}")[2] > 4, f"Tuile minuscule : {key}"
     shot = captured("internal")
-    # Le focus automatique préfère un partage d'écran.
+    # The automatic focus prefers a screen share.
     assert opened["focus"] is None, opened
 
-    # ── La carte capte le clic et la molette du fil ──────────────────────
-    # `CameraFloating.tsx` est un vrai panneau au-dessus du DOM : toucher sa
-    # vidéo ne doit ni ouvrir le lien peint dessous ni faire défiler le chat.
+    # --- The card captures the click and wheel of the thread ---
+    #
+    # It is a real panel above the content: touching its video must neither open
+    # the link painted below nor scroll the chat.
     f.wait(lambda: BODY in layout() and "chat-message-list" in layout(),
            "Message-lien absent du fil")
     card = bounds("meeting-card")
@@ -258,9 +258,9 @@ def exercise(window, process, log, destination):
     body = bounds(BODY)
     lien = intersection(body, zone)
     assert lien, f"Le message-lien ne recouvre pas la liste : {body} / {zone}"
-    # Centre de la zone commune carte / texte : plein de lignes de lien, pas
-    # la dernière (un clic sous la dernière ligne n'ouvre rien, même sans
-    # carte — vérifié en sonde) et sous l'en-tête (aucun contrôle).
+    # Centre of the area common to the card and the text: many link lines, not
+    # the last one (a click under the last line opens nothing, even without a
+    # card), and under the header (no control).
     commun = intersection(card, body, zone)
     assert commun, f"La carte ne recouvre pas le lien : {card} / {lien}"
     point = (commun[0] + commun[2] / 2, commun[1] + commun[3] / 2)
@@ -277,14 +277,14 @@ def exercise(window, process, log, destination):
     assert opens() == [], f"Un clic sur la carte a ouvert le lien du fil : {opens()}"
     shot = captured("carte-clic")
 
-    # Témoin positif : le même lien, hors de la carte, s'ouvre bien.
+    # Positive check: the same link, outside the card, does open.
     temoin = (lien[0] + lien[2] / 2, lien[1] + 18)
     assert not inside(card, temoin), f"Le témoin lien tombe sur la carte : {temoin}"
     click(temoin)
     f.wait(lambda: opens() == [URL], f"Le lien du fil ne s'ouvre pas hors carte : {opens()}")
 
-    # Molette sur la carte : le fil ne bouge pas ; hors carte, il défile.
-    # Le fil est posé sur le dernier message : on remonte (bouton 4).
+    # Wheel on the card: the thread does not move; outside the card, it scrolls.
+    # The thread rests on the last message: scrolled up (button 4).
     avant = bounds(BODY)[1]
     wheel(-3, point)
     apres = bounds(BODY)[1]
@@ -299,17 +299,17 @@ def exercise(window, process, log, destination):
           f"la carte sans défilement ({avant:.0f} px), témoin hors carte ouvert puis "
           f"défilé ({avant:.0f} -> {defile:.0f} px)", flush=True)
 
-    # ── Glisser et redimensionner restent fonctionnels ──────────────────
+    # --- Dragging and resizing still work ---
     avant = bounds("meeting-card")
-    # En-tête déplaçable : au-dessus du titre, hors des boutons à droite.
+    # Draggable header: above the title, outside the buttons on the right.
     drag(avant[0] + 30, avant[1] + 20, -40, -30)
     deplacee = bounds("meeting-card")
     assert abs(deplacee[0] - (avant[0] - 40)) <= 1, f"Glisser horizontal : {avant} -> {deplacee}"
     assert abs(deplacee[1] - (avant[1] - 30)) <= 1, f"Glisser vertical : {avant} -> {deplacee}"
     assert abs(deplacee[2] - avant[2]) <= 1 and abs(deplacee[3] - avant[3]) <= 1, (
         f"Glisser a changé la taille : {avant} -> {deplacee}")
-    # Poignée de redimensionnement : 16 px au coin bas-droit de la carte
-    # (aucune trace de rectangle propre, l'identifiant suffit au clic).
+    # Resize handle: 16 px at the bottom right corner of the card (without a
+    # rectangle of its own, the identifier is enough for the click).
     drag(deplacee[0] + deplacee[2] - 8, deplacee[1] + deplacee[3] - 8, 40, 30)
     redimensionnee = bounds("meeting-card")
     assert abs(redimensionnee[2] - (deplacee[2] + 40)) <= 1, (
@@ -322,27 +322,27 @@ def exercise(window, process, log, destination):
     print(f"OK carte : glisser {avant[:2]} -> {deplacee[:2]}, redimensionner "
           f"{deplacee[2:]} -> {redimensionnee[2:]}", flush=True)
 
-    # ── Sélecteur : décocher, « Seul », jamais zéro ─────────────────────
+    # --- Selector: untick, "Only", never zero ---
     tap("meeting-choose")
     f.wait(lambda: "meeting-picker" in layout(), "Le sélecteur ne s'ouvre pas")
     tap(f"meeting-pick-{SHARES[1]}")
     f.wait(lambda: len(selected()) == 5, "Décocher ne retire pas le flux")
     assert SHARES[1] not in selected(), selected()
-    # « Seul » puis tentative de décocher l'unique flux : refusée.
+    # "Only", then an attempt to untick the single stream: refused.
     tap(f"meeting-only-{REMOTE}")
     f.wait(lambda: selected() == [REMOTE], "« Seul » ne garde pas un flux")
     f.wait(lambda: report()["focus"] == REMOTE, "« Seul » n'agrandit pas le flux")
     tap(f"meeting-pick-{REMOTE}")
     time.sleep(.4)
     assert selected() == [REMOTE], f"La sélection a été vidée : {selected()}"
-    # Retour au suivi des arrivées, puis une arrivée doit être retenue.
+    # Back to following the arrivals, then an arrival must be kept.
     command("all")
     f.wait(lambda: report()["selection"] is None, "« Tous » ne reprend pas le suivi")
     command("arrival")
     assert len(selected()) == 7, f"Une arrivée n'est pas suivie : {selected()}"
     shot = captured("picker")
 
-    # ── Départ et mute : aucune image obsolète ne reste ──────────────────
+    # --- Departure and mute: no stale picture stays ---
     command("grid")
     f.wait(lambda: report()["focus"] == "", "La grille explicite n'est pas posée")
     command("depart")
@@ -357,7 +357,7 @@ def exercise(window, process, log, destination):
     assert f"meeting-tile-{REMOTE}" not in layout(), (
         "Une frame tardive a repeint la caméra partie")
 
-    # ── PiP système : même fenêtre, sélection dynamique, retour ─────────
+    # --- System PiP: same window, dynamic selection, return ---
     before = report()
     tap("meeting-system")
     f.wait(lambda: report()["mode"] == "system", "Le PiP système ne s'ouvre pas")
@@ -366,7 +366,7 @@ def exercise(window, process, log, destination):
     windows = pip_windows()
     assert len(windows) == 1, f"Plusieurs fenêtres PiP pour une seule réunion : {windows}"
     first_handles = windows
-    # Arrivée pendant le mode système : la même fenêtre est resynchronisée.
+    # Arrival during the system mode: the same window is synchronised again.
     command("arrival")
     f.wait(lambda: len(report()["pips"]) == len(report()["selected"]),
            "La même fenêtre n'est pas resynchronisée à l'arrivée")
@@ -375,8 +375,8 @@ def exercise(window, process, log, destination):
     assert pip_windows() == first_handles, (
         "La fenêtre PiP a été remplacée au lieu d'être resynchronisée")
     shot = captured("system")
-    # La fenêtre PiP elle-même : une caméra focalisée n'a ni son ni souris de
-    # partage ; un partage garde les deux.
+    # The PiP window itself: a focused camera has neither share sound nor share
+    # mouse; a share keeps both.
     pip_png = destination / "meeting-system-pip.png"
     subprocess.run(["import", "-window", first_handles[0], str(pip_png)], check=True, timeout=10)
     command("focus", LOCAL)
@@ -395,14 +395,15 @@ def exercise(window, process, log, destination):
     f.wait(lambda: report()["mode"] == "internal", "Le retour dans Sion échoue")
     assert not report()["pips"], "Le PiP reste ouvert après le retour dans Sion"
 
-    # La fermeture OS du PiP (WM_DELETE) n'est pas reproductible sous Xvfb sans
-    # gestionnaire de fenêtres : le repli par sonde au rendu
-    # (`meeting_prune_dead_pips`) reste non prouvé graphiquement ici.
+    # Closing the PiP from the system (WM_DELETE) cannot be reproduced under
+    # Xvfb without a window manager: the fallback probe at render
+    # (`meeting_prune_dead_pips`) is not proved graphically here.
 
-    # ── Maison du PiP ouvert par la carte : la réunion se ferme ──────────
-    # `VideoMeeting.tsx` : en mode système, plus aucune source PiP →
-    # `closeVideoMeeting()` ; les caméras retournent à la bande (pas de
-    # repli interne, pas de mode système sans fenêtre).
+    # --- Home button of the PiP opened from the card: the meeting closes ---
+    #
+    # In system mode, without any PiP source, the meeting closes and the cameras
+    # return to the band (no internal fallback, no system mode without a
+    # window).
     tap("meeting-system")
     f.wait(lambda: report()["mode"] == "system", "Le PiP système ne s'ouvre pas")
     windows = pip_windows()
@@ -425,11 +426,11 @@ def exercise(window, process, log, destination):
     print(f"OK maison : clic réel dans {windows[0]}, mode {maison['mode']}, "
           f"pip_keys {maison['pip_keys']}, caméras {maison['camera_keys']}", flush=True)
 
-    # Rouverte par la tuile caméra : la fermeture finale garde son objet.
+    # Opened again from the camera tile: the final closing keeps its purpose.
     tap(f"camera-meeting-{LOCAL}")
     f.wait(lambda: report()["mode"] == "internal", "La carte ne se rouvre pas")
 
-    # ── Fermeture : les flux reviennent aux panneaux ────────────────────
+    # --- Closing: the streams return to the panels ---
     tap("meeting-close")
     f.wait(lambda: report()["mode"] == "closed", "La croix ne ferme pas la réunion")
     closed = report()
@@ -457,8 +458,8 @@ if __name__ == "__main__":
     for scenario in SCENARIOS:
         destination = ROOT / "sion-gpui/artifacts/camera-l7a" / scenario
         destination.mkdir(parents=True, exist_ok=True)
-        # Un lien long remplace le fil : un clic qui traverse la carte
-        # l'ouvrirait, le journal le dit sans navigateur.
+        # A long link replaces the thread: a click through the card would open
+        # it, and the log says so without a browser.
         journal = destination / "url-opens.log"
         if journal.exists():
             journal.unlink()

@@ -67,8 +67,8 @@ def exercise(window, process, log, destination):
 
     def strip(key):
         layout = geometry()
-        # Les bandes et les colonnes sondent `<axe>-strip-<groupe>` ; la liste
-        # latérale sonde `<clé>-strip`. Les deux conventions sont acceptées.
+        # Bands and columns probe `<axe>-strip-<groupe>`; the side list probes
+        # `<clé>-strip`. Both conventions are accepted.
         prefix, _, group = key.rpartition("-")
         for name in (f"{key}-strip", f"{prefix}-strip-{group}"):
             if name in layout:
@@ -90,7 +90,7 @@ def exercise(window, process, log, destination):
         return axis_len(rect(f"{key}-offset"), horizontal)
 
     def thumb_center(key, horizontal):
-        """Centre du pouce, avec la formule de gpui-component/scrollbar.rs."""
+        """Centre of the thumb, with the formula of gpui-component/scrollbar.rs."""
         area = strip(key)
         container = axis_len(area, horizontal)
         content = total(key, horizontal)
@@ -116,7 +116,7 @@ def exercise(window, process, log, destination):
             xdo("click", 5)
 
     def drag_thumb(key, horizontal, delta, message):
-        """Glisse le pouce réel : le rectangle est déduit des sondes peintes."""
+        """Drags the real thumb: the rectangle is derived from the painted probes."""
         wait(lambda: thumb_center(key, horizontal)[0] is not None,
              f"{message} : aucune barre peinte (contenu {total(key, horizontal):.0f}, "
              f"fenêtre {axis_len(strip(key), horizontal):.0f})")
@@ -124,8 +124,9 @@ def exercise(window, process, log, destination):
         center, _, _ = thumb_center(key, horizontal)
         assert center is not None
         area = strip(key)
-        # GPUI Kit 0.12 : pouce de 6 px (8 px actif) à 4 px du bord. À 2 px du
-        # bord, l'appui tombait sur la piste et ne saisissait pas le pouce.
+        # GPUI Kit 0.12: 6 px thumb (8 px when active) at 4 px from the edge. At
+        # 2 px from the edge, the press fell on the track and did not grab the
+        # thumb.
         if horizontal:
             x = round(center)
             y = round(area[1] + area[3] - 7)
@@ -216,7 +217,7 @@ def exercise(window, process, log, destination):
                     f"{key} tient mais montre une barre (contenu {content:.0f}, "
                     f"fenêtre {container:.0f})")
         if scenario in BAND_LARGE:
-            # La recherche reste dans l'en-tête et repart du début.
+            # The search stays in the header and starts from the top again.
             click_search = rect("members-search")
             xdo("mousemove", "--window", window,
                 round(click_search[0] + click_search[2] / 2),

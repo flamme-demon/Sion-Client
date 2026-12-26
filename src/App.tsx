@@ -1,6 +1,6 @@
 import { useEspaces } from "./hooks/useEspaces";
 import { GestionEspaces } from "./components/sidebar/GestionEspaces";
-import { Suspense, lazy, useEffect, useState, useCallback, useRef } from "react";
+import { Suspense, lazy, useEffect, useEffectEvent, useState, useCallback, useRef } from "react";
 import { Sidebar } from "./components/layout/Sidebar";
 import { MainArea } from "./components/layout/MainArea";
 import { NavigationMobile } from "./components/mobile/NavigationMobile";
@@ -12,9 +12,9 @@ function InterfacePrete() {
   return null;
 }
 
-// Écrans lourds hors du chunk de démarrage (perf mémoire, 2026-09-12) : le
-// chat n'en a pas besoin pour peindre ; chacun rejoint son propre chunk au
-// premier affichage (Les Suspense existants couvrent déjà ces rendus).
+// Heavy screens kept out of the startup chunk (memory): the chat does not need
+// them to paint; each one joins its own chunk when first shown (the existing
+// Suspense boundaries already cover these renders).
 const AdminPanel = lazy(() =>
   import("./components/layout/AdminPanel").then((m) => ({ default: m.AdminPanel })),
 );
@@ -32,15 +32,16 @@ const UserContextMenu = lazy(() =>
 );
 
 /**
- * Préchauffage des écrans paresseux : sans ça, le premier clic sur
- * « Réglages » (ou Admin / les options de partage) payait le chargement ET la
- * transformation du chunk — très visible en dev, où Vite transforme les
- * modules à la volée. Voir `services/lazyScreens` (déclenché aussi au survol
- * du bouton).
+ * Warming up of the lazy screens: without it, the first click on "Settings" (or
+ * Admin, or the share options) paid for the loading AND the transformation of
+ * the chunk. See `services/lazyScreens` (also triggered when the button is
+ * hovered).
  */
 
-/** Indicateur d'ouverture d'un écran paresseux : discret, centré, sans faire
- *  clignoter le reste (le fallback local ne remplace que l'overlay). */
+/**
+ * Opening indicator of a lazy screen: discreet, centred, without making the
+ * rest flicker (the local fallback only replaces the overlay).
+ */
 function LazyScreenFallback() {
   return (
     <div style={{
@@ -62,7 +63,6 @@ import { MobileVoiceBar } from "./components/mobile/MobileVoiceBar";
 import { MemePopWeb } from "./components/mobile/MemePopWeb";
 import { ChoixSalonPartage } from "./components/mobile/ChoixSalonPartage";
 import { installerPartagesRecus } from "./services/partageRecu";
-import { SUR_ANDROID } from "./utils/plateforme";
 import { ConnectionStatusBanner } from "./components/ConnectionStatusBanner";
 import { UpdateBanner } from "./components/layout/UpdateBanner";
 import { DownloadToast } from "./components/layout/DownloadToast";
@@ -85,8 +85,6 @@ import { useBienvenueStore } from "./stores/useBienvenueStore";
 import { useAvisValidation } from "./hooks/useAvisValidation";
 import { updateVoiceService } from "./services/androidVoiceService";
 import { useTranslation } from "react-i18next";
-import * as matrixService from "./services/matrixService";
-import { moteurRust } from "./services/moteur";
 import { enregistrerRejoindre } from "./services/reconnexionVocale";
 import { CarteReconnexion } from "./components/sidebar/CarteReconnexion";
 import { installerLiensEntrants, ouvrirEspaceInvitation, useInvitationStore } from "./services/invitationEntrante";
@@ -96,37 +94,34 @@ export default function App() {
   const { t } = useTranslation();
   const showAdmin = useAppStore((s) => s.showAdmin);
   const showSettings = useAppStore((s) => s.showSettings);
-  // Côté du menu principal (gauche ou droite) — voir « Dispositions ».
-  const sidebarSide = useLayoutStore((s) => s.sidebarSide);
+  // Side of the main menu (left or right), see "Layouts".
   const userContextMenu = useAppStore((s) => s.userContextMenu);
   const closeUserContextMenu = useAppStore((s) => s.closeUserContextMenu);
   const connectedVoice = useAppStore((s) => s.connectedVoiceChannel);
   const credentials = useAuthStore((s) => s.credentials);
   const isSuspended = useAuthStore((s) => s.isSuspended);
   const restoreSession = useAuthStore((s) => s.restoreSession);
-  // Invitations à créer un compte ouvertes par Android (MainActivity).
+  // Invitations to create an account opened by Android (MainActivity).
   useEffect(() => installerLiensEntrants(() => useAuthStore.getState().credentials !== null), []);
-  // Fichiers et liens envoyés à Sion par « Partager » (MainActivity).
+  // Files and links sent to Sion through "Share" (MainActivity).
   useEffect(() => installerPartagesRecus(), []);
   const invitationDejaConnecte = useInvitationStore((s) => s.dejaConnecte);
-  const initSync = useMatrixStore((s) => s.initSync);
   const initRust = useMatrixStore((s) => s.initRust);
-  // Préchauffe les écrans paresseux peu après la connexion (le survol du
-  // bouton Réglages les prend encore plus tôt — cf. services/lazyScreens).
-  // Seulement une fois connecté — rien à précharger sur l'écran de connexion.
+  // Warms up the lazy screens shortly after the sign-in. Only once signed in:
+  // nothing to preload on the login screen.
   useEffect(() => {
     if (!credentials) return;
     preloadHeavyScreens(300);
   }, [credentials]);
 
   const connectionStatus = useMatrixStore((s) => s.connectionStatus);
-  // Compte créé avec une invitation à un espace : ouvert une fois validé.
+  // Account created with an invitation to a space: opened once approved.
   const utilisateurConnecte = credentials?.userId;
   useEffect(() => {
     if (utilisateurConnecte && !isSuspended && connectionStatus === "connected") void ouvrirEspaceInvitation(utilisateurConnecte);
   }, [utilisateurConnecte, isSuspended, connectionStatus]);
-  // Compte en attente : revérifié seul toutes les 30 s et au retour dans
-  // l'application. La validation ouvre l'application sans geste.
+  // Account waiting for approval: checked again every 30 s and when coming back
+  // to the application. The approval opens the application without an action.
   useEffect(() => {
     if (!isSuspended) return;
     const verifier = () => {
@@ -139,8 +134,9 @@ export default function App() {
       document.removeEventListener("visibilitychange", verifier);
     };
   }, [isSuspended]);
-  // Un compte en attente n'est dans aucun salon : le premier qui arrive suit
-  // la validation. Relu à ce moment, l'écran s'ouvre sans attendre 30 s.
+  // A waiting account is in no room: the first one that arrives follows the
+  // approval. Read again at that moment, the screen opens without waiting for
+  // 30 s.
   const nombreSalons = useMatrixStore((s) => s.channels.length);
   useEffect(() => {
     if (isSuspended && nombreSalons > 0) useAuthStore.getState().checkSuspendedStatus().catch(() => {});
@@ -160,15 +156,13 @@ export default function App() {
 
   const { joinVoiceChannel, leaveVoiceChannel } = useVoiceChannel();
   const backToast = useRetourMobile(isMobile, leaveVoiceChannel);
-  const joinVoiceRef = useRef(joinVoiceChannel);
-  joinVoiceRef.current = joinVoiceChannel;
-  // Reconnexion après une session perdue : même chemin qu'un clic.
+  const joinVoice = useEffectEvent(joinVoiceChannel);
+  // Reconnection after a lost session: same path as a click.
   useEffect(() => {
-    enregistrerRejoindre((salon) => joinVoiceRef.current(salon));
+    enregistrerRejoindre((salon) => joinVoice(salon));
   }, []);
-  const leaveVoiceRef = useRef(leaveVoiceChannel);
-  leaveVoiceRef.current = leaveVoiceChannel;
-  /** État micro / sourdine avant un appel téléphonique (Android). */
+  const leaveVoice = useEffectEvent(leaveVoiceChannel);
+  /** Microphone / deafen state before a phone call (Android). */
   const avantAppelRef = useRef<{ muted: boolean; deafened: boolean } | null>(null);
 
   // Listen for Android foreground service notification actions
@@ -178,10 +172,10 @@ export default function App() {
       if (action === "deafen") useAppStore.getState().toggleDeafen();
       if (action === "disconnect") {
         const voiceId = useAppStore.getState().connectedVoiceChannel;
-        if (voiceId) leaveVoiceRef.current(voiceId);
+        if (voiceId) leaveVoice(voiceId);
       }
-      // Appel téléphonique décroché : sourdine (micro coupé, plus rien du
-      // salon) le temps de l'appel ; raccroché : état d'avant rétabli.
+      // Phone call answered: deafened (microphone off, nothing from the room)
+      // during the call; hung up: previous state restored.
       if (action === "appel-debut") {
         const s = useAppStore.getState();
         avantAppelRef.current = { muted: s.isMuted, deafened: s.isDeafened };
@@ -192,17 +186,18 @@ export default function App() {
         avantAppelRef.current = null;
         const s = useAppStore.getState();
         if (!avant.deafened && s.isDeafened) s.toggleDeafen();
-        // La sourdine avait coupé le micro : on lui rend son état d'avant.
+        // Deafening had turned the microphone off: give it back its previous
+        // state.
         setTimeout(() => {
           const apres = useAppStore.getState();
           if (apres.isMuted !== avant.muted) apres.toggleMute(true);
         }, 300);
       }
     };
-    // Notifications Android (MainActivity) : toucher = ouvrir le salon,
-    // « Répondre » = répondre. Appli lancée par la notification, la session
-    // et les salons arrivent après la page : on attend le salon, 90 s au
-    // plus (20 s avant, court pour un démarrage à froid sur réseau lent).
+    // Android notifications (MainActivity): touching one opens the room,
+    // "Reply" replies. When the notification started the app, the session and
+    // the rooms arrive after the page: wait for the room, 90 s at most (20 s
+    // was too short for a cold start on a slow network).
     const quandSalonConnu = (roomId: string, suite: (salon: { id: string; hasVoice: boolean }) => void) => {
       let essais = 0;
       const essayer = () => {
@@ -218,7 +213,7 @@ export default function App() {
         useAppStore.getState().setActiveChannel(channel.id, channel.hasVoice);
         useAppStore.getState().setMobileView("chat");
         useMatrixStore.getState().loadRoomHistory(roomId);
-        // Jusqu'au message lui-même.
+        // Down to the message itself.
         if (eventId) setTimeout(() => void import("./services/allerAuMessage").then((m) => m.allerAuMessage(eventId)), 300);
       });
     };
@@ -268,13 +263,14 @@ export default function App() {
         const roomId = state.pendingAutoJoinVoice;
         useAppStore.getState().setPendingAutoJoinVoice(null);
         // Short delay for reconnect, longer for initial mobile auto-join
-        const isReconnect = connectionStatus === "connected";
+        const isReconnect = useMatrixStore.getState().connectionStatus === "connected";
         setTimeout(() => {
-          // Ne jamais percuter un join manuel en cours ni voler une session
-          // active (course auto-join / clic qui coinçait la session native).
+          // Never collide with a manual join in progress nor steal an active
+          // session (a race between auto-join and a click jammed the native
+          // session).
           const { connectedVoiceChannel, connectingVoiceChannel } = useAppStore.getState();
           if (!shouldAutoJoinVoice(roomId, connectedVoiceChannel, connectingVoiceChannel)) return;
-          joinVoiceRef.current(roomId).catch((err: unknown) =>
+          joinVoice(roomId).catch((err: unknown) =>
             console.error("[Sion] Auto-join voice failed:", err)
           );
         }, isReconnect ? 500 : 3000);
@@ -282,8 +278,6 @@ export default function App() {
     });
     return unsub;
   }, []);
-
-
 
   // Restore session on mount
   useEffect(() => {
@@ -293,16 +287,9 @@ export default function App() {
   // Init Matrix sync when credentials are available
   useEffect(() => {
     if (credentials && connectionStatus === "disconnected") {
-      if (moteurRust()) {
-        initRust();
-        return;
-      }
-      const client = matrixService.getMatrixClient();
-      if (client) {
-        initSync(client);
-      }
+      initRust();
     }
-  }, [credentials, connectionStatus, initSync, initRust]);
+  }, [credentials, connectionStatus, initRust]);
 
   // Restore the soundboard panel open/closed state from the previous
   // session. Fires once on mount; subsequent toggles are already synced to
@@ -321,16 +308,13 @@ export default function App() {
 
     let annule = false;
     let arreterNotifications: (() => void) | undefined;
-    if (SUR_ANDROID) {
-      void import("./services/notificationsAndroid").then(({ synchroniserNotificationsAndroid }) => {
-        if (!annule) arreterNotifications = synchroniserNotificationsAndroid();
-      }).catch(console.error);
-    }
+    void import("./services/notificationsAndroid").then(({ synchroniserNotificationsAndroid }) => {
+      if (!annule) arreterNotifications = synchroniserNotificationsAndroid();
+    }).catch(console.error);
 
-    import("./services/pushService").then(({ registerPusher, syncPushRules }) => {
+    import("./services/pushService").then(({ registerPusher }) => {
       if (annule) return;
       registerPusher();
-      syncPushRules(useSettingsStore.getState().notificationMode);
       // Note: SSE push subscription is NOT used on desktop — the Matrix sync
       // handler in useMatrixStore.ts already manages notifications with proper
       // filtering (mentions, DMs, etc.) and access to decrypted content.
@@ -344,14 +328,14 @@ export default function App() {
 
   // Fetch admin data early to know if user is admin
   useEffect(() => {
-    // Moteur Rust : pas de jeton côté interface, l'API d'administration passe
-    // par le cœur.
-    if (credentials?.homeserverUrl && (credentials?.accessToken || moteurRust()) && !adminInitialized) {
+    // No token on the interface side: the administration API goes through the
+    // core.
+    if (credentials?.homeserverUrl && !adminInitialized) {
       fetchAdminData(credentials.homeserverUrl, credentials.accessToken);
     }
   }, [credentials, adminInitialized, fetchAdminData]);
 
-  // Poll admin status changes (promotion/rétrogradation par un autre admin)
+  // Poll admin status changes (promotion/demotion by another admin)
   useEffect(() => {
     if (adminInitialized && connectionStatus === "connected") {
       startAdminCheck();
@@ -367,9 +351,9 @@ export default function App() {
     }
   }, [isAdmin, connectionStatus, startPendingListener, stopPendingListener]);
 
-  // Roue seulement pendant la reprise de session. Une connexion ou une
-  // inscription en cours garde l'écran de connexion (son bouton attend) : le
-  // démonter effaçait mode, serveur, nom et token au premier refus.
+  // Spinner only while the session resumes. A sign-in or sign-up in progress
+  // keeps the login screen (its button waits): unmounting it erased mode,
+  // server, name and token at the first refusal.
   if (!sessionChecked) {
     return (
       <div className="app-loading">
@@ -388,16 +372,16 @@ export default function App() {
     );
   }
 
-  // Compte créé, en attente de la validation d'un admin.
+  // Account created, waiting for the approval of an admin.
   if (isSuspended) return <><InterfacePrete /><AttenteValidation /></>;
 
-  // Compte neuf : clé, profil, premier espace, avant l'application.
-  if (bienvenue === credentials.userId && moteurRust()) return <><InterfacePrete /><Bienvenue /></>;
+  // New account: key, profile, first space, before the application.
+  if (bienvenue === credentials.userId) return <><InterfacePrete /><Bienvenue /></>;
 
   // Authenticated — show main app
   return (
     <Suspense fallback={
-      <div className="app-loading">Loading...</div>
+      <div className="app-loading">{t("common.loading")}</div>
     }>
       <div className={`app-root${isMobile ? "" : " app-root--desktop"}`}>
         <InterfacePrete />
@@ -417,20 +401,19 @@ export default function App() {
               onClick={() => useInvitationStore.getState().oublier()}
               style={{ border: "none", background: "transparent", color: "inherit", fontWeight: 600, fontFamily: "inherit", cursor: "pointer", padding: 8 }}
             >
-              {t("qr.close")}
+              {t("common.close")}
             </button>
           </div>
         )}
         <GestionEspaces />
         {isMobile ? <NavigationMobile /> : <>
-          {sidebarSide === "left" && <Sidebar />}
+          <Sidebar />
           <MainArea />
-          {sidebarSide === "right" && <Sidebar />}
         </>}
 
         {/* Panels: overlay on mobile, side panel on desktop */}
-        {/* Chaque overlay paresseux a SON Suspense (fallback null) : sans ça,
-            le chargement du chunk ferait clignoter tout l'écran. */}
+        {/* Each lazy overlay has ITS own Suspense (null fallback): without it,
+            loading the chunk would make the whole screen flicker. */}
         {showAdmin && <Suspense fallback={<LazyScreenFallback />}><AdminPanel /></Suspense>}
         {showSettings && <Suspense fallback={<LazyScreenFallback />}><SettingsPanel /></Suspense>}
         <Suspense fallback={null}><RecoveryKeyModal /></Suspense>
@@ -450,8 +433,8 @@ export default function App() {
         {/* Mobile voice bar with PTT */}
         {isMobile && connectedVoice && <MobileVoiceBar />}
         {isMobile && !connectedVoice && <CarteReconnexion mobile />}
-        {SUR_ANDROID && <MemePopWeb />}
-        {SUR_ANDROID && <ChoixSalonPartage />}
+        <MemePopWeb />
+        <ChoixSalonPartage />
 
         {mutedSpeakWarning && (
           <div style={{

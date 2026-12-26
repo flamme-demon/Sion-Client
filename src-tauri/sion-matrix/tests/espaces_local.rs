@@ -1,4 +1,5 @@
-//! Test d'intégration contre le banc Continuwuity jetable, jamais la production.
+//! Integration test against the disposable Continuwuity server, never
+//! production.
 use std::{sync::Arc, time::Duration};
 use sion_matrix::{CoeurMatrix, CoffreMemoire};
 use serde_json::json;

@@ -46,7 +46,7 @@ def exercise(window, process, log, destination):
         time.sleep(0.25)
         subprocess.run(["import","-window",window,str(destination/f"language-{locale or 'system'}.png")],check=True,timeout=8)
     xdo("windowactivate", "--sync", window)
-    # La langue vit dans la rubrique « Langue et démarrage ».
+    # The language lives in the "Language and startup" section.
     deadline = time.monotonic()+8
     while True:
         try:

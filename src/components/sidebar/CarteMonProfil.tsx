@@ -2,14 +2,16 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useAuthStore } from "../../stores/useAuthStore";
 import * as matrixService from "../../services/matrixService";
-import { moteurRust } from "../../services/moteur";
 import { ImageCropper } from "../chat/ImageCropper";
 import { PencilIcon, PlusIcon } from "../icons";
 import { IdentifiantCopiable } from "./IdentifiantCopiable";
 import "./AccountPopover.css";
 
-/** Ma fiche, modifiable sur place : bannière, photo, nom, identifiant. Les
- *  images partent dès le recadrage ; le nom, quand le parent l'enregistre. */
+/**
+ * The user's own card, editable in place: banner, photo, name, identifier. The
+ * pictures leave as soon as they are cropped; the name, when the parent saves
+ * it.
+ */
 export function CarteMonProfil({ nom, onNom, apresNom }: { nom: string; onNom: (nom: string) => void; apresNom?: ReactNode }) {
   const { t } = useTranslation();
   const moi = useAuthStore((s) => s.credentials?.userId ?? "");
@@ -22,7 +24,7 @@ export function CarteMonProfil({ nom, onNom, apresNom }: { nom: string; onNom: (
   const champBanniere = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    if (!moi || !moteurRust()) return;
+    if (!moi) return;
     let actif = true;
     void import("../../services/matrixCore").then((core) => core.banniere(moi)).then((u) => { if (actif) setBanniere(u); }).catch(() => {});
     return () => { actif = false; };
@@ -64,11 +66,11 @@ export function CarteMonProfil({ nom, onNom, apresNom }: { nom: string; onNom: (
           <>
             <img src={banniere} alt="" onError={() => setBanniere(null)} />
             <div>
-              <button type="button" aria-label={t("account.bannerChange")} disabled={!!occupe} onClick={() => champBanniere.current?.click()}>{t("account.changeBanner")}</button>
-              <button type="button" aria-label={t("account.bannerRemove")} disabled={!!occupe} onClick={() => void envoyer("banniere", null)}>{t("account.removeBannerShort")}</button>
+              <button type="button" aria-label={t("account.bannerChange")} disabled={!!occupe} onClick={() => champBanniere.current?.click()}>{t("common.change")}</button>
+              <button type="button" aria-label={t("account.bannerRemove")} disabled={!!occupe} onClick={() => void envoyer("banniere", null)}>{t("common.remove")}</button>
             </div>
           </>
-        ) : moteurRust() && (
+        ) : (
           <button type="button" className="sion-compte-banniere-vide" disabled={!!occupe} onClick={() => champBanniere.current?.click()}>
             <PlusIcon />{t("account.addBanner")}
           </button>

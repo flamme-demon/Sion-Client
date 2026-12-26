@@ -1,23 +1,23 @@
 #!/usr/bin/env python3
-"""Appareils multiples d'un même compte dans le roster vocal (parité Tauri).
+"""Several devices of one account in the voice roster.
 
-Scénarios `parity-voice-devices*` sur fixtures, sans réseau ni audio réel :
+`parity-voice-devices*` scenarios on fixtures, without network or real audio:
 
-- `parity-voice-devices` : appel connecté sur le salon de fixture. Le compte
-  `@picsou` est présent depuis son PC (`:PC`) et son téléphone (`:TEL`), Lou
-  depuis son téléphone ; le local est `@apercu:sion.test:PC-LOCAL`. La liste
-  déployée doit montrer 4 lignes uniques (une par identité LiveKit exacte),
-  le téléphone de Picsou en micro coupé + AFK, son PC parlant et porteur du
-  badge de son, l'icône téléphone sur le seul appareil mobile. Le menu
-  contextuel agit sur `@picsou:sion.test`, jamais sur l'identité suffixée.
-- `parity-voice-devices-rail` : la même vérité dans la carte de survol du rail.
-- `parity-voice-devices-aggregate` : hors appel, oracle de la projection
-  Matrix agrégée de Tauri : une ligne par compte, `mobileOnly` pour Lou et
-  aucune ligne locale inventée.
+- `parity-voice-devices`: call connected on the room of the fixture. The account
+  `@picsou` is present from its PC (`:PC`) and its phone (`:TEL`), Lou from a
+  phone; the local one is `@apercu:sion.test:PC-LOCAL`. The unfolded list must
+  show 4 unique lines (one per exact LiveKit identity), Picsou's phone with the
+  microphone off + AFK, the PC speaking and carrying the sound badge, the phone
+  icon on the mobile device only. The context menu acts on `@picsou:sion.test`,
+  never on the suffixed identity.
+- `parity-voice-devices-rail`: the same truth in the hover card of the rail.
+- `parity-voice-devices-aggregate`: outside a call, the aggregated Matrix
+  projection: one line per account, `mobileOnly` for Lou and no invented local
+  line.
 
-Les oracles purs (identité historique non suffixée, voisin de homeserver,
-départ d'un seul appareil, témoin du salon, SFU partagé) vivent dans les tests
-de `sion-gpui/src/ui/navigation.rs` : ce script ne prouve que le rendu réel.
+The pure oracles (historical identity without a suffix, homeserver neighbour,
+departure of a single device, witness of the room, shared SFU) live in the tests
+of `sion-gpui/src/ui/navigation.rs`: this script only proves the real rendering.
 """
 import importlib.util
 import json
@@ -39,7 +39,7 @@ PC = "@picsou:sion.test:PC"
 TEL = "@picsou:sion.test:TEL"
 LOU = "@lou:sion.test:MOBILE"
 SUFFIXED = (LOCAL, PC, TEL, LOU)
-# Cas utilisateur exact du rail : les trois appareils du compte local.
+# Exact case of the rail: the three devices of the local account.
 RAIL_LOCAL = "@apercu:sion.test:PC-LOCAL"
 RAIL_PC = "@apercu:sion.test:PC"
 RAIL_TEL = "@apercu:sion.test:TEL"
@@ -69,12 +69,12 @@ def keys_with(layout, prefix):
 
 
 def glyph_metrics(path, rect, padding=2):
-    """Mesure le pictogramme peint dans une sonde `*-mobile-*`.
+    """Measures the pictogram painted in a `*-mobile-*` probe.
 
-    Le smartphone est un rectangle vertical creux (ratio hauteur/largeur
-    1,57 à 11 px) dont le bord supérieur couvre toute la largeur ; le combiné
-    est large et son sommet n'a qu'un court trait à gauche. On mesure donc la
-    forme réelle, pas le nom de la sonde.
+    The smartphone is a hollow vertical rectangle (height/width ratio 1.57 at 11
+    px) whose top edge covers the whole width; the handset is wide and its top
+    only has a short stroke on the left. The real shape is therefore measured,
+    not the name of the probe.
     """
     x, y, width, height = (round(value) for value in rect)
     with Image.open(path) as frame:
@@ -105,7 +105,7 @@ def glyph_metrics(path, rect, padding=2):
     assert ys and xs, "aucun pictogramme peint dans la sonde mobile"
     y0, y1, x0, x1 = min(ys), max(ys), min(xs), max(xs)
     glyph_width, glyph_height = x1 - x0 + 1, y1 - y0 + 1
-    # Plus longue suite de pixels d'encre sur la ligne supérieure du dessin.
+    # Longest run of ink pixels on the top line of the drawing.
     top_run = run = 0
     for px in range(x0, x1 + 1):
         run = run + 1 if ink[y0][px] else 0
@@ -170,9 +170,8 @@ def exercise(window, process, log, destination):
         rows = keys_with(geometry, f"voice-row-{ROOM}-")
         assert rows == {f"voice-row-{ROOM}-{identity}" for identity in SUFFIXED}, (
             f"le roster ne montre pas une ligne par identité exacte : {sorted(rows)}")
-        # L'ordre des pairs suit le SFU ; la ligne locale est ajoutée en fin
-        # (les `participants` de GPUI ne listent que les pairs, comme le fait
-        # LiveKit pour soi-même côté Tauri).
+        # The order of the peers follows the SFU; the local line is added at the
+        # end (the `participants` of GPUI only list the peers).
         remotes = (PC, TEL, LOU)
         order = [identity for _, identity in sorted(
             (geometry[f"voice-row-{ROOM}-{identity}"], identity) for identity in remotes)]
@@ -188,7 +187,8 @@ def exercise(window, process, log, destination):
         afk = keys_with(geometry, "voice-afk-")
         assert afk == {f"voice-afk-{LOU}"}, (
             f"l'AFK n'est pas attaché au bon appareil : {sorted(afk)}")
-        # Un seul local, exact : l'identité non suffixée ne doit pas exister.
+        # A single, exact local one: the identity without a suffix must not
+        # exist.
         assert f"voice-row-{ROOM}-@apercu:sion.test" not in geometry, (
             "une seconde ligne locale non suffixée est peinte")
         assert geometry[f"voice-row-{ROOM}-{LOCAL}"][3] > 0
@@ -203,7 +203,7 @@ def exercise(window, process, log, destination):
         assert yellow_pixels(shot, geometry[f"voice-badge-{TEL}"]) < 2, (
             "le badge de son du PC fuit sur la ligne du téléphone")
 
-        # Menu contextuel : l'action vise le compte Matrix, pas l'appareil.
+        # Context menu: the action targets the Matrix account, not the device.
         row = geometry[f"voice-row-{ROOM}-{TEL}"]
         f.point(row[0] + row[2] / 2, row[1] + row[3] / 2)
         f.xdo("click", 3)
@@ -230,9 +230,9 @@ def exercise(window, process, log, destination):
         geometry = complete(
             "voice-hover-card",
             *[f"hover-person-{identity}" for identity in RAIL_DEVICES],
-            # Les sondes de pastille sont peintes dans la couche de badges de
-            # la pile (ordre d'arbre, sans `deferred`) : attendre leur
-            # rectangle, sinon on lit la frame où seules les lignes existent.
+            # The badge probes are painted in the badge layer of the stack (tree
+            # order, without `deferred`): wait for their rectangle, or the frame
+            # read is one where only the lines exist.
             f"hover-badge-{RAIL_PC}",
             f"hover-muted-{RAIL_TEL}",
             f"hover-afk-{RAIL_LOU}",
@@ -244,8 +244,8 @@ def exercise(window, process, log, destination):
         mobiles = keys_with(geometry, "hover-mobile-")
         assert mobiles == {f"hover-mobile-{RAIL_TEL}", f"hover-mobile-{RAIL_LOU}"}, (
             f"téléphone absent ou mal attaché dans le survol : {sorted(mobiles)}")
-        # Sondes propres au survol : la pile compacte enregistre déjà
-        # `voice-muted-*`/`voice-badge-*` à ses propres coordonnées.
+        # Probes of the hover only: the compact stack already records
+        # `voice-muted-*`/`voice-badge-*` at its own coordinates.
         muted = keys_with(geometry, "hover-muted-")
         assert muted == {f"hover-muted-{RAIL_TEL}"}, (
             f"micro coupé mal attaché dans le survol : {sorted(muted)}")
@@ -263,8 +263,8 @@ def exercise(window, process, log, destination):
             "badge de son absent sur le PC du compte local dans le survol")
         assert yellow_pixels(shot, badge_tel) < 2, (
             "badge de son du PC peint sur le téléphone dans le survol")
-        # Aucune pastille ne doit recouvrir l'avatar de la ligne survolée :
-        # le pixel central de l'avatar du PC reste celui de l'avatar.
+        # No badge may cover the avatar of the hovered line: the central pixel
+        # of the PC avatar stays that of the avatar.
         avatar = geometry[f"voice-avatar-{RAIL_PC}"]
         if avatar[2] >= 8 and avatar[3] >= 8:
             with Image.open(shot) as frame:

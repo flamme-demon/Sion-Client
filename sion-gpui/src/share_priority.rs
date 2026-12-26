@@ -1,21 +1,21 @@
-//! Priorités de la capture d'écran pendant un partage (Windows).
+//! Priorities of the screen capture during a share (Windows).
 //!
-//! La capture Windows (WGC, dans libwebrtc) copie chaque image depuis la
-//! carte graphique puis attend la fin de cette copie : un jeu qui occupe la
-//! carte à 100 % la fait passer après tout son travail. La conversion de
-//! l'image se fait ensuite sur le fil de capture, en concurrence avec les fils
-//! du jeu. Le 12/12, Narkow ne capturait ainsi que 11 à 17 images par seconde
-//! sur 30 en jouant.
+//! The Windows capture (WGC, in libwebrtc) copies each frame from the graphics
+//! card then waits for the end of this copy: a game that uses 100 % of the card
+//! makes it go after all its own work. The conversion of the frame then runs on
+//! the capture thread, competing with the threads of the game. Seen in a real
+//! call: only 11 to 17 frames per second captured out of 30 while playing.
 //!
-//! Pendant un partage, Sion demande donc à Windows :
-//! - la classe de priorité GPU « haute » pour son processus, comme OBS
-//!   (`D3DKMTSetProcessSchedulingPriorityClass`), rendue à la fin du partage ;
-//! - la priorité « au-dessus de la normale » pour le fil de capture.
+//! During a share, Sion therefore asks Windows for:
+//! - the "high" GPU priority class for its process, like OBS
+//!   (`D3DKMTSetProcessSchedulingPriorityClass`), given back at the end of the
+//!   share;
+//! - the "above normal" priority for the capture thread.
 //!
-//! `SION_SHARE_PRIORITY=off` désactive les deux, pour comparer ou dépanner.
-//! Ailleurs que sous Windows, rien n'est changé.
+//! `SION_SHARE_PRIORITY=off` turns both off, to compare or troubleshoot.
+//! Nothing changes outside Windows.
 
-/// Vrai sauf si `SION_SHARE_PRIORITY` vaut `off` (ou `0`, `non`).
+/// True unless `SION_SHARE_PRIORITY` is `off` (or `0`, `non`).
 fn active(valeur: Option<&str>) -> bool {
     !matches!(
         valeur.map(|v| v.trim().to_ascii_lowercase()).as_deref(),
@@ -23,16 +23,15 @@ fn active(valeur: Option<&str>) -> bool {
     )
 }
 
-/// Tenue pendant le partage : la classe GPU d'origine revient quand la
-/// dernière garde tombe (un partage relancé peut chevaucher l'ancien).
+/// Held during the share: the original GPU class comes back when the last guard
+/// falls (a restarted share may overlap the old one).
 pub struct GardePriorite {
     #[cfg(windows)]
     gpu: bool,
 }
 
-/// Monte les priorités pour le fil appelant (le fil de capture) et le
-/// processus. Toujours sans échec : un refus est journalisé, le partage
-/// continue comme avant.
+/// Raises the priorities of the calling thread (the capture one) and of the
+/// process. Never fails: a refusal is logged, the share goes on as before.
 pub fn pendant_le_partage() -> GardePriorite {
     if !active(std::env::var("SION_SHARE_PRIORITY").ok().as_deref()) {
         log::info!("[Sion][partage] priorités : désactivées (SION_SHARE_PRIORITY=off)");
@@ -66,6 +65,7 @@ impl Drop for GardePriorite {
 
 #[cfg(windows)]
 mod windows_impl {
+    use crate::sync_ext::LockExt;
     use std::sync::Mutex;
     use windows::Win32::Foundation::HANDLE;
     use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
@@ -81,7 +81,7 @@ mod windows_impl {
     type Fixer = unsafe extern "system" fn(HANDLE, i32) -> i32;
     type Lire = unsafe extern "system" fn(HANDLE, *mut i32) -> i32;
 
-    /// Gardes actives et classe à rendre quand la dernière tombe.
+    /// Active guards and class to give back when the last one falls.
     static ETAT: Mutex<(usize, i32)> = Mutex::new((0, NORMALE));
 
     fn nom(classe: i32) -> &'static str {
@@ -97,8 +97,8 @@ mod windows_impl {
     }
 
     fn fonctions() -> Option<(Fixer, Lire)> {
-        // SAFETY : gdi32 exporte ces deux fonctions depuis Windows 7, avec
-        // exactement ces signatures (NTSTATUS sur 32 bits).
+        // SAFETY: gdi32 has exported these two functions since Windows 7, with
+        // exactly these signatures (32-bit NTSTATUS).
         unsafe {
             let gdi = GetModuleHandleW(w!("gdi32.dll"))
                 .or_else(|_| LoadLibraryW(w!("gdi32.dll")))
@@ -113,16 +113,16 @@ mod windows_impl {
     }
 
     pub fn monter_fil() -> String {
-        // SAFETY : pseudo-handle du fil courant, toujours valide.
+        // SAFETY: pseudo-handle of the current thread, always valid.
         match unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL) } {
             Ok(()) => "au-dessus de la normale".to_owned(),
             Err(erreur) => format!("refusé ({erreur})"),
         }
     }
 
-    /// Rend (prise, texte du journal).
+    /// Returns (taken, log text).
     pub fn monter_gpu() -> (bool, String) {
-        let mut etat = ETAT.lock().unwrap_or_else(|e| e.into_inner());
+        let mut etat = ETAT.lock_or_recover();
         if etat.0 > 0 {
             etat.0 += 1;
             return (true, "déjà haute (partage précédent)".to_owned());
@@ -130,8 +130,8 @@ mod windows_impl {
         let Some((fixer, lire)) = fonctions() else {
             return (false, "inchangée (fonctions D3DKMT absentes)".to_owned());
         };
-        // SAFETY : pseudo-handle du processus courant ; `avant` est un i32
-        // local valide pendant l'appel.
+        // SAFETY: pseudo-handle of the current process; `avant` is a local i32
+        // valid during the call.
         let mut avant = NORMALE;
         if unsafe { lire(GetCurrentProcess(), &mut avant) } != 0 {
             avant = NORMALE;
@@ -139,7 +139,7 @@ mod windows_impl {
         if avant >= HAUTE {
             return (false, format!("déjà {}", nom(avant)));
         }
-        // SAFETY : idem, classe valide de l'énumération.
+        // SAFETY: same, valid class of the enumeration.
         let statut = unsafe { fixer(GetCurrentProcess(), HAUTE) };
         if statut != 0 {
             return (
@@ -156,7 +156,7 @@ mod windows_impl {
     }
 
     pub fn rendre_gpu() {
-        let mut etat = ETAT.lock().unwrap_or_else(|e| e.into_inner());
+        let mut etat = ETAT.lock_or_recover();
         etat.0 = etat.0.saturating_sub(1);
         if etat.0 > 0 {
             return;
@@ -164,7 +164,7 @@ mod windows_impl {
         let Some((fixer, _)) = fonctions() else {
             return;
         };
-        // SAFETY : pseudo-handle du processus courant, classe mémorisée.
+        // SAFETY: pseudo-handle of the current process, remembered class.
         let statut = unsafe { fixer(GetCurrentProcess(), etat.1) };
         if statut == 0 {
             log::info!(

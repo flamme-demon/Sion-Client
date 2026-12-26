@@ -8,13 +8,20 @@ import { chargerReunion } from "../../services/reunions";
 import { MarkdownRenderer } from "./MarkdownRenderer";
 import "./TextPanel.css";
 
-/** Réunions relues d'avance à l'ouverture de la liste, pour montrer lesquelles
- *  ont un résumé ; les autres se lisent en les ouvrant. */
+/**
+ * Meetings read in advance when the list opens, to show which ones have a
+ * summary; the others are read when they are opened.
+ */
 const RELUES_D_AVANCE = 5;
-/** Au-delà, une réunion sans fin connue est une application quittée d'un coup. */
+/**
+ * Beyond this, a meeting without a known end is an application that was closed
+ * abruptly.
+ */
 const DUREE_MAX_MS = 12 * 3600 * 1000;
 
-/** Couleur stable par personne, pour la reconnaître d'une phrase à l'autre. */
+/**
+ * Stable colour per person, to recognise them from one sentence to the next.
+ */
 function couleur(identite: string): string {
   let h = 0;
   for (let i = 0; i < identite.length; i++) h = ((h << 5) - h + identite.charCodeAt(i)) | 0;
@@ -83,7 +90,7 @@ function Lecture({ reunion, retour }: { reunion: Reunion; retour: () => void }) 
     return () => { actif = false; };
   }, [reunion.salon, essai]);
 
-  // Réunion en cours : suivre les nouvelles phrases, sauf pendant une relecture.
+  // Meeting in progress: follow the new sentences, except while reading back.
   useEffect(() => {
     if (enCours && suivre.current && liste.current) liste.current.scrollTop = liste.current.scrollHeight;
   }, [phrases.length, enCours]);
@@ -124,15 +131,17 @@ function Lecture({ reunion, retour }: { reunion: Reunion; retour: () => void }) 
           </div>
         )) : <p className="sion-transcript-note" role="status">
           {etat === "charge" ? t("transcript.meetingLoading") : etat === "erreur" ? t("transcript.loadFailed") : t("transcript.sessionNoSegments")}
-          {etat === "erreur" && <button type="button" className="sion-transcript-bouton" onClick={() => setEssai((n) => n + 1)}>{t("transcript.retry")}</button>}
+          {etat === "erreur" && <button type="button" className="sion-transcript-bouton" onClick={() => setEssai((n) => n + 1)}>{t("common.retry")}</button>}
         </p>}
       </div>
     </div>
   );
 }
 
-/** Réunions transcrites du salon vocal affiché (à défaut, de l'appel en
- *  cours), avec leur résumé. Tout s'écrit depuis Sion sur ordinateur. */
+/**
+ * Transcribed meetings of the displayed voice room (otherwise, of the current
+ * call), with their summary. Everything is written by Sion on a computer.
+ */
 export function TranscriptPanel() {
   const { t } = useTranslation();
   const affiche = useAppStore((s) => s.activeChannel);
@@ -142,7 +151,7 @@ export function TranscriptPanel() {
   const reunions = useMemo(() => toutes.filter((r) => r.parent === vocal), [toutes, vocal]);
   const [ouverte, setOuverte] = useState<string | null>(null);
 
-  // L'une après l'autre : chacune est relue et déchiffrée sur le téléphone.
+  // One after the other: each is read again and decrypted on the phone.
   const recentes = reunions.slice(0, RELUES_D_AVANCE).map((r) => r.salon).join(" ");
   useEffect(() => {
     let actif = true;

@@ -1,18 +1,17 @@
 /**
- * Connexion et inscription : ce qu'un serveur propose, et les règles de
- * saisie. Mêmes règles que `sion-matrix/src/entree.rs`, qui interroge le
- * serveur et mène l'entrée ; elles sont reprises ici pour répondre à chaque
- * frappe sans aller-retour.
+ * Sign-in and sign-up: what a server offers, and the typing rules. Same rules
+ * as `sion-matrix/src/entree.rs`, which queries the server and leads the entry;
+ * they are repeated here to answer each keystroke without a round trip.
  */
 import i18n from "../i18n";
 import { sonderEntrees } from "./matrixCore";
-import { moteurRust } from "./moteur";
-import { getRegistrationFlows } from "./matrixService";
 
 export type GenrePorte = "invitation" | "libre" | "courriel" | "captcha" | "navigateur" | "fournisseur";
 
-/** Une façon de créer un compte, et ce qu'elle demande en plus de
- *  l'identifiant et du mot de passe. */
+/**
+ * A way to create an account, and what it asks besides the identifier and the
+ * password.
+ */
 export interface Porte {
   genre: GenrePorte;
   jeton: boolean;
@@ -29,7 +28,7 @@ export interface PolitiqueMotDePasse {
   majuscule: boolean;
 }
 
-/** Un document à accepter, dans les langues où le serveur le publie. */
+/** A document to accept, in the languages in which the server publishes it. */
 export interface DocumentServeur {
   langues: Record<string, { nom: string; url: string }>;
 }
@@ -39,15 +38,15 @@ export interface Entrees {
   logiciel: string | null;
   connexion: { motDePasse: boolean; navigateur: boolean; fournisseurs: { id?: string; nom?: string }[] };
   portes: Porte[];
-  /** Renseigné seulement sans aucune porte. */
+  /** Only filled in when there is no way in at all. */
   refus: "fermee" | "etapeInconnue" | null;
-  /** Domaine de la page de connexion du serveur. */
+  /** Domain of the sign-in page of the server. */
   page: string | null;
   politique: PolitiqueMotDePasse;
   conditions: DocumentServeur[];
 }
 
-/** Où en est l'entrée quand elle attend la personne. */
+/** Where the entry stands when it waits for the person. */
 export type SuiviEntree =
   | { type: "repos" }
   | { type: "page"; url: string; motif: "connexion" | "inscription" | "captcha" }
@@ -76,47 +75,38 @@ export const INJOIGNABLE: Entrees = {
   conditions: [],
 };
 
-/** Demande au serveur comment on y entre ; un silence le dit injoignable. */
+/** Asks the server how to enter; silence means unreachable. */
 export async function lireEntrees(serveur: string): Promise<Entrees> {
   try {
-    return moteurRust() ? await sonderEntrees(serveur) : await entreesMoteurJs(serveur);
+    return await sonderEntrees(serveur);
   } catch {
     return INJOIGNABLE;
   }
 }
 
-/** Moteur JS (développement dans un navigateur) : mot de passe, et
- *  inscription libre ou par token. Le reste passe par le cœur Rust. */
-async function entreesMoteurJs(serveur: string): Promise<Entrees> {
-  await fetch(`${serveur}/_matrix/client/versions`).then((r) => { if (!r.ok) throw new Error(String(r.status)); });
-  const { flows, disabled } = await getRegistrationFlows(serveur);
-  const base: Entrees = { ...INJOIGNABLE, joignable: true, connexion: { ...INJOIGNABLE.connexion, motDePasse: true } };
-  if (disabled || !flows.length) return { ...base, refus: "fermee" };
-  const menees = flows.filter((f) => f.stages.every((e) => e === "m.login.dummy" || e === "m.login.registration_token"));
-  if (!menees.length) return { ...base, refus: "etapeInconnue" };
-  const jeton = menees.every((f) => f.stages.includes("m.login.registration_token"));
-  return { ...base, portes: [{ genre: jeton ? "invitation" : "libre", jeton, courriel: false, captcha: false, conditions: false }] };
-}
-
-/** `https://Sionchat.fr/` → `sionchat.fr` : le nom que l'on montre. */
+/** `https://Sionchat.fr/` → `sionchat.fr`: the name that is shown. */
 export const nomServeur = (adresse: string) => adresse.trim().replace(/^https?:\/\//i, "").replace(/\/+$/, "").toLowerCase();
 
-/** Adresse donnée au moteur ; vide si rien n'est saisi. `http://` reste
- *  possible pour un serveur local. */
+/**
+ * Address given to the core; empty when nothing is typed. `http://` stays
+ * possible for a local server.
+ */
 export function adresseServeur(saisie: string): string {
   const nom = nomServeur(saisie);
   if (!nom) return "";
   return `${/^\s*http:\/\//i.test(saisie) ? "http" : "https"}://${nom}`;
 }
 
-/** « @Neo:serveur » → « neo », ce que le serveur enregistrera. */
+/** "@Neo:server" → "neo", what the server will record. */
 export const nomInscription = (saisie: string) => (saisie.trim().replace(/^@+/, "").split(":")[0] ?? "").toLowerCase();
 
-/** Caractères refusés dans un nouvel identifiant, une fois chacun. */
+/** Characters refused in a new identifier, once each. */
 export const caracteresRefuses = (nom: string) => [...new Set([...nom].filter((c) => !/^[a-z0-9._=\-/+]$/.test(c)))];
 
-/** Une adresse e-mail a l'air complète. Volontairement large : c'est le lien
- *  reçu qui la vérifie. */
+/**
+ * An e-mail address looks complete. Loose on purpose: the received link is what
+ * verifies it.
+ */
 export function courrielComplet(saisie: string): boolean {
   const adresse = saisie.trim();
   const at = adresse.indexOf("@");
@@ -126,7 +116,7 @@ export function courrielComplet(saisie: string): boolean {
   return !domaine.includes("@") && morceaux.length >= 2 && morceaux.every(Boolean);
 }
 
-/** Chaque règle en vigueur, en clair, et si ce mot de passe la respecte. */
+/** Each rule in force, in plain words, and whether this password follows it. */
 export function reglesMotDePasse(politique: PolitiqueMotDePasse, motDePasse: string): { texte: string; ok: boolean }[] {
   const t = i18n.t.bind(i18n);
   const regles = [{ texte: t("entry.ruleLength", { count: politique.longueur }), ok: [...motDePasse].length >= politique.longueur }];
@@ -140,19 +130,23 @@ export function reglesMotDePasse(politique: PolitiqueMotDePasse, motDePasse: str
 export const motDePasseAccepte = (politique: PolitiqueMotDePasse, motDePasse: string) =>
   reglesMotDePasse(politique, motDePasse).every((r) => r.ok);
 
-/** Version d'un document dans la langue demandée, sinon en anglais. */
+/** Version of a document in the requested language, otherwise in English. */
 export const documentPour = (document: DocumentServeur, langue: string) =>
   document.langues[langue] ?? document.langues.en ?? Object.values(document.langues)[0];
 
-/** Code Matrix d'une erreur, qu'elle vienne du cœur Rust (texte) ou du
- *  moteur JS (objet). */
+/**
+ * Matrix code of an error, whether it comes from the Rust core (text) or is an
+ * object.
+ */
 export function codeErreur(err: unknown): string | undefined {
   const e = err as { errcode?: string; data?: { errcode?: string } } | null;
   return e?.errcode ?? e?.data?.errcode ?? String(err).match(/\bM_[A-Z_]+/)?.[0];
 }
 
-/** Refus du serveur ou du navigateur en une phrase ; `null` si rien n'est à
- *  dire de plus que le message reçu. */
+/**
+ * Refusal of the server or of the browser in one sentence; `null` when nothing
+ * is to be said beyond the received message.
+ */
 export function phraseErreur(err: unknown, serveur: string, creer: boolean): string | null {
   const t = i18n.t.bind(i18n);
   const code = codeErreur(err);

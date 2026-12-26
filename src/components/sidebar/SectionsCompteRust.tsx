@@ -17,7 +17,7 @@ const champ: React.CSSProperties = {
   fontFamily: "inherit", outline: "none", boxSizing: "border-box",
 };
 
-/** Utilisateurs ignorés, pour revenir sur sa décision. */
+/** Ignored users, to change one's mind. */
 export function Ignores() {
   const { t } = useTranslation();
   const ignores = useEntreMembresStore((s) => s.ignores);
@@ -58,8 +58,10 @@ export function Ignores() {
   );
 }
 
-/** Déconnexion de cet appareil, confirmée sur place. Sous Android, l'avatar
- *  ouvre directement cette page : elle seule porte la déconnexion. */
+/**
+ * Signing out of this device, confirmed in place. On Android, the avatar opens
+ * this page directly: it alone carries the sign-out.
+ */
 export function Deconnexion() {
   const { t } = useTranslation();
   const [ouvert, setOuvert] = useState(false);
@@ -78,7 +80,7 @@ export function Deconnexion() {
         <div className="sion-compte-contenu">
           <div style={{ fontSize: 12, lineHeight: 1.5, color: "var(--color-on-surface)" }}>{t("auth.logoutConfirmMessage")}</div>
           <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
-            <button style={petitBouton} onClick={() => setOuvert(false)}>{t("auth.cancel")}</button>
+            <button style={petitBouton} onClick={() => setOuvert(false)}>{t("common.cancel")}</button>
             <button
               onClick={deconnecter}
               style={{ ...petitBouton, border: "none", background: "var(--color-error)", color: "var(--color-on-error)", fontWeight: 600 }}
@@ -92,8 +94,10 @@ export function Deconnexion() {
   );
 }
 
-/** Suppression définitive du compte : mot de passe exigé, effacement des
- *  messages au choix. */
+/**
+ * Permanent deletion of the account: password required, erasing the messages is
+ * optional.
+ */
 export function SuppressionCompte() {
   const { t } = useTranslation();
   const [ouvert, setOuvert] = useState(false);
@@ -141,7 +145,7 @@ export function SuppressionCompte() {
           </label>
           <input
             type="password"
-            placeholder={t("account.deletePassword")}
+            placeholder={t("common.password")}
             value={motDePasse}
             onChange={(e) => setMotDePasse(e.target.value)}
             style={champ}
@@ -156,7 +160,7 @@ export function SuppressionCompte() {
               cursor: !motDePasse || occupe ? "default" : "pointer", opacity: !motDePasse || occupe ? 0.5 : 1,
             }}
           >
-            {occupe ? t("account.deleting") : t("account.deleteConfirm")}
+            {occupe ? t("common.deleting") : t("account.deleteConfirm")}
           </button>
         </div>
       )}

@@ -73,16 +73,16 @@ class Fixture:
 
     def wheel(self, parent, down):
         p = self.bounds(parent)
-        # Au milieu du panneau : le bas peut tomber sur la carte bannière ou
-        # un contrôle qui ne relaie pas la molette.
+        # In the middle of the panel: the bottom may fall on the banner card or
+        # on a control that does not relay the wheel.
         self.point(p[0] + p[2] / 2, p[1] + p[3] / 2)
         self.xdo("click", 5 if down else 4)
         time.sleep(.12)
 
     def settled(self, names):
-        """Rectangles stables sur deux lectures consécutives : le tracé est
-        réécrit clé par clé à chaque frame, une lecture isolée peut mélanger
-        deux frames."""
+        """Rectangles stable over two consecutive readings: the trace is rewritten
+        key by key at each frame, and a lone reading may mix two frames.
+        """
         previous = None
         deadline = time.monotonic() + 6
         while time.monotonic() < deadline:
@@ -106,9 +106,9 @@ class Fixture:
             except (FileNotFoundError, KeyError, json.JSONDecodeError):
                 time.sleep(.05)
                 continue
-            # La fenêtre qui compte est la zone défilante, pas le panneau : ses
-            # marges de 16 px ne rendent pas un contrôle visible. Sans sonde
-            # (autre surface), on retombe sur le panneau.
+            # The window that counts is the scrolling area, not the panel: its
+            # 16 px margins do not make a control visible. Without a probe
+            # (another surface), the panel is used.
             try:
                 frame = self.bounds("scroll-view-account-scroll")
             except (FileNotFoundError, KeyError, json.JSONDecodeError):
@@ -116,17 +116,17 @@ class Fixture:
             if frame[1] + 12 <= b[1] and b[1] + b[3] <= frame[1] + frame[3] - 10:
                 time.sleep(.18)
                 try:
-                    # Le défilement GPUI s'apaise par fractions de pixel : une
-                    # égalité stricte ne se stabilise jamais, un écart d'un
-                    # pixel garde le centre du contrôle dans sa cible.
+                    # GPUI scrolling settles by fractions of a pixel: a strict
+                    # equality never stabilises, and one pixel keeps the centre
+                    # of the control in its target.
                     if all(abs(x - y) <= 1 for x, y in zip(self.bounds(name), b)):
                         return b
                 except (FileNotFoundError, KeyError, json.JSONDecodeError):
                     pass
                 continue
-            # Un contrôle trop haut se remonte, un contrôle trop bas se descend :
-            # le sens se juge au centre de la zone, pas au bord (un contrôle à
-            # 10 px du bas est « trop bas » sans dépasser le bord).
+            # A control too high is moved down, a control too low is moved up:
+            # the direction is judged from the centre of the area, not from its
+            # edge.
             self.wheel(parent, down=(b[1] + b[3] / 2) > (frame[1] + frame[3] / 2))
         try:
             parent_bounds = self.bounds(parent)
@@ -162,8 +162,9 @@ class Fixture:
             return image.convert("RGB").getpixel((round(x), round(y)))
 
     def resize(self, width, height):
-        """Fenêtre basse : le panneau Compte doit défiler sans rogner la
-        dernière carte (le cas signalé en 650 px de haut)."""
+        """Low window: the Account panel must scroll without cropping the last
+        card.
+        """
         self.xdo("windowsize", "--sync", self.window, width, height)
         time.sleep(.3)
         geometry = self.xdo("getwindowgeometry", "--shell", self.window)
@@ -184,8 +185,9 @@ class Fixture:
                 and inner[1] + inner[3] <= outer[1] + outer[3] + 1)
 
     def open_account(self):
-        # `profile` est le module entier (avatar + boutons micro/casque) : on
-        # vise la première ligne, l'avatar, haute de 36 px dans les deux modes.
+        # `profile` is the whole module (avatar + microphone/headphones
+        # buttons): the first line is targeted, the avatar, 36 px high in both
+        # modes.
         self.wait(lambda: "profile" in self.layout(), "Module profil absent")
         b = self.bounds("profile")
         self.point(b[0] + b[2] / 2, b[1] + 20)
@@ -197,20 +199,20 @@ class Fixture:
 
 def french(window, process, log, destination):
     f = Fixture(window, process, log, destination)
-    # Fenêtre volontairement basse : cinq appareils ne tiennent pas à l'écran,
-    # et la dernière carte doit rester entièrement atteignable après défilement.
+    # Low window on purpose: five devices do not fit on the screen, and the last
+    # card must stay fully reachable by scrolling.
     f.resize(950, 650)
     popover = f.open_account()
     assert popover[1] >= 0 and popover[1] + popover[3] <= 650, popover
     assert "account-phone" in f.layout() and "account-avatar" in f.layout(), "Carte téléphone ou avatar absents"
     assert f.contains(popover, f.bounds("account-phone")), "La carte téléphone déborde du panneau"
     assert f.contains(popover, f.bounds("account-avatar")), "L’avatar déborde du panneau"
-    # Le menu Compte ne propose plus « Administration » (bouton de l'en-tête)
-    # ni « Disposition » (réglages dans Paramètres → Général).
+    # The Account menu offers neither "Administration" (header button) nor
+    # "Layout" (Settings → General).
     f.absent(("account-admin", "profile-layout"), "Entrée retirée encore peinte dans le menu Compte")
     f.capture("01-profile")
-    # Carte de profil : l'avatar chevauche le bas de la bannière, les deux
-    # dans la carte ; la suppression est un lien discret sous la déconnexion.
+    # Profile card: the avatar overlaps the bottom of the banner, both inside
+    # the card; the deletion is a discreet link under the sign-out.
     banniere, avatar, carte = (f.bounds(n) for n in ("account-banner", "account-avatar", "account-profile-card"))
     assert avatar[1] < banniere[1] + banniere[3] < avatar[1] + avatar[3], (banniere, avatar)
     assert f.contains(carte, banniere) and f.contains(carte, avatar), (carte, banniere, avatar)
@@ -218,7 +220,7 @@ def french(window, process, log, destination):
     assert suppression[1] >= sortie[1] + sortie[3] and suppression[3] <= 32, (sortie, suppression)
     assert suppression[2] < sortie[2] * .85, f"La suppression n'est pas un simple lien : {suppression}"
 
-    # Avatar : ouvre l'éditeur de recadrage (le vrai parcours de Tauri).
+    # Avatar: opens the crop editor.
     f.click("account-avatar")
     f.wait(lambda: "image-cropper" in f.layout(), "L’avatar n’ouvre pas l’éditeur de recadrage")
     assert "crop-confirm" in f.layout() and "crop-cancel" in f.layout(), "Boutons du recadreur absents"
@@ -230,7 +232,7 @@ def french(window, process, log, destination):
     assert not (f.profile / "preview-crop.json").exists(), "Échap envoie quand même le cadrage"
     f.wait(lambda: "account-popover" in f.layout(), "Le panneau Compte se ferme avec l’éditeur")
 
-    # Nom : le bouton n'apparaît qu'une fois modifié, puis message inline.
+    # Name: the button only appears once modified, then an inline message.
     f.click("account-name")
     f.key("ctrl+a")
     f.type("Profil de controle")
@@ -240,8 +242,8 @@ def french(window, process, log, destination):
     f.wait(lambda: (f.account().get("notice") or {}).get("ok") is True, "Message du nom absent")
     f.capture("04-name-saved")
 
-    # Bannière : l'éditeur s'ouvre en 3:1 sur l'image de l'aperçu (1800×1200),
-    # le bandeau se déplace au glisser, puis part en 1500×500.
+    # Banner: the editor opens in 3:1 on the preview picture (1800×1200), the
+    # strip moves by dragging, then leaves as 1500×500.
     f.wait(lambda: "account-banner-hint" in f.layout(), "L’invite de bannière vide est absente")
     f.absent(["account-banner-hover"], "Voile de survol sans bannière")
     f.click("account-banner")
@@ -272,7 +274,7 @@ def french(window, process, log, destination):
     assert crop["frame"] == [450, 150] and crop["out"] == [1500, 500], crop
     assert crop["crops"] == 0, f"Recadrage CPU pendant le glisser : {crop['crops']}"
     rect = crop["rect"]
-    # Échelle 0,25 (450 / 1800) : 40 px vers le bas montrent 160 px plus haut.
+    # Scale 0.25 (450 / 1800): 40 px down show 160 px higher.
     assert abs(rect["width"] - 1800) < 1.5 and abs(rect["height"] - 600) < 1.5 \
         and abs(rect["y"] - 140) < 3, f"Rectangle de bannière inattendu : {rect}"
     f.wait(lambda: f.account()["banner_uploading"] is True, "L’état occupé de la bannière n’apparaît pas")
@@ -280,21 +282,21 @@ def french(window, process, log, destination):
     f.command("banner-done")
     f.wait(lambda: f.account()["banner_uploading"] is False, "La bannière reste occupée")
 
-    # Bannière transparente posée : l'invite ne transparaît plus, elle ne
-    # revient qu'au survol, sur un voile sombre.
+    # Transparent banner in place: the prompt no longer shows through, it only
+    # returns on hover, over a dark veil.
     f.wait(lambda: "account-banner-hover" in f.layout(), "Le voile de survol de la bannière est absent")
     f.absent(["account-banner-hint"], "L’invite reste sous une bannière posée")
     card = f.show("account-banner")
     popover = f.bounds("account-popover")
     f.point(popover[0] + 6, popover[1] + 6)
-    spot = (card[0] + 20, card[1] + 12)  # coin transparent, loin du texte
+    spot = (card[0] + 20, card[1] + 12)  # transparent corner, far from the text
     calm = f.pixel(f.capture("05-banner-set"), *spot)
     f.point(card[0] + card[2] / 2, card[1] + card[3] / 2)
     hovered = f.pixel(f.capture("05-banner-hover"), *spot)
     assert sum(hovered) < sum(calm) - 40, f"Le survol n’assombrit pas la bannière : {calm} -> {hovered}"
 
-    # Dézoom : la photo 3:2 entre entière dans le bandeau (50 %), avec des
-    # bandes de la couleur moyenne de ses bords à gauche et à droite.
+    # Zoomed out: the 3:2 photo fits whole in the strip (50%), with bands of the
+    # average colour of its edges on the left and right.
     f.click("account-banner")
     f.wait(lambda: "image-cropper-frame" in f.layout() and "crop-confirm" in f.layout(),
            "La bannière ne rouvre pas l’éditeur")
@@ -316,7 +318,7 @@ def french(window, process, log, destination):
     assert abs(rect["width"] - 3600) < 2 and abs(rect["x"] + 900) < 2 and abs(rect["y"]) < 1, \
         f"Rectangle dézoomé inattendu : {rect}"
     assert crop["out"] == [1500, 500], crop
-    # Moyenne des bords de la photo d'aperçu : ses quatre quadrants à parts égales.
+    # Average of the edges of the preview photo: its four quadrants in equal parts.
     expected = (156, 160, 127)
     assert all(abs(a - b) <= 12 for a, b in zip(crop["left_pixel"], expected)), \
         f"Bande gauche {crop['left_pixel']} au lieu de la couleur des bords {expected}"
@@ -324,8 +326,8 @@ def french(window, process, log, destination):
     f.command("banner-done")
     f.wait(lambda: f.account()["banner_uploading"] is False, "La bannière reste occupée")
 
-    # Retirer, dans le voile : la bannière part sans rouvrir l'éditeur, et
-    # l'emplacement « Ajouter une bannière » revient.
+    # Remove, in the veil: the banner goes without reopening the editor, and the
+    # "Add a banner" place comes back.
     card = f.show("account-banner")
     f.point(card[0] + card[2] / 2, card[1] + card[3] / 2)
     f.click("account-remove-banner")
@@ -354,19 +356,16 @@ def french(window, process, log, destination):
     expected = {f"device-row-{name}" for name in ("APERCU", "PHONE", "PORTABLE", "TABLETTE", "MONTRE")}
     assert seen == expected, f"Cinq appareils attendus, vus : {sorted(seen)}"
     f.capture("06-devices-five")
-    # Dernière carte : entièrement contenue dans le panneau après défilement,
-    # marge basse comprise — pas de badge rogné contre le bord.
+    # Last card: fully inside the panel after scrolling, bottom margin included.
     last = f.show("device-row-MONTRE")
     assert f.contains(f.bounds("account-popover"), last), f"Dernière carte rognée : {last}"
     assert f.bounds("account-popover")[1] + f.bounds("account-popover")[3] - (last[1] + last[3]) >= 8, \
         f"Pas de marge sous la dernière carte : {last}"
     f.capture("06b-devices-bottom")
-    # Borne de défilement : la molette ne dépasse pas le contenu. Après 50
-    # crans vers le bas, le contenu publié par la sonde ne bouge plus, le
-    # dernier appareil reste collé au bas de la zone (marge basse de 12 px
-    # comprise), et dix crans de plus ne déplacent plus rien — c'était le
-    # défaut « défilement infini » : chaque cran rallongeait le contenu
-    # d'autant et le maximum suivait l'offset.
+    # Scroll limit: the wheel does not go past the content. After 50 notches
+    # down the content no longer moves, the last device stays at the bottom of
+    # the area (12 px bottom margin included), and ten more notches move
+    # nothing: scrolling must not lengthen the content.
     for _ in range(50):
         f.wheel("account-popover", True)
     time.sleep(.3)
@@ -383,17 +382,17 @@ def french(window, process, log, destination):
     course = geometry["scroll-max-account-scroll"]
     offset = geometry["scroll-offset-account-scroll"]
     assert total[3] > view[3] + 8, f"Sonde de défilement incohérente : {view} {total}"
-    # L'offset maximal vaut la hauteur du contenu moins celle de la zone, et le
-    # défilement l'a atteint : c'est la borne qui manquait.
+    # The maximum offset is the height of the content minus that of the area,
+    # and the scroll reached it.
     assert abs(course[3] - (total[3] - view[3])) <= .5, (
         f"Course incohérente : contenu {total[3]}, fenêtre {view[3]}, course {course[3]}")
     assert abs(offset[3] - course[3]) <= .5, (
         f"Le défilement n'atteint pas sa borne : {offset[3]} / {course[3]}")
     last = geometry["device-row-MONTRE"]
     popover = geometry["account-popover"]
-    # Le contenu finit par 12 px de marge basse : le bas du dernier appareil est
-    # donc à 12 px du bas de la fenêtre de défilement, elle-même à 16 px du bas
-    # du panneau (padding).
+    # The content ends with a 12 px bottom margin: the bottom of the last device
+    # is 12 px above the bottom of the scrolling area, itself 16 px above the
+    # bottom of the panel (padding).
     assert abs((last[1] + last[3] + 12) - (popover[1] + popover[3] - 16)) <= 1.5, (
         f"Le bas du dernier appareil n'est pas aligné au bas de la zone : {last} {popover}")
     for _ in range(10):
@@ -412,7 +411,7 @@ def french(window, process, log, destination):
         f.wheel("account-popover", False)
     assert "device-remove-PHONE" in f.layout(), "Suppression absente sur un autre appareil"
 
-    # États chargement / vide / erreur.
+    # Loading / empty / error states.
     f.command("devices-loading")
     f.wait(lambda: "device-row-APERCU" not in f.layout(), "L’état de chargement ne masque pas les lignes")
     f.capture("07-devices-loading")
@@ -421,7 +420,7 @@ def french(window, process, log, destination):
     f.command("devices-restore")
     f.wait(lambda: "device-row-PHONE" in f.layout(), "Les appareils ne reviennent pas")
 
-    # Suppression : mot de passe, Entrée soumet, cible juste, ligne rechargée.
+    # Deletion: password, Enter submits, right target, line reloaded.
     f.click("device-remove-PHONE")
     f.wait(lambda: "password" in f.status()["fields"], "Formulaire de suppression absent")
     f.type("motdepasse")
@@ -438,14 +437,14 @@ def french(window, process, log, destination):
     assert "device-remove-APERCU" not in f.layout(), "L’appareil courant a bougé"
     f.capture("09-devices-deleted")
 
-    # Retour au profil, puis QR : hint, Entrée, étapes, décompte, renouvellement.
+    # Back to the profile, then QR code: hint, Enter, steps, countdown, renewal.
     f.click("account-back")
     f.wait(lambda: "name" in f.status()["fields"], "Retour au compte absent")
     f.click("account-phone")
     f.wait(lambda: "password" in f.status()["fields"], "Formulaire téléphone absent")
     f.wait(lambda: "login-qr-hint" in f.layout(), "Hint du mot de passe absent")
-    # Les deux lignes d'explication passaient sous l'estimation de hauteur du
-    # formulaire : Annuler et Confirmer sortaient de la fenêtre.
+    # The two explanation lines must count in the height of the form: Cancel and
+    # Confirm stay inside the window.
     f.wait(lambda: "submit-form" in f.layout(), "Bouton Confirmer absent")
     for button in ("cancel-form", "submit-form"):
         assert f.contains(f.bounds("dialog"), f.bounds(button)), \
@@ -461,8 +460,8 @@ def french(window, process, log, destination):
     assert abs(code[2] - 196) < 1 and abs(code[3] - 196) < 1, f"QR non carré 196 px : {code}"
     f.wait(lambda: "login-qr-steps" in f.layout(), "Les trois étapes ne sont pas peintes")
     f.wait(lambda: "login-qr-countdown" in f.layout(), "Le compte à rebours n’est pas peint")
-    # Code à gauche, étapes et avertissement à droite, fenêtre à la hauteur
-    # de son contenu (l'ancienne gardait 640 px et un grand vide).
+    # Code on the left, steps and warning on the right, window at the height of
+    # its content.
     steps, warning, dialog = f.bounds("login-qr-steps"), f.bounds("login-qr-warning"), f.bounds("dialog")
     assert steps[0] >= code[0] + code[2] + 20, f"Étapes pas à droite du code : {steps} / {code}"
     assert warning[0] >= code[0] + code[2] + 20, f"Avertissement pas à droite du code : {warning}"
@@ -486,7 +485,7 @@ def french(window, process, log, destination):
     assert "login-qr-connected" in f.layout(), "L’état « téléphone connecté » n’est pas peint"
     f.capture("14-phone-connected")
 
-    # Passation : la modale se ferme, la bannière s'ouvre sur la vérification.
+    # Handover: the dialog closes, the banner opens on the verification.
     f.command("phone-verify")
     f.wait(lambda: f.account()["trust"] and f.account()["trust"]["step"] == "pret",
            "La vérification ne démarre pas")
@@ -495,9 +494,9 @@ def french(window, process, log, destination):
     assert f.account()["verification_expanded"] is True, "La bannière ne se déplie pas"
     f.capture("15-verification-banner")
 
-    # La bannière dépliée occupe le haut de la barre au-dessus du panneau
-    # Compte à cette taille : on la retire par la commande de fixture, puis la
-    # page Sécurité s'ouvre depuis le panneau (même contrôle que la bannière).
+    # At this size the unfolded banner covers the top of the bar above the
+    # Account panel: it is removed by the fixture command, then the Security
+    # page opens from the panel (same check as the banner).
     f.command("trust-clear")
     f.wait(lambda: "verification-banner" not in f.layout(), "La bannière ne se ferme pas")
 
@@ -511,10 +510,10 @@ def french(window, process, log, destination):
     f.capture("18-banner-dismissed")
     f.command("trust-clear")
 
-    # Déconnexion : confirmation explicite, Entrée confirme, intention tracée.
+    # Signing out: explicit confirmation, Enter confirms, intent traced.
     if "name" not in f.status()["fields"]:
-        # La bannière de vérification et sa fermeture peuvent replier le
-        # panneau à cette taille : on le rouvre avant le dernier contrôle.
+        # The verification banner and its closing may fold the panel at this
+        # size: it is opened again before the last check.
         f.open_account()
     f.click("account-logout")
     f.wait(lambda: not f.status()["fields"] and "dialog" in f.layout(), "Confirmation de déconnexion absente")

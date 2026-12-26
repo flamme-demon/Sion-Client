@@ -16,10 +16,10 @@ index 055adf0..d8a5347 100644
          self.handle.runtime.recording_is_initialized()
      }
  
-+    /// Sion : reconstruit l'ADM de la plateforme, avec une nouvelle connexion
-+    /// au serveur audio, et reprend la lecture et la capture en cours. Sert
-+    /// quand le serveur a coupé la connexion de l'ADM, resté muet sinon
-+    /// jusqu'à la fin de l'appel.
++    /// Sion: rebuilds the ADM of the platform, with a new connection to
++    /// the audio server, and resumes the playback and the capture in
++    /// progress. Used when the server cut the connection of the ADM,
++    /// which would otherwise stay silent until the end of the call.
 +    pub fn restart(&self) -> AudioResult<()> {
 +        if self.handle.runtime.restart_platform_adm() {
 +            Ok(())
@@ -39,8 +39,8 @@ index 403fc4d..f9ebfc5 100644
          self.pc_factory.release_platform_adm()
      }
  
-+    /// Sion : reconstruit l'ADM de la plateforme (connexion au serveur audio
-+    /// coupée) et reprend la lecture et la capture en cours.
++    /// Sion: rebuilds the ADM of the platform (connection to the audio
++    /// server cut) and resumes the playback and the capture in progress.
 +    #[cfg(not(target_arch = "wasm32"))]
 +    pub(crate) fn restart_platform_adm(&self) -> bool {
 +        self.pc_factory.restart_platform_adm()

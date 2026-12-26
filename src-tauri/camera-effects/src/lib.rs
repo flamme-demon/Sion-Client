@@ -1,4 +1,4 @@
-//! Effets locaux avant publication : aucune dépendance à la webview.
+//! Local effects applied before publishing; no dependency on the webview.
 mod accessories;
 pub mod latest;
 #[cfg(target_os = "linux")]
@@ -175,16 +175,15 @@ pub struct Status {
 pub struct Control {
     config: RwLock<Arc<Config>>,
     pub status: Mutex<Status>,
-    /// Incrémenté au **commit** d'une configuration. Un producteur d'image
-    /// relit cette valeur avant et après le traitement : si elle a changé,
-    /// l'image a pu être calculée avec une configuration remplacée et ne doit
-    /// pas partir.
+    /// Incremented when a configuration is **committed**. A frame producer
+    /// reads it before and after the processing: when it changed, the picture
+    /// may come from a replaced configuration and must not be sent.
     revision: AtomicU64,
-    /// Configurations en cours de préparation (décodage d'un fond). Tant que
-    /// ce compteur est non nul, la révision stable ne prouve rien : une frame
-    /// lue pendant le chargement utiliserait l'ancien instantané alors que la
-    /// nouvelle configuration est déjà acceptée. Les producteurs retiennent
-    /// donc leurs images pendant tout le chargement.
+    /// Configurations being prepared (background being decoded). While it is
+    /// not zero, a stable revision proves nothing: a frame read during the
+    /// loading would use the old snapshot although the new configuration is
+    /// already accepted. Producers therefore hold their pictures during the
+    /// whole loading.
     applying: AtomicU64,
 }
 impl Default for Control {
@@ -204,12 +203,12 @@ impl Default for Control {
     }
 }
 impl Control {
-    /// Révision courante de la configuration, incrémentée au commit.
+    /// Current revision of the configuration.
     pub fn revision(&self) -> u64 {
         self.revision.load(Ordering::Acquire)
     }
-    /// Vrai pendant qu'une configuration se prépare (fond en cours de
-    /// décodage). Aucune frame calculée dans cette fenêtre n'est valide.
+    /// True while a configuration is being prepared (background being decoded).
+    /// No frame computed in that window is valid.
     pub fn applying(&self) -> bool {
         self.applying.load(Ordering::Acquire) != 0
     }
@@ -221,8 +220,8 @@ impl Control {
             .clone()
     }
     pub fn configure(&self, mut settings: Settings) -> Result<(), String> {
-        // Aucun verrou d'écriture pendant le décodage : le compteur `applying`
-        // retient les frames, la révision ne bouge qu'au commit.
+        // No write lock while decoding: the `applying` counter holds the
+        // frames, the revision only moves at the commit.
         self.applying.fetch_add(1, Ordering::AcqRel);
         let staged = self.prepare_config(&mut settings);
         let result = match staged {
@@ -239,8 +238,8 @@ impl Control {
                     settings,
                     background,
                 });
-                // Commit : à partir d'ici seulement, la nouvelle configuration
-                // est celle que toute frame doit avoir utilisée.
+                // Commit: from here on, any frame must have used the new
+                // configuration.
                 self.revision.fetch_add(1, Ordering::AcqRel);
                 let mut status = self.status.lock().unwrap_or_else(|e| e.into_inner());
                 status.error = None;
@@ -257,9 +256,9 @@ impl Control {
         result
     }
 
-    /// Prépare la configuration hors verrou : réutilise le fond déjà chargé
-    /// quand le chemin n'a pas changé, décode sinon. L'échec laisse la
-    /// configuration précédente en place (rollback côté appelant).
+    /// Prepares the configuration outside the lock: reuses the loaded
+    /// background when the path is the same, decodes it otherwise. A failure
+    /// leaves the previous configuration in place.
     fn prepare_config(&self, settings: &mut Settings) -> Result<Option<Arc<Background>>, String> {
         settings.blur = settings.blur.clamp(4, 24);
         let old = self
@@ -411,8 +410,8 @@ impl Processor {
         let mut segmentation_ms = 0.0;
         let mut segmentation_error = None;
         if settings.person() {
-            // Détourer cette image avant de la publier. Réutiliser un masque
-            // d'une autre image révèle le fond derrière une main en mouvement.
+            // Cut out this very picture before publishing it. Reusing the mask
+            // of another picture reveals the background behind a moving hand.
             let started = Instant::now();
             let segmenter = self.segmenter.get_or_insert_with(PersonSegmenter::new);
             match segmenter.segment(tensor_input(&image, PERSON_SIZE, true)) {
@@ -496,8 +495,8 @@ impl Processor {
             let color = accent(&settings.accent);
             for y in 0..oh {
                 for x in 0..ow {
-                    // L'interpolation et le contour sont calculés une fois
-                    // pour cette image, avant le mélange de ses pixels.
+                    // Interpolation and outline are computed once per picture,
+                    // before blending its pixels.
                     let [a, edge] = self
                         .matte
                         .as_ref()
@@ -752,7 +751,7 @@ fn apply_filter(image: &mut RgbaImage, filter: Filter, gain: f32, ms: u64) {
     }
 }
 
-/// Le fichier est décodé avant de remplacer la configuration courante.
+/// The file is decoded before the current configuration is replaced.
 pub fn validate_background(path: &Path) -> Result<(), String> {
     Background::load(&path.to_string_lossy()).map(|_| ())
 }

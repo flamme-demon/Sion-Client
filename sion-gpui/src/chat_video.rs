@@ -19,8 +19,8 @@ use std::{
 
 pub(crate) mod formats;
 
-/// Débit d'une conversion sans limite de taille, selon le petit côté de
-/// l'image : de quoi rester proche de l'AV1 logiciel en qualité constante.
+/// Bitrate of a conversion without a size limit, following the small side of
+/// the picture: enough to stay close to software AV1 at constant quality.
 fn debit_selon_resolution(petit_cote: u32) -> u64 {
     match petit_cote {
         0..=480 => 900,
@@ -44,15 +44,15 @@ pub enum Step {
         title: String,
         duration: f64,
     },
-    /// Seconde sonde, uniquement après un clic explicite sur « Réessayer avec
-    /// ce navigateur ». Le variant anonyme ci-dessus reste la seule entrée du
-    /// tableau d'import et des tests existants.
+    /// Second probe, only after an explicit click on "Try again with this
+    /// browser". The anonymous variant above stays the only entry of the import
+    /// dialog and of the existing tests.
     ProbeBrowser {
         url: String,
         browser: BrowserAccess,
     },
-    /// Téléchargement qui doit réutiliser exactement la source consentie pour
-    /// la sonde ayant abouti.
+    /// Download that must reuse exactly the source allowed for the probe that
+    /// succeeded.
     DownloadBrowser {
         url: String,
         height: u32,
@@ -61,17 +61,17 @@ pub enum Step {
         duration: f64,
         browser: BrowserAccess,
     },
-    /// Téléchargement complet pour le découpeur : flux assemblés, sans coupe
-    /// ni conversion. La source reste dans `cache/imports` le temps de
-    /// choisir l'extrait (`browser` : consentement vérifié par la sonde).
+    /// Complete download for the trimmer: assembled streams, without a cut or a
+    /// conversion. The source stays in `cache/imports` while the excerpt is
+    /// chosen (`browser`: consent checked by the probe).
     Fetch {
         url: String,
         height: u32,
         browser: Option<BrowserAccess>,
     },
-    /// Extrait choisi dans le découpeur (`None` : la vidéo entière) : coupe
-    /// par copie des flux, conversion si la limite du serveur l'exige, puis
-    /// brouillon de pièce jointe.
+    /// Excerpt chosen in the trimmer (`None`: the whole video): cut by copying
+    /// the streams, conversion when the limit of the server requires it, then
+    /// attachment draft.
     Finish {
         source: PathBuf,
         range: Option<(f64, f64)>,
@@ -85,10 +85,10 @@ pub enum Imported {
     Source(FetchedSource),
 }
 
-/// Vidéo téléchargée en entier, que le découpeur du chat lit et coupe. Elle
-/// vit dans `cache/imports`, possédée par le registre des imports : la lâcher
-/// la supprime, et un refus (fichier encore ouvert sous Windows) la laisse au
-/// registre, qui la retire à la fermeture de Sion.
+/// Video downloaded in full, which the trimmer of the chat plays and cuts. It
+/// lives in `cache/imports`, owned by the registry of the imports: dropping it
+/// deletes it, and a refusal (file still open on Windows) leaves it to the
+/// registry, which removes it when Sion closes.
 pub struct FetchedSource {
     path: PathBuf,
     folder: PathBuf,
@@ -139,8 +139,8 @@ pub struct Info {
     pub title: String,
     pub duration: f64,
     pub options: Vec<Format>,
-    /// Poids estimé de la piste audio que `yt-dlp` prendra (`ba/b`), pour la
-    /// garde 40 Mo de l'import de son.
+    /// Estimated size of the audio track that `yt-dlp` will take (`ba/b`), for
+    /// the 40 MB guard of the sound import.
     #[serde(default)]
     pub audio_size: u64,
 }
@@ -153,9 +153,9 @@ impl Info {
             .or_else(|| self.options.last())
             .map(|f| f.height)
     }
-    /// Choix automatique : la meilleure définition qui tient sous le plafond,
-    /// et seulement quand aucun extrait n'est nécessaire. Un format de poids
-    /// inconnu (0) n'est jamais retenu : on ne télécharge pas à l'aveugle.
+    /// Automatic choice: the best definition that fits under the limit, and
+    /// only when no excerpt is needed. A format of unknown size (0) is never
+    /// chosen: nothing is downloaded blindly.
     pub fn auto_pick(&self, limit: u64) -> Option<u32> {
         if self.duration > 300. {
             return None;
@@ -180,8 +180,8 @@ pub(crate) fn url(value: &str) -> Result<String> {
 fn checked(output: Output, browser: Option<&BrowserAccess>) -> Result<Vec<u8>> {
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
-        // Une tentative authentifiée ne restitue jamais le stderr brut :
-        // chemins, profil ou valeurs de cookies ne doivent pas atteindre l'UI.
+        // An authenticated attempt never returns the raw stderr: paths, profile
+        // or cookie values must not reach the UI.
         if let Some(access) = browser {
             anyhow::bail!("{}", crate::video_browser::failure_message(&stderr, access));
         }
@@ -203,12 +203,12 @@ fn run(
     )
 }
 
-/// Champs projetés par la sonde compacte, partagés par les deux variantes.
+/// Fields projected by the compact probe, shared by both variants.
 const PROJECTION: &str = r#"{"title":%(title)j,"duration":%(duration)j,"formats":%(formats.:.{height,vcodec,acodec,ext,filesize,filesize_approx,abr,tbr,vbr,url})j}"#;
 
-/// Construit la sonde compacte. `--ignore-config` reste le premier argument,
-/// les options de navigateur restent avant `--`, et l'URL est toujours le
-/// dernier argument, jamais interprétée comme une option.
+/// Builds the compact probe. `--ignore-config` stays the first argument, the
+/// browser options stay before `--`, and the URL is always the last argument,
+/// never read as an option.
 fn probe_command(
     executable: &str,
     address: &str,
@@ -243,20 +243,20 @@ pub(crate) fn probe(job: &MediaJob, address: &str, executable: &str) -> Result<I
     probe_with(job, address, executable, None)
 }
 
-/// Sonde anonyme (`browser == None`) ou explicitement consentie. Une sonde
-/// navigateur n'accepte qu'une publication Instagram dont l'hôte et le chemin
-/// ont été validés ici aussi, pas seulement dans l'interface.
+/// Anonymous probe (`browser == None`) or explicitly allowed. A browser probe
+/// only accepts an Instagram post whose host and path were validated here too,
+/// not only in the interface.
 pub(crate) fn probe_with(
     job: &MediaJob,
     address: &str,
     executable: &str,
     browser: Option<&BrowserAccess>,
 ) -> Result<Info> {
-    // `--dump-json` dumps every format and every caption track: 11,6 Mo sur un
-    // Short réel, au-delà du plafond de 8 Mio. `--simulate --print` projette
-    // seulement les champs lus par `formats::resume` (titre, durée, formats),
-    // 239 Ko sur le même Short. Les champs absents sortent en `null` grâce à
-    // `--output-na-placeholder`, donc la ligne reste un JSON valide.
+    // `--dump-json` dumps every format and every caption track: 11.6 MB on a
+    // real Short, beyond the 8 MiB limit. `--simulate --print` only projects
+    // the fields read by `formats::resume` (title, duration, formats), 239 kB
+    // on the same Short. The missing fields come out as `null` thanks to
+    // `--output-na-placeholder`, so the line stays valid JSON.
     let address = match browser {
         Some(access) => crate::video_browser::authorized_url(address, access)
             .map_err(|_| anyhow::anyhow!(t("gpui.invalidVideoUrl")))?,
@@ -523,10 +523,10 @@ pub(crate) fn download(
     )
 }
 
-/// Coupe `video` (+ `audio`, sinon la piste du même fichier) sur `range`,
-/// convertit si la limite l'exige et range le résultat parmi les brouillons
-/// du chat. `remux_phase` nomme la progression de la copie des flux :
-/// assemblage d'un téléchargement ou préparation d'un extrait.
+/// Cuts `video` (+ `audio`, otherwise the track of the same file) on `range`,
+/// converts it when the limit requires it and stores the result among the
+/// drafts of the chat. `remux_phase` names the progress of the stream copy:
+/// assembling a download or preparing an excerpt.
 #[allow(clippy::too_many_arguments)]
 fn store(
     job: &MediaJob,
@@ -645,10 +645,10 @@ fn store(
     Ok(owned)
 }
 
-/// Télécharge la vidéo entière dans `folder` (`cache/imports`) et assemble
-/// ses flux, sans coupe ni conversion : le découpeur la lit telle quelle.
-/// Tout ce qui s'écrit vit dans un dossier de travail possédé avant la
-/// première écriture ; seule la source assemblée en sort, promue au registre.
+/// Downloads the whole video in `folder` (`cache/imports`) and assembles its
+/// streams, without a cut or a conversion: the trimmer plays it as it is.
+/// Everything written lives in a work folder owned before the first write; only
+/// the assembled source leaves it, promoted to the registry.
 pub(crate) fn fetch(
     job: &MediaJob,
     folder: &Path,
@@ -676,7 +676,7 @@ pub(crate) fn fetch(
     let work = tempfile::Builder::new()
         .prefix("chat-video-")
         .tempdir_in(folder)?;
-    // Sion se ferme : le registre a déjà retiré le dossier.
+    // Sion is closing: the registry has already removed the folder.
     anyhow::ensure!(temps.register(folder, work.path()), "{}", t("gpui.videoNoFile"));
     let work = work.keep();
     let result = (|| -> Result<FetchedSource> {
@@ -716,17 +716,16 @@ pub(crate) fn fetch(
                 render,
             )
         };
-        // Nom unique : la promotion range le fichier à plat dans le dossier
-        // des imports, à côté de ceux des boards.
+        // Unique name: the promotion stores the file flat in the import folder,
+        // next to those of the boards.
         let id = uuid::Uuid::new_v4();
         let mut joined = work.join(format!("{id}.mp4"));
         let mut result = remux("mp4", &joined);
-        if let Err(error) = &result {
-            if error.to_string().contains("cannot be stored in MP4") {
+        if let Err(error) = &result
+            && error.to_string().contains("cannot be stored in MP4") {
                 joined = work.join(format!("{id}.mkv"));
                 result = remux("mkv", &joined);
             }
-        }
         result?;
         job.ensure_active().map_err(anyhow::Error::msg)?;
         let size = std::fs::metadata(&joined)?.len();
@@ -751,8 +750,8 @@ pub(crate) fn fetch(
             size,
         })
     })();
-    // Le dossier de travail ne garde que les flux et les `.part` ; s'il
-    // résiste, il reste au registre pour la fermeture.
+    // The work folder only keeps the streams and the `.part` files; when it
+    // resists, it stays in the registry until the closing.
     temps.discard_owned(folder, &work);
     if result.is_ok() {
         progress("download", 100);
@@ -760,9 +759,9 @@ pub(crate) fn fetch(
     result
 }
 
-/// Extrait final d'une source téléchargée par [`fetch`] : la source n'est
-/// jamais modifiée (le découpeur peut encore la lire), l'extrait part dans
-/// les brouillons du chat comme un téléchargement direct.
+/// Final excerpt of a source downloaded by [`fetch`]: the source is never
+/// changed (the trimmer can still play it), the excerpt goes to the drafts of
+/// the chat like a direct download.
 pub(crate) fn finish(
     job: &MediaJob,
     directory: &Path,
@@ -1067,31 +1066,23 @@ mod tests {
     }
 
     #[cfg(unix)]
+    fn fake_downloader(directory: &Path) -> (std::path::PathBuf, std::path::PathBuf) {
+        use crate::test_support::{fake_downloader, video_fixture};
+        fake_downloader(
+            directory,
+            serde_json::json!({
+                "video": video_fixture("fixture-video-h264-short-gop.mp4"),
+                "audio": video_fixture("fixture-audio-aac.m4a"),
+                "combined": video_fixture("fixture-av.mp4"),
+            }),
+        )
+    }
+
+    #[cfg(unix)]
     #[test]
     fn url_import_downloads_streams_and_joins_them_without_ffmpeg() {
-        use std::os::unix::fs::PermissionsExt;
         let directory = tempfile::tempdir().unwrap();
-        let bin = directory.path().join("yt-dlp.py");
-        std::fs::write(
-            &bin,
-            include_str!("../../build-scripts/fixtures/chat-video-ytdlp.py"),
-        )
-        .unwrap();
-        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o700)).unwrap();
-        let fixtures =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../crates/sion-video/tests/fixtures");
-        let log = directory.path().join("calls.jsonl");
-        std::fs::write(
-            bin.with_extension("json"),
-            serde_json::json!({
-                "video": fixtures.join("fixture-video-h264-short-gop.mp4"),
-                "audio": fixtures.join("fixture-audio-aac.m4a"),
-                "combined": fixtures.join("fixture-av.mp4"),
-                "log": log,
-            })
-            .to_string(),
-        )
-        .unwrap();
+        let (bin, log) = fake_downloader(directory.path());
         let job = MediaJob::reserve("chat-video-test-fit".into()).unwrap();
         let info = probe(&job, "https://sion.test/clip", bin.to_str().unwrap()).unwrap();
         assert_eq!(info.duration, 102.);
@@ -1188,7 +1179,7 @@ mod tests {
         assert!(probe_args.contains(&"--output-na-placeholder"));
         assert!(probe_args.contains(&"--ignore-config"));
         for call in &all {
-            if std::ptr::eq(&*call as *const _, probes[0] as *const _) {
+            if std::ptr::eq(call as *const _, probes[0] as *const _) {
                 continue;
             }
             assert!(
@@ -1238,7 +1229,7 @@ mod tests {
         drop(job);
         let job = MediaJob::reserve(id.clone()).unwrap();
         let folder = directory.path().to_path_buf();
-        let bin_path = bin.clone();
+        let bin_path = bin;
         let (send, receive) = std::sync::mpsc::channel();
         let worker = std::thread::spawn(move || {
             download(
@@ -1269,28 +1260,8 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn fetched_source_feeds_the_trimmer_and_is_removed_when_released() {
-        use std::os::unix::fs::PermissionsExt;
         let directory = tempfile::tempdir().unwrap();
-        let bin = directory.path().join("yt-dlp.py");
-        std::fs::write(
-            &bin,
-            include_str!("../../build-scripts/fixtures/chat-video-ytdlp.py"),
-        )
-        .unwrap();
-        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o700)).unwrap();
-        let fixtures =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../crates/sion-video/tests/fixtures");
-        std::fs::write(
-            bin.with_extension("json"),
-            serde_json::json!({
-                "video": fixtures.join("fixture-video-h264-short-gop.mp4"),
-                "audio": fixtures.join("fixture-audio-aac.m4a"),
-                "combined": fixtures.join("fixture-av.mp4"),
-                "log": directory.path().join("calls.jsonl"),
-            })
-            .to_string(),
-        )
-        .unwrap();
+        let (bin, _) = fake_downloader(directory.path());
         let folder = directory.path().join("cache/imports");
         let temps = std::sync::Arc::new(crate::imports::ImportTemps::new());
         let job = MediaJob::reserve("chat-video-test-fetch".into()).unwrap();
@@ -1307,8 +1278,8 @@ mod tests {
             |_, _| {},
         )
         .unwrap();
-        // Seule la source assemblée reste, à plat dans le dossier des imports
-        // (le dossier de travail, ses flux et ses `.part` sont partis).
+        // Only the assembled source stays, flat in the import folder (the work
+        // folder, its streams and its `.part` files are gone).
         let kept: Vec<_> = std::fs::read_dir(&folder)
             .unwrap()
             .map(|entry| entry.unwrap().path())
@@ -1332,7 +1303,7 @@ mod tests {
                 |_, _| {},
             )
         };
-        // Extrait : coupé sur la plage, avec le son, source intacte.
+        // Excerpt: cut on the range, with the sound, source intact.
         let excerpt = finish_with(Some((1.5, 4.0))).unwrap().adopt();
         let info = module.info(&excerpt.path).unwrap();
         assert_eq!(info.audio, 1);
@@ -1344,7 +1315,7 @@ mod tests {
         assert_eq!(excerpt.name, "Titre.mp4");
         assert!(source.path().is_file());
         std::fs::remove_file(&excerpt.path).unwrap();
-        // Toute la vidéo : rien n'est coupé.
+        // The whole video: nothing is cut.
         let whole = finish_with(None).unwrap().adopt();
         let info = module.info(&whole.path).unwrap();
         assert!(
@@ -1353,7 +1324,7 @@ mod tests {
             info.duration_ms
         );
         std::fs::remove_file(&whole.path).unwrap();
-        // Une plage hors de la vidéo ou une source étrangère sont refusées.
+        // A range outside the video or a foreign source are refused.
         assert!(finish_with(Some((2., source.duration + 5.))).is_err());
         let stranger = directory.path().join("stranger.mp4");
         std::fs::copy(source.path(), &stranger).unwrap();
@@ -1378,7 +1349,8 @@ mod tests {
                 .next()
                 .is_none()
         );
-        // Lâcher la source la supprime ; la fermeture n'a plus rien à retirer.
+        // Dropping the source deletes it; the closing has nothing left to
+        // remove.
         let path = source.path().to_path_buf();
         drop(source);
         assert!(!path.exists());
@@ -1388,28 +1360,12 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn silent_url_import_keeps_video_and_skips_the_missing_audio_track() {
-        use std::os::unix::fs::PermissionsExt;
         let directory = tempfile::tempdir().unwrap();
-        let bin = directory.path().join("yt-dlp.py");
-        std::fs::write(
-            &bin,
-            include_str!("../../build-scripts/fixtures/chat-video-ytdlp.py"),
-        )
-        .unwrap();
-        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o700)).unwrap();
-        let silent = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../crates/sion-video/tests/fixtures/fixture-video-h264.mp4");
-        std::fs::write(
-            bin.with_extension("json"),
-            serde_json::json!({
-                "video": silent,
-                "audio": silent,
-                "combined": silent,
-                "log": directory.path().join("calls.jsonl"),
-            })
-            .to_string(),
-        )
-        .unwrap();
+        let silent = crate::test_support::video_fixture("fixture-video-h264.mp4");
+        let (bin, _) = crate::test_support::fake_downloader(
+            directory.path(),
+            serde_json::json!({ "video": silent, "audio": silent, "combined": silent }),
+        );
         let job = MediaJob::reserve("chat-video-silent-test".into()).unwrap();
         let work = directory.path().join("work");
         std::fs::create_dir_all(&work).unwrap();
@@ -1473,27 +1429,8 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn compact_probe_tolerates_warnings_null_fields_and_url_fallback() {
-        use std::os::unix::fs::PermissionsExt;
         let directory = tempfile::tempdir().unwrap();
-        let bin = directory.path().join("yt-dlp.py");
-        std::fs::write(
-            &bin,
-            include_str!("../../build-scripts/fixtures/chat-video-ytdlp.py"),
-        )
-        .unwrap();
-        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o700)).unwrap();
-        let log = directory.path().join("calls.jsonl");
-        std::fs::write(
-            bin.with_extension("json"),
-            serde_json::json!({
-                "video": "/dev/null",
-                "audio": "/dev/null",
-                "combined": "/dev/null",
-                "log": log,
-            })
-            .to_string(),
-        )
-        .unwrap();
+        let (bin, _) = fake_downloader(directory.path());
         let job = MediaJob::reserve("chat-video-projection-test".into()).unwrap();
         // A warning line before the JSON line must not hide the payload.
         let info = probe(&job, "https://sion.test/warn", bin.to_str().unwrap()).unwrap();
@@ -1516,35 +1453,14 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn browser_retry_is_explicit_scoped_and_authenticated_failures_are_redacted() {
-        use std::os::unix::fs::PermissionsExt;
         let directory = tempfile::tempdir().unwrap();
-        let bin = directory.path().join("yt-dlp.py");
-        std::fs::write(
-            &bin,
-            include_str!("../../build-scripts/fixtures/chat-video-ytdlp.py"),
-        )
-        .unwrap();
-        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o700)).unwrap();
-        let fixtures =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../crates/sion-video/tests/fixtures");
-        let log = directory.path().join("calls.jsonl");
-        std::fs::write(
-            bin.with_extension("json"),
-            serde_json::json!({
-                "video": fixtures.join("fixture-video-h264-short-gop.mp4"),
-                "audio": fixtures.join("fixture-audio-aac.m4a"),
-                "combined": fixtures.join("fixture-av.mp4"),
-                "log": log,
-            })
-            .to_string(),
-        )
-        .unwrap();
+        let (bin, log) = fake_downloader(directory.path());
         let executable = bin.to_str().unwrap();
         let job = MediaJob::reserve("chat-video-browser-retry".into()).unwrap();
         let address = "https://www.instagram.com/reels/SyntheticReel1/";
 
-        // Première sonde toujours anonyme : l'échec est la seule porte vers
-        // la relance, et aucune option de cookies n'est alors transmise.
+        // First probe always anonymous: the failure is the only way to the
+        // retry, and no cookie option is passed then.
         let error = probe(&job, address, executable).unwrap_err().to_string();
         assert_eq!(
             error.trim_end(),
@@ -1564,8 +1480,8 @@ mod tests {
         let info = probe_with(&job, address, executable, Some(&browser)).unwrap();
         assert_eq!(info.duration, 102.);
 
-        // Même source refusée hors Instagram, y compris au niveau backend :
-        // la validation précède tout sous-processus et ne fuit pas le profil.
+        // Same source refused outside Instagram, at the backend level too: the
+        // validation comes before any subprocess and does not leak the profile.
         let error = probe_with(
             &job,
             "https://sion.test/clip",
@@ -1617,8 +1533,8 @@ mod tests {
         assert_eq!(result.file.path.extension().unwrap(), "mp4");
         drop(result);
 
-        // Un refus d'audience même avec navigateur ne restitue jamais le
-        // stderr simulé ; il reste classé comme accès refusé.
+        // An audience refusal, even with a browser, never returns the simulated
+        // stderr; it stays classified as access denied.
         let error = probe_with(
             &job,
             "https://www.instagram.com/reels/denied/",

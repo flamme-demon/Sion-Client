@@ -141,8 +141,8 @@ impl VoiceService {
                     t("gpui.audioOutputTestFailed")
                 );
                 audio.set_adm_playout_enabled(true);
-                // Même recherche que pendant un appel : identifiant, puis nom,
-                // sinon la sortie par défaut.
+                // Same search as during a call: identifier, then name,
+                // otherwise the default output.
                 let count = audio.playout_devices().clamp(0, 64) as u16;
                 let outputs: Vec<(String, String)> = (0..count)
                     .map(|i| (audio.playout_device_guid(i), audio.playout_device_name(i)))
@@ -184,9 +184,7 @@ impl VoiceService {
     }
 
     pub(super) async fn set_audio_settings(self: &Arc<Self>, active: bool) -> Result<()> {
-        if let Some(previous) = self.settings_meter.lock_or_recover().take() {
-            drop(previous);
-        }
+        drop(self.settings_meter.lock_or_recover().take());
         if !active {
             return Ok(());
         }

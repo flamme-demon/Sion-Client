@@ -1,10 +1,10 @@
-//! Fenêtre d'un meme sous Windows : une fenêtre « layered », au premier plan,
-//! traversée par les clics — les mêmes styles que l'overlay des curseurs,
-//! dont elle reprend la surface GDI.
+//! Window of a meme on Windows: a "layered" window, in the foreground, that
+//! clicks go through. Same styles as the cursor overlay, whose GDI surface it
+//! reuses.
 //!
-//! Limite connue : un jeu en plein écran EXCLUSIF passe devant toute fenêtre ;
-//! seul le plein écran fenêtré (« borderless »), aujourd'hui le plus courant,
-//! laisse le meme apparaître.
+//! Known limit: a game in EXCLUSIVE full screen goes in front of any window;
+//! only the windowed full screen ("borderless"), the most common one today,
+//! lets the meme appear.
 
 use std::sync::OnceLock;
 
@@ -59,7 +59,7 @@ fn enregistrer_classe() -> Result<(), String> {
     .clone()
 }
 
-/// Zone de travail de l'écran principal : l'écran moins la barre des tâches.
+/// Work area of the main screen: the screen minus the taskbar.
 fn zone_de_travail() -> RECT {
     let mut zone = RECT::default();
     let lu = unsafe {
@@ -98,7 +98,7 @@ impl FenetreWin32 {
             y: zone.top + y,
         };
         let module = unsafe { GetModuleHandleW(None) }.map_err(|e| e.to_string())?;
-        // Créée sur le fil du meme : c'est lui qui pompera ses messages.
+        // Created on the thread of the meme, which will pump its messages.
         let hwnd = unsafe {
             CreateWindowExW(
                 WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_NOACTIVATE
@@ -136,9 +136,10 @@ impl FenetreWin32 {
         })
     }
 
-    /// `bgra` : le BGRA pré-multiplié qu'attend `UpdateLayeredWindow`.
+    /// `bgra`: the premultiplied BGRA that `UpdateLayeredWindow` expects.
     pub(super) fn presenter(&mut self, bgra: &[u8]) -> Result<(), String> {
-        // Sans pompe, Windows tient la fenêtre pour figée et peut la griser.
+        // Without a pump, Windows takes the window for frozen and may grey it
+        // out.
         let mut msg = MSG::default();
         unsafe {
             while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {

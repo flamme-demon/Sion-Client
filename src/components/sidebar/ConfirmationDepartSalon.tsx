@@ -47,17 +47,17 @@ export function ConfirmationDepartSalon({ salon, onConfirmer, onFermer }: {
     <div className="sion-espaces-dialogue sion-depart-salon" ref={dialogue} tabIndex={-1}
       role="alertdialog" aria-modal="true" aria-busy={occupe} aria-labelledby={`${id}-titre`} aria-describedby={`${id}-description`}>
       <header><span className="sion-espaces-entete-icone" aria-hidden="true"><LogoutIcon /></span>
-        <h2 id={`${id}-titre`}>{salon.isDM ? t("channels.leaveConversation", { defaultValue: "Quitter cette conversation" })
-          : t("channels.leave", { defaultValue: "Quitter le salon" })}</h2></header>
+        <h2 id={`${id}-titre`}>{salon.isDM ? t("channels.leaveConversation")
+          : t("channels.leave")}</h2></header>
       <p id={`${id}-description`}>{salon.isDM
-        ? t("channels.leaveConversationConfirm", { name: salon.name, defaultValue: "Quitter la conversation avec {{name}} ?" })
-        : t("channels.leaveConfirm", { name: salon.name, defaultValue: "Quitter le salon « {{name}} » ?" })}</p>
-      {vocal && <p>{t("channels.leaveVoiceHelp", { defaultValue: "Tu seras aussi déconnecté de son appel vocal." })}</p>}
-      {erreur && <p role="alert" className="sion-espaces-erreur">{t("channels.leaveError", { defaultValue: "Impossible de quitter le salon. Réessaie." })}</p>}
+        ? t("channels.leaveConversationConfirm", { name: salon.name })
+        : t("channels.leaveConfirm", { name: salon.name })}</p>
+      {vocal && <p>{t("channels.leaveVoiceHelp")}</p>}
+      {erreur && <p role="alert" className="sion-espaces-erreur">{t("channels.leaveError")}</p>}
       <div className="sion-espaces-actions">
-        <button ref={annuler} type="button" className="sion-espaces-annuler" data-action="annuler-depart" disabled={occupe} onClick={fermer}>{t("auth.cancel")}</button>
+        <button ref={annuler} type="button" className="sion-espaces-annuler" data-action="annuler-depart" disabled={occupe} onClick={fermer}>{t("common.cancel")}</button>
         <button type="button" className="sion-depart-confirmer" data-action="confirmer-depart" disabled={occupe} onClick={() => void confirmer()}>
-          {occupe ? t("channels.leaving", { defaultValue: "Départ…" }) : t("channels.leaveAction", { defaultValue: "Quitter" })}
+          {occupe ? t("channels.leaving") : t("channels.leaveAction")}
         </button>
       </div>
     </div>

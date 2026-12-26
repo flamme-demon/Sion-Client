@@ -15,8 +15,10 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 
-/** Wry refuse les vues plein écran. On les héberge dans l'activité, en
- * conservant son client pour les permissions, fichiers et dialogues. */
+/**
+ * wry refuses full-screen views. They are hosted in the activity, keeping its
+ * client for permissions, files and dialogs.
+ */
 class MediaWebChromeClient(
   private val activity: MainActivity,
   private val webView: WebView,
@@ -59,8 +61,8 @@ class MediaWebChromeClient(
     webView.visibility = View.INVISIBLE
     backCallback.isEnabled = true
 
-    // Proposition explicite : pas de rotation imposée aux vidéos verticales
-    // ni de modification du réglage de rotation du téléphone.
+    // Offered explicitly: no rotation forced on vertical videos, and the
+    // rotation setting of the phone is left alone.
     webView.evaluateJavascript("""
       (() => {
         const root = document.fullscreenElement;

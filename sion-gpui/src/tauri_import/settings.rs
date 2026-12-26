@@ -1,13 +1,13 @@
-//! Correspondance des réglages Tauri (`localStorage`, stores Zustand) vers
-//! [`Preferences`]. Fonction pure : aucune lecture disque, aucun accès réseau,
-//! aucun secret.
+//! Mapping of the Tauri settings (`localStorage`, Zustand stores) to
+//! [`Preferences`]. Pure function: no disk reading, no network access, no
+//! secret.
 //!
-//! Les clés sans équivalent sont listées dans `ImportReport.ignored` avec leur
-//! raison ; la table complète est dans `docs/reprise-profil-tauri.md`.
+//! The keys without an equivalent are listed in `ImportReport.ignored` with
+//! their reason; the complete table is in `docs/reprise-profil-tauri.md`.
 
-// Les `if let Some(value)` imbriqués gardent la valeur empruntée au bon
-// endroit : les aplatir en let-chains rendrait les 45 conversions moins
-// lisibles que la table de correspondance.
+// The nested `if let Some(value)` keep the borrowed value in the right place:
+// flattening them into let chains would make the 45 conversions less readable
+// than the mapping table.
 #![allow(clippy::collapsible_if)]
 
 use std::collections::BTreeMap;
@@ -18,12 +18,12 @@ use crate::config::{BoardShortcut, CustomTheme, ParticipantVolume, Preferences};
 
 use super::ImportReport;
 
-/// Convertit une combinaison W3C de Tauri (`Ctrl+KeyM`, `F9`, `Ctrl+Shift+2`)
-/// en `gpui::Keystroke` (`ctrl-m`, `f9`, `ctrl-shift-2`).
+/// Converts a W3C combination of Tauri (`Ctrl+KeyM`, `F9`, `Ctrl+Shift+2`) to a
+/// `gpui::Keystroke` (`ctrl-m`, `f9`, `ctrl-shift-2`).
 ///
-/// Les codes physiques sans caractère stable (ponctuation, pavé numérique)
-/// renvoient `None` : mieux vaut garder le défaut GPUI qu'inventer une touche
-/// qui dépendrait de la disposition.
+/// The physical codes without a stable character (punctuation, numeric keypad)
+/// return `None`: better keep the GPUI default than invent a key that would
+/// depend on the layout.
 pub fn shortcut_to_gpui(combo: &str) -> Option<String> {
     let combo = combo.trim();
     if combo.is_empty() {
@@ -101,7 +101,7 @@ fn code_to_gpui_key(code: &str) -> Option<String> {
         "arrowright" => "right",
         "arrowup" => "up",
         "arrowdown" => "down",
-        // Combinaisons historiques (`Ctrl+A`) déjà normalisées par Tauri.
+        // Historical combinations (`Ctrl+A`) already normalised by Tauri.
         "a" | "b" | "c" | "d" | "e" | "f" | "g" | "h" | "i" | "j" | "k" | "l" | "m"
         | "n" | "o" | "p" | "q" | "r" | "s" | "t" | "u" | "v" | "w" | "x" | "y" | "z" => {
             return Some(lower);
@@ -156,7 +156,8 @@ fn imported(report: &mut ImportReport, tauri_key: &str, gpui_field: &str) {
         .insert(tauri_key.to_owned(), gpui_field.to_owned());
 }
 
-/// Applique les réglages Tauri à `prefs`. Ne touche ni au disque ni au réseau.
+/// Applies the Tauri settings to `prefs`. Touches neither the disk nor the
+/// network.
 pub fn map_tauri(
     storage: &BTreeMap<String, String>,
     prefs: &mut Preferences,
@@ -164,7 +165,7 @@ pub fn map_tauri(
 ) {
     let documents = parse_documents(storage);
 
-    // `sion-settings` : le gros store Zustand.
+    // `sion-settings`: the large Zustand store.
     if let Some(state) = state_of(&documents, "sion-settings") {
         map_settings(state, prefs, report);
     } else if storage.contains_key("sion-settings") {
@@ -194,7 +195,7 @@ pub fn map_tauri(
         map_recent_emojis(state, prefs, report);
     }
 
-    // Le serveur et le dernier identifiant sont des chaînes brutes.
+    // The server and the last identifier are raw strings.
     if let Some(server) = storage.get("sion_last_homeserver") {
         let server = server.trim();
         if (server.starts_with("http://") || server.starts_with("https://"))
@@ -210,8 +211,8 @@ pub fn map_tauri(
     map_active_space(storage, prefs, report);
     map_board_hotkeys(storage, prefs, report);
 
-    // Clés volontairement sans équivalent. `sion_auth_credentials_rust` n'est
-    // jamais lue (filtrée dès le lecteur), on ne consigne que son nom.
+    // Keys without an equivalent on purpose. `sion_auth_credentials_rust` is
+    // never read (filtered by the reader), only its name is recorded.
     for (key, reason) in [
         (
             "sion_auth_credentials_rust",
@@ -251,7 +252,7 @@ pub fn map_tauri(
         }
     }
 
-    // Toute clé restée inconnue reçoit une raison explicite.
+    // Any key still unknown receives an explicit reason.
     let connues: std::collections::BTreeSet<String> = report
         .imported
         .keys()
@@ -266,10 +267,10 @@ pub fn map_tauri(
     }
 }
 
-/// `sion.soundboard.hotkeys` : `{eventId: "Ctrl+Digit1"}`, sons seulement
-/// (Tauri n'avait pas de raccourcis de mèmes). Le nom de chaque son arrive
-/// avec la board ; une combinaison introuvable, simple, déjà prise par la
-/// voix ou par un autre son n'est pas reprise.
+/// `sion.soundboard.hotkeys`: `{eventId: "Ctrl+Digit1"}`, sounds only (Tauri
+/// had no meme shortcuts). The name of each sound arrives with the board; a
+/// combination that is not found, plain, already taken by the voice or by
+/// another sound is not imported.
 fn map_board_hotkeys(
     storage: &BTreeMap<String, String>,
     prefs: &mut Preferences,
@@ -425,7 +426,7 @@ fn map_settings(state: &Value, prefs: &mut Preferences, report: &mut ImportRepor
         prefs.link_previews = value;
         set!("linkPreviews", "link_previews");
     }
-    // Les identifiants natifs viennent du même module audio que GPUI.
+    // The native identifiers come from the same audio module as GPUI.
     if let Some(value) = object.get("nativeAudioInputDevice").and_then(text) {
         prefs.input_device = value.to_owned();
         set!("nativeAudioInputDevice", "input_device");
@@ -623,7 +624,8 @@ fn map_settings(state: &Value, prefs: &mut Preferences, report: &mut ImportRepor
         set!("experimentalUpdates", "beta_updates");
     }
 
-    // Clés explicitement sans équivalent (raisons reprises dans la doc).
+    // Keys explicitly without an equivalent (reasons repeated in the
+    // documentation).
     for (name, reason) in [
         ("notifyDM", "GPUI suit notificationMode, sans réglage par MP"),
         ("sidebarView", "la barre GPUI n'a pas de vue Messages directs séparée"),
@@ -856,7 +858,7 @@ fn map_theme(state: &Value, prefs: &mut Preferences, report: &mut ImportReport) 
                 name: theme
                     .get("name")
                     .and_then(text)
-                    .unwrap_or("Thème importé")
+                    .unwrap_or(crate::i18n::t("gpui.importedTheme"))
                     .to_owned(),
                 author: theme.get("author").and_then(text).map(str::to_owned),
                 mode: if theme.get("mode").and_then(text) == Some("light") {
@@ -1115,7 +1117,7 @@ mod tests {
             .iter()
             .map(|entry| (entry.id.as_str(), entry.key.as_str(), entry.meme))
             .collect();
-        // Touche simple, Muet (F8), ponctuation et doublon de Ctrl+1 écartés.
+        // Plain key, Mute (F8), punctuation and duplicate of Ctrl+1 left out.
         assert_eq!(
             kept,
             [

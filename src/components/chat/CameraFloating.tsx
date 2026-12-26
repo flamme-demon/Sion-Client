@@ -33,8 +33,8 @@ export function CameraFloating({ name, onClose, children, controls }: { name: st
     stopGesture.current?.();
     current.current = rect;
     gesture.current = { pointer: event.pointerId, x: event.clientX, y: event.clientY, rect, resize };
-    // Le geste reste actif hors du bandeau et de la carte, y compris dans
-    // les webviews qui ne conservent pas la capture du pointeur.
+    // The drag stays active outside the band and the card, including in the
+    // webviews that do not keep the pointer capture.
     const onMove = (pointer: globalThis.PointerEvent) => move(pointer);
     const onEnd = (pointer: globalThis.PointerEvent) => end(pointer);
     const onBlur = () => end({ pointerId: event.pointerId });

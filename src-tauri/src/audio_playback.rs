@@ -12,7 +12,6 @@ pub struct PlaybackStatus {
     error: Option<String>,
 }
 
-#[cfg(feature = "native-voice")]
 mod runtime {
     use super::PlaybackStatus;
     use base64::Engine;
@@ -60,7 +59,7 @@ mod runtime {
             return Err("PCM incomplet".into());
         }
         Ok(bytes
-            .chunks_exact(2)
+            .as_chunks::<2>().0.iter()
             .map(|v| i16::from_le_bytes([v[0], v[1]]))
             .collect())
     }
@@ -175,12 +174,6 @@ mod runtime {
         *player.pushed.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
         Ok(())
     }
-    pub fn pause(id: u64, paused: bool) -> Result<(), String> {
-        let player = get(id)?;
-        player.stream.paused.store(paused, Ordering::Release);
-        *player.pushed.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
-        Ok(())
-    }
     pub fn volume(id: u64, gain: f32) -> Result<(), String> {
         get(id)?.stream.set_gain(gain).map_err(str::to_string)
     }
@@ -279,7 +272,7 @@ mod runtime {
         }
     }
 
-    /// Hôte (tests unitaires) : pas d'AudioTrack, la lecture échoue franchement.
+    /// Host (unit tests): no AudioTrack, playback fails plainly.
     #[cfg(not(target_os = "android"))]
     fn run_output(
         _stream: &Arc<Stream>,
@@ -390,27 +383,14 @@ pub fn audio_native_open(
     allow_deafened: bool,
     output_device: Option<String>,
 ) -> Result<u64, String> {
-    #[cfg(feature = "native-voice")]
-    return runtime::open(
+    runtime::open(
         pcm_b64,
         channels,
         gain,
         finished,
         allow_deafened,
         output_device,
-    );
-    #[cfg(not(feature = "native-voice"))]
-    {
-        let _ = (
-            pcm_b64,
-            channels,
-            gain,
-            finished,
-            allow_deafened,
-            output_device,
-        );
-        Err("audio natif non compilé".into())
-    }
+    )
 }
 #[tauri::command]
 pub fn audio_native_push(
@@ -419,53 +399,21 @@ pub fn audio_native_push(
     channels: u8,
     finished: bool,
 ) -> Result<(), String> {
-    #[cfg(feature = "native-voice")]
-    return runtime::push(id, pcm_b64, channels, finished);
-    #[cfg(not(feature = "native-voice"))]
-    {
-        let _ = (id, pcm_b64, channels, finished);
-        Err("audio natif non compilé".into())
-    }
-}
-#[tauri::command]
-pub fn audio_native_pause(id: u64, paused: bool) -> Result<(), String> {
-    #[cfg(feature = "native-voice")]
-    return runtime::pause(id, paused);
-    #[cfg(not(feature = "native-voice"))]
-    {
-        let _ = (id, paused);
-        Err("audio natif non compilé".into())
-    }
+    runtime::push(id, pcm_b64, channels, finished)
 }
 #[tauri::command]
 pub fn audio_native_volume(id: u64, gain: f32) -> Result<(), String> {
-    #[cfg(feature = "native-voice")]
-    return runtime::volume(id, gain);
-    #[cfg(not(feature = "native-voice"))]
-    {
-        let _ = (id, gain);
-        Err("audio natif non compilé".into())
-    }
+    runtime::volume(id, gain)
 }
 
 #[tauri::command]
 pub fn audio_native_status(id: u64) -> Result<PlaybackStatus, String> {
-    #[cfg(feature = "native-voice")]
-    return runtime::status(id);
-    #[cfg(not(feature = "native-voice"))]
-    {
-        let _ = id;
-        Err("audio natif non compilé".into())
-    }
+    runtime::status(id)
 }
 #[tauri::command]
 pub fn audio_native_stop(id: u64) {
-    #[cfg(feature = "native-voice")]
     runtime::stop(id);
-    #[cfg(not(feature = "native-voice"))]
-    let _ = id;
 }
 pub fn shutdown() {
-    #[cfg(feature = "native-voice")]
     runtime::shutdown();
 }

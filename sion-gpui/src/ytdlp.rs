@@ -73,9 +73,8 @@ fn stream_command(
 ) -> std::process::Command {
     let mut command = crate::hidden_command(executable);
     command.args(["--ignore-config"]);
-    // Uniquement sur relance explicitement consentie. Les arguments restent
-    // avant `--` et `-o`, donc la valeur ne peut jamais être lue comme une
-    // option ou comme l'URL.
+    // Only on an explicitly accepted retry. The arguments stay before `--` and
+    // `-o`, so the value can never be read as an option nor as the URL.
     if let Some(browser) = browser {
         command.args(browser.arguments());
     }
@@ -145,8 +144,8 @@ fn run(
     .map_err(|message| anyhow::anyhow!("yt-dlp : {message}"))?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
-        // Une relance navigateur ne rend jamais le stderr brut : il peut
-        // contenir des chemins, des noms de profil ou des valeurs de cookies.
+        // A browser retry never returns the raw stderr: it may contain paths,
+        // profile names or cookie values.
         if let Some(access) = browser {
             anyhow::bail!("{}", crate::video_browser::failure_message(&stderr, access));
         }
@@ -214,9 +213,9 @@ pub fn media(
     )
 }
 
-/// Identique à [`media`], avec une source de cookies explicitement choisie
-/// pour cette tentative. Les deux sous-processus (vidéo puis audio) reçoivent
-/// exactement la même sélection.
+/// Identical to [`media`], with a source of cookies explicitly chosen for this
+/// attempt. Both subprocesses (video then audio) receive exactly the same
+/// selection.
 pub(crate) fn media_with(
     job: &MediaJob,
     executable: &str,
@@ -277,8 +276,8 @@ pub(crate) fn media_with(
     )?;
     let audio = written(work, "audio.")?;
     if !has_audio(&audio)? {
-        // Vidéo muette : `ba/b` a réécrit la même vidéo sans audio, parité
-        // Tauri où `bv*+ba/b` retombe sur `b`. Aucune piste à joindre.
+        // Silent video: `ba/b` wrote the same video again without audio, since
+        // `bv*+ba/b` falls back to `b`. No track to join.
         let _ = std::fs::remove_file(&audio);
         return Ok(Streams {
             video,
@@ -336,9 +335,9 @@ pub(crate) fn audio_with(
     Ok(audio)
 }
 
-/// Message d'erreur yt-dlp lisible : la première ligne `ERROR:`, sans son
-/// préfixe d'extracteur ni les conseils destinés aux développeurs (FAQ,
-/// rapport de bogue, `yt-dlp -U`) que l'interface remplace par ses actions.
+/// Readable yt-dlp error message: the first `ERROR:` line, without its
+/// extractor prefix nor the advice meant for developers (FAQ, bug report,
+/// `yt-dlp -U`) that the interface replaces with its actions.
 pub(crate) fn readable_error(stderr: &str) -> String {
     let line = stderr
         .lines()
@@ -347,17 +346,15 @@ pub(crate) fn readable_error(stderr: &str) -> String {
         .or_else(|| stderr.lines().map(str::trim).find(|line| !line.is_empty()))
         .unwrap_or_default();
     let mut message = line.trim_start_matches("ERROR:").trim();
-    // « [Instagram] DdUOy2HRo4L: … » : l'extracteur et l'identifiant.
-    if message.starts_with('[') {
-        if let Some((_, rest)) = message.split_once("]") {
+    // "[Instagram] DdUOy2HRo4L: …": the extractor and the identifier.
+    if message.starts_with('[')
+        && let Some((_, rest)) = message.split_once("]") {
             message = rest.trim_start();
-            if let Some((head, rest)) = message.split_once(": ") {
-                if !head.contains(' ') {
+            if let Some((head, rest)) = message.split_once(": ")
+                && !head.contains(' ') {
                     message = rest;
                 }
-            }
         }
-    }
     let mut end = message.len();
     for marker in [
         " Check if ",

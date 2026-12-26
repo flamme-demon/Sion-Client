@@ -1,21 +1,20 @@
 /**
- * Partages d'écran dont la vidéo est masquée : le serveur cesse de l'envoyer
- * (ni données ni décodage). Utile en données mobiles, sur batterie, ou quand
- * on ne regarde pas — le son du partage, lui, continue. Le moteur Rust garde
- * la même liste (il l'applique aux réinscriptions) et l'oublie en quittant le
- * vocal : ici aussi.
+ * Screen shares whose video is hidden: the server stops sending it (neither
+ * data nor decoding). Useful on mobile data, on battery, or when nobody
+ * watches; the sound of the share goes on. The Rust engine keeps the same list
+ * (it applies it to new subscriptions) and forgets it when leaving the voice
+ * room: here too.
  */
 import { create } from "zustand";
 import { useAppStore } from "./useAppStore";
 import { useLiveKitStore } from "./useLiveKitStore";
 import { useSettingsStore } from "./useSettingsStore";
-import { SUR_ANDROID } from "../utils/plateforme";
 
 interface VideoMasqueeState {
   masquees: ReadonlySet<string>;
-  /** Masque ou réaffiche la vidéo du partage de `expediteur`. */
+  /** Hides or shows the video of the share of `expediteur`. */
   basculer: (expediteur: string) => void;
-  /** Masque sans bascule (réseau mobile) : l'encart propose de l'afficher. */
+  /** Hides without toggling (mobile network): the notice offers to show it. */
   masquer: (expediteur: string) => void;
 }
 
@@ -42,30 +41,31 @@ export const useVideoMasqueeStore = create<VideoMasqueeState>((set, get) => ({
   },
 }));
 
-// Quitter le vocal : le moteur oublie les vidéos masquées, l'interface aussi.
+// Leaving the voice room: the engine forgets the hidden videos, the interface
+// too.
 useAppStore.subscribe((etat, avant) => {
   if (avant.connectedVoiceChannel && !etat.connectedVoiceChannel && useVideoMasqueeStore.getState().masquees.size > 0) {
     useVideoMasqueeStore.setState({ masquees: new Set() });
   }
 });
 
-// ── Téléphone ──────────────────────────────────────────────────────────────
+// --- Phone ---
 
-/** Partages d'écran reçus en cours (identités LiveKit). */
+/** Screen shares being received (LiveKit identities). */
 function partagesRecus(): string[] {
   return useLiveKitStore.getState().participants.filter((p) => p.isScreenSharing).map((p) => p.identity);
 }
 
-/** Données mobiles (4G/5G) plutôt que Wi-Fi : Chromium le dit sur Android. */
+/** Mobile data (4G/5G) rather than Wi-Fi: Chromium tells it on Android. */
 function surReseauMobile(): boolean {
   const connexion = (navigator as Navigator & { connection?: { type?: string } }).connection;
   return connexion?.type === "cellular";
 }
 
-if (SUR_ANDROID && typeof document !== "undefined") {
-  // Sion en arrière-plan ou écran éteint : recevoir la vidéo ne sert à rien
-  // et coûte batterie et données. Masquée d'office, réaffichée au retour —
-  // sauf celles que l'on avait masquées soi-même.
+if (typeof document !== "undefined") {
+  // Sion in the background or screen off: receiving the video serves nothing
+  // and costs battery and data. Hidden automatically, shown again on return,
+  // except those the user had hidden.
   const enArrierePlan = new Set<string>();
   document.addEventListener("visibilitychange", () => {
     const { masquees } = useVideoMasqueeStore.getState();
@@ -83,8 +83,8 @@ if (SUR_ANDROID && typeof document !== "undefined") {
     }
   });
 
-  // Données mobiles : un nouveau partage arrive vidéo masquée (réglage
-  // « Partages d'écran sur réseau mobile »), l'encart propose de l'afficher.
+  // Mobile data: a new share arrives with its video hidden ("Screen shares on
+  // the mobile network" setting), the notice offers to show it.
   let connus = new Set<string>();
   useLiveKitStore.subscribe((etat) => {
     const actuels = new Set(etat.participants.filter((p) => p.isScreenSharing).map((p) => p.identity));

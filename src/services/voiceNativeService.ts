@@ -3,9 +3,9 @@
  * Tauri commands and events with the ParticipantInfo contract used by useLiveKitStore.
  */
 
-import type { ConnectionQuality, ParticipantInfo } from "../types/livekit";
+import type { ParticipantInfo } from "../types/livekit";
 import type { AudioQualityPreset } from "../stores/useSettingsStore";
-import { getMatrixClient, getRoomMemberInfo } from "./matrixService";
+import { getRoomMemberInfo } from "./matrixService";
 import { appareilDeIdentite } from "../utils/identiteVocale";
 
 export type VoiceNativeState = "disconnected" | "connecting" | "connected" | "reconnecting";
@@ -93,19 +93,6 @@ export function voiceNativePublishData(topic: string, payloadB64: string, reliab
 }
 
 /**
- * Send decoded mono 48 kHz i16 PCM once through IPC.
- * The native WebRTC render callback consumes it in 10 ms blocks.
- */
-export function playVoiceNativeSoundboard(
-  pcmB64: string,
-  gain: number,
-  /** Local action feedback plays even while deafened; deafen silences peers. */
-  localFeedback = false,
-): Promise<void> {
-  return tauriInvoke<void>("voice_native_play_soundboard", { pcmB64, gain, localFeedback });
-}
-
-/**
  * Extend a sender's badge using measured duration when playback actually starts.
  * Packet receipt precedes downloading and decoding; emoji restores an expired badge.
  * Never shorten expiry, and call only when the sound is played locally.
@@ -133,32 +120,6 @@ export function getVoiceNativeShareAudioState(sender: string): Promise<{ muted: 
 
 export function setVoiceNativeShareAudioVolume(sender: string, volume: number): Promise<boolean> {
   return tauriInvoke<boolean>("voice_native_set_screenshare_audio_volume", { sender, volume });
-}
-
-/** Toggle native local screen sharing. withAudio=false publishes video only. */
-export interface NativeScreenShareResult { audioPublished: boolean }
-export function setVoiceNativeScreensharing(
-  enabled: boolean,
-  options: {
-    sourceId?: number;
-    withAudio?: boolean;
-    resolution?: "720p" | "1080p" | "1440p";
-    framerate?: 5 | 15 | 30 | 60;
-    /**
-     * Published-track codec. Resolve auto before calling through peer negotiation.
-     * AV1/H264 request available hardware backends; VP9/VP8 use software.
-     */
-    videoCodec?: "av1" | "vp9" | "h264" | "vp8";
-  } = {},
-): Promise<NativeScreenShareResult> {
-  return tauriInvoke<NativeScreenShareResult>("voice_native_set_screensharing", {
-    enabled,
-    sourceId: options.sourceId ?? null,
-    withAudio: options.withAudio ?? true,
-    resolution: options.resolution ?? "1080p",
-    framerate: options.framerate ?? 15,
-    videoCodec: options.videoCodec ?? "h264",
-  });
 }
 
 async function tauriInvoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
@@ -294,22 +255,6 @@ export function setVoiceNativeDeafened(deafened: boolean): Promise<VoiceNativeSt
   return tauriInvoke<VoiceNativeStatus>("voice_native_set_deafened", { deafened });
 }
 
-/**
- * Import a base64-encoded raw MatrixRTC key of 16 or 32 bytes.
- * See Rust validate_e2ee_key.
- */
-export function setVoiceNativeE2EEKey(
-  identity: string,
-  keyIndex: number,
-  keyB64: string,
-): Promise<boolean> {
-  return tauriInvoke<boolean>("voice_native_set_e2ee_key", {
-    identity,
-    keyIndex,
-    keyB64,
-  });
-}
-
 export async function onVoiceNativeStatus(
   cb: (status: VoiceNativeStatus) => void,
 ): Promise<() => void> {
@@ -369,16 +314,7 @@ export async function onVoiceNativeData(
   );
 }
 
-export async function onVoiceNativeLocalShareFailed(
-  cb: (ev: VoiceNativeLocalShareFailed) => void,
-): Promise<() => void> {
-  const { listen } = await import("@tauri-apps/api/event");
-  return listen<VoiceNativeLocalShareFailed>(VOICE_NATIVE_LOCAL_SHARE_FAILED_EVENT, (e) =>
-    cb(e.payload),
-  );
-}
-
-/** `{ sender }` — fin de partage (unsubscribe, leave, fin de piste). */
+/** `{ sender }`: end of a share (unsubscribe, leave, end of the track). */
 export const VOICE_NATIVE_FRAME_STOPPED_EVENT = "voice-native-frame-stopped";
 
 /** Share mute/volume changed in the engine; synchronize the main view and native PIP. */
@@ -440,15 +376,11 @@ export function parseVoiceNativeVideoPacket(data: ArrayBuffer): VoiceNativeBinar
 }
 
 /**
- * Open binary local JPEG transport without JSON/base64.
- * Reserve Tauri IPC for small control events.
+ * Polls the internal sion-video scheme: Chromium blocks local sockets on
+ * Android. Each response carries the latest sequence number and the frames
+ * received since the previous request, one per sender at most.
  */
-/**
- * On Android, use internal sion-video requests when Chromium blocks
- * the local WebSocket. Each response carries the latest sequence and
- * new frames since the previous request, keeping the latest per sender.
- */
-function lireImagesParRequetes(onFrame: (frame: VoiceNativeBinaryFrame) => void): () => void {
+export function connectVoiceNativeVideoStream(onFrame: (frame: VoiceNativeBinaryFrame) => void): () => void {
   let actif = true;
   let vu = 0;
   let premiere = true;
@@ -472,7 +404,7 @@ function lireImagesParRequetes(onFrame: (frame: VoiceNativeBinaryFrame) => void)
           recues++;
           if (premiere) {
             premiere = false;
-            console.info(`[Sion][partage-natif] première frame reçue (requêtes) ${frame.sender} ${frame.width}x${frame.height}`);
+            console.info(`[Sion][partage-natif] première frame reçue ${frame.sender} ${frame.width}x${frame.height}`);
           }
           onFrame(frame);
         }
@@ -486,51 +418,6 @@ function lireImagesParRequetes(onFrame: (frame: VoiceNativeBinaryFrame) => void)
   return () => { actif = false; };
 }
 
-export async function connectVoiceNativeVideoStream(
-  onFrame: (frame: VoiceNativeBinaryFrame) => void,
-): Promise<() => void> {
-  if (/Android/i.test(navigator.userAgent)) return lireImagesParRequetes(onFrame);
-  const port = await tauriInvoke<number>("voice_native_video_port");
-  if (!port) throw new Error("transport vidéo natif indisponible");
-  const socket = new WebSocket(`ws://127.0.0.1:${port}`);
-  socket.binaryType = "arraybuffer";
-  let loggedFrame = false;
-  let invalidPackets = 0;
-  socket.onmessage = (event) => {
-    // WebKitGTK has shipped versions that return Blob here even after
-    // binaryType="arraybuffer". Accept both forms; otherwise Rust sends valid
-    // frames but the canvas stays black with no visible error.
-    const data = event.data;
-    const consume = (bytes: ArrayBuffer) => {
-      const frame = parseVoiceNativeVideoPacket(bytes);
-      if (frame) {
-        if (!loggedFrame) {
-          loggedFrame = true;
-          console.info(`[Sion][partage-natif] première frame reçue ${frame.sender} ${frame.width}x${frame.height} ${frame.jpeg.byteLength} o`);
-        }
-        onFrame(frame);
-      } else if (invalidPackets++ < 3) {
-        console.warn("[Sion][partage-natif] paquet vidéo invalide", bytes.byteLength);
-      }
-    };
-    if (data instanceof ArrayBuffer) {
-      consume(data);
-    } else if (data && typeof (data as { arrayBuffer?: unknown }).arrayBuffer === "function") {
-      // Cross-realm WebKit objects can fail `instanceof Blob`; feature-test
-      // arrayBuffer instead so the binary payload is still consumed.
-      void (data as Blob).arrayBuffer().then(consume).catch(() => {
-        if (invalidPackets++ < 3) console.warn("[Sion][partage-natif] lecture Blob vidéo impossible");
-      });
-    } else if (invalidPackets++ < 3) {
-      console.warn("[Sion][partage-natif] paquet vidéo non-binaire", typeof data);
-    }
-  };
-  return () => {
-    socket.onmessage = null;
-    socket.close();
-  };
-}
-
 export async function onVoiceNativeFrameStopped(
   cb: (ev: VoiceNativeFrameStopped) => void,
 ): Promise<() => void> {
@@ -540,41 +427,21 @@ export async function onVoiceNativeFrameStopped(
   );
 }
 
-/** Map native quality strings to the frontend's LiveKit-compatible type. */
-export function toConnectionQuality(q: string): ConnectionQuality {
-  switch (q) {
-    case "excellent":
-    case "good":
-    case "poor":
-    case "lost":
-      return q;
-    default:
-      return "unknown";
-  }
-}
-
 /** Extract a Matrix user ID from @user:server[:device], matching ChannelItem's filter. */
 export function matrixUserIdOf(identity: string): string {
   return identity.match(/^(@[^:]+:[^:]+)/)?.[1] ?? identity;
 }
 
 /**
- * Resolve the participant's room display name, then global name, then localpart.
+ * Resolve the participant's room display name, then localpart.
  * Use map reads so every cursor packet can obtain a short name cheaply.
  */
 export function resolveNativeDisplayName(identity: string, roomId: string | null): string {
   const userId = matrixUserIdOf(identity);
   try {
-    const client = getMatrixClient();
     if (roomId) {
-      const memberName = (client
-        ? client.getRoom(roomId)?.getMember?.(userId)?.name
-        : getRoomMemberInfo(roomId, userId).displayName)?.trim();
+      const memberName = getRoomMemberInfo(roomId, userId).displayName?.trim();
       if (memberName && !/^@[^:]+:[^:]+(?::.+)?$/.test(memberName)) return memberName;
-    }
-    if (client) {
-      const globalName = client.getUser(userId)?.displayName;
-      if (globalName && !/^@[^:]+:[^:]+(?::.+)?$/.test(globalName)) return globalName;
     }
   } catch { /* ignore — repli localpart ci-dessous */ }
   return userId.replace("@", "").split(":")[0] || identity;

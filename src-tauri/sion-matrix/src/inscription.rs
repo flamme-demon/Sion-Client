@@ -1,51 +1,51 @@
-//! Lien d'invitation à créer un compte, commun à l'ordinateur et à Android.
-//! Ce que le serveur propose pour entrer est dans `entree.rs`.
+//! Invitation link to create an account, shared by the computer and Android.
+//! What the server offers to come in is in `entree.rs`.
 //!
-//! - **Lien d'invitation** : page Sion (ou schéma `sion:`) qui porte le
-//!   serveur, un token d'inscription et, au besoin, l'Espace à rejoindre une
-//!   fois le compte validé. Tout passe après le `#` : le navigateur ne
-//!   l'envoie jamais au serveur de la page, le token n'apparaît dans aucun
-//!   journal web. Le chemin `/inscription` est le seul que l'app Android
-//!   réclame (App Links) : les liens de salon (`/#/…`), qu'elle n'ouvre pas,
-//!   restent au navigateur.
+//! - **Invitation link**: Sion page (or `sion:` scheme) that carries the
+//!   server, a registration token and, when needed, the space to join once the
+//!   account is approved. Everything goes after the `#`: the browser never
+//!   sends it to the server of the page, and the token appears in no web log.
+//!   The path `/inscription` is the only one the Android application claims
+//!   (App Links): room links (`/#/…`), which it does not open, stay with the
+//!   browser.
 //!
-//! Continuwuity n'offre l'étape du token que tant qu'un token valide existe :
-//! un serveur « fermé » alors qu'on tient une invitation veut dire que cette
-//! invitation a déjà servi, a expiré ou a été révoquée.
+//! Continuwuity only offers the token stage while a valid token exists: a
+//! "closed" server while holding an invitation means that the invitation was
+//! already used, has expired or was revoked.
 use serde::{Deserialize, Serialize};
 
-/// Page d'invitation de Sion (`web/join`).
+/// Invitation page of Sion (`web/join`).
 pub const PAGE_INVITATION: &str = "https://join.sionchat.fr/";
-/// Chemin de la page d'inscription, et de l'URI `sion:inscription?…`.
+/// Path of the registration page, and of the URI `sion:inscription?…`.
 const CHEMIN: &str = "inscription";
-/// Un lien réel tient en quelques centaines d'octets.
+/// A real link takes a few hundred bytes.
 const MAX_LIEN_OCTETS: usize = 2048;
 
-/// Invitation à créer un compte.
+/// Invitation to create an account.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Invitation {
-    /// Nom du serveur (`sionchat.fr`), jamais une URL.
+    /// Name of the server (`sionchat.fr`), never a URL.
     pub serveur: String,
     /// Token d'inscription.
     pub jeton: String,
-    /// Espace à rejoindre une fois le compte validé : `!id:serveur`, `!id`
-    /// (salons v12, sans serveur) ou alias.
+    /// Space to join once the account is approved: `!id:serveur`, `!id` (v12
+    /// rooms, without a server) or alias.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub espace: Option<String>,
-    /// Échéance affichée, en secondes UNIX. Indicative : c'est la révocation
-    /// du token par un admin qui la rend effective.
+    /// Displayed deadline, in UNIX seconds. Informative: the revocation of the
+    /// token by an administrator makes it effective.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expire: Option<i64>,
 }
 
 impl Invitation {
-    /// Lien de la page Sion, à partager.
+    /// Link of the Sion page, to share.
     pub fn lien(&self) -> String {
         format!("{PAGE_INVITATION}{CHEMIN}#{}", self.requete())
     }
 
-    /// Lien qui ouvre Sion sur ordinateur (bouton de la page).
+    /// Link that opens Sion on a computer (button of the page).
     pub fn lien_sion(&self) -> String {
         format!("sion:{CHEMIN}?{}", self.requete())
     }
@@ -61,15 +61,14 @@ impl Invitation {
         requete
     }
 
-    /// L'invitation reste-t-elle valable à `maintenant` (secondes UNIX) ?
+    /// Is the invitation still valid at `maintenant` (UNIX seconds)?
     pub fn expiree(&self, maintenant: i64) -> bool {
         self.expire.is_some_and(|expire| expire <= maintenant)
     }
 }
 
-/// Invitation lue dans un lien de la page Sion ou un lien `sion:`. Rien n'est
-/// contacté : un texte qui n'en est pas une, ou dont un champ est douteux,
-/// rend `None`.
+/// Invitation read from a link of the Sion page or a `sion:` link. Nothing is
+/// contacted: a text that is not one, or with a doubtful field, returns `None`.
 pub fn lire_invitation(texte: &str) -> Option<Invitation> {
     let texte = texte.trim();
     if texte.len() > MAX_LIEN_OCTETS {
@@ -104,7 +103,7 @@ pub fn lire_invitation(texte: &str) -> Option<Invitation> {
     .then_some(invitation)
 }
 
-/// Le texte est-il un lien d'invitation à créer un compte ?
+/// Is the text an invitation link to create an account?
 pub fn est_invitation(texte: &str) -> bool {
     lire_invitation(texte).is_some()
 }
@@ -116,21 +115,22 @@ fn sans_prefixe<'a>(texte: &'a str, prefixe: &str) -> Option<&'a str> {
     .then(|| &texte[prefixe.len()..])
 }
 
-/// Nom de serveur Matrix : nom d'hôte ou IP, port facultatif.
+/// Matrix server name: host name or IP, optional port.
 fn serveur_valide(serveur: &str) -> bool {
     (1..=255).contains(&serveur.len())
         && !serveur.starts_with(['.', '-', ':'])
         && serveur.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | ':' | '[' | ']'))
 }
 
-/// Token d'inscription : `[A-Za-z0-9._~-]`, 64 caractères au plus (spec).
+/// Registration token: `[A-Za-z0-9._~-]`, 64 characters at most
+/// (specification).
 pub fn jeton_valide(jeton: &str) -> bool {
     (1..=64).contains(&jeton.len())
         && jeton.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '~' | '-'))
 }
 
-/// Alias `#nom:serveur`, ou ID de salon `!id:serveur` ou `!id` : depuis la
-/// version 12, l'ID d'un salon n'a plus de serveur.
+/// Alias `#nom:serveur`, or room id `!id:serveur` or `!id`: since version 12, a
+/// room id no longer has a server.
 fn espace_valide(espace: &str) -> bool {
     let complet = |(nom, serveur): (&str, &str)| !nom.is_empty() && !serveur.is_empty();
     (2..=255).contains(&espace.len())
@@ -142,7 +142,7 @@ fn espace_valide(espace: &str) -> bool {
         }
 }
 
-/// Encodage d'une valeur de requête : tout sauf les caractères non réservés.
+/// Encodes a query value: everything but the unreserved characters.
 fn encoder(texte: &str) -> String {
     let mut sortie = String::with_capacity(texte.len());
     for octet in texte.bytes() {
@@ -155,8 +155,8 @@ fn encoder(texte: &str) -> String {
     sortie
 }
 
-/// Décodage strict, comme `decodeURIComponent` : un échappement invalide
-/// rend `None`.
+/// Strict decoding, like `decodeURIComponent`: an invalid escape returns
+/// `None`.
 fn decoder(texte: &str) -> Option<String> {
     let octets = texte.as_bytes();
     let mut sortie = Vec::with_capacity(octets.len());
@@ -203,7 +203,7 @@ mod tests {
         let v12 = Invitation { espace: Some("!Qx7kP2mZ9aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456_-".into()), ..invitation() };
         assert_eq!(lire_invitation(&v12.lien()), Some(v12.clone()));
         assert_eq!(lire_invitation(&v12.lien_sion()), Some(v12.clone()));
-        // Recopié depuis la barre d'adresse, le « ! » arrive souvent non encodé.
+        // Copied from the address bar, the "!" often arrives unencoded.
         let recopie = v12.lien().replace("%21", "!");
         assert_eq!(lire_invitation(&recopie), Some(v12));
         let alias = Invitation { espace: Some("#jeux:sionchat.fr".into()), ..invitation() };
@@ -225,7 +225,7 @@ mod tests {
             "https://join.sionchat.fr/inscription#serveur=sionchat.fr&jeton=abc&espace=%23%3Asionchat.fr",
             "https://join.sionchat.fr/inscription#serveur=sionchat.fr&jeton=abc&expire=demain",
             "https://join.sionchat.fr/inscription#serveur=sionchat.fr&jeton=%ZZ",
-            // Le token dans la requête partirait au serveur de la page.
+            // A token in the query would go to the server of the page.
             "https://join.sionchat.fr/inscription?serveur=sionchat.fr&jeton=abc",
             "https://join.sionchat.fr/inscriptions#serveur=sionchat.fr&jeton=abc",
             "https://exemple.fr/inscription#serveur=sionchat.fr&jeton=abc",

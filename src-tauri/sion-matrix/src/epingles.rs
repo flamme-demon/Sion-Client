@@ -1,9 +1,9 @@
-//! Messages épinglés d'un salon (`getPinnedSummaries` du moteur JS) : de
-//! quoi afficher la barre des épinglés, y compris un épinglé trop ancien pour
-//! être dans le fil chargé (l'adaptateur le demande alors au serveur).
+//! Pinned messages of a room: enough to show the bar of pinned messages,
+//! including one too old to be in the loaded thread (the adapter then asks the
+//! server).
 //!
-//! Écart VOULU : le média d'un épinglé chiffré est servi (déchiffré) par
-//! `sion-media` ; le JS n'en donnait aucune URL.
+//! The media of an encrypted pinned message is served (decrypted) by
+//! `sion-media`.
 use serde::Serialize;
 use serde_json::Value;
 
@@ -16,14 +16,14 @@ pub struct ResumeEpingle {
     pub sender: String,
     pub ts: i64,
     pub text: String,
-    /// Faux quand l'événement a dû être demandé au serveur : le rejoindre
-    /// demandera de paginer.
+    /// False when the event had to be asked to the server: reaching it will
+    /// require loading older pages.
     pub loaded: bool,
-    /// « image », « video », « audio », « file » ; `None` pour un texte.
+    /// `image`, `video`, `audio`, `file`; `None` for a text.
     pub media: Option<&'static str>,
-    /// Vignette si le message en a une, sinon le média lui-même.
+    /// Thumbnail when the message has one, else the media itself.
     pub media_url: Option<String>,
-    /// Le média lui-même, jamais sa vignette.
+    /// The media itself, never its thumbnail.
     pub source_url: Option<String>,
 }
 
@@ -34,8 +34,8 @@ fn source(url: Option<&Value>, fichier: Option<&Value>) -> Option<SourceMedia> {
         .or_else(|| fichier.filter(|f| f.is_object()).map(|f| SourceMedia::Chiffre(f.clone())))
 }
 
-/// Résumé d'un épinglé ; `contenu` est son contenu affiché (éditions
-/// appliquées s'il est chargé), `nom` le nom de l'expéditeur s'il est connu.
+/// Summary of a pinned message; `contenu` is its displayed content (edits
+/// applied when loaded), `nom` the name of the sender when known.
 pub(crate) fn resumer(
     ev: &EvenementBrut,
     contenu: &Value,

@@ -1,4 +1,4 @@
-//! Plan de conservation sans accès à la base, au réseau ou au disque.
+//! Retention plan without access to the database, the network or the disk.
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -78,8 +78,8 @@ pub(crate) struct Plan {
 pub(crate) fn urls(value: &Value, into: &mut BTreeSet<String>) {
     match value {
         Value::String(s) => {
-            // Les émoticônes personnalisées et images intégrées peuvent
-            // référencer le média dans formatted_body, sans champ url séparé.
+            // Custom emoticons and inline pictures may refer to media in
+            // formatted_body, without a separate url field.
             if s.starts_with("mxc://") {
                 into.insert(s.clone());
             }
@@ -145,8 +145,8 @@ pub(crate) fn effective<'a>(world: &'a World, room: &'a Room) -> (Option<u64>, &
     }
 }
 pub(crate) fn allowed(world: &World, room: &Room, actor: &str) -> bool {
-    // L'auteur de la règle doit être encore administrateur de l'espace ou
-    // du salon. La suppression exige aussi les permissions du salon cible.
+    // The author of the rule must still be an administrator of the space or
+    // room. Deletion also requires the permissions of the target room.
     let owner = if matches!(room.policy, Policy::Inherit { .. }) {
         parent(world, room)
     } else {

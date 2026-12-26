@@ -12,10 +12,9 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Fichiers et texte envoyés à Sion par le menu « Partager » d'une autre
- * application. Rien n'est copié sur le disque : la page demande où les
- * envoyer, puis lit chaque fichier en morceaux base64. Ni les noms ni le
- * contenu ne vont dans le journal.
+ * Files and text sent to Sion by the "Share" menu of another application.
+ * Nothing is copied to disk: the page asks where to send them, then reads each
+ * file in base64 pieces. Neither names nor contents are logged.
  */
 class PartageRecu(private val activity: Activity) {
 
@@ -25,9 +24,11 @@ class PartageRecu(private val activity: Activity) {
   private var prochain = 0
   private var ouvert: Pair<Int, InputStream>? = null
 
-  /** Décrit le partage pour la page ; `null` si l'intention n'en est pas un ou
-   *  ne porte rien de lisible. Interroge l'application d'origine : hors du
-   *  fil de l'interface. */
+  /**
+   * Describes the share for the page; `null` when the intent is not one or
+   * holds nothing readable. Queries the original application, so never on the
+   * interface thread.
+   */
   fun recevoir(intent: Intent): JSONObject? {
     val uris = try {
       when (intent.action) {
@@ -59,9 +60,11 @@ class PartageRecu(private val activity: Activity) {
     return JSONObject().put("fichiers", liste).put("texte", texte).put("ignores", uris.size - liste.length())
   }
 
-  /** Seulement ce qu'une autre application prête. Un chemin de fichier, ou une
-   *  adresse des fournisseurs de Sion, ferait lire à Sion ses propres données
-   *  privées pour le compte d'une application malveillante. */
+  /**
+   * Only what another application lends. A file path, or an address of Sion's
+   * own providers, would make Sion read its private data for a malicious
+   * application.
+   */
   private fun permis(uri: Uri): Boolean {
     if (uri.scheme != "content") return false
     val autorite = uri.authority?.substringAfterLast('@') ?: return false
@@ -85,13 +88,15 @@ class PartageRecu(private val activity: Activity) {
     if ('.' !in nom) MimeTypeMap.getSingleton().getExtensionFromMimeType(type)?.let { nom += ".$it" }
     Fichier(uri, nom, type, taille)
   } catch (e: Exception) {
-    // Fournisseur absent, autorisation expirée, colonne inattendue.
+    // Missing provider, expired permission, unexpected column.
     android.util.Log.w("SionPartage", "fichier illisible (${e.javaClass.simpleName})")
     null
   }
 
-  /** Morceau suivant du fichier, en base64 ; vide à la fin. Une erreur de
-   *  lecture remonte à la page comme une exception. */
+  /**
+   * Next piece of the file, in base64; empty at the end. A read error reaches
+   * the page as an exception.
+   */
   @Synchronized
   fun lire(id: Int): String {
     val flux = ouvert?.takeIf { it.first == id }?.second ?: run {
@@ -128,7 +133,7 @@ class PartageRecu(private val activity: Activity) {
   }
 
   private companion object {
-    /** Multiple de 3 : chaque morceau base64 se décode seul. */
+    /** Multiple of 3: each base64 piece can be decoded on its own. */
     const val MORCEAU = 3 * 512 * 1024
     const val FICHIERS_MAX = 30
     const val TEXTE_MAX = 50_000

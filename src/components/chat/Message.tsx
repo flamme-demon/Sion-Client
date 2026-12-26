@@ -7,6 +7,7 @@ import { UserAvatar } from "../sidebar/UserAvatar";
 import { MarkdownRenderer } from "./MarkdownRenderer";
 import { PollMessage } from "./PollMessage";
 import { LinkPreview as LinkPreviewInner } from "./LinkPreview";
+import { formatBytes } from "../../utils/formatBytes";
 
 // Lazy-load link previews: only fetch/render when visible in viewport
 function LinkPreview({ url }: { url: string }) {
@@ -24,8 +25,7 @@ function LinkPreview({ url }: { url: string }) {
   return <div ref={ref}>{visible && <LinkPreviewInner url={url} />}</div>;
 }
 import type { ChatMessage, UserRole, FileAttachment } from "../../types/matrix";
-import { createDecryptedObjectUrl } from "../../utils/decryptMedia";
-import { openFileWithDefaultApp, downloadFileToDownloads } from "../../utils/openExternal";
+import { openFile, downloadFileToDownloads } from "../../utils/openExternal";
 import { useMatrixStore } from "../../stores/useMatrixStore";
 import { useAppStore } from "../../stores/useAppStore";
 import * as matrixService from "../../services/matrixService";
@@ -37,7 +37,6 @@ import { MenuMessage, type ActionMenuMessage } from "./MenuMessage";
 import { gestesMenuContextuel } from "../../utils/menuContextuel";
 import { allerAuMessage } from "../../services/allerAuMessage";
 import { ModaleSignalement } from "./ModaleSignalement";
-import { moteurRust } from "../../services/moteur";
 import { enregistrerImage } from "../../services/actionsImage";
 import { AndroidVideoPlayer } from "./AndroidVideoPlayer";
 import { SelectionMessagesContext } from "./selectionMessages";
@@ -55,79 +54,12 @@ function roleColor(role: UserRole): string {
   return "var(--color-on-surface)";
 }
 
-function formatFileSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
-/** Résout l'URL affichable d'un attachment — décrypte si E2EE, charge en blob pour vidéo/audio.
- *  `enabled` gates the (heavy) fetch/decrypt so off-screen media isn't downloaded
- *  or transcoded until it's actually scrolled into view. */
-function useResolvedUrl(attachment: FileAttachment, enabled: boolean = true): string | null {
-  const needsBlob = attachment.mimeType.startsWith("video/") || attachment.mimeType.startsWith("audio/");
-  const [resolvedUrl, setResolvedUrl] = useState<string | null>(
-    (attachment.encryptedFile || needsBlob) ? null : (attachment.url || null),
-  );
-
-  useEffect(() => {
-    if (!attachment.url) return;
-    if (!enabled) return;
-
-    // E2EE: decrypt to blob
-    if (attachment.encryptedFile) {
-      let objectUrl: string | null = null;
-      let cancelled = false;
-      createDecryptedObjectUrl(attachment.url, attachment.encryptedFile, attachment.mimeType)
-        .then((url) => { if (cancelled) { URL.revokeObjectURL(url); return; } objectUrl = url; setResolvedUrl(url); })
-        .catch((err) => { if (!cancelled) console.error("[Sion] Décryption media échouée:", err); });
-      return () => { cancelled = true; if (objectUrl) URL.revokeObjectURL(objectUrl); };
-    }
-
-    // Video/audio: on mobile use direct URL to avoid memory issues,
-    // on desktop fetch as blob to avoid Range request issues
-    if (needsBlob) {
-      const isMobileUA = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
-      if (isMobileUA) {
-        setResolvedUrl(attachment.url || null);
-        return;
-      }
-      let objectUrl: string | null = null;
-      let cancelled = false;
-      fetch(attachment.url)
-        .then((r) => {
-          if (!r.ok) throw new Error(`HTTP ${r.status}`);
-          return r.blob();
-        })
-        .then((blob) => {
-          if (cancelled) return;
-          const typed = blob.type ? blob : new Blob([blob], { type: attachment.mimeType });
-          objectUrl = URL.createObjectURL(typed);
-          setResolvedUrl(objectUrl);
-        })
-        .catch((err) => {
-          if (cancelled) return;
-          console.error("[Sion] Chargement media échoué:", err);
-          // Fallback to direct URL
-          setResolvedUrl(attachment.url || null);
-        });
-      return () => { cancelled = true; if (objectUrl) URL.revokeObjectURL(objectUrl); };
-    }
-
-    // Images and other files: use direct URL
-    setResolvedUrl(attachment.url || null);
-  }, [attachment.url, attachment.encryptedFile, attachment.mimeType, needsBlob, enabled]);
-
-  return resolvedUrl;
-}
-
-
-
-
-/** Encre des contrôles du visualiseur plein écran : posée sur les pixels de
- *  l'image, jamais sur une surface de l'app — donc volontairement neutre et
- *  hors thème (marqué pour le garde anti-couleurs-en-dur). */
-const LIGHTBOX_INK = "#fff"; // theme-exempt — contrôles posés sur le média
+/**
+ * Ink of the controls of the full screen viewer: set on the pixels of the
+ * picture, never on a surface of the app, so neutral and outside the theme on
+ * purpose (marked for the guard against hard-coded colours).
+ */
+const LIGHTBOX_INK = "#fff"; // theme-exempt: controls set on the media
 
 function ImageLightbox({ src, alt, onClose, onReply, index, count, onNavigate }: { src: string; alt: string; onClose: () => void; onReply?: () => void; index?: number; count?: number; onNavigate?: (direction: -1 | 1) => void }) {
   // Fit (default) ↔ real size. Clicking the image toggles; at 100% the
@@ -138,7 +70,7 @@ function ImageLightbox({ src, alt, onClose, onReply, index, count, onNavigate }:
   const touchStart = useRef<number | null>(null);
   const ignoreClick = useRef(false);
   const origineReponse = useRef({ salon: useAppStore.getState().activeChannel, compte: useMatrixStore.getState().currentUserId });
-  // Fermer avec Escape
+  // Close with Escape
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
@@ -151,9 +83,9 @@ function ImageLightbox({ src, alt, onClose, onReply, index, count, onNavigate }:
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose, onNavigate, zoomed]);
 
-  // Portail sous <body> : rendue dans le fil, la visionneuse restait prise
-  // dans son contexte d'empilement (le fond animé impose `isolation`), et le
-  // panneau de la soundboard passait devant malgré son z-index (27/09).
+  // Portal under <body>: rendered inside the thread, the viewer was caught in
+  // its stacking context (the animated background imposes `isolation`), and the
+  // soundboard panel came in front despite its z-index.
   return createPortal(
     <div
       className="sion-image-lightbox"
@@ -194,14 +126,14 @@ function ImageLightbox({ src, alt, onClose, onReply, index, count, onNavigate }:
       </div>
       <div
         onClick={(e) => { e.stopPropagation(); setZoomed((z) => !z); }}
-        title={zoomed ? "Taille ajustée" : "Taille réelle (100 %)"}
+        title={t(zoomed ? "chat.imageFitted" : "chat.imageActualSize")}
         style={{
           position: 'fixed', top: 'max(env(safe-area-inset-top, 0px), 16px)', left: 16,
           background: 'rgba(255,255,255,0.15)', borderRadius: 18,
           padding: '7px 14px', cursor: 'pointer',
           color: LIGHTBOX_INK, fontSize: 13, fontWeight: 600, userSelect: 'none',
         }}
-      >{zoomed ? '100 %' : 'Ajusté'}</div>
+      >{zoomed ? "100 %" : t("chat.imageFitted")}</div>
       <div
         onClick={(e) => e.stopPropagation()}
         style={{ position: 'fixed', top: 'max(env(safe-area-inset-top, 0px), 16px)', right: 64, display: 'flex', gap: 8 }}
@@ -241,7 +173,7 @@ function ImageLightbox({ src, alt, onClose, onReply, index, count, onNavigate }:
       </div>
       {menu && <MenuImage url={src} nom={alt} x={menu.x} y={menu.y} onClose={() => setMenu(null)} />}
       <button
-        type="button" aria-label={t("chat.close")}
+        type="button" aria-label={t("common.close")}
         onClick={(e) => { e.stopPropagation(); onClose(); }}
         style={{
           position: 'fixed', top: 'max(env(safe-area-inset-top, 0px), 16px)', right: 16,
@@ -288,10 +220,10 @@ export function GalerieImagesProvider({ count, children }: { count: number; chil
 }
 
 /**
- * Vidéo du fil : une balise `<video>` ordinaire — le WebView Android (Chromium)
- * lit lui-même H.264, VP9 et AV1. Le média est
- * servi et déchiffré par Rust sur le serveur média local, qui sait répondre
- * aux requêtes par plage, y compris pour les MP4 dont l'index est en fin.
+ * Video of the thread: an ordinary `<video>` tag, the Android WebView
+ * (Chromium) plays H.264, VP9 and AV1 itself. The media is served and decrypted
+ * by Rust on the local media server, which answers range requests, including
+ * for the MP4 files whose index is at the end.
  */
 function VideoWeb({ attachment }: { attachment: FileAttachment }) {
   const ratio =
@@ -300,22 +232,22 @@ function VideoWeb({ attachment }: { attachment: FileAttachment }) {
     <div style={{ marginTop: 6, width: 420, maxWidth: '100%' }}>
       <AndroidVideoPlayer attachment={attachment} ratio={ratio} />
       <div style={{ fontSize: 11, color: 'var(--color-outline)', marginTop: 4, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-        {attachment.name} · {formatFileSize(attachment.size)}
+        {attachment.name} · {formatBytes(attachment.size)}
       </div>
     </div>
   );
 }
 
 /**
- * Place réservée à une vignette du fil, en pixels.
+ * Place reserved for a thumbnail of the thread, in pixels.
  *
- * Tient dans 300×200 sans jamais agrandir — c'est exactement le comportement
- * de `maxWidth`/`maxHeight`, mais exprimé en dimensions fixes : une boîte qui
- * se calcule seulement une fois l'image chargée ne réserverait rien, et le
- * défilement sauterait au déchargement.
+ * Fits in 300×200 without ever enlarging: exactly the behaviour of
+ * `maxWidth`/`maxHeight`, but as fixed dimensions. A box computed only once the
+ * picture is loaded would reserve nothing, and the scrolling would jump when
+ * unloading.
  *
- * Sans dimensions déclarées, on ne peut pas connaître le rapport avant
- * chargement : la boîte pleine, avec recadrage, est le moindre mal.
+ * Without declared dimensions, the ratio cannot be known before loading: the
+ * full box, cropped, is the lesser evil.
  */
 function boiteVignette(largeur?: number, hauteur?: number) {
   if (!largeur || !hauteur) return { width: 300, height: 200 };
@@ -328,9 +260,9 @@ function AttachmentDisplay({ attachment, onReply, enMosaique = false, ouvrirMenu
   const isImage = attachment.mimeType.startsWith("image/");
   const isAudio = attachment.mimeType.startsWith("audio/");
   const isVideo = attachment.mimeType.startsWith("video/");
-  // Une vidéo n'est pas téléchargée par le webview : `VideoWeb` la lit par
-  // le serveur média local, qui la déchiffre au besoin.
-  const resolvedUrl = useResolvedUrl(attachment, !isVideo);
+  // A video is not downloaded by the webview: `VideoWeb` plays it through the
+  // local media server, which decrypts it when needed.
+  const resolvedUrl = isVideo ? null : attachment.url || null;
   const galerie = useContext(AlbumImagesContext);
   const imageAlbum = useMemo(() => resolvedUrl ? { src: resolvedUrl, alt: attachment.name, onReply } : null, [resolvedUrl, attachment.name, onReply]);
   useEffect(() => {
@@ -339,7 +271,7 @@ function AttachmentDisplay({ attachment, onReply, enMosaique = false, ouvrirMenu
   }, [galerie, indexGalerie, imageAlbum]);
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [menuImage, setMenuImage] = useState<{ x: number; y: number } | null>(null);
-  // Vrai si la vignette du serveur n'a pas pu être chargée.
+  // True when the thumbnail of the server could not be loaded.
   const [vignetteEchouee, setVignetteEchouee] = useState(false);
   // Hoisted above any early return: the downstream image/audio/video
   // branches used to return before this line, and the plain-file branch
@@ -356,18 +288,17 @@ function AttachmentDisplay({ attachment, onReply, enMosaique = false, ouvrirMenu
     if (!resolvedUrl) {
       return (
         <div className={enMosaique ? "sion-image-mosaique" : undefined} style={{ marginTop: enMosaique ? 0 : 6, padding: '8px 12px', borderRadius: 12, background: 'var(--color-surface-container-high)', color: 'var(--color-outline)', fontSize: 12 }}>
-          Chargement de l'image…
+          {t("chat.imageLoading")}
         </div>
       );
     }
     return (
       <>
-        {/* Vignette dans le fil, original seulement dans la visionneuse — et
-            déchargée quand elle sort de la vue, ce qui est ce qui limitait la
-            remontée dans l'historique (voir ImageDuFil). */}
+        {/* Thumbnail in the thread, original in the viewer only, and unloaded
+            when it leaves the view (see ImageDuFil). */}
         <ImageDuFil
           className={enMosaique ? "sion-image-mosaique" : undefined}
-          src={vignetteEchouee || attachment.encryptedFile || !attachment.thumbnailUrl
+          src={vignetteEchouee || !attachment.thumbnailUrl
             ? resolvedUrl
             : attachment.thumbnailUrl}
           alt={attachment.name}
@@ -378,10 +309,9 @@ function AttachmentDisplay({ attachment, onReply, enMosaique = false, ouvrirMenu
           }}
           onContextMenu={(e) => { e.preventDefault(); if (ouvrirMenu) ouvrirMenu(e, resolvedUrl); else setMenuImage({ x: e.clientX, y: e.clientY }); }}
           style={{
-            // La place doit être RÉSERVÉE, sinon le fil sursaute chaque fois
-            // qu'une image se décharge. On reproduit donc ce que faisait
-            // `maxWidth: 300, maxHeight: 200` — dont un agrandissement des
-            // petites images, que ce couple n'autorisait pas.
+            // The place must be RESERVED, or the thread jumps each time a
+            // picture is unloaded. This reproduces what `maxWidth: 300,
+            // maxHeight: 200` did, without enlarging the small pictures.
             ...(enMosaique ? {} : boiteVignette(attachment.width, attachment.height)),
             borderRadius: enMosaique ? 0 : 16,
             cursor: 'zoom-in',
@@ -403,7 +333,7 @@ function AttachmentDisplay({ attachment, onReply, enMosaique = false, ouvrirMenu
       <div style={{ marginTop: 6, background: 'var(--color-surface-container-high)', borderRadius: 16, padding: '12px 16px', width: 480, maxWidth: '100%' }}>
         <div style={{ fontSize: 13, fontWeight: 500, color: 'var(--color-on-surface)', marginBottom: 8, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
           {attachment.name}
-          <span style={{ color: 'var(--color-outline)', fontWeight: 400, marginLeft: 8 }}>{formatFileSize(attachment.size)}</span>
+          <span style={{ color: 'var(--color-outline)', fontWeight: 400, marginLeft: 8 }}>{formatBytes(attachment.size)}</span>
         </div>
         <NativeAudioPlayer key={resolvedUrl} source={resolvedUrl} />
       </div>
@@ -415,7 +345,7 @@ function AttachmentDisplay({ attachment, onReply, enMosaique = false, ouvrirMenu
   const handleOpen = (e: React.MouseEvent) => {
     e.preventDefault();
     if (!attachment.url) return;
-    openFileWithDefaultApp(attachment.url, attachment.name);
+    void openFile(attachment.url, attachment.name);
   };
 
   const handleDownload = async (e: React.MouseEvent) => {
@@ -443,12 +373,12 @@ function AttachmentDisplay({ attachment, onReply, enMosaique = false, ouvrirMenu
       <FileIcon />
       <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minWidth: 0 }}>
         <span style={{ color: 'var(--color-primary)', fontSize: 12, fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{attachment.name}</span>
-        <span style={{ color: 'var(--color-outline)', fontSize: 10 }}>{formatFileSize(attachment.size)}</span>
+        <span style={{ color: 'var(--color-outline)', fontSize: 10 }}>{formatBytes(attachment.size)}</span>
       </div>
       {resolvedUrl && (
         <button
           onClick={handleDownload}
-          title={isDownloaded ? t("download.alreadySaved") : t("download.save")}
+          title={isDownloaded ? t("download.alreadySaved") : t("common.download")}
           style={{
             background: 'none', border: 'none', cursor: 'pointer',
             color: isDownloaded ? 'var(--color-success)' : 'var(--color-outline)',
@@ -483,11 +413,11 @@ interface MessageProps {
   showHeader: boolean;
   isFirst: boolean;
   highlighted?: boolean;
-  /** Chaque case conserve les contrôles et l'identité de son événement. */
+  /** Each cell keeps the controls and the identity of its event. */
   enMosaique?: boolean;
   groupeIds?: string[];
   indexGalerie?: number;
-  /** Contenu groupé sous un seul avatar et nom. */
+  /** Content grouped under a single avatar and name. */
   children?: React.ReactNode;
 }
 
@@ -536,8 +466,8 @@ export const Message = React.memo(function Message({ message, showHeader, isFirs
       reactionPickerRef.current?.querySelector("button")?.focus({ preventScroll: true });
     };
     const handleScroll = (event: Event) => {
-      // La grille peut défiler sans fermer le panneau. En revanche, le
-      // défilement du chat éloigne le bouton de sa position d'ouverture.
+      // The grid may scroll without closing the panel. The scrolling of the
+      // chat, however, moves the button away from where it opened.
       if (event.target instanceof Node && reactionPopoverRef.current?.contains(event.target)) return;
       setShowReactionPicker(false);
     };
@@ -552,8 +482,8 @@ export const Message = React.memo(function Message({ message, showHeader, isFirs
     };
   }, [showReactionPicker]);
 
-  // Avatar et nom : un toucher ou un appui long ouvre la carte de profil,
-  // jamais le menu du message.
+  // Avatar and name: a touch or a long press opens the profile card, never the
+  // menu of the message.
   const openUserContextMenu = useAppStore((s) => s.openUserContextMenu);
   const ouvrirProfil = () => {
     if (message.senderId && !enSelection) openUserContextMenu({ userId: message.senderId, userName: message.user, avatarUrl: message.avatarUrl, salon: activeChannel });
@@ -604,19 +534,17 @@ export const Message = React.memo(function Message({ message, showHeader, isFirs
     });
   }, [activeChannel, message.eventId, message.id, message.senderId, message.user, message.text, message.attachments, setReplyingTo]);
 
-  // État d'épinglage, pour que le bouton dise ce qu'il fait.
+  // Pinning state, so that the button says what it does.
   //
-  // `pinMessage` bascule depuis toujours — elle retire l'épingle si le message
-  // y figure — mais l'icône restait identique dans les deux cas : rien
-  // n'indiquait qu'un message était déjà épinglé, ni qu'un second clic le
-  // désépinglerait (18/09). `pinnedVersion` force la relecture quand les
-  // épingles du salon changent, y compris depuis un autre client.
+  // `pinMessage` toggles: it removes the pin when the message has one.
+  // `pinnedVersion` forces a new reading when the pins of the room change,
+  // including from another client.
   const pinnedVersion = useMatrixStore((s) => s.pinnedVersion);
   const isPinned = useMemo(() => {
-    // Lecture explicite : `pinnedVersion` n'est qu'un compteur, mais c'est lui
-    // qui rend cette valeur périmée quand les épingles changent. Le laisser
-    // dans les seules dépendances en faisait une dépendance « inutile » aux
-    // yeux du lint, alors qu'elle est la seule raison de recalculer.
+    // Explicit read: `pinnedVersion` is only a counter, but it is what makes
+    // this value stale when the pins change. Left in the dependencies alone,
+    // the lint would call it "unnecessary", while it is the only reason to
+    // compute again.
     void pinnedVersion;
     if (!activeChannel) return false;
     const eventId = message.eventId || String(message.id);
@@ -675,19 +603,19 @@ export const Message = React.memo(function Message({ message, showHeader, isFirs
   }
   if (canModerate) {
     actionsContextuelles.push({
-      label: isPinned ? t("chat.unpinMessage", { defaultValue: "Désépingler" }) : t("chat.pinMessage"),
+      label: isPinned ? t("chat.unpinMessage") : t("chat.pinMessage"),
       icon: <PinIcon filled={isPinned} />, action: () => void handlePin(),
       pressed: isPinned, tone: isPinned ? "primary" : undefined,
     });
   }
-  if (!isOwnMessage && moteurRust() && message.eventId && activeChannel) {
+  if (!isOwnMessage && message.eventId && activeChannel) {
     actionsContextuelles.push({ label: t("report.action"), icon: <FlagIcon />, action: () => setShowReport(true) });
   }
   if (canDelete && !deleting) {
     if (showDeleteConfirm) {
       actionsContextuelles.push(
         { label: t("chat.deleteMessageConfirm"), icon: <TrashIcon />, action: confirmDelete, tone: "error" },
-        { label: t("auth.cancel"), icon: <CloseIcon />, action: cancelDelete, close: false },
+        { label: t("common.cancel"), icon: <CloseIcon />, action: cancelDelete, close: false },
       );
     } else {
       actionsContextuelles.push({ label: t("chat.deleteMessage"), icon: <TrashIcon />, action: handleDelete, close: false, tone: "error" });
@@ -763,7 +691,8 @@ export const Message = React.memo(function Message({ message, showHeader, isFirs
             >
               <EmojiIcon className={isMobile ? undefined : "size-3.5"} />
             </button>
-            {/* Le portail échappe au containment et au défilement du chat. */}
+            {/* The portal escapes the containment and the scrolling of the
+                chat. */}
             {showReactionPicker && createPortal(
               <div ref={reactionPopoverRef} className="sion-reactions-picker" role="dialog" aria-label={t("chat.react")} style={{
                 position: 'fixed',
@@ -829,8 +758,8 @@ export const Message = React.memo(function Message({ message, showHeader, isFirs
         width: enMosaique ? '100%' : children ? 480 : undefined,
         minWidth: 0,
       }}>
-        {/* Nom seul (Telegram-style: l'heure est rendue à l'intérieur de
-            chaque bulle, pas en tête de groupe). */}
+        {/* Name only (the time is rendered inside each bubble, not at the top
+            of the group). */}
         {showHeader && (
           <div style={{
             display: 'flex',
@@ -852,7 +781,7 @@ export const Message = React.memo(function Message({ message, showHeader, isFirs
           </div>
         )}
 
-        {/* M3 Bubble — surface-container-high pour les autres, primary-container pour soi */}
+        {/* M3 bubble: surface-container-high for the others, primary-container for one's own */}
         {children ?? <>
         <div ref={messageBubbleRef} className="sion-message-bulle" aria-busy={message.sending || deleting || undefined} tabIndex={actionsContextuelles.length ? 0 : undefined}
           onContextMenu={(event) => {
@@ -904,10 +833,10 @@ export const Message = React.memo(function Message({ message, showHeader, isFirs
               previewText = trimmed.slice(0, 150);
             } else {
               switch (r.msgtype) {
-                case "m.image": previewText = `📷 ${r.attachmentName || "Image"}`; break;
-                case "m.video": previewText = `🎥 ${r.attachmentName || "Vidéo"}`; break;
-                case "m.audio": previewText = `🎵 ${r.attachmentName || "Audio"}`; break;
-                case "m.file":  previewText = `📎 ${r.attachmentName || "Fichier"}`; break;
+                case "m.image": previewText = `📷 ${r.attachmentName || t("common.image")}`; break;
+                case "m.video": previewText = `🎥 ${r.attachmentName || t("common.video")}`; break;
+                case "m.audio": previewText = `🎵 ${r.attachmentName || t("common.audio")}`; break;
+                case "m.file":  previewText = `📎 ${r.attachmentName || t("common.file")}`; break;
                 case "m.poke":  previewText = "👉 Poke"; break;
                 default:        previewText = r.attachmentName || "…";
               }
@@ -971,7 +900,7 @@ export const Message = React.memo(function Message({ message, showHeader, isFirs
               canEnd={isOwnMessage || myPowerLevel >= 50}
             />
           ) : (<>
-          {!message.attachments?.length && <MarkdownRenderer content={message.text} formattedBody={message.formattedBody} msgtype={message.msgtype} />}
+          {!message.attachments?.length && <MarkdownRenderer content={message.msgtype === "m.encrypted" && message.text === "🔒" ? t("chat.undecryptable") : message.text} formattedBody={message.formattedBody} msgtype={message.msgtype} />}
           {(() => {
             // Strip code blocks and inline code before searching for URLs
             const textWithoutCode = message.text

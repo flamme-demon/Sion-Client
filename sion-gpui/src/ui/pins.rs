@@ -174,7 +174,7 @@ impl SionApp {
                     .child(
                         self.button(
                             "pins-retry",
-                            t("chat.videoRetry"),
+                            t("common.retry"),
                             UiAction::RefreshPins,
                             cx,
                         )
@@ -190,7 +190,7 @@ impl SionApp {
                     div()
                         .px_2()
                         .py(px(10.))
-                        .child(self.caption(t("chat.loading"))),
+                        .child(self.caption(t("common.loading"))),
                 );
             }
             return body.into_any_element();
@@ -496,11 +496,9 @@ impl SionApp {
             .overlay
             .as_mut()
             .filter(|o| matches!(o.kind, OverlayKind::MessagePreview(_)))
-        {
-            if let Some(request) = overlay.request.take() {
+            && let Some(request) = overlay.request.take() {
                 self.backend.dispatch(Action::CancelMessage(request));
             }
-        }
     }
 
     pub(super) fn close_message_preview_if_open(&mut self, window: &mut Window) {
@@ -556,10 +554,10 @@ impl SionApp {
         self.close_message_preview_if_open(window);
         self.close_image_gallery(window);
         self.stop_player(window);
-        // Le handle de défilement du contenu d'aperçu est partagé d'un
-        // aperçu à l'autre : sans remise à zéro, rouvrir un message court
-        // après en avoir fait défiler un long l'affiche déjà défilé, voire
-        // hors de la fenêtre (le corps paraît vide).
+        // The scroll handle of the preview content is shared from one preview
+        // to the next: without a reset, opening a short message after scrolling
+        // a long one shows it already scrolled, or even outside the window (the
+        // body looks empty).
         self.scroll_handle("message-preview-content")
             .set_offset(point(px(0.), px(0.)));
         let request = self.next_request();
@@ -668,13 +666,13 @@ impl SionApp {
                     } else {
                         self.palette.outline
                     })
-                    .child(error.clone().unwrap_or_else(|| t("chat.loading").into())),
+                    .child(error.unwrap_or_else(|| t("common.loading").into())),
             );
             if !busy {
                 content = content.child(
                     self.button(
                         "message-preview-retry",
-                        t("chat.videoRetry"),
+                        t("common.retry"),
                         UiAction::Jump(event),
                         cx,
                     )
@@ -709,8 +707,8 @@ impl SionApp {
                 .flex()
                 .flex_col()
                 .gap(px(12.))
-                // Fermeture du voile sur `on_mouse_down` : un clic dans la
-                // fenêtre ne doit pas la refermer.
+                // The veil closes on `on_mouse_down`: a click in the window
+                // must not close it.
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(|_, _, cx| cx.stop_propagation())
                 .child(

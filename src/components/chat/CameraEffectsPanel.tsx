@@ -19,7 +19,7 @@ export function CameraEffectsPanel({ onError }: { onError: (error: string | null
     live.current = true;
     let disposed = false, timer: ReturnType<typeof setTimeout>;
     const poll = async () => {
-      try { const status = await getCameraEffectsStatus(); if (!disposed) setPreparing(!status.ready && !status.error); } catch { /* le prochain tick reprend */ }
+      try { const status = await getCameraEffectsStatus(); if (!disposed) setPreparing(!status.ready && !status.error); } catch { /* the next tick takes over */ }
       if (!disposed) timer = setTimeout(poll, 800);
     };
     void poll();

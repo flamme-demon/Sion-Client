@@ -17,32 +17,32 @@ index 00b2828..870de05 100644
    /// Returns true if Platform ADM is currently active (ref_count > 0).
    bool is_platform_adm_active() const;
  
-+  /// Sion : reconstruit l'ADM de la plateforme (Terminate puis Init, donc une
-+  /// nouvelle connexion au serveur audio, l'ancienne libérée) et reprend la
-+  /// lecture et la capture qui tournaient. Le serveur audio peut couper la
-+  /// connexion de l'ADM (PipeWire saturé, 19/12) : l'ADM restait alors muet
-+  /// jusqu'à la fin de l'appel. Renvoie false sans ADM actif, ou si la
-+  /// reconstruction ou la reprise échoue.
++  /// Sion: rebuilds the ADM of the platform (Terminate then Init, so a
++  /// new connection to the audio server, the old one freed) and resumes
++  /// the playback and the capture that were running. The audio server may
++  /// cut the connection of the ADM (saturated PipeWire): the ADM would
++  /// then stay silent until the end of the call. Returns false without an
++  /// active ADM, or when the rebuilding or the resumption fails.
 +  bool RestartPlatformAdm();
 +
    // ===========================================================================
    // Recording/Playout Control
    // ===========================================================================
 @@ -282,6 +290,20 @@ class AdmProxy : public webrtc::AudioDeviceModule {
-   // laissé non initialisé (il répond alors « -1 périphérique » pour toujours).
+   // Terminate() left uninitialised (it then answers "-1 device" forever).
    void ReinitPlatformAdmIfTerminated() RTC_RUN_ON(worker_thread_);
  
-+  // Sion : rebranche le transport, les périphériques choisis, l'observateur
-+  // et les canaux sur l'ADM de la plateforme, après sa création ou sa
-+  // reconstruction.
++  // Sion: connects the transport, the chosen devices, the
++  // observer and the channels to the ADM of the platform
++  // again, after its creation or its rebuilding.
 +  void ApplyPlatformAdmState() RTC_RUN_ON(worker_thread_);
 +
-+  // Sion : Terminate puis Init de l'ADM de la plateforme, état rebranché,
-+  // lecture et capture reprises si elles tournaient.
++  // Sion: Terminate then Init of the ADM of the platform, state connected
++  // again, playback and capture resumed when they were running.
 +  bool RebuildPlatformAdm() RTC_RUN_ON(worker_thread_);
 +
-+  // Sion : démarre la lecture ou la capture de la plateforme ; un échec
-+  // (connexion coupée par le serveur audio) reconstruit l'ADM une fois.
++  // Sion: starts the playback or the capture of the platform; a failure
++  // (connection cut by the audio server) rebuilds the ADM once.
 +  int32_t StartPlatformPlayout() RTC_RUN_ON(worker_thread_);
 +  int32_t StartPlatformRecording() RTC_RUN_ON(worker_thread_);
 +
@@ -57,8 +57,8 @@ index 1ea994a..3757c8d 100644
    void release_platform_adm() const;
    int platform_adm_ref_count() const;
    bool is_platform_adm_active() const;
-+  // Sion : reconstruit l'ADM de la plateforme (connexion au serveur audio
-+  // coupée) et reprend la lecture et la capture en cours.
++  // Sion: rebuilds the ADM of the platform (connection to the audio
++  // server cut) and resumes the playback and the capture in progress.
 +  bool restart_platform_adm() const;
  
   private:
@@ -87,16 +87,16 @@ index cfaff0b..44f37c1 100644
 -  return true;
  }
  
- // Sion : l'ADM de la plateforme, une fois créé, peut avoir été TERMINÉ depuis
+ // Sion: the ADM of the platform, once created, may have been TERMINATED
 @@ -197,6 +200,79 @@ void AdmProxy::ReinitPlatformAdmIfTerminated() {
    }
  }
  
-+// Sion : quand le serveur audio coupe la connexion de l'ADM (PipeWire saturé
-+// chez un membre, 19/12 : « playout stream failed, err=11 » puis
-+// « paOperation NULL », err=15 à chaque essai), le contexte PulseAudio reste
-+// mort et chaque démarrage échoue jusqu'à quitter l'appel. Terminate libère
-+// l'ancienne connexion, Init en ouvre une neuve.
++// Sion: when the audio server cuts the connection of the ADM
++// (saturated PipeWire: "playout stream failed, err=11" then
++// "paOperation NULL", err=15 at each attempt), the PulseAudio
++// context stays dead and each start fails until the call is left.
++// Terminate frees the old connection, Init opens a new one.
 +bool AdmProxy::RebuildPlatformAdm() {
 +  if (!platform_adm_) {
 +    return false;

@@ -1,10 +1,10 @@
 use super::*;
 
 impl SionApp {
-    /// Ligne de liste du panneau Compte : icône, libellé (et sa phrase
-    /// d'aide), valeur éventuelle, chevron. L'appelant arrondit la première
-    /// et la dernière ligne de la carte : le découpage de GPUI est
-    /// rectangulaire, le survol déborderait des coins de la carte.
+    /// Line of a list of the Account panel: icon, label (and its help
+    /// sentence), possible value, chevron. The caller rounds the first and last
+    /// lines of the card: GPUI clips as a rectangle, the hover would overflow
+    /// the corners of the card.
     #[allow(clippy::too_many_arguments)]
     fn account_row(
         &self,
@@ -56,8 +56,8 @@ impl SionApp {
         row.child(self.record_bounds(id))
     }
 
-    /// Pastille du voile de la bannière (Changer, Retirer). Le clic s'arrête
-    /// là : il ne doit pas aussi ouvrir le sélecteur de la bannière dessous.
+    /// Pill of the veil of the banner (Change, Remove). The click stops there:
+    /// it must not also open the picker of the banner below.
     fn account_banner_pill(
         &self,
         id: &'static str,
@@ -65,8 +65,8 @@ impl SionApp {
         action: UiAction,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        // Largeur fixe et égale : le centre de la bannière tombe entre les
-        // deux pastilles, sur la bannière elle-même (changer).
+        // Fixed and equal width: the centre of the banner falls between the two
+        // pills, on the banner itself (change).
         self.bare_control(id, action, cx)
             .relative()
             .w(px(84.))
@@ -167,8 +167,8 @@ impl SionApp {
             .occlude()
             .on_mouse_down_out(
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                    // L'éditeur de recadrage est modal : un clic dans sa
-                    // fenêtre ne doit pas refermer le panneau qui l'a ouvert.
+                    // The crop editor is modal: a click in its window must not
+                    // close the panel that opened it.
                     if this.crop.is_some() {
                         return;
                     }
@@ -192,9 +192,9 @@ impl SionApp {
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .child(t("settings.account").to_uppercase()),
                         )
-                        // Marge basse dans le contenu défilant : sans elle la
-                        // dernière carte (badge « Session actuelle ») arrivait
-                        // collée au bord du panneau et paraissait rognée.
+                        // Bottom margin in the scrolling content: without it
+                        // the last card ("Current session" badge) would touch
+                        // the edge of the panel and look cropped.
                         .child(div().pb(px(12.)).child(content)),
                 ),
             )
@@ -202,10 +202,10 @@ impl SionApp {
             .into_any_element()
     }
 
-    /// Panneau Compte : la carte de profil telle que les autres la voient
-    /// (bannière, avatar qui la chevauche, nom modifiable sur place,
-    /// identifiant), le téléphone en une ligne, la liste Sécurité, puis la
-    /// déconnexion et, discrète, la suppression du compte.
+    /// Account panel: the profile card as the others see it (banner, avatar
+    /// over it, name edited in place, identifier), the phone in one line, the
+    /// Security list, then the sign-out and, discreet, the deletion of the
+    /// account.
     pub(super) fn render_account_profile(
         &mut self,
         window: &mut Window,
@@ -230,9 +230,9 @@ impl SionApp {
         let avatar_url = self.profile_avatar.clone();
         let avatar_busy = self.avatar_uploading;
 
-        // Bannière 3:1 en tête de carte. Posée : un voile au survol propose
-        // Changer et Retirer ; un clic ailleurs sur la bannière la change.
-        // Vide : un emplacement « Ajouter une bannière ».
+        // 3:1 banner at the top of the card. Set: a veil on hover offers Change
+        // and Remove; a click elsewhere on the banner changes it. Empty: an
+        // "Add a banner" slot.
         let mut banner = self
             .bare_control("account-banner", UiAction::ProfileBanner(false), cx)
             .relative()
@@ -257,13 +257,13 @@ impl SionApp {
             }
             let change = self.account_banner_pill(
                 "account-change-banner",
-                "gpui.account.bannerChange",
+                "common.change",
                 UiAction::ProfileBanner(false),
                 cx,
             );
             let remove = self.account_banner_pill(
                 "account-remove-banner",
-                "gpui.account.bannerRemove",
+                "common.remove",
                 UiAction::ProfileBanner(true),
                 cx,
             );
@@ -284,7 +284,8 @@ impl SionApp {
                     .child(self.record_bounds("account-banner-hover")),
             );
         } else {
-            // Le texte remonte un peu : l'avatar occupe le bas de l'emplacement.
+            // The text goes up a little: the avatar takes the bottom of the
+            // slot.
             banner = banner
                 .gap(px(6.))
                 .pb(px(20.))
@@ -299,13 +300,13 @@ impl SionApp {
                 .child(
                     div()
                         .relative()
-                        .child(t("gpui.account.bannerAdd"))
+                        .child(t("account.addBanner"))
                         .child(self.record_bounds("account-banner-hint")),
                 );
         }
 
-        // Avatar 60 dans un anneau de la couleur de la carte, qui chevauche
-        // le bas de la bannière, avec son badge crayon.
+        // 60 px avatar in a ring of the colour of the card, over the bottom of
+        // the banner, with its pencil badge.
         let avatar = self
             .bare_control("account-avatar", UiAction::Avatar, cx)
             .absolute()
@@ -353,8 +354,9 @@ impl SionApp {
             let changed = input.read(cx).value().as_ref() != name;
             let focused = input.read(cx).focus_handle(cx).is_focused(window);
             let mut row = div().flex().items_center().gap(px(6.)).child(
-                // Le nom se lit comme un titre et s'édite sur place : un fond
-                // au survol, un contour d'accent une fois le champ actif.
+                // The name reads like a title and is edited in place: a
+                // background on hover, an accent outline once the field is
+                // active.
                 div()
                     .relative()
                     .flex_1()
@@ -396,7 +398,7 @@ impl SionApp {
                         .child(if self.name_saving {
                             t("settings.saving")
                         } else {
-                            t("gpui.account.save")
+                            t("common.save")
                         })
                         .child(self.record_bounds("account-save-name")),
                 )
@@ -475,7 +477,7 @@ impl SionApp {
             .child(identity)
             .child(self.record_bounds("account-profile-card"));
 
-        // Téléphone : une ligne, l'action est la ligne elle-même.
+        // Phone: one line, the action is the line itself.
         let phone = self
             .bare_control(
                 "account-phone",
@@ -536,8 +538,8 @@ impl SionApp {
             )
             .child(self.record_bounds("account-phone"));
 
-        // Sécurité : une carte, des lignes séparées par un filet décalé
-        // sous le texte.
+        // Security: one card, lines separated by a thin rule shifted under the
+        // text.
         let divider = || div().h(px(1.)).ml(px(40.)).bg(p.highest);
         let ignored = data["ignored_count"].as_u64().unwrap_or(0).to_string();
         let security = div()
@@ -550,7 +552,7 @@ impl SionApp {
                     .text_size(px(11.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(p.outline)
-                    .child(t("gpui.account.security").to_uppercase()),
+                    .child(t("bienvenue.stepSecurity").to_uppercase()),
             )
             .child(
                 div()
@@ -562,7 +564,7 @@ impl SionApp {
                         self.account_row(
                             "account-password",
                             IconName::Lock,
-                            t("gpui.account.password"),
+                            t("common.password"),
                             None,
                             None,
                             true,
@@ -575,8 +577,8 @@ impl SionApp {
                     .child(self.account_row(
                         "account-security",
                         IconName::Key,
-                        t("gpui.account.recoveryKey"),
-                        Some("gpui.account.recoveryHint"),
+                        t("account.recoveryKey"),
+                        Some("account.recoveryShort"),
                         None,
                         true,
                         UiAction::Page(Page::Security),
@@ -586,7 +588,7 @@ impl SionApp {
                     .child(self.account_row(
                         "account-devices",
                         IconName::Monitor,
-                        t("gpui.account.devices"),
+                        t("account.devicesRow"),
                         None,
                         None,
                         true,
@@ -598,7 +600,7 @@ impl SionApp {
                         self.account_row(
                             "account-ignored",
                             IconName::Ban,
-                            t("gpui.account.ignored"),
+                            t("account.ignoredRow"),
                             None,
                             Some(ignored),
                             true,
@@ -609,10 +611,9 @@ impl SionApp {
                     ),
             );
 
-        // Ni « Administration » (le serveur a son bouton dédié dans
-        // l'en-tête, visible seulement pour un administrateur) ni
-        // « Disposition » (Tauri ne l'a pas dans le compte) : les réglages
-        // de disposition vivent dans Paramètres → Général.
+        // Neither "Administration" (the server has its own button in the
+        // header, only visible to an administrator) nor "Layout": the layout
+        // settings live in Settings → General.
         let logout = self
             .account_row(
                 "account-logout",
@@ -626,8 +627,8 @@ impl SionApp {
             )
             .rounded(px(14.))
             .bg(p.high);
-        // Supprimer le compte reste accessible mais discret : un lien rouge
-        // sous la déconnexion, qui ouvre la confirmation.
+        // Deleting the account stays reachable but discreet: a red link under
+        // the sign-out, which opens the confirmation.
         let delete = self
             .bare_control(
                 "account-delete",

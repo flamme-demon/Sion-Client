@@ -78,40 +78,20 @@ export async function trimToClip(
   return new File([blob], name, { type: blob.type });
 }
 
-/** Compute min/max peaks per bucket for a canvas waveform. */
-export function computePeaks(buffer: AudioBuffer, buckets: number): { min: number; max: number }[] {
-  const data = buffer.getChannelData(0);
-  const per = Math.max(1, Math.floor(data.length / buckets));
-  const peaks: { min: number; max: number }[] = [];
-  for (let b = 0; b < buckets; b++) {
-    let min = 1, max = -1;
-    const s = b * per;
-    const e = Math.min(s + per, data.length);
-    for (let i = s; i < e; i++) {
-      const v = data[i];
-      if (v < min) min = v;
-      if (v > max) max = v;
-    }
-    peaks.push({ min: min === 1 ? 0 : min, max: max === -1 ? 0 : max });
-  }
-  return peaks;
-}
-
-/** Compute peaks for a time sub-range [startSec, endSec] — the zoom view scans
- *  only the window around the selection, so a 40s window on a 1h track renders
- *  at ~0.07 s/px instead of ~6 s/px. */
-export function computePeaksRange(
+/** Compute min/max peaks per bucket for a canvas waveform. The zoom view gives a
+ *  time range: it scans only the window around the selection, so a 40s window on
+ *  a 1h track renders at ~0.07 s/px instead of ~6 s/px. */
+export function computePeaks(
   buffer: AudioBuffer,
   buckets: number,
-  startSec: number,
-  endSec: number,
+  startSec = 0,
+  endSec = buffer.duration,
 ): { min: number; max: number }[] {
   const data = buffer.getChannelData(0);
   const sr = buffer.sampleRate;
   const sStart = Math.max(0, Math.floor(startSec * sr));
   const sEnd = Math.min(data.length, Math.ceil(endSec * sr));
-  const span = Math.max(1, sEnd - sStart);
-  const per = Math.max(1, Math.floor(span / buckets));
+  const per = Math.max(1, Math.floor(Math.max(1, sEnd - sStart) / buckets));
   const peaks: { min: number; max: number }[] = [];
   for (let b = 0; b < buckets; b++) {
     let min = 1, max = -1;

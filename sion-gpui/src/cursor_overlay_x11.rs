@@ -319,8 +319,8 @@ impl Host {
                 // KWin rewrites window state while positioning or maximizing; reassert
                 // the hints without waiting for a response.
                 self.reassert_above();
-                if let Some(win) = self.win.as_mut() {
-                    if ev.width != win.w || ev.height != win.h {
+                if let Some(win) = self.win.as_mut()
+                    && (ev.width != win.w || ev.height != win.h) {
                         log::info!(
                             "[Sion][CursorOverlay] resize {}x{} → {}x{}",
                             win.w,
@@ -333,7 +333,6 @@ impl Host {
                         self.pixmap = Pixmap::new(ev.width as u32, ev.height as u32);
                         self.need_redraw = true;
                     }
-                }
             }
             XEvent::RandrScreenChangeNotify(_) | XEvent::RandrNotify(_) => {
                 // Refresh geometry after display power or resolution changes.
@@ -377,12 +376,11 @@ impl Host {
         }
         // Hide releases the pixmap; restore it on reopening even if the native
         // window already exists.
-        if self.pixmap.is_none() {
-            if let Some(win) = self.win.as_ref() {
+        if self.pixmap.is_none()
+            && let Some(win) = self.win.as_ref() {
                 self.pixmap = Pixmap::new(win.w as u32, win.h as u32);
                 self.ensure_shm(win.w, win.h);
             }
-        }
         Ok(())
     }
 
@@ -634,7 +632,7 @@ impl Host {
                 click_count
             );
         }
-        if (cursor_count > 0 || click_count > 0) && self.frame_counter % 60 == 0 {
+        if (cursor_count > 0 || click_count > 0) && self.frame_counter.is_multiple_of(60) {
             log::info!(
                 "[Sion][CursorOverlay] frame #{} cursors={} clicks={}",
                 self.frame_counter,
@@ -679,7 +677,7 @@ impl Host {
         }
         self.redraw_ms_total += t0.elapsed().as_millis() as u64;
         self.redraw_count += 1;
-        if self.redraw_count % 300 == 0 {
+        if self.redraw_count.is_multiple_of(300) {
             log::info!(
                 "[Sion][CursorOverlay] redraw {}ms en moyenne ({} frames)",
                 self.redraw_ms_total / self.redraw_count.max(1),
@@ -766,7 +764,6 @@ impl Host {
             )?;
             self.sync_pending = true;
             self.sync_done = false;
-            self.conn.flush()?;
         } else {
             self.wire.resize(pixels, 0);
             super::repack_rgba_to_bgra_parallel(&mut self.wire, pixmap.data());
@@ -784,8 +781,8 @@ impl Host {
                 self.depth,
                 data,
             )?;
-            self.conn.flush()?;
         }
+        self.conn.flush()?;
         Ok(())
     }
 

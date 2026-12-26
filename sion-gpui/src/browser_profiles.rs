@@ -1,13 +1,13 @@
-//! Profils des navigateurs présents, pour proposer le bon au lieu de laisser
-//! yt-dlp prendre la base de cookies la plus récente.
+//! Profiles of the browsers present, to offer the right one instead of letting
+//! yt-dlp take the most recent cookie database.
 //!
-//! Seuls des fichiers de description sont lus : `profiles.ini` pour Firefox,
-//! `Local State` pour les navigateurs Chromium. Les bases de cookies ne sont
-//! jamais ouvertes : seule leur date de modification sert à dire quand le
-//! profil a servi pour la dernière fois. Les noms, adresses et dossiers restent
-//! privés : `Debug` les masque, rien n'est journalisé, et le dossier choisi
-//! repasse par `video_browser::BrowserAccess::with_dir` avant d'atteindre
-//! yt-dlp.
+//! Only description files are read: `profiles.ini` for Firefox, `Local State`
+//! for the Chromium browsers. The cookie databases are never opened: only their
+//! modification date serves to tell when the profile was last used. The names,
+//! addresses and folders stay private: `Debug` hides them, nothing is logged,
+//! and the chosen folder goes through `video_browser::BrowserAccess::with_dir`
+//! before reaching yt-dlp.
+use crate::sync_ext::LockExt;
 use crate::video_browser::Browser;
 use std::{
     collections::HashMap,
@@ -19,15 +19,15 @@ use std::{
 #[derive(Clone, PartialEq)]
 pub(crate) struct BrowserProfile {
     pub browser: Browser,
-    /// Dossier absolu du profil, passé tel quel à yt-dlp.
+    /// Absolute folder of the profile, passed as it is to yt-dlp.
     pub dir: PathBuf,
-    /// Nom affiché par le navigateur (`about:profiles`, menu Profils).
+    /// Name shown by the browser (`about:profiles`, Profiles menu).
     pub name: String,
-    /// Compte Google connecté au profil Chromium, s'il y en a un.
+    /// Google account connected to the Chromium profile, if any.
     pub account: Option<String>,
-    /// Profil par défaut de Firefox.
+    /// Default Firefox profile.
     pub default: bool,
-    /// Dernière écriture de la base de cookies, en millisecondes Unix.
+    /// Last write to the cookie database, in Unix milliseconds.
     pub used: Option<i64>,
 }
 
@@ -44,24 +44,23 @@ impl std::fmt::Debug for BrowserProfile {
 
 const FRESHNESS: Duration = Duration::from_secs(20);
 
-/// Profils utilisables du navigateur (une base de cookies existe), le plus
-/// récemment utilisé d'abord. Relus au plus toutes les 20 s : le rendu les
-/// redemande à chaque image.
+/// Usable profiles of the browser (a cookie database exists), most recently
+/// used first. Read again every 20 s at most: the render asks for them at each
+/// frame.
 pub(crate) fn list(browser: Browser) -> Vec<BrowserProfile> {
     static CACHE: Mutex<Option<HashMap<Browser, (Instant, Vec<BrowserProfile>)>>> = Mutex::new(None);
-    let mut cache = CACHE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut cache = CACHE.lock_or_recover();
     let cache = cache.get_or_insert_with(HashMap::new);
-    if let Some((read, profiles)) = cache.get(&browser) {
-        if read.elapsed() < FRESHNESS {
+    if let Some((read, profiles)) = cache.get(&browser)
+        && read.elapsed() < FRESHNESS {
             return profiles.clone();
         }
-    }
     let profiles = discover(browser);
     cache.insert(browser, (Instant::now(), profiles.clone()));
     profiles
 }
 
-/// Le profil de ce dossier, s'il fait toujours partie des profils trouvés.
+/// The profile of this folder, if it is still among those found.
 pub(crate) fn find(browser: Browser, dir: &Path) -> Option<BrowserProfile> {
     list(browser).into_iter().find(|profile| profile.dir == dir)
 }
@@ -74,8 +73,8 @@ fn discover(browser: Browser) -> Vec<BrowserProfile> {
     let mut profiles = Vec::new();
     for root in crate::browser_presence::data_dirs(browser) {
         let found = if browser == Browser::Firefox {
-            // Sous Windows, `profiles.ini` est au-dessus de `Profiles`, et ses
-            // chemins relatifs partent de son propre dossier.
+            // On Windows, `profiles.ini` is above `Profiles`, and its relative
+            // paths start from its own folder.
             [root.clone(), root.parent().map(Path::to_path_buf).unwrap_or_default()]
                 .into_iter()
                 .filter(|folder| !folder.as_os_str().is_empty())
@@ -109,7 +108,7 @@ fn discover(browser: Browser) -> Vec<BrowserProfile> {
     profiles
 }
 
-/// Le plus récent d'abord ; à égalité, le profil par défaut puis le nom.
+/// Most recent first; when equal, the default profile then the name.
 fn sort(profiles: &mut [BrowserProfile]) {
     profiles.sort_by(|a, b| {
         b.used
@@ -125,7 +124,7 @@ fn modified(file: &Path) -> Option<i64> {
     i64::try_from(since.as_millis()).ok()
 }
 
-/// Base de cookies du profil, aux emplacements où yt-dlp la cherche.
+/// Cookie database of the profile, where yt-dlp looks for it.
 fn cookie_database(browser: Browser, dir: &Path) -> Option<PathBuf> {
     let candidates: &[&str] = if browser == Browser::Firefox {
         &["cookies.sqlite"]
@@ -138,9 +137,9 @@ fn cookie_database(browser: Browser, dir: &Path) -> Option<PathBuf> {
         .find(|path| path.is_file())
 }
 
-/// Dossier résolu (liens, `..`, séparateurs mêlés de `profiles.ini`). Sous
-/// Windows, `canonicalize` rend `\\?\C:\…` : la forme usuelle `C:\…` est
-/// gardée, celle des navigateurs et de yt-dlp.
+/// Resolved folder (links, `..`, mixed separators of `profiles.ini`). On
+/// Windows, `canonicalize` returns `\\?\C:\…`: the usual `C:\…` form is kept,
+/// that of the browsers and of yt-dlp.
 fn canonical(dir: PathBuf) -> PathBuf {
     let resolved = std::fs::canonicalize(&dir).unwrap_or(dir);
     #[cfg(windows)]
@@ -152,9 +151,9 @@ fn canonical(dir: PathBuf) -> PathBuf {
     resolved
 }
 
-/// `profiles.ini` de Firefox : `[ProfileN]` donne `Name`, `Path` (relatif au
-/// dossier si `IsRelative=1`) et `Default=1` ; une section `[Install…]` donne
-/// le profil par défaut de chaque installation, qui l'emporte.
+/// `profiles.ini` of Firefox: `[ProfileN]` gives `Name`, `Path` (relative to
+/// the folder when `IsRelative=1`) and `Default=1`; an `[Install…]` section
+/// gives the default profile of each installation, which wins.
 fn firefox_profiles(text: &str, root: &Path) -> Vec<(PathBuf, String, Option<String>, bool)> {
     let mut sections: Vec<(String, HashMap<String, String>)> = Vec::new();
     for line in text.lines() {
@@ -202,9 +201,9 @@ fn firefox_profiles(text: &str, root: &Path) -> Vec<(PathBuf, String, Option<Str
         .collect()
 }
 
-/// `Local State` d'un navigateur Chromium : `profile.info_cache` associe le
-/// dossier de chaque profil à son nom et au compte connecté. Sans ce fichier,
-/// le dossier `Default` seul reste proposé.
+/// `Local State` of a Chromium browser: `profile.info_cache` ties the folder of
+/// each profile to its name and to the connected account. Without this file,
+/// only the `Default` folder is offered.
 fn chromium_profiles(root: &Path) -> Vec<(PathBuf, String, Option<String>, bool)> {
     match std::fs::read(root.join("Local State")) {
         Ok(bytes) => chromium_local_state(&bytes, root),
@@ -224,8 +223,8 @@ fn chromium_local_state(bytes: &[u8], root: &Path) -> Vec<(PathBuf, String, Opti
     };
     cache
         .iter()
-        // Un nom de dossier venu du fichier ne doit jamais sortir du dossier
-        // du navigateur.
+        // A folder name coming from the file must never leave the folder of the
+        // browser.
         .filter(|(folder, _)| {
             !folder.is_empty()
                 && !folder.contains(['/', '\\'])
@@ -256,14 +255,14 @@ fn folder_name(dir: &Path) -> String {
         .unwrap_or_default()
 }
 
-/// Essais de l'interface : `SION_GPUI_TEST_BROWSER_PROFILES` décrit des
-/// profils fictifs, `firefox=Perso,Travail;chrome=Picsou`, le premier étant
-/// le plus récent ; avec `SION_GPUI_TEST_BROWSERS` seul, aucun profil. Leurs dossiers n'existent pas : yt-dlp factice les reçoit
-/// tels quels.
+/// Interface tests: `SION_GPUI_TEST_BROWSER_PROFILES` describes fictitious profiles,
+/// `firefox=Perso,Travail;chrome=Picsou`, the first being the most recent; with
+/// `SION_GPUI_TEST_BROWSERS` alone, no profile. Their folders do not exist: the fake yt-dlp
+/// receives them as they are.
 #[cfg(debug_assertions)]
 fn test_profiles(browser: Browser) -> Option<Vec<BrowserProfile>> {
-    // Navigateurs d'essai sans profils décrits : aucun profil, jamais ceux de
-    // la machine qui fait tourner l'essai.
+    // Test browsers without described profiles: no profile, never those of the
+    // machine that runs the test.
     let spec = match std::env::var("SION_GPUI_TEST_BROWSER_PROFILES") {
         Ok(spec) => spec,
         Err(_) if std::env::var("SION_GPUI_TEST_BROWSERS").is_ok_and(|list| !list.is_empty()) => {
@@ -318,7 +317,7 @@ mod tests {
                 (PathBuf::from("/mnt/data/ffprofil"), "Ailleurs".to_owned(), None, false),
             ]
         );
-        // Ancien format sans section Install : `Default=1` décide.
+        // Old format without an Install section: `Default=1` decides.
         let legacy = firefox_profiles("[Profile0]\nName=Moi\nIsRelative=1\nPath=x.default\nDefault=1\n", root);
         assert_eq!(legacy, vec![(root.join("x.default"), "Moi".to_owned(), None, true)]);
     }

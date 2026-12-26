@@ -1,16 +1,16 @@
-//! Fenêtre « Gérer l'Espace » : les six onglets du client Tauri, branchés sur
-//! le menu contextuel des espaces et sur la page de gestion existante.
+//! "Manage the space" window: six tabs, opened from the context menu of the
+//! spaces.
 //!
-//! Le noyau ne connaît pas cet écran : chaque action passe par une `Query` ou
-//! une `Mutation` du backend, jamais par un appel direct depuis l'exécuteur
-//! GPUI (une requête réseau y paniquerait). Toute donnée reçue est rangée avec
-//! l'identifiant de l'espace qui l'a demandée : une réponse tardive pour un
-//! autre espace est ignorée au lieu d'être affichée.
+//! The core does not know this screen: each action goes through a `Query` or a
+//! `Mutation` of the backend, never through a direct call from the GPUI
+//! executor (a network request would panic there). Any received data is stored
+//! with the identifier of the space that asked for it: a late answer for
+//! another space is ignored instead of being displayed.
 
 use super::*;
 use super::components::DialogButton;
 
-/// Onglets de la fenêtre, dans l'ordre du client Tauri.
+/// Tabs of the window, in order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum SpaceTab {
     General,
@@ -31,7 +31,7 @@ impl SpaceTab {
         Self::Access,
     ];
 
-    /// Identifiant stable des onglets, repris par la vérification graphique.
+    /// Stable identifier of the tabs, reused by the graphical check.
     pub(super) fn id(self) -> &'static str {
         match self {
             Self::General => "general",
@@ -54,10 +54,10 @@ impl SpaceTab {
         }
     }
 
-    /// Clés partagées du client Tauri : aucune clé native n'est nécessaire.
+    /// Shared keys: no native key is needed.
     pub(super) fn label(self) -> &'static str {
         match self {
-            Self::General => t("spaces.general"),
+            Self::General => t("settings.tabGeneral"),
             Self::Rooms => t("spaces.rooms"),
             Self::Library => t("spaces.library"),
             Self::Members => t("spaces.members"),
@@ -78,9 +78,8 @@ impl SpaceTab {
     }
 }
 
-/// Requête en cours pour la fenêtre d'espace. Les mutations partagent la même
-/// table : une seule réponse à la fois, comme le formulaire Tauri qui désactive
-/// ses contrôles pendant `spaces.working`.
+/// Request in progress for the space window. The mutations share the same
+/// table: a single answer at a time, the controls are disabled in the meantime.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum SpaceRequest {
     Overview,
@@ -88,18 +87,18 @@ pub(super) enum SpaceRequest {
     Library,
     Conservation,
     Directory,
-    /// Personnes déjà côtoyées : suggestions de l'invitation.
+    /// People already met: suggestions of the invitation.
     Known,
     Mutation,
 }
 
-/// État complet de la fenêtre. Les caches portent l'identifiant de l'espace :
-/// `(espace, valeur)`, jetés dès que la fenêtre vise un autre espace.
+/// Complete state of the window. The caches carry the identifier of the space:
+/// `(space, value)`, thrown away as soon as the window targets another space.
 pub(super) struct SpaceDialog {
     pub space: String,
     pub tab: SpaceTab,
     pub busy: bool,
-    /// Ligne de statut : (message, erreur).
+    /// Status line: (message, error).
     pub status: Option<(String, bool)>,
     pub overview: Option<(String, Value)>,
     pub rooms: Option<(String, Value)>,
@@ -107,25 +106,26 @@ pub(super) struct SpaceDialog {
     pub conservation: Option<(String, Value)>,
     pub conservation_preview: Option<(String, Value)>,
     pub directory: Option<(String, Value)>,
-    /// Terme de la recherche d'annuaire qui a produit `directory`.
+    /// Term of the directory search that produced `directory`.
     pub directory_term: String,
-    /// Personnes déjà côtoyées, indépendantes de l'espace.
+    /// People already met, independent of the space.
     pub known: Option<Value>,
-    /// Frappe en cours dans la recherche : seule la dernière lance l'annuaire.
+    /// Typing in progress in the search: only the last one starts the
+    /// directory.
     pub invite_typing: u64,
-    /// Abonnements gardés en vie avec la fenêtre.
+    /// Subscriptions kept alive with the window.
     _subscriptions: Vec<Subscription>,
     pub pending: HashMap<u64, SpaceRequest>,
     pub name: Entity<InputState>,
     pub description: Entity<TextareaState>,
     pub room_name: Entity<InputState>,
     pub invite_term: Entity<InputState>,
-    /// (identifiant, nom affiché) du profil choisi pour une invitation.
+    /// (identifier, displayed name) of the profile chosen for an invitation.
     pub invite_choice: Option<(String, String)>,
     pub room_voice: bool,
     pub room_common: bool,
     pub room_encrypted: bool,
-    /// Salon existant choisi dans la liste déroulante, et son ouverture.
+    /// Existing room chosen in the drop-down list, and its opening.
     pub link_choice: Option<String>,
     pub link_menu: bool,
     pub library_list: usize,
@@ -133,13 +133,13 @@ pub(super) struct SpaceDialog {
     pub library_ban: bool,
     pub library_reason: Entity<InputState>,
     pub confirm_leave: bool,
-    /// Quitter aussi les salons de l'espace (case de `DepartEspace`).
+    /// Leave the rooms of the space too.
     pub leave_with_rooms: bool,
     pub leave_selection: HashSet<String>,
     pub conservation_unlimited: bool,
     pub conservation_days: Entity<InputState>,
-    /// Ouverte par « Inviter quelqu'un sans compte » : l'onglet Membres
-    /// commence par « Pas encore de compte ? ».
+    /// Opened by "Invite someone without an account": the Members tab starts
+    /// with "No account yet?".
     pub newcomer_first: bool,
 }
 
@@ -166,8 +166,8 @@ impl SpaceDialog {
         let room_name = cx.new(|cx| InputState::new(window, cx).placeholder(t("spaces.roomName")));
         let invite_term = cx
             .new(|cx| InputState::new(window, cx).placeholder(t("spaces.searchMemberPlaceholder")));
-        // Les suggestions se filtrent à chaque frappe ; l'annuaire du serveur
-        // suit après une pause, comme Tauri, ou tout de suite sur Entrée.
+        // The suggestions are filtered at each keystroke; the directory of the
+        // server follows after a pause, or at once on Enter.
         let subscriptions = vec![cx.subscribe_in(
             &invite_term,
             window,
@@ -241,7 +241,7 @@ impl SpaceDialog {
         }
     }
 
-    /// Valeur mise en cache pour cet espace uniquement.
+    /// Value cached for this space only.
     fn cached<'a>(&'a self, cache: &'a Option<(String, Value)>) -> Option<&'a Value> {
         cache
             .as_ref()
@@ -257,10 +257,9 @@ impl SpaceDialog {
     }
 }
 
-// ── Aides pures (testées sans interface) ────────────────────────────────────
+// --- Pure helpers (tested without an interface) ---
 
-/// `encodeURIComponent` : mêmes caractères laissés tels quels, pour que le lien
-/// copié soit identique à celui du client Tauri.
+/// `encodeURIComponent`: same characters left as they are.
 pub(super) fn space_percent_encode(valeur: &str) -> String {
     let mut sortie = String::new();
     for octet in valeur.bytes() {
@@ -274,9 +273,9 @@ pub(super) fn space_percent_encode(valeur: &str) -> String {
     sortie
 }
 
-/// Lien d'invitation : le format `matrix.to` de Tauri (`lienEspace`) avec les
-/// serveurs de routage, mais sur la page Sion (`LIEN_SION`), qui propose
-/// Sion Client d'abord puis les autres applications Matrix.
+/// Invitation link: the `matrix.to` format with the routing servers, but on the
+/// Sion page (`LIEN_SION`), which offers Sion Client first then the other
+/// Matrix applications.
 pub(super) fn space_link(espace: &str, serveurs: &[String]) -> String {
     let mut lien = format!("{}#/{}", crate::backend::LIEN_SION, space_percent_encode(espace));
     let via: Vec<String> = serveurs
@@ -291,7 +290,8 @@ pub(super) fn space_link(espace: &str, serveurs: &[String]) -> String {
     lien
 }
 
-/// Serveurs de routage du lien : le mien puis ceux du vocal, trois au plus.
+/// Routing servers of the link: the user's own then those of the voice, three
+/// at most.
 pub(super) fn space_servers(utilisateur: &str, room: Option<&Salon>) -> Vec<String> {
     let mut candidats: Vec<&str> = Vec::new();
     if !utilisateur.is_empty() {
@@ -302,17 +302,16 @@ pub(super) fn space_servers(utilisateur: &str, room: Option<&Salon>) -> Vec<Stri
     }
     let mut domaines: Vec<String> = Vec::new();
     for id in candidats {
-        if let Some((_, domaine)) = id.split_once(':') {
-            if !domaines.iter().any(|connu| connu == domaine) {
+        if let Some((_, domaine)) = id.split_once(':')
+            && !domaines.iter().any(|connu| connu == domaine) {
                 domaines.push(domaine.to_owned());
             }
-        }
     }
     domaines.truncate(3);
     domaines
 }
 
-/// Un enfant de l'espace tel que la hiérarchie le présente.
+/// A child of the space as the hierarchy presents it.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct SpaceChild {
     pub room_id: String,
@@ -321,8 +320,7 @@ pub(super) struct SpaceChild {
     pub via: Vec<String>,
 }
 
-/// Enfants de l'espace (`children_state`), hors sous-espaces, comme le filtre
-/// `GestionEspaces.tsx`.
+/// Children of the space (`children_state`), sub-spaces left out.
 pub(super) fn space_children(hierarchie: Option<&Value>, espace: &str) -> Vec<SpaceChild> {
     let Some(hierarchie) = hierarchie else {
         return Vec::new();
@@ -350,7 +348,7 @@ pub(super) fn space_children(hierarchie: Option<&Value>, espace: &str) -> Vec<Sp
         if room.get("room_type").and_then(Value::as_str) == Some("m.space") {
             continue;
         }
-        // Seuls les salons réellement listés comme enfants comptent.
+        // Only the rooms really listed as children count.
         let lien = liens.iter().find(|lien| {
             lien.get("state_key").and_then(Value::as_str) == Some(room_id)
                 && lien.get("type").and_then(Value::as_str) == Some("m.space.child")
@@ -392,7 +390,7 @@ pub(super) fn space_children(hierarchie: Option<&Value>, espace: &str) -> Vec<Sp
     enfants
 }
 
-/// Salons rejoignables hors espace (`candidats` de GestionEspaces).
+/// Rooms outside the space that can be added to it.
 pub(super) fn space_candidates(
     rooms: &[Salon],
     espace: &str,
@@ -419,7 +417,7 @@ pub(super) fn space_candidates(
     candidats
 }
 
-/// Rôle affiché d'un niveau Matrix : 0 membre, 50 modérateur, 100 admin.
+/// Displayed role of a Matrix level: 0 member, 50 moderator, 100 admin.
 pub(super) fn space_role_level(power: i64) -> i64 {
     if power >= 100 {
         100
@@ -433,12 +431,12 @@ pub(super) fn space_role_level(power: i64) -> i64 {
 pub(super) fn space_role_label(power: i64) -> &'static str {
     match space_role_level(power) {
         100 => t("spaces.admin"),
-        50 => t("spaces.moderator"),
-        _ => t("spaces.member"),
+        50 => t("contextMenu.roleModerator"),
+        _ => t("channels.alreadyMember"),
     }
 }
 
-/// Nom d'action écrit par l'aperçu pour chaque mutation d'espace.
+/// Name of the action written by the preview for each space mutation.
 #[cfg(any(debug_assertions, test))]
 pub(super) fn space_action_name(kind: &Mutation) -> &'static str {
     match kind {
@@ -463,7 +461,7 @@ pub(super) fn space_action_name(kind: &Mutation) -> &'static str {
     }
 }
 
-/// Une ligne du plan de départ : salon rejoint de l'espace, partagé ou non.
+/// A line of the departure plan: joined room of the space, shared or not.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct DepartureRoom {
     pub id: String,
@@ -473,8 +471,8 @@ pub(super) struct DepartureRoom {
     pub shared_with: Vec<String>,
 }
 
-/// Salons quittés avec l'espace (`planDepartEspace`) : l'espace lui-même, ses
-/// enfants rejoints, et les espaces qui le contiennent déjà.
+/// Rooms left with the space: the space itself, its joined children, and the
+/// spaces that already contain them.
 pub(super) fn space_departure_plan(rooms: &[Salon], espace: &str) -> Vec<DepartureRoom> {
     let Some(courant) = rooms.iter().find(|room| room.id == espace) else {
         return Vec::new();
@@ -526,7 +524,7 @@ pub(super) fn space_pending_invitations(overview: Option<&Value>) -> Vec<(String
         .collect()
 }
 
-// ── Ouverture, réponses et mutations ───────────────────────────────────────
+// --- Opening, answers and mutations ---
 
 impl SionApp {
     pub(super) fn open_space_dialog(
@@ -536,8 +534,8 @@ impl SionApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // Les rectangles de l'ancienne fenêtre (ou de l'onglet précédent) ne
-        // doivent pas survivre : le vérificateur les lirait comme présents.
+        // The rectangles of the previous window (or of the previous tab) must
+        // not survive: the checker would read them as present.
         self.clear_space_bounds();
         let (nom, sujet) = self
             .rooms
@@ -547,8 +545,8 @@ impl SionApp {
             .unwrap_or_default();
         self.space_menu = None;
         self.space_browse = None;
-        // Une invitation n'a que sa carte : les lectures de gestion d'un
-        // Espace pas encore rejoint ne donneraient qu'un refus du serveur.
+        // An invitation only has its card: the management readings of a space
+        // not joined yet would only bring a refusal of the server.
         let invitation = self.rooms.iter().any(|room| room.id == space && room.membership == "invite");
         self.space_dialog = Some(SpaceDialog::new(space, tab, nom, sujet, window, cx));
         if !invitation {
@@ -564,11 +562,9 @@ impl SionApp {
         cx.notify();
     }
 
-    /// « Choisir des salons » de cet Espace, sélection et erreurs remises à
-    /// zéro. Tauri remplace la vue « Gérer l'Espace » par le parcours
-    /// (`GestionEspaces.tsx:45`) : garder la fenêtre de gestion ouverte
-    /// laisserait son voile et son panneau au-dessus de la liste, qui ne
-    /// serait ni lisible ni cliquable.
+    /// "Choose rooms" of this space, selection and errors reset. The management
+    /// window closes: its veil and its panel would otherwise stay above the
+    /// list, which could be neither read nor clicked.
     pub(super) fn open_space_browse(&mut self, espace: String) {
         if self.space_dialog.is_some() {
             self.close_space_dialog();
@@ -594,9 +590,9 @@ impl SionApp {
         self.space_joined_rooms.clear();
     }
 
-    /// Purge la trace des rectangles de la fenêtre d'espace. Elle est refaite
-    /// au prochain rendu ; sans cela, un onglet fermé laisserait ses clés et
-    /// `preview-layout.json` mentirait au vérificateur.
+    /// Purges the trace of the rectangles of the space window. It is made again
+    /// at the next render; otherwise, a closed tab would leave its keys and
+    /// `preview-layout.json` would lie to the checker.
     fn clear_space_bounds(&self) {
         #[cfg(debug_assertions)]
         if self.preview_mode {
@@ -616,7 +612,7 @@ impl SionApp {
         }
     }
 
-    /// Demande la donnée d'un onglet, ou la recharge si elle manque.
+    /// Asks for the data of a tab, or reloads it when it is missing.
     pub(super) fn space_request(&mut self, kind: SpaceRequest) {
         let Some(dialog) = &self.space_dialog else {
             return;
@@ -683,16 +679,11 @@ impl SionApp {
         });
     }
 
-    /// Réponse attendue par la fenêtre : renvoie `true` si l'événement lui
-    /// appartenait, pour ne pas le laisser au formulaire ou à la page.
+    /// Answer expected by the window: returns `true` when the event belonged to
+    /// it, so as not to leave it to the form or the page.
     pub(super) fn space_event(&mut self, event: &Event) -> bool {
-        let (id, data, erreur) = match event {
-            Event::Completed { id, data } => (*id, Some(data.clone()), None),
-            Event::Failed {
-                id: Some(id),
-                message,
-            } => (*id, None, Some(message.clone())),
-            _ => return false,
+        let Some((id, data, error)) = event.reply() else {
+            return false;
         };
         let Some(kind) = self
             .space_dialog
@@ -710,48 +701,48 @@ impl SionApp {
             dialog.busy = !dialog.pending.is_empty();
             match kind {
                 SpaceRequest::Overview => {
-                    if let Some(data) = data.clone() {
-                        dialog.overview = Some((espace.clone(), data));
+                    if let Some(data) = data {
+                        dialog.overview = Some((espace, data.clone()));
                     }
                 }
                 SpaceRequest::Rooms => {
-                    if let Some(data) = data.clone() {
-                        dialog.rooms = Some((espace.clone(), data));
+                    if let Some(data) = data {
+                        dialog.rooms = Some((espace, data.clone()));
                     }
                 }
                 SpaceRequest::Library => {
-                    if let Some(data) = data.clone() {
-                        dialog.library = Some((espace.clone(), data));
+                    if let Some(data) = data {
+                        dialog.library = Some((espace, data.clone()));
                     }
                 }
                 SpaceRequest::Conservation => {
-                    if let Some(data) = data.clone() {
-                        dialog.conservation = Some((espace.clone(), data));
+                    if let Some(data) = data {
+                        dialog.conservation = Some((espace, data.clone()));
                     }
                 }
                 SpaceRequest::Directory => {
-                    if let Some(data) = data.clone() {
-                        dialog.directory = Some((espace.clone(), data));
+                    if let Some(data) = data {
+                        dialog.directory = Some((espace, data.clone()));
                     }
                 }
                 SpaceRequest::Known => {
-                    if let Some(data) = data.clone() {
-                        dialog.known = Some(data);
+                    if let Some(data) = data {
+                        dialog.known = Some(data.clone());
                     }
                 }
                 SpaceRequest::Mutation => mutation = true,
             }
-            // Des suggestions manquantes n'empêchent pas la recherche.
-            if let Some(message) = erreur.clone().filter(|_| kind != SpaceRequest::Known) {
-                dialog.status = Some((message, true));
+            // Missing suggestions do not prevent the search.
+            if let Some(message) = error.filter(|_| kind != SpaceRequest::Known) {
+                dialog.status = Some((message.to_owned(), true));
             }
         }
-        if mutation {
-            if erreur.is_none() {
+        if mutation
+            && error.is_none() {
                 self.space_status(t("spaces.saved").to_owned(), false);
-                // Un départ ferme la fenêtre ; les autres mutations relisent
-                // l'espace (nom, rôles, salons, bibliothèque).
-                if data.as_ref().and_then(|data| data.get("left")).is_some() {
+                // A departure closes the window; the other mutations read the
+                // space again (name, roles, rooms, library).
+                if data.and_then(|data| data.get("left")).is_some() {
                     self.close_space_dialog();
                 } else {
                     let tab = self
@@ -769,19 +760,18 @@ impl SionApp {
                     });
                 }
             }
-        }
         true
     }
 
-    /// Espace dont j'ai reçu l'invitation, sans l'avoir encore rejoint.
+    /// Space to which the user is invited, not joined yet.
     pub(super) fn invited_space(&self, id: &str) -> bool {
         self.rooms.iter().any(|room| room.id == id && room.is_space && room.membership == "invite")
     }
 
-    /// Annonce chaque invitation d'Espace une seule fois (notification et
-    /// pulsation), puis oublie celles qui ont reçu une réponse.
+    /// Announces each space invitation only once (notification and pulse), then
+    /// forgets those that received an answer.
     pub(super) fn announce_space_invitations(&mut self, cx: &mut Context<Self>) {
-        // Liste vide : démarrage ou déconnexion, elle ne dit rien des invitations.
+        // Empty list: startup or sign-out, it says nothing about the invitations.
         if self.rooms.is_empty() {
             return;
         }
@@ -795,9 +785,9 @@ impl SionApp {
             .announced_invites
             .retain(|id| self.rooms.iter().any(|room| &room.id == id && room.membership == "invite"));
         let mut modifie = avant != self.preferences.announced_invites.len();
-        // Sans notifications sur cette plateforme, rien n'est marqué annoncé :
-        // l'invitation le sera le jour où elles existeront. L'anneau et la
-        // pulsation la signalent en attendant.
+        // Without notifications on this platform, nothing is marked as
+        // announced: the invitation will be, the day they exist. The ring and
+        // the pulse report it in the meantime.
         if crate::notifications::Service::SUPPORTED {
             for space in &nouvelles {
                 self.notify_space_invitation(space);
@@ -814,8 +804,8 @@ impl SionApp {
         }
     }
 
-    /// Quelques pulsations autour des invitations en attente, pas une boucle :
-    /// une animation permanente redessinerait la fenêtre sans fin.
+    /// A few pulses around the waiting invitations, not a loop: a permanent
+    /// animation would draw the window endlessly.
     pub(super) fn pulse_invitations(&mut self, cx: &mut Context<Self>) {
         if !self.rooms.iter().any(|room| room.is_space && room.membership == "invite") {
             return;
@@ -835,24 +825,23 @@ impl SionApp {
         cx.notify();
     }
 
-    /// Vrai quand rien de non différé ne couvre la barre d'espaces : une page,
-    /// la visionneuse ou une modale de capture se peignent dans l'arbre, et
-    /// l'icône invitée, peinte après, passerait devant.
+    /// True when nothing non-deferred covers the bar of the spaces: a page, the
+    /// viewer or a capture dialog are painted in the tree, and the invited
+    /// icon, painted afterwards, would go in front.
     pub(super) fn dock_uncovered(&self) -> bool {
-        #[cfg(feature = "native-voice")]
         if self.camera_modal.is_some() {
             return false;
         }
         self.overlay.is_none() && self.image_gallery.is_none() && self.share_options.is_none()
     }
 
-    /// La pulsation est en cours.
+    /// The pulse is running.
     pub(super) fn invite_pulsing(&self) -> bool {
         self.invite_pulse_until.is_some_and(|fin| fin > std::time::Instant::now())
     }
 
-    /// Notification du bureau pour une invitation jamais annoncée ; un clic
-    /// ouvre sa carte.
+    /// Desktop notification for an invitation never announced; a click opens
+    /// its card.
     pub(super) fn notify_space_invitation(&self, space: &Salon) {
         if !crate::notifications::should_notify(&self.preferences.notification_mode, true, false, false, false) {
             return;
@@ -879,8 +868,8 @@ impl SionApp {
         });
     }
 
-    /// Recherche du terme saisi dans l'annuaire du serveur, à partir de
-    /// deux caractères et une seule fois par terme.
+    /// Looks the typed term up in the directory of the server, from two
+    /// characters and only once per term.
     fn space_invite_search(&mut self, cx: &mut Context<Self>) {
         let Some(dialog) = &mut self.space_dialog else {
             return;
@@ -895,7 +884,7 @@ impl SionApp {
         cx.notify();
     }
 
-    /// Une personne à inviter : choisie d'un clic, envoyée par le bouton.
+    /// A person to invite: chosen with a click, sent by the button.
     fn space_invite_row(
         &mut self,
         cle: &str,
@@ -939,14 +928,14 @@ impl SionApp {
             }))
     }
 
-    /// Écrit un statut dans la ligne du bas.
+    /// Writes a status in the bottom line.
     pub(super) fn space_status(&mut self, message: String, erreur: bool) {
         if let Some(dialog) = &mut self.space_dialog {
             dialog.status = Some((message, erreur));
         }
     }
 
-    /// Mutation d'espace : le `room` est toujours l'espace de la fenêtre.
+    /// Space mutation: `room` is always the space of the window.
     pub(super) fn space_mutate(
         &mut self,
         kind: Mutation,
@@ -991,8 +980,8 @@ impl SionApp {
         }
         let _ = window;
         let id = self.next_request();
-        // Accepter l'invitation (rejoindre l'Espace lui-même, pas un de ses
-        // salons) : ses salons communs suivent à la réussite.
+        // Accept the invitation (join the space itself, not one of its rooms):
+        // its common rooms follow on success.
         if matches!(kind, Mutation::SpaceJoin) && target == space {
             self.space_entry_after.insert(id, space.clone());
         }
@@ -1010,8 +999,8 @@ impl SionApp {
         cx.notify();
     }
 
-    /// Effets locaux des mutations en aperçu : le serveur est absent, mais la
-    /// fenêtre doit rester vivante (listes, statuts, fermeture).
+    /// Local effects of the mutations in preview mode: there is no server, but
+    /// the window must stay alive (lists, statuses, closing).
     #[cfg(debug_assertions)]
     fn space_preview_apply(
         &mut self,
@@ -1021,9 +1010,9 @@ impl SionApp {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // Accès : la fixture suit le geste comme le ferait la relecture.
-        if let Some(dialog) = &mut self.space_dialog {
-            if let Some((_, overview)) = dialog.overview.as_mut() {
+        // Access: the fixture follows the gesture as a new reading would.
+        if let Some(dialog) = &mut self.space_dialog
+            && let Some((_, overview)) = dialog.overview.as_mut() {
                 match kind {
                     Mutation::RoomJoinRule => overview["regle_acces"] = fields["rule"].clone(),
                     Mutation::DirectoryVisibility => {
@@ -1035,27 +1024,25 @@ impl SionApp {
                     _ => {}
                 }
             }
-        }
         match kind {
             Mutation::SpaceLeave | Mutation::Leave => {
                 let space = self.space_dialog.as_ref().map(|d| d.space.clone());
-                if let Some(space) = space {
-                    if self.preferences.active_space.as_deref() == Some(space.as_str()) {
-                        // Retour à l'Accueil s'il a des salons, sinon au
-                        // premier autre Espace : jamais une liste vide.
+                if let Some(space) = space
+                    && self.preferences.active_space.as_deref() == Some(space.as_str()) {
+                        // Back to Home when it has rooms, otherwise to the
+                        // first other space: never an empty list.
                         self.preferences.active_space = None;
                         self.leave_empty_home(Some(space.as_str()));
                         self.sync_admin_scope();
                         self.persist();
                     }
-                }
                 self.close_space_dialog();
                 cx.notify();
                 return;
             }
             Mutation::SpaceUnlink => {
-                if let Some(dialog) = &mut self.space_dialog {
-                    if let Some((espace, rooms)) = dialog.rooms.take() {
+                if let Some(dialog) = &mut self.space_dialog
+                    && let Some((espace, rooms)) = dialog.rooms.take() {
                         let mut rooms = rooms;
                         if let Some(liste) = rooms.get_mut("rooms").and_then(Value::as_array_mut) {
                             liste.retain(|room| {
@@ -1064,12 +1051,11 @@ impl SionApp {
                         }
                         dialog.rooms = Some((espace, rooms));
                     }
-                }
             }
             Mutation::SpaceRole => {
                 let niveau = fields["level"].as_i64().unwrap_or_default();
-                if let Some(dialog) = &mut self.space_dialog {
-                    if let Some((espace, overview)) = dialog.overview.take() {
+                if let Some(dialog) = &mut self.space_dialog
+                    && let Some((espace, overview)) = dialog.overview.take() {
                         let mut overview = overview;
                         if let Some(membres) =
                             overview.get_mut("membres").and_then(Value::as_array_mut)
@@ -1082,7 +1068,6 @@ impl SionApp {
                         }
                         dialog.overview = Some((espace, overview));
                     }
-                }
             }
             Mutation::SpaceEdit => {
                 let nom = fields["name"].as_str().unwrap_or_default().to_owned();
@@ -1096,8 +1081,8 @@ impl SionApp {
                     "!preview-room-{}:sion.test",
                     nom.to_lowercase().replace(' ', "-")
                 );
-                if let Some(dialog) = &mut self.space_dialog {
-                    if let Some((espace, rooms)) = dialog.rooms.take() {
+                if let Some(dialog) = &mut self.space_dialog
+                    && let Some((espace, rooms)) = dialog.rooms.take() {
                         let mut rooms = rooms;
                         if let Some(liste) = rooms.get_mut("rooms").and_then(Value::as_array_mut) {
                             liste.push(json!({
@@ -1109,7 +1094,6 @@ impl SionApp {
                         }
                         dialog.rooms = Some((espace, rooms));
                     }
-                }
             }
             _ => {}
         }
@@ -1195,8 +1179,8 @@ impl SionApp {
             .overflow_hidden()
             .flex()
             .flex_col()
-            // Le clic et le scroll dans la fenêtre ne doivent pas atteindre la
-            // vue derrière.
+            // The click and the scroll in the window must not reach the view
+            // behind.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_scroll(|_, _, cx| cx.stop_propagation())
             .child(self.record_bounds("space-dialog"))
@@ -1209,20 +1193,7 @@ impl SionApp {
                     .px(px(18.))
                     .py(px(14.))
                     .child(
-                        div()
-                            .flex_shrink_0()
-                            .size(px(36.))
-                            .rounded(px(10.))
-                            .overflow_hidden()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .bg({
-                                let mut c = p.accent_container;
-                                c.a = 0.15;
-                                c
-                            })
-                            .text_color(p.accent)
+                        self.logo_frame(36.)
                             .child(self.bare_tile(icone.as_deref(), &nom, 36., false)),
                     )
                     .child(
@@ -1239,7 +1210,7 @@ impl SionApp {
                                     .text_color(p.text)
                                     .text_ellipsis()
                                     .child(if nom.is_empty() {
-                                        t("spaces.title").to_owned()
+                                        t("admin.actions.sectionSpaces").to_owned()
                                     } else {
                                         nom
                                     }),
@@ -1296,9 +1267,9 @@ impl SionApp {
         let p = self.palette;
         let mut colonne = div()
             .id("space-tabs")
-            // Largeur choisie pour que « Soundboard et memeboard » et
-            // « Membres de l'Espace » tiennent sans ellipse ; le contenu garde
-            // les 520 px de la fenêtre Tauri (760 − 240).
+            // Width chosen so that "Soundboard et memeboard" and "Membres de
+            // l'Espace" fit without an ellipsis; the content keeps 520 px (760
+            // − 240).
             .w(px(240.))
             .flex_shrink_0()
             .flex()
@@ -1309,34 +1280,8 @@ impl SionApp {
             .border_color(p.border)
             .child(self.record_bounds("space-tabs"));
         for onglet in SpaceTab::ALL {
-            let actif = onglet == tab;
             colonne = colonne.child(
-                div()
-                    .id(SharedString::from(format!("space-tab-{}", onglet.id())))
-                    .relative()
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .px(px(10.))
-                    .py(px(9.))
-                    .rounded(px(10.))
-                    .text_size(px(13.))
-                    .text_color(if actif { p.accent } else { p.text })
-                    .when(actif, |d| d.bg(p.high))
-                    .hover(|d| d.bg(p.high).cursor_pointer())
-                    .child(self.record_bounds(&format!("space-tab-{}", onglet.id())))
-                    .child(Icon::new(onglet.icon()).size(px(16.)).text_color(if actif {
-                        p.accent
-                    } else {
-                        p.outline
-                    }))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_ellipsis()
-                            .child(onglet.label()),
-                    )
+                self.dialog_tab(&format!("space-tab-{}", onglet.id()), onglet.icon(), onglet.label(), onglet == tab)
                     .when(onglet == SpaceTab::Members && invitations > 0, |d| {
                         d.child(
                             div()
@@ -1438,23 +1383,8 @@ impl SionApp {
         id: &str,
         label: &str,
         input: impl Into<super::components::TextEntry<'a>>,
-        _multiline: bool,
     ) -> AnyElement {
-        let p = self.palette;
-        div()
-            .relative()
-            .flex()
-            .flex_col()
-            .gap(px(5.))
-            .child(
-                div()
-                    .text_size(px(11.))
-                    .text_color(p.muted)
-                    .child(label.to_owned()),
-            )
-            .child(input.into().field(p.high, false))
-            .child(self.record_bounds(&format!("space-field-{id}")))
-            .into_any_element()
+        self.dialog_field(&format!("space-field-{id}"), label, input, false)
     }
 
     fn space_checkbox(
@@ -1494,9 +1424,9 @@ impl SionApp {
     }
 
     fn space_tab_content(&self, id: &str, body: AnyElement) -> AnyElement {
-        // Le cadre est enregistré HORS de la zone défilante : un enfant absolu
-        // d'une zone défilante est translaté avec le contenu, et le vérificateur
-        // y verrait une origine négative au lieu du haut de la fenêtre.
+        // The frame is recorded OUTSIDE the scrolling area: an absolute child of
+        // a scrolling area moves with the content, and the checker would see a
+        // negative origin instead of the top of the window.
         let mut zone = div()
             .id(SharedString::from(format!("space-content-{id}")))
             .size_full()
@@ -1529,7 +1459,7 @@ impl SionApp {
         )
     }
 
-    // ── Général ──────────────────────────────────────────────────────────────
+    // --- General ---
 
     fn render_space_general(&mut self, space: &str, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
@@ -1544,23 +1474,22 @@ impl SionApp {
         let mut corps = div().flex().flex_col().gap(px(12.));
         if gestion {
             corps = corps
-                .child(self.space_field("name", t("spaces.name"), &dialog.name, false))
+                .child(self.space_field("name", t("spaces.name"), &dialog.name))
                 .child(self.space_field(
                     "description",
                     t("spaces.description"),
                     &dialog.description,
-                    true,
                 ))
                 .child(self.space_logo_row(space, cx))
                 .child(
-                    self.filled_button("space-general-save", t("spaces.save"), UiAction::Noop, cx)
+                    self.filled_button("space-general-save", t("common.save"), UiAction::Noop, cx)
                         .child(self.record_bounds("space-general-save"))
                         .on_click(cx.listener(|this, _, window, cx| {
                             let Some(dialog) = &this.space_dialog else {
                                 return;
                             };
                             let nom = dialog.name.read(cx).value().trim().to_owned();
-                            let sujet = dialog.description.read(cx).value().to_owned();
+                            let sujet = dialog.description.read(cx).value();
                             if nom.is_empty() {
                                 this.space_status(t("spaces.nameRequired").to_owned(), true);
                                 cx.notify();
@@ -1672,7 +1601,7 @@ impl SionApp {
                             .child(if change {
                                 t("spaces.changeLogo")
                             } else {
-                                t("spaces.chooseLogo")
+                                t("admin.chooseImage")
                             })
                             .child(self.record_bounds("space-logo-pick"))
                             .on_click(cx.listener(move |this, _, window, cx| {
@@ -1681,8 +1610,8 @@ impl SionApp {
                                 let id = this.next_request();
                                 #[cfg(debug_assertions)]
                                 if this.preview_mode {
-                                    // Même éditeur que le vrai parcours, sur
-                                    // l'image déterministe du harnais.
+                                    // Same editor as the real path, on the
+                                    // deterministic picture of the harness.
                                     let _ = std::fs::write(
                                         this.backend.directory.join("preview-space-action.json"),
                                         json!({ "action": "avatar", "space": espace }).to_string(),
@@ -1784,7 +1713,6 @@ impl SionApp {
                         ))),
                 );
             if !rejoint {
-                let via = via.clone();
                 let cible = id.clone();
                 ligne = ligne.child(
                     self.control(
@@ -1796,7 +1724,7 @@ impl SionApp {
                     .py(px(5.))
                     .text_size(px(11.))
                     .child(self.record_bounds(&format!("space-room-join-{index}")))
-                    .child(t("spaces.join"))
+                    .child(t("common.join"))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.space_mutate(
                             Mutation::SpaceJoin,
@@ -1809,7 +1737,7 @@ impl SionApp {
                 );
             }
             if gestion {
-                let cible = id.clone();
+                let cible = id;
                 ligne = ligne.child(
                     self.control(
                         SharedString::from(format!("space-room-unlink-{index}")),
@@ -1853,7 +1781,7 @@ impl SionApp {
             (dialog.room_voice, dialog.room_common, dialog.room_encrypted);
         let mut section = self
             .space_section(t("spaces.newRoom"), "new-room")
-            .child(self.space_field("room-name", t("spaces.roomName"), &dialog.room_name, false))
+            .child(self.space_field("room-name", t("spaces.roomName"), &dialog.room_name))
             .child(self.space_checkbox(
                 "space-room-voice",
                 t("spaces.voice"),
@@ -2006,7 +1934,7 @@ impl SionApp {
             .into_any_element()
     }
 
-    // ── Bibliothèque ─────────────────────────────────────────────────────────
+    // --- Library ---
 
     fn render_space_library(&mut self, _space: &str, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
@@ -2038,7 +1966,7 @@ impl SionApp {
                         .text_size(px(11.))
                         .child(Icon::new(IconName::RefreshCw).size(px(13.)))
                         .child(self.record_bounds("space-library-refresh"))
-                        .child(t("spaces.refresh"))
+                        .child(t("common.refresh"))
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.space_forced();
                             this.space_request(SpaceRequest::Library);
@@ -2167,7 +2095,6 @@ impl SionApp {
                     "library-reason",
                     t("spaces.libraryReason"),
                     &dialog.library_reason,
-                    false,
                 ))
                 .when(peut_bannir, |d| {
                     d.child(self.space_checkbox(
@@ -2192,7 +2119,7 @@ impl SionApp {
                                 .px(px(10.))
                                 .py(px(6.))
                                 .text_size(px(11.))
-                                .child(t("auth.cancel"))
+                                .child(t("common.cancel"))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     if let Some(dialog) = &mut this.space_dialog {
                                         dialog.library_target = None;
@@ -2213,7 +2140,7 @@ impl SionApp {
                                 .child(t(if bannir {
                                     "spaces.libraryBan"
                                 } else {
-                                    "spaces.libraryRemove"
+                                    "contextMenu.kickRoomShort"
                                 }))
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     let Some(dialog) = &this.space_dialog else {
@@ -2280,21 +2207,7 @@ impl SionApp {
                 .rounded(px(10.))
                 .bg(p.high)
                 .child(self.record_bounds(&format!("space-library-member-{index}")))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .child(div().text_size(px(12.)).text_ellipsis().child(nom))
-                        .child(
-                            div()
-                                .text_size(px(10.))
-                                .text_color(p.muted)
-                                .text_ellipsis()
-                                .child(id.clone()),
-                        ),
-                );
+                .child(self.name_and_id(nom, id.clone()));
             if cle == "manquants" && peut_inviter {
                 let cible = id.clone();
                 ligne = ligne.child(
@@ -2335,7 +2248,7 @@ impl SionApp {
                     .text_size(px(11.))
                     .text_color(p.error)
                     .child(self.record_bounds(&format!("space-library-remove-{index}")))
-                    .child(t("spaces.libraryRemove"))
+                    .child(t("contextMenu.kickRoomShort"))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if let Some(dialog) = &mut this.space_dialog {
                             dialog.library_target = Some(cible.clone());
@@ -2346,7 +2259,7 @@ impl SionApp {
                 );
             }
             if cle == "exclus" && membre["peutRetablir"].as_bool() == Some(true) {
-                let cible = id.clone();
+                let cible = id;
                 ligne = ligne.child(
                     self.control(
                         SharedString::from(format!("space-library-restore-{index}")),
@@ -2395,8 +2308,8 @@ impl SionApp {
         let membres = overview["membres"].as_array().cloned().unwrap_or_default();
         let invitations = space_pending_invitations(Some(&overview));
         let mut body = div().flex().flex_col().gap(px(12.));
-        // « Pas encore de compte ? » est ouvert à tous les membres : un admin
-        // du serveur y crée le lien, les autres le demandent aux admins.
+        // "No account yet?" is open to all the members: an admin of the server
+        // creates the link there, the others ask the admins for it.
         if nouveau_venu_devant {
             body = body.child(self.space_newcomer_section(space, cx));
         }
@@ -2419,7 +2332,7 @@ impl SionApp {
                         .gap(px(6.))
                         .text_size(px(11.))
                         .child(Icon::new(IconName::RefreshCw).size(px(13.)))
-                        .child(t("spaces.refresh"))
+                        .child(t("common.refresh"))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.space_forced();
                             this.space_request(SpaceRequest::Overview);
@@ -2451,28 +2364,14 @@ impl SionApp {
                 .bg(p.high)
                 .child(self.record_bounds(&format!("space-member-{index}")))
                 .child(self.avatar_tile(avatar.as_deref(), &nom, 28., true))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .child(div().text_size(px(12.)).text_ellipsis().child(nom))
-                        .child(
-                            div()
-                                .text_size(px(10.))
-                                .text_color(p.muted)
-                                .text_ellipsis()
-                                .child(id.clone()),
-                        ),
-                );
+                .child(self.name_and_id(nom, id.clone()));
             if gestion {
                 let mut choix_role = div().flex().gap(px(2.));
                 for niveau_choisi in [0i64, 50, 100] {
                     let cle = match niveau_choisi {
                         100 => "spaces.admin",
-                        50 => "spaces.moderator",
-                        _ => "spaces.member",
+                        50 => "contextMenu.roleModerator",
+                        _ => "channels.alreadyMember",
                     };
                     let actif = space_role_level(niveau) == niveau_choisi;
                     let cible = id.clone();
@@ -2609,7 +2508,6 @@ impl SionApp {
                 "invite-search",
                 t("spaces.searchMember"),
                 &dialog.invite_term,
-                false,
             ))
             .child(
                 self.control("space-invite-search", UiAction::Noop, cx)
@@ -2622,8 +2520,8 @@ impl SionApp {
                     .on_click(cx.listener(|this, _, _, cx| this.space_invite_search(cx))),
             );
         let saisi = dialog.invite_term.read(cx).value().trim().to_owned();
-        // Résultats affichés sans frappe (vérificateur) : le terme est celui
-        // de la recherche qui les a produits.
+        // Results displayed without typing (checker): the term is that of the
+        // search that produced them.
         let terme = if saisi.is_empty() { dialog.directory_term.clone() } else { saisi.clone() };
         let filtre = terme.to_lowercase();
         let moi = self.user_id().to_owned();
@@ -2644,7 +2542,7 @@ impl SionApp {
             .take(if filtre.is_empty() { 8 } else { 6 })
             .cloned()
             .collect();
-        // Une recherche plus ancienne que la frappe ne s'affiche plus.
+        // A search older than the typing is no longer displayed.
         let directory = directory.filter(|_| saisi.is_empty() || saisi == dialog.directory_term);
         let mut serveur: Vec<Value> = directory
             .as_ref()
@@ -2658,7 +2556,8 @@ impl SionApp {
             .take(10)
             .cloned()
             .collect();
-        // Un identifiant complet invite aussi quelqu'un que l'annuaire ignore.
+        // A complete identifier also invites someone that the directory does
+        // not know.
         if identifiant_complet(&saisi)
             && !exclu(&saisi)
             && !connus.iter().chain(&serveur).any(|utilisateur| id_de(utilisateur) == saisi)
@@ -2779,7 +2678,6 @@ impl SionApp {
                 "conservation-days",
                 t("conservation.customDays"),
                 &dialog.conservation_days,
-                false,
             ));
         body = body.child(
             self.filled_button(
@@ -2869,7 +2767,7 @@ impl SionApp {
         self.space_tab_content("conservation", body.into_any_element())
     }
 
-    // ── Accès ────────────────────────────────────────────────────────────────
+    // --- Access ---
 
     fn render_space_access(&mut self, space: &str, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
@@ -2879,7 +2777,7 @@ impl SionApp {
         let confirmer = dialog.confirm_leave;
         let avec_salons = dialog.leave_with_rooms;
         let mut body = div().flex().flex_col().gap(px(12.));
-        // Qui peut entrer, visibilité dans Découvrir et demandes en attente.
+        // Who can enter, visibility in Discover and waiting requests.
         let overview = dialog.overview.as_ref().filter(|(id, _)| id == space).map(|(_, v)| v.clone());
         if let Some(overview) = overview {
             let busy = dialog.busy;
@@ -2924,7 +2822,7 @@ impl SionApp {
                     div()
                         .text_size(px(11.))
                         .text_color(p.text)
-                        .child(lien.clone()),
+                        .child(lien),
                 )
                 .child(
                     self.control("space-copy", UiAction::Noop, cx)
@@ -3029,11 +2927,10 @@ impl SionApp {
                         )
                         .child(libelle)
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            if let Some(dialog) = &mut this.space_dialog {
-                                if !dialog.leave_selection.remove(&id) {
+                            if let Some(dialog) = &mut this.space_dialog
+                                && !dialog.leave_selection.remove(&id) {
                                     dialog.leave_selection.insert(id.clone());
                                 }
-                            }
                             cx.notify();
                         })),
                     );
@@ -3049,7 +2946,7 @@ impl SionApp {
                             .px(px(10.))
                             .py(px(6.))
                             .text_size(px(11.))
-                            .child(t("auth.cancel"))
+                            .child(t("common.cancel"))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 if let Some(dialog) = &mut this.space_dialog {
                                     dialog.confirm_leave = false;
@@ -3126,18 +3023,18 @@ impl SionApp {
         self.space_tab_content("access", body.into_any_element())
     }
 
-    /// Lien d'invitation de l'espace, comme `lienEspace` du client Tauri.
+    /// Invitation link of the space.
     pub(super) fn space_invite_link(&self, space: &str) -> String {
         let room = self.rooms.iter().find(|room| room.id == space);
-        let serveurs = space_servers(&self.user_id(), room);
+        let serveurs = space_servers(self.user_id(), room);
         space_link(space, &serveurs)
     }
 
     // ── Vue invitation ───────────────────────────────────────────────────────
 
-    /// Invitation à un Espace : une carte compacte (logo, nom, auteur de
-    /// l'invitation, description) plutôt que la fenêtre de réglages de
-    /// 760 × 660, qui restait vide sous une ligne et deux boutons.
+    /// Invitation to a space: a compact card (logo, name, author of the
+    /// invitation, description) rather than the 760 × 660 settings window,
+    /// which would stay empty under one line and two buttons.
     fn render_space_invitation(&mut self, space: &str, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
         let (nom, icone, sujet, auteur, serveurs) = {
@@ -3146,13 +3043,13 @@ impl SionApp {
                 salon
                     .map(|room| room.name.clone())
                     .filter(|nom| !nom.is_empty())
-                    .unwrap_or_else(|| t("spaces.title").to_owned()),
+                    .unwrap_or_else(|| t("admin.actions.sectionSpaces").to_owned()),
                 salon.and_then(|room| room.icon.clone()),
                 salon
                     .and_then(|room| room.topic.clone())
                     .filter(|sujet| !sujet.trim().is_empty()),
                 salon.and_then(|room| room.invited_by.clone()),
-                space_servers(&self.user_id(), salon),
+                space_servers(self.user_id(), salon),
             )
         };
         let (busy, status) = self
@@ -3165,7 +3062,7 @@ impl SionApp {
             None => t("spaces.invitation").to_owned(),
         };
 
-        // Logo : l'image de l'Espace, sinon son initiale sur l'accent.
+        // Logo: the picture of the space, otherwise its initial on the accent.
         let mut teinte = p.accent_container;
         teinte.a = 0.15;
         let mut logo = div()
@@ -3210,7 +3107,7 @@ impl SionApp {
         );
         let mut refuser = self.dialog_button(
             "space-decline",
-            t("spaces.decline"),
+            t("common.decline"),
             UiAction::Noop,
             DialogButton::Secondary,
             !busy,
@@ -3227,7 +3124,7 @@ impl SionApp {
                     cx,
                 );
             }));
-            // Refuser = quitter l'invitation, sans toucher aux salons.
+            // Refuse = leave the invitation, without touching the rooms.
             refuser = refuser.on_click(cx.listener(|this, _, window, cx| {
                 this.space_mutate(
                     Mutation::SpaceLeave,
@@ -3256,8 +3153,8 @@ impl SionApp {
             .border_color(p.border)
             .bg(p.card)
             .overflow_hidden()
-            // Le clic et le scroll dans la carte ne doivent pas atteindre la
-            // vue derrière.
+            // The click and the scroll in the card must not reach the view
+            // behind.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_scroll(|_, _, cx| cx.stop_propagation())
             .child(self.record_bounds("space-dialog"))
@@ -3371,10 +3268,10 @@ impl SionApp {
     }
 }
 
-// ── Aperçu de développement ─────────────────────────────────────────────────
+// --- Development preview ---
 
-/// Droits de la fixture : l'identifiant choisit le profil pour que le scénario
-/// `parity-spaces` montre admin, sans droits et invitation côte à côte.
+/// Rights of the fixture: the identifier chooses the profile so that the
+/// `parity-spaces` scenario shows admin, no rights and invitation side by side.
 #[cfg(debug_assertions)]
 fn space_fixture_role(espace: &str) -> &'static str {
     if espace.contains("invite") {
@@ -3413,7 +3310,7 @@ pub(super) fn space_fixture(espace: &str) -> Value {
         "niveau_invitation": 50,
         "gestion": gestion,
         "regle_acces": if role == "invite" { "invite" } else { "restricted" },
-        // Une demande d'accès à traiter et l'Espace hors de l'annuaire.
+        // A request to join to handle, and the space outside the directory.
         "demandes": if role == "admin" {
             json!([{"userId": "@paul:sion.test", "displayName": "Paul", "reason": "C'est Léa qui m'envoie"}])
         } else {
@@ -3504,9 +3401,8 @@ pub(super) fn space_library_fixture(espace: &str) -> Value {
         "membres": [
             {"userId": "@apercu:sion.test", "displayName": "Aperçu", "powerLevel": 100, "peutExpulser": false, "peutBannir": false},
             {"userId": "@camille:sion.test", "displayName": "Camille", "powerLevel": 50, "peutExpulser": true, "peutBannir": true},
-            // Une bibliothèque réelle déborde : sans cela le vérificateur
-            // attendait une barre sur du contenu qui tenait (le défilement
-            // « infini » la faisait apparaître).
+            // A real library overflows: the checker expects a bar only on a
+            // content that does not fit.
             {"userId": "@membre01:sion.test", "displayName": "Membre 01", "powerLevel": 0, "peutExpulser": true, "peutBannir": false},
             {"userId": "@membre02:sion.test", "displayName": "Membre 02", "powerLevel": 0, "peutExpulser": true, "peutBannir": false},
             {"userId": "@membre03:sion.test", "displayName": "Membre 03", "powerLevel": 0, "peutExpulser": true, "peutBannir": false},
@@ -3528,12 +3424,12 @@ pub(super) fn space_library_fixture(espace: &str) -> Value {
     })
 }
 
-/// Durée de la pulsation des invitations : trois battements.
+/// Duration of the pulse of the invitations: three beats.
 const INVITE_PULSE: Duration = Duration::from_millis(3 * super::desktop::INVITE_BEAT.as_millis() as u64);
 
-/// Invitations à un Espace jamais annoncées, reçues Sion ouvert ou fermé.
-/// Une invitation qui répond à ma demande d'accès s'accepte d'office : elle
-/// ne s'annonce pas.
+/// Invitations to a space never announced, received while Sion was open or
+/// closed. An invitation that answers a request to join is accepted at once: it
+/// is not announced.
 pub(super) fn unannounced_space_invitations(rooms: &[Salon], demandes: &[String], annoncees: &[String]) -> Vec<Salon> {
     rooms
         .iter()
@@ -3543,8 +3439,8 @@ pub(super) fn unannounced_space_invitations(rooms: &[Salon], demandes: &[String]
         .collect()
 }
 
-/// `@pseudo:serveur`, sans espace : invitable tel quel (`^@[^\s:]+:[^\s]+$`
-/// côté Tauri).
+/// `@name:server`, without a blank: can be invited as it is
+/// (`^@[^\s:]+:[^\s]+$`).
 fn identifiant_complet(texte: &str) -> bool {
     !texte.contains(char::is_whitespace)
         && texte
@@ -3573,7 +3469,7 @@ pub(super) fn space_conservation_fixture() -> Value {
     })
 }
 
-// ── Tests des fonctions pures ──────────────────────────────────────────────
+// --- Tests of the pure functions ---
 
 #[cfg(test)]
 mod tests {
@@ -3594,13 +3490,15 @@ mod tests {
         let annoncees = |rooms: &[Salon], demandes: &[String], deja: &[String]| {
             unannounced_space_invitations(rooms, demandes, deja).into_iter().map(|s| s.id).collect::<Vec<_>>()
         };
-        let rooms = [espace.clone(), invitation.clone()];
-        // Reçue Sion fermé ou ouvert : annoncée tant qu'elle ne l'a pas été.
+        let rooms = [espace.clone(), invitation];
+        // Received while Sion was closed or open: announced as long as it has
+        // not been.
         assert_eq!(annoncees(&rooms, &[], &[]), vec!["!club".to_owned()]);
         assert!(annoncees(&rooms, &[], &["!club".to_owned()]).is_empty());
-        // Réponse à ma demande d'accès : acceptée d'office, sans annonce.
+        // Answer to a request to join: accepted at once, without an
+        // announcement.
         assert!(annoncees(&rooms, &["!club".to_owned()], &[]).is_empty());
-        // Une invitation à un salon n'est pas celle d'un Espace.
+        // An invitation to a room is not one to a space.
         let mut salon_invite = salon("!salon", "Salon", false);
         salon_invite.membership = "invite".into();
         assert!(annoncees(&[espace, salon_invite], &[], &[]).is_empty());
@@ -3620,25 +3518,9 @@ mod tests {
         Salon {
             id: id.into(),
             name: nom.into(),
-            topic: None,
-            icon: None,
-            has_voice: false,
-            voice_users: vec![],
-            created_at: 0,
-            last_activity: 0,
-            is_dm: false,
-            dm_user_id: None,
-            dm_avatar_url: None,
-            is_soundboard: false,
             is_space,
-            space_children: vec![],
-            common_room_ids: vec![],
             membership: "join".into(),
-            board_room_id: None,
-            is_transcript: false,
-            transcript_parent: None,
-            knock_requests: 0,
-            invited_by: None,
+            ..Salon::default()
         }
     }
 
@@ -3656,7 +3538,7 @@ mod tests {
             space_link("!espace:sion.test", &[]),
             "https://join.sionchat.fr/#/!espace%3Asion.test"
         );
-        // Le lien partagé se relit comme une adresse à rejoindre.
+        // The shared link can be read back as an address to join.
         assert_eq!(
             crate::backend::adresse_espace(&space_link("!espace:sion.test", &["a.test".into()]))
                 .unwrap()
@@ -3762,8 +3644,8 @@ mod tests {
         assert_eq!(space_role_level(99), 50);
         assert_eq!(space_role_level(100), 100);
         assert_eq!(space_role_level(i64::MAX), 100);
-        assert_eq!(space_role_label(0), crate::i18n::t("spaces.member"));
-        assert_eq!(space_role_label(50), crate::i18n::t("spaces.moderator"));
+        assert_eq!(space_role_label(0), crate::i18n::t("channels.alreadyMember"));
+        assert_eq!(space_role_label(50), crate::i18n::t("contextMenu.roleModerator"));
         assert_eq!(space_role_label(100), crate::i18n::t("spaces.admin"));
     }
 
@@ -3813,7 +3695,7 @@ mod tests {
     fn les_onglets_reprennent_les_cles_du_client_tauri() {
         assert_eq!(SpaceTab::parse("rooms"), SpaceTab::Rooms);
         assert_eq!(SpaceTab::parse("inconnu"), SpaceTab::General);
-        assert_eq!(SpaceTab::General.label(), crate::i18n::t("spaces.general"));
+        assert_eq!(SpaceTab::General.label(), crate::i18n::t("settings.tabGeneral"));
         assert_eq!(
             SpaceTab::Conservation.label(),
             crate::i18n::t("conservation.title")

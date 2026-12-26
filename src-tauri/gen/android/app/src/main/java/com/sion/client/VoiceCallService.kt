@@ -32,8 +32,10 @@ class VoiceCallService : Service() {
         const val ACTION_MUTE = "com.sion.client.MUTE"
         const val ACTION_DEAFEN = "com.sion.client.DEAFEN"
         const val ACTION_DISCONNECT = "com.sion.client.DISCONNECT"
-        /** Appel téléphonique décroché / terminé : Sion se met en sourdine
-         *  pendant l'appel, puis rétablit son état. */
+        /**
+         * Phone call answered / ended: Sion goes deaf during the call, then
+         * restores its state.
+         */
         const val ACTION_APPEL_DEBUT = "com.sion.client.APPEL_DEBUT"
         const val ACTION_APPEL_FIN = "com.sion.client.APPEL_FIN"
         const val EXTRA_CHANNEL_NAME = "channel_name"
@@ -43,7 +45,6 @@ class VoiceCallService : Service() {
         var isRunning = false
             private set
 
-        private val pendingActions = mutableListOf<String>()
         private var currentMuted = false
         private var currentDeafened = false
         private var currentChannelName = "Voice"
@@ -61,12 +62,6 @@ class VoiceCallService : Service() {
             return true
         }
 
-        fun chooseAudioType(type: String): Boolean {
-            val devices = org.json.JSONObject(audioState).optJSONArray("devices") ?: return false
-            val id = (0 until devices.length()).map { devices.getJSONObject(it) }.firstOrNull { it.optString("type") == type }?.optString("id") ?: return false
-            return chooseAudio(id)
-        }
-
         fun headsetButton(event: KeyEvent): Boolean = instance?.handleHeadsetButton(event) ?: false
 
         fun resumeAudio(): Boolean {
@@ -75,24 +70,13 @@ class VoiceCallService : Service() {
             return true
         }
 
-        fun consumePendingAction(): String {
-            synchronized(pendingActions) {
-                if (pendingActions.isEmpty()) return ""
-                return pendingActions.removeAt(0)
-            }
-        }
-
         fun start(context: Context, channelName: String, isMuted: Boolean = false, isDeafened: Boolean = false) {
             val intent = Intent(context, VoiceCallService::class.java).apply {
                 putExtra(EXTRA_CHANNEL_NAME, channelName)
                 putExtra(EXTRA_IS_MUTED, isMuted)
                 putExtra(EXTRA_IS_DEAFENED, isDeafened)
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
-            }
+            context.startForegroundService(intent)
         }
 
         fun stop(context: Context) {
@@ -223,9 +207,10 @@ class VoiceCallService : Service() {
         else refreshHeadsetState()
     }
 
-    // ── Appel téléphonique ──────────────────────────────────────────────
-    // Décroché : sourdine (micro coupé, plus rien entendu du salon) ;
-    // raccroché : état d'avant rétabli (côté interface, `__SION_VOICE_ACTION__`).
+    // --- Phone call ---
+    //
+    // Answered: deafened (microphone off, nothing heard from the room); hung up:
+    // previous state restored (in the interface, `__SION_VOICE_ACTION__`).
     private var appelEnCours = false
     private var ecouteMode: AudioManager.OnModeChangedListener? = null
     @Suppress("DEPRECATION")
@@ -245,8 +230,8 @@ class VoiceCallService : Service() {
     private fun suivreAppelsTelephoniques() {
         val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            // Mode audio global : IN_CALL = appel téléphonique décroché (le
-            // nôtre est IN_COMMUNICATION). La sonnerie seule ne coupe rien.
+            // Global audio mode: IN_CALL = phone call answered (ours is
+            // IN_COMMUNICATION). Ringing alone cuts nothing.
             val ecoute = AudioManager.OnModeChangedListener { mode ->
                 signalerAppel(mode == AudioManager.MODE_IN_CALL)
             }
@@ -297,10 +282,10 @@ class VoiceCallService : Service() {
     }
 
     /**
-     * Appli balayée des récentes : on quitte l'appel proprement (départ
-     * MatrixRTC puis LiveKit, voir android_natif.rs) avant de s'arrêter.
-     * Sans ça, la voix continuait sans interface et « Quitter » ne répondait
-     * plus — les autres voyaient un participant fantôme (29/09).
+     * Application swiped away from the recent ones: leave the call properly
+     * (MatrixRTC, then LiveKit, see android_natif.rs) before stopping.
+     * Otherwise the voice went on without an interface and the others saw a
+     * ghost participant.
      */
     override fun onTaskRemoved(rootIntent: Intent?) {
         try {
@@ -401,19 +386,17 @@ class VoiceCallService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     private fun createNotificationChannel() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
-                CHANNEL_ID,
-                "Appel vocal",
-                NotificationManager.IMPORTANCE_DEFAULT
-            ).apply {
-                description = "Notification pendant un appel vocal"
-                setShowBadge(false)
-                setSound(null, null)
-            }
-            val manager = getSystemService(NotificationManager::class.java)
-            manager.createNotificationChannel(channel)
+        val channel = NotificationChannel(
+            CHANNEL_ID,
+            getString(R.string.appel_canal),
+            NotificationManager.IMPORTANCE_DEFAULT
+        ).apply {
+            description = getString(R.string.appel_canal_aide)
+            setShowBadge(false)
+            setSound(null, null)
         }
+        val manager = getSystemService(NotificationManager::class.java)
+        manager.createNotificationChannel(channel)
     }
 
     private fun buildNotification(channelName: String, isMuted: Boolean, isDeafened: Boolean): Notification {
@@ -444,14 +427,14 @@ class VoiceCallService : Service() {
         )
 
         val muteIcon = if (isMuted) R.drawable.ic_mic_off else R.drawable.ic_mic
-        val muteLabel = if (isMuted) "Unmute" else "Mute"
+        val muteLabel = getString(if (isMuted) R.string.appel_retablir else R.string.appel_couper)
         val deafenIcon = if (isDeafened) R.drawable.ic_headphone_off else R.drawable.ic_headphone
-        val deafenLabel = if (isDeafened) "Undeafen" else "Sourdine"
-        val statusText = buildString {
-            append("En appel")
-            if (isMuted) append(" · Muté")
-            if (isDeafened) append(" · Sourdine")
-        }
+        val deafenLabel = getString(if (isDeafened) R.string.appel_oter_sourdine else R.string.appel_mettre_sourdine)
+        val statusText = listOfNotNull(
+            R.string.appel_en_cours,
+            R.string.appel_micro_coupe.takeIf { isMuted },
+            R.string.appel_sourdine.takeIf { isDeafened }
+        ).joinToString(" · ") { getString(it) }
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("Sion — $channelName")
@@ -464,7 +447,7 @@ class VoiceCallService : Service() {
             .apply {
                 if (usesTelecom) setStyle(NotificationCompat.CallStyle.forOngoingCall(
                     androidx.core.app.Person.Builder().setName(channelName).build(), disconnectIntent))
-                else addAction(R.drawable.ic_call_end, "Quitter", disconnectIntent)
+                else addAction(R.drawable.ic_call_end, getString(R.string.appel_quitter), disconnectIntent)
             }
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setCategory(NotificationCompat.CATEGORY_CALL)

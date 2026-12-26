@@ -1,19 +1,18 @@
-//! Centre de téléchargements : la pastille de la barre des espaces et son
-//! panneau.
+//! Download centre: the badge of the bar of the spaces and its panel.
 //!
-//! Le panneau réunit la mise à jour de Sion (épinglée en haut) et tout ce que
-//! Sion écrit sur le disque à la demande : images, vidéos et fichiers des
-//! messages (« Enregistrer », rangés sans question dans le dossier des
-//! téléchargements ; « Enregistrer sous… » garde le dialogue) et exports de
-//! transcription. L'historique survit au redémarrage (`downloads.json`).
+//! The panel gathers the update of Sion (pinned at the top) and everything that
+//! Sion writes to the disk on request: pictures, videos and files of the
+//! messages ("Save", stored in the download folder without a question; "Save
+//! as…" keeps the dialog) and transcription exports. The history survives a
+//! restart (`downloads.json`).
 //!
-//! Les imports par lien (vidéo du chat, sons et mèmes) et les modèles gardent
-//! leur progression dans leur propre fenêtre : la fermer les annule, ils ne
-//! tournent donc jamais en arrière-plan.
+//! The imports from a link (video of the chat, sounds and memes) and the models
+//! keep their progress in their own window: closing it cancels them, so they
+//! never run in the background.
 //!
-//! La pastille résume l'état, par priorité : échec pas encore vu (point
-//! rouge), téléchargements en cours (nombre), mise à jour proposée (point
-//! d'accent), fin récente (coche verte quelques secondes), repos.
+//! The badge sums up the state, by priority: failure not seen yet (red dot),
+//! downloads in progress (number), offered update (accent dot), recent end
+//! (green tick for a few seconds), rest.
 use super::*;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -22,7 +21,7 @@ const HISTORY_FILE: &str = "downloads.json";
 const HISTORY_LIMIT: usize = 200;
 const PANEL_WIDTH: f32 = 380.;
 const PANEL_MAX_HEIGHT: f32 = 640.;
-/// Durée de la coche verte après un enregistrement réussi.
+/// How long the green tick lasts after a successful save.
 const DONE_FLASH: Duration = Duration::from_secs(4);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -36,8 +35,8 @@ pub(super) enum DownloadKind {
 }
 
 impl DownloadKind {
-    /// Genre d'un fichier d'après son extension : `Save` ne connaît que le
-    /// nom de la pièce jointe.
+    /// Kind of a file from its extension: `Save` only knows the name of the
+    /// attachment.
     pub(super) fn from_name(name: &str) -> Self {
         let extension = Path::new(name)
             .extension()
@@ -48,7 +47,7 @@ impl DownloadKind {
             "png" | "jpg" | "jpeg" | "gif" | "webp" | "avif" | "bmp" | "svg" | "heic" | "tif"
             | "tiff" => Self::Image,
             "mp4" | "webm" | "mkv" | "mov" | "avi" | "m4v" | "ogv" => Self::Video,
-            // `.ogx` : Ogg générique, en pratique une voix de synthèse.
+            // `.ogx`: generic Ogg, in practice a synthesised voice.
             "mp3" | "ogg" | "oga" | "opus" | "ogx" | "wav" | "flac" | "m4a" | "aac" => {
                 Self::Audio
             }
@@ -68,11 +67,11 @@ impl DownloadKind {
 
     fn label(self) -> &'static str {
         t(match self {
-            Self::Image => "gpui.downloads.kind.image",
-            Self::Video => "gpui.downloads.kind.video",
-            Self::Audio => "gpui.downloads.kind.audio",
-            Self::File => "gpui.downloads.kind.file",
-            Self::Transcript => "gpui.downloads.kind.transcript",
+            Self::Image => "common.image",
+            Self::Video => "common.video",
+            Self::Audio => "common.audio",
+            Self::File => "common.file",
+            Self::Transcript => "transcript.title",
         })
     }
 }
@@ -124,28 +123,28 @@ pub(super) struct DownloadEntry {
     pub(super) id: u64,
     pub(super) kind: DownloadKind,
     pub(super) name: String,
-    /// Média à télécharger de nouveau (« Réessayer ») ; vide pour un export.
+    /// Media to download again ("Retry"); empty for an export.
     #[serde(default)]
     pub(super) url: String,
     pub(super) state: DownloadState,
-    /// Fin, en secondes Unix ; 0 tant que le téléchargement court.
+    /// End, in Unix seconds; 0 while the download runs.
     #[serde(default)]
     pub(super) finished: i64,
-    /// « Enregistrer sous… » attend son dialogue : rien à montrer encore.
+    /// "Save as…" waits for its dialog: nothing to show yet.
     #[serde(skip)]
     pub(super) hidden: bool,
 }
 
-/// Où écrire le fichier.
+/// Where to write the file.
 #[derive(Clone, Debug)]
 pub(super) enum DownloadTarget {
-    /// Dossier des téléchargements, sans question.
+    /// Download folder, without a question.
     Folder(PathBuf),
-    /// Dialogue natif « Enregistrer sous… ».
+    /// Native "Save as…" dialog.
     Ask,
 }
 
-/// Résumé affiché par la pastille.
+/// Summary shown by the badge.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Badge {
     Idle,
@@ -167,8 +166,8 @@ impl Badge {
     }
 }
 
-/// Priorité de la pastille : un échec prime sur tout, puis le travail en
-/// cours, la mise à jour proposée et enfin la coche d'une fin récente.
+/// Priority of the badge: a failure wins over everything, then the work in
+/// progress, the offered update and finally the tick of a recent end.
 pub(super) fn badge(failed_unseen: bool, running: usize, update: bool, flash: bool) -> Badge {
     if failed_unseen {
         Badge::Failed
@@ -183,9 +182,8 @@ pub(super) fn badge(failed_unseen: bool, running: usize, update: bool, flash: bo
     }
 }
 
-/// Nom de fichier sûr : ni séparateur, ni caractère interdit sous Windows,
-/// ni nom vide ou réduit à des points ; 150 caractères au plus, extension
-/// comprise.
+/// Safe file name: no separator, no character forbidden on Windows, no empty
+/// name nor one made of dots; 150 characters at most, extension included.
 pub(super) fn sanitize_file_name(name: &str) -> String {
     let cleaned: String = name
         .chars()
@@ -216,7 +214,7 @@ pub(super) fn sanitize_file_name(name: &str) -> String {
     }
 }
 
-/// `nom (n).ext` : le n-ième essai pour ne jamais écraser un fichier.
+/// `name (n).ext`: the n-th attempt so as never to overwrite a file.
 pub(super) fn numbered_name(name: &str, attempt: u32) -> String {
     if attempt == 0 {
         return name.to_owned();
@@ -233,8 +231,8 @@ pub(super) fn numbered_name(name: &str, attempt: u32) -> String {
     }
 }
 
-/// Écrit `bytes` dans `dir` sous un nom libre (`photo (1).jpg` si
-/// `photo.jpg` existe déjà), sans jamais écraser.
+/// Writes `bytes` to `dir` under a free name (`photo (1).jpg` when `photo.jpg`
+/// already exists), without ever overwriting.
 pub(super) fn write_unique(dir: &Path, name: &str, bytes: &[u8]) -> std::io::Result<PathBuf> {
     use std::io::Write;
     std::fs::create_dir_all(dir)?;
@@ -256,11 +254,11 @@ pub(super) fn write_unique(dir: &Path, name: &str, bytes: &[u8]) -> std::io::Res
     }
     Err(std::io::Error::new(
         std::io::ErrorKind::AlreadyExists,
-        "trop de fichiers du même nom",
+        t("gpui.errors.tooManySameName"),
     ))
 }
 
-/// Dossier par défaut : `Téléchargements/Sion` du système.
+/// Default folder: `Downloads/Sion` of the system.
 pub(super) fn system_download_dir() -> Option<PathBuf> {
     let dirs = directories::UserDirs::new()?;
     let base = dirs
@@ -270,7 +268,7 @@ pub(super) fn system_download_dir() -> Option<PathBuf> {
     Some(base.join("Sion"))
 }
 
-/// « Téléchargements/Sion » : les deux derniers éléments du chemin.
+/// "Downloads/Sion": the last two elements of the path.
 fn short_dir_label(dir: &Path) -> String {
     let mut parts: Vec<String> = dir
         .components()
@@ -289,7 +287,7 @@ fn now_seconds() -> i64 {
         .unwrap_or_default()
 }
 
-/// Heure d'une fin : `14:32` aujourd'hui, `hier 14:32`, sinon la date.
+/// Time of an end: `14:32` today, `yesterday 14:32`, otherwise the date.
 fn finished_label(seconds: i64) -> String {
     use chrono::{Local, TimeZone};
     let Some(moment) = Local.timestamp_opt(seconds, 0).single() else {
@@ -308,23 +306,23 @@ fn finished_label(seconds: i64) -> String {
 
 #[derive(Default)]
 pub(super) struct Downloads {
-    /// Du plus récent au plus ancien.
+    /// From the most recent to the oldest.
     pub(super) entries: Vec<DownloadEntry>,
     pub(super) open: bool,
     pub(super) filter: DownloadFilter,
     next_id: u64,
     aborts: HashMap<u64, tokio::task::AbortHandle>,
-    /// Échec pas encore vu : point rouge jusqu'à l'ouverture du panneau.
+    /// Failure not seen yet: red dot until the panel opens.
     failed_unseen: bool,
-    /// Coche verte jusqu'à cet instant.
+    /// Green tick until this time.
     flash_until: Option<Instant>,
-    /// Historique sur disque ; `None` pour les aperçus.
+    /// History on disk; `None` for the previews.
     file: Option<PathBuf>,
 }
 
 impl Downloads {
-    /// Historique du profil. Un téléchargement interrompu par la fermeture
-    /// revient comme un échec.
+    /// History of the profile. A download interrupted by the closing comes back
+    /// as a failure.
     pub(super) fn load(directory: &Path, persistent: bool) -> Self {
         if !persistent {
             return Self::default();
@@ -389,7 +387,7 @@ impl Downloads {
         self.flash_until.is_some_and(|until| until > Instant::now())
     }
 
-    /// Nouvelle ligne « en cours », en tête de liste.
+    /// New "in progress" line, at the top of the list.
     pub(super) fn begin(&mut self, kind: DownloadKind, name: &str, url: &str, hidden: bool) -> u64 {
         let id = self.next_id();
         self.entries.insert(
@@ -407,8 +405,8 @@ impl Downloads {
         id
     }
 
-    /// Issue d'un téléchargement. `Ok(None)` : dialogue annulé, la ligne
-    /// disparaît. Rend `true` pour une réussite (coche verte).
+    /// Outcome of a download. `Ok(None)`: cancelled dialog, the line
+    /// disappears. Returns `true` for a success (green tick).
     pub(super) fn finish(&mut self, id: u64, result: Result<Option<(PathBuf, u64)>, String>) -> bool {
         self.aborts.remove(&id);
         let Some(index) = self.entries.iter().position(|entry| entry.id == id) else {
@@ -451,7 +449,7 @@ impl Downloads {
         self.entries.retain(|entry| entry.id != id);
     }
 
-    /// Retire les lignes terminées ; celles en cours restent.
+    /// Removes the finished lines; those in progress stay.
     fn clear(&mut self) {
         self.entries.retain(|entry| entry.state == DownloadState::Running);
         self.failed_unseen = false;
@@ -473,10 +471,10 @@ impl Downloads {
 }
 
 impl SionApp {
-    /// Dossier où « Enregistrer » range les fichiers : imposé par
-    /// l'environnement (harnais), choisi dans Paramètres → Stockage, sinon
-    /// `Téléchargements/Sion`. Les aperçus et les contrôles sans écran
-    /// écrivent dans leur profil temporaire, jamais chez l'utilisateur.
+    /// Folder where "Save" stores the files: imposed by the environment
+    /// (harness), chosen in Settings → Storage, otherwise `Downloads/Sion`. The
+    /// previews and the headless checks write to their temporary profile, never
+    /// to the user's folders.
     pub(super) fn download_dir(&self) -> PathBuf {
         if let Some(dir) = std::env::var_os("SION_GPUI_DOWNLOAD_DIR") {
             return PathBuf::from(dir);
@@ -490,7 +488,7 @@ impl SionApp {
         system_download_dir().unwrap_or_else(|| self.backend.directory.join("downloads"))
     }
 
-    /// Télécharge un média des messages, dans le dossier ou via le dialogue.
+    /// Downloads a media of the messages, to the folder or through the dialog.
     pub(super) fn start_download(
         &mut self,
         url: String,
@@ -503,9 +501,10 @@ impl SionApp {
         let id = self.downloads.begin(kind, &name, &url, ask);
         let backend = self.backend.clone();
         let (done_tx, done_rx) = tokio::sync::oneshot::channel();
-        // Le dialogue natif et le réseau tournent sur le runtime Tokio du
-        // backend (comme l'export de transcription) ; l'issue revient par un
-        // canal. Annuler coupe la tâche, le canal se ferme sans réponse.
+        // The native dialog and the network run on the Tokio runtime of the
+        // backend (like the transcription export); the outcome comes back
+        // through a channel. Cancelling cuts the task, the channel closes
+        // without an answer.
         let task = self.backend.runtime.spawn(async move {
             let result: Result<Option<(PathBuf, u64)>, String> = async {
                 let destination = match target {
@@ -541,7 +540,7 @@ impl SionApp {
         self.await_download(id, done_rx, cx);
     }
 
-    /// Attend l'issue d'un téléchargement lancé hors du rendu.
+    /// Waits for the outcome of a download started outside the render.
     pub(super) fn await_download(
         &mut self,
         id: u64,
@@ -557,8 +556,8 @@ impl SionApp {
         .detach();
     }
 
-    /// Issue d'un téléchargement ; une réussite allume la coche verte, qui
-    /// s'efface d'elle-même (un rendu après son délai).
+    /// Outcome of a download; a success lights the green tick, which fades by
+    /// itself (one render after its delay).
     pub(super) fn finish_download(
         &mut self,
         id: u64,
@@ -579,8 +578,8 @@ impl SionApp {
         self.downloads.open = !self.downloads.open;
         if self.downloads.open {
             self.downloads.failed_unseen = false;
-            // La carte de la mise à jour est sous les yeux : la bulle
-            // d'annonce a fait son travail.
+            // The card of the update is in plain sight: the announcement bubble
+            // has done its job.
             self.update.mark_announced();
         }
     }
@@ -593,7 +592,7 @@ impl SionApp {
         self.downloads.filter = filter;
     }
 
-    /// Harnais : une ligne retirée ne laisse aucun repère.
+    /// Harness: a removed line leaves no mark.
     fn forget_download_bounds(&self, id: u64) {
         self.forget_preview_bounds(&format!("download-entry-{id}-"));
         self.forget_preview_bounds(&format!("download-{id}-"));
@@ -648,7 +647,7 @@ impl SionApp {
         }
     }
 
-    /// Ouvre le dossier qui contient le fichier.
+    /// Opens the folder that contains the file.
     pub(super) fn reveal_download(&self, id: u64) {
         if let Some(parent) = self
             .download_path(id)
@@ -666,8 +665,8 @@ impl SionApp {
         }
     }
 
-    /// « Changer… » de Paramètres → Stockage : choix d'un dossier hors du
-    /// rendu, appliqué et enregistré au retour.
+    /// "Change…" of Settings → Storage: choice of a folder outside the render,
+    /// applied and saved on return.
     pub(super) fn pick_download_dir(&mut self, cx: &mut Context<Self>) {
         let start = self.download_dir();
         let (picked_tx, picked_rx) = tokio::sync::oneshot::channel();
@@ -707,11 +706,11 @@ impl SionApp {
         )
     }
 
-    /// Pastille de la barre des espaces : ouvre le panneau, résume l'état.
+    /// Badge of the bar of the spaces: opens the panel, sums up the state.
     pub(super) fn render_downloads_button(&self, size: f32, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
         let badge = self.downloads_badge();
-        // Harnais : seul l'état courant de la pastille garde son repère.
+        // Harness: only the current state of the badge keeps its mark.
         for other in ["idle", "done", "update", "running", "failed"] {
             if other != badge.key() {
                 self.forget_preview_bounds(&format!("downloads-badge-{other}"));
@@ -727,7 +726,7 @@ impl SionApp {
             .text_color(icon_color)
             .child(Icon::new(IconName::Download).size(px(22.)));
         let icon = if busy {
-            // Respiration lente pendant le travail, comme l'écran d'ouverture.
+            // Slow breathing during the work, like the opening screen.
             icon.with_animation(
                 "downloads-busy",
                 Animation::new(Duration::from_millis(1400)).repeat(),
@@ -803,8 +802,8 @@ impl SionApp {
             .into_any_element()
     }
 
-    /// Place du panneau : à côté de la barre des espaces, du côté de la
-    /// fenêtre où elle laisse de la place.
+    /// Place of the panel: next to the bar of the spaces, on the side of the
+    /// window where it leaves room.
     fn downloads_panel_geometry(&self, window: &Window) -> (f32, f32, f32, f32) {
         let viewport = window.viewport_size();
         let (view_width, view_height) = (f32::from(viewport.width), f32::from(viewport.height));
@@ -869,7 +868,7 @@ impl SionApp {
             .text_color(p.muted)
             .hover(move |style| style.bg(p.highest))
             .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tip).build(window, cx))
-            // Le clic ne doit pas aussi ouvrir le fichier de la ligne.
+            // The click must not open the file of the line too.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(Icon::new(icon).size(px(15.)))
             .child(self.record_bounds(&id))
@@ -897,7 +896,7 @@ impl SionApp {
             .justify_center()
             .child(Icon::new(entry.kind.icon()).size(px(17.)));
         let subtitle = match &entry.state {
-            DownloadState::Running => t("gpui.downloads.running").to_owned(),
+            DownloadState::Running => t("common.downloading").to_owned(),
             DownloadState::Done { .. } if missing => t("gpui.downloads.missing").to_owned(),
             DownloadState::Done { size, .. } => format!(
                 "{} · {} · {}",
@@ -935,7 +934,7 @@ impl SionApp {
                     .child(subtitle),
             );
         if entry.state == DownloadState::Running {
-            // Barre indéterminée : le média arrive d'un bloc, sans taille.
+            // Indeterminate bar: the media arrives in one go, without a size.
             text = text.child(
                 div()
                     .mt(px(3.))
@@ -967,7 +966,7 @@ impl SionApp {
                 actions = actions.child(self.download_icon_action(
                     format!("download-{id}-cancel"),
                     IconName::X,
-                    t("gpui.downloads.cancel"),
+                    t("common.cancel"),
                     UiAction::DownloadCancel(id),
                     cx,
                 ));
@@ -993,7 +992,7 @@ impl SionApp {
                         .text_size(px(12.))
                         .text_color(p.accent)
                         .hover(move |style| style.bg(p.highest))
-                        .child(t("gpui.downloads.retry").to_owned())
+                        .child(t("common.retry").to_owned())
                         .child(self.record_bounds(&retry)),
                 );
             }
@@ -1011,10 +1010,10 @@ impl SionApp {
         let key = format!("download-{id}");
         let openable = matches!(entry.state, DownloadState::Done { .. }) && !missing;
         let row = if openable {
-            self.bare_control(SharedString::from(key.clone()), UiAction::DownloadOpen(id), cx)
+            self.bare_control(SharedString::from(key), UiAction::DownloadOpen(id), cx)
                 .hover(move |style| style.bg(p.high))
         } else {
-            div().id(SharedString::from(key.clone())).flex().items_center()
+            div().id(SharedString::from(key)).flex().items_center()
         };
         row.w_full()
             .min_w_0()
@@ -1041,11 +1040,11 @@ impl SionApp {
             .child(label.to_uppercase())
     }
 
-    /// Panneau des téléchargements, au-dessus du contenu. Échap, la croix,
-    /// la pastille ou un clic ailleurs le referment.
+    /// Download panel, above the content. Escape, the cross, the badge or a
+    /// click elsewhere close it.
     pub(super) fn render_downloads_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         if !self.downloads.open {
-            // Harnais : un panneau fermé ne laisse aucun repère derrière lui.
+            // Harness: a closed panel leaves no mark behind it.
             for prefix in [
                 "downloads-panel",
                 "downloads-update",
@@ -1064,16 +1063,13 @@ impl SionApp {
         let (left, top, width, height) = self.downloads_panel_geometry(window);
         let running = self.downloads.running();
         let filter = self.downloads.filter;
-        let visible: Vec<&DownloadEntry> = self
+        let (active, finished): (Vec<&DownloadEntry>, Vec<&DownloadEntry>) = self
             .downloads
             .entries
             .iter()
             .filter(|entry| !entry.hidden && filter.accepts(entry.kind))
-            .collect();
-        let (active, finished): (Vec<&DownloadEntry>, Vec<&DownloadEntry>) = visible
-            .into_iter()
             .partition(|entry| entry.state == DownloadState::Running);
-        // Harnais : une ligne masquée par le filtre ne laisse aucun repère.
+        // Harness: a line hidden by the filter leaves no mark.
         for entry in &self.downloads.entries {
             if entry.hidden || !filter.accepts(entry.kind) {
                 self.forget_preview_bounds(&format!("download-entry-{}-", entry.id));
@@ -1081,7 +1077,7 @@ impl SionApp {
             }
         }
 
-        let close_tip = t("gpui.downloads.close");
+        let close_tip = t("common.close");
         let folder_tip = t("gpui.downloads.openFolder");
         let header = div()
             .flex()
@@ -1249,7 +1245,7 @@ impl SionApp {
                 .shadow_lg()
                 .overflow_hidden()
                 .text_color(p.text)
-                // Un clic dans le panneau ne doit pas atteindre le voile.
+                // A click in the panel must not reach the veil.
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(self.record_bounds("downloads-panel"))
                 .child(header)
@@ -1260,7 +1256,7 @@ impl SionApp {
         .into_any_element()
     }
 
-    /// Ligne « Dossier des téléchargements » de Paramètres → Stockage.
+    /// "Download folder" line of Settings → Storage.
     pub(super) fn render_download_folder_setting(&self, cx: &mut Context<Self>) -> Div {
         let custom = self
             .preferences
@@ -1271,7 +1267,7 @@ impl SionApp {
         let mut buttons = div().flex().items_center().gap(px(6.)).child(
             self.kit_button(
                 "downloads-folder-open",
-                t("gpui.downloads.open"),
+                t("common.open"),
                 UiAction::DownloadsOpenFolder,
                 super::settings_kit::KitButton::Ghost,
                 true,
@@ -1280,7 +1276,7 @@ impl SionApp {
         );
         buttons = buttons.child(self.kit_button(
             "downloads-folder-change",
-            t("gpui.downloads.change"),
+            t("gpui.settingsWindow.change"),
             UiAction::DownloadsPickFolder,
             super::settings_kit::KitButton::Ghost,
             true,
@@ -1289,7 +1285,7 @@ impl SionApp {
         if custom {
             buttons = buttons.child(self.kit_button(
                 "downloads-folder-reset",
-                t("gpui.downloads.reset"),
+                t("common.default"),
                 UiAction::DownloadsResetFolder,
                 super::settings_kit::KitButton::Ghost,
                 true,
@@ -1312,9 +1308,9 @@ impl SionApp {
 
 #[cfg(debug_assertions)]
 impl Downloads {
-    /// Aperçu `downloads` : un exemple de chaque état, données fictives. Les
-    /// fichiers terminés existent dans le profil temporaire de l'aperçu,
-    /// sauf `archive-2025.zip`, qui montre un fichier disparu.
+    /// `downloads` preview: one example of each state, made-up data. The
+    /// finished files exist in the temporary profile of the preview, except
+    /// `archive-2025.zip`, which shows a file that has disappeared.
     pub(super) fn preview(dir: &Path) -> Self {
         let now = now_seconds();
         let mut downloads = Self::default();
@@ -1360,7 +1356,7 @@ impl Downloads {
 
 #[cfg(test)]
 mod tests {
-    // Pas de `use super::*` : le prélude de GPUI exporte un attribut `test`.
+    // No `use super::*`: the GPUI prelude exports a `test` attribute.
     use super::{
         Badge, DownloadEntry, DownloadKind, DownloadState, Downloads, badge, numbered_name,
         sanitize_file_name, write_unique,

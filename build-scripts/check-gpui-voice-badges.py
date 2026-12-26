@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
-"""Anneau jaune et pastille emoji des sons Soundboard/Memeboard (parité Tauri).
+"""Yellow ring and emoji badge of the Soundboard/Memeboard sounds.
 
-Scénarios `parity-voice-badges*` sur fixtures, sans réseau ni audio réel :
+`parity-voice-badges*` scenarios on fixtures, without network or real audio:
 
-- `parity-voice-badges` : deux sons en cours (Camille 🎉 sur une identité
-  suffixée d'un appareil, Alex 🎬), Camille parle — le jaune doit primer sur le
-  vert — et Lou, micro coupé, garde son badge micro ;
-- `parity-voice-badges-clear` : aucun son, Camille parle — anneau vert retrouvé ;
-- `parity-voice-badges-rail` : mêmes badges dans le rail compact (12 px) puis
-  carte de survol (36 px).
+- `parity-voice-badges`: two running sounds (Camille 🎉 on an identity with a
+  device suffix, Alex 🎬), Camille speaks, yellow must win over green, and Lou,
+  microphone off, keeps the microphone badge;
+- `parity-voice-badges-clear`: no sound, Camille speaks, green ring back;
+- `parity-voice-badges-rail`: same badges in the compact rail (12 px) then in the
+  hover card (36 px).
 
-Le canal `preview-voice-command.json` éteint puis rallume les badges pour
-prouver la disparition et le retour de l'anneau vert sur la même fenêtre. Le
-cycle d'expiration lui-même est couvert par les tests purs de `voice.rs`.
+The channel `preview-voice-command.json` turns the badges off then on again to
+prove that they disappear and that the green ring comes back in the same window.
+The expiry cycle itself is covered by the pure tests of `voice.rs`.
 """
 import importlib.util
 import json
@@ -33,16 +33,17 @@ ROOM = "!preview-3:sion.test"
 CAMILLE = "@camille:sion.test"
 ALEX = "@alex:sion.test"
 LOU = "@lou:sion.test"
-# En appel connecté, les probes suivent l'identité LiveKit exacte de la ligne
-# (une par appareil) : Camille est jointe depuis son portable.
+# In a connected call, the probes follow the exact LiveKit identity of the line
+# (one per device): Camille joined from a laptop.
 CAMILLE_ID = "@camille:sion.test:PORTABLE"
 
-# `--color-yellow` (#e2c76a) / `--color-green` (#7ddc87) du thème sombre Sion.
+# `--color-yellow` (#e2c76a) / `--color-green` (#7ddc87) of the dark Sion theme.
 
 
 def is_yellow(pixel):
-    """Jaune du thème, y compris ses bords antialiasés sur fond sombre.
-    Un rose/rouge de badge micro ne doit jamais passer pour du jaune."""
+    """Yellow of the theme, with its antialiased edges on a dark background. A
+    pink/red of a microphone badge must never pass for yellow.
+    """
     red, green, blue = pixel
     return red >= 140 and green >= 120 and blue <= 140 and green >= blue + 40 and red >= blue + 40
 
@@ -63,7 +64,7 @@ def count_color(image, rect, match):
 
 
 def ring_bands(rect):
-    """Quatre bandes de 2 px juste à l'extérieur de l'avatar (l'anneau)."""
+    """Four 2 px bands just outside the avatar (the ring)."""
     x, y, width, height = rect
     return [
         (x - 2, y + height / 2 - 1, 2, 3),
@@ -93,7 +94,9 @@ def path_color(path, rect, match):
 
 
 def is_red(pixel):
-    """Rouge du glyphe micro/casque (badge d'erreur), jamais un jaune de son."""
+    """Red of the microphone/headset glyph (error badge), never the yellow of a
+    sound.
+    """
     red, green, blue = pixel
     return red >= 100 and red >= green + 40 and red >= blue + 40
 
@@ -118,7 +121,7 @@ def crop_pixels(path, rect):
 
 
 def transmittance(before, after, rect):
-    """Rapport médian après/avant du voile, sur les pixels non noirs."""
+    """Median ratio before/after the veil, on the pixels that are not black."""
     values = []
     for old, new in zip(crop_pixels(before, rect), crop_pixels(after, rect)):
         value = luminance(old)
@@ -200,8 +203,8 @@ def exercise(window, process, log, destination):
         )
         camille = geometry[f"voice-avatar-{CAMILLE_ID}"]
         badge = geometry[portable]
-        # 24 px d'avatar → pastille de 14 px, débordante d'un quart en bas à
-        # droite (UserAvatar.tsx:31-34, `sm`).
+        # 24 px avatar → 14 px badge, overflowing by a quarter at the bottom
+        # right.
         assert 13.5 <= badge[2] <= 14.5 and 13.5 <= badge[3] <= 14.5, (
             f"pastille {badge} hors de la taille Tauri (14 px pour un avatar 24)")
         assert badge[0] >= camille[0] + camille[2] / 2 and badge[1] >= camille[1] + camille[3] / 2, (
@@ -221,7 +224,7 @@ def exercise(window, process, log, destination):
             assert not overlaps(rows[index][0], rows[index + 1][0]), (
                 f"les rangées vocales se recouvrent : {rows[index][1]} / {rows[index + 1][1]}")
 
-        # Camille parle ET joue un son : le jaune prime, le vert disparaît.
+        # Camille speaks AND plays a sound: yellow wins, green disappears.
         shot = wait_ring(
             camille,
             lambda yellow, green: yellow >= 4 and green < 3,
@@ -232,13 +235,13 @@ def exercise(window, process, log, destination):
             "la pastille de son n'a pas son contour jaune")
         assert badge_yellow(shot, geometry[f"voice-badge-{LOU}"]) < 2, (
             "une pastille de son est peinte sur Lou, qui n'en joue aucun")
-        # La pastille de Camille ne recouvre pas la rangée suivante.
+        # Camille's badge does not cover the next row.
         assert geometry[portable][1] + geometry[portable][3] <= rows[1][0][1] + 0.5, (
             "la pastille recouvre la rangée voisine")
         print(f"OK {scenario} : anneau jaune {camille}, pastille {badge}, badge micro de Lou intact",
               flush=True)
 
-        # Extinction : l'anneau vert revient et les pastilles disparaissent.
+        # Turned off: the green ring comes back and the badges disappear.
         command({"action": "clear"})
         wait_ring(
             camille,
@@ -251,7 +254,7 @@ def exercise(window, process, log, destination):
             "la pastille de Camille reste peinte après extinction")
         assert badge_yellow(cleared, geometry[f"voice-badge-{ALEX}"]) < 2, (
             "la pastille d'Alex reste peinte après extinction")
-        # Retour d'un son : la pastille et l'anneau jaune reviennent.
+        # A sound returns: the badge and the yellow ring come back.
         command({"action": "arm", "identity": "@alex:sion.test", "emoji": "🎬", "seconds": 120})
         wait_ring(
             geometry[f"voice-avatar-{ALEX}"],
@@ -316,8 +319,8 @@ def exercise(window, process, log, destination):
         yellow, green = ring_colors(shot, geometry[f"voice-avatar-{CAMILLE_ID}"])
         assert yellow >= 4 and green < 3, (
             f"anneau du rail : jaune {yellow}, vert {green} (le jaune doit primer)")
-        # La couche de badges est peinte après les avatars de la pile : la
-        # pastille de Camille doit donc couvrir le coin de l'avatar d'Alex.
+        # The layer of the badges is painted after the avatars of the stack:
+        # Camille's badge must therefore cover the corner of Alex's avatar.
         alex = geometry[f"voice-avatar-{ALEX}"]
         overlap = (
             max(badge[0], alex[0]),
@@ -330,7 +333,7 @@ def exercise(window, process, log, destination):
         assert path_color(shot, overlap, is_yellow) >= 2, (
             "l'avatar voisin recouvre la pastille de Camille")
 
-        # Carte de survol : le même avatar en 36 px (pastille 22 px).
+        # Hover card: the same avatar at 36 px (22 px badge).
         row = geometry[f"compact-room-{ROOM}"]
         f.point(row[0] + row[2] / 2, row[1] + row[3] / 2)
         card = complete(
@@ -357,8 +360,8 @@ def exercise(window, process, log, destination):
         hovered = f.capture("rail-hover-badges")
         assert badge_yellow(hovered, subject) >= 4, "contour jaune absent dans la carte de survol"
 
-        # Voile racine au-dessus du rail : les pastilles peintes dans l'arbre
-        # ne doivent plus percer la visionneuse (0xe0, ~88 % de noir).
+        # Root veil above the rail: the badges painted in the tree must no
+        # longer pierce the viewer (0xe0, ~88 % black).
         chat = f.bounds("chat")
         f.point(chat[0] + chat[2] / 2, chat[1] + chat[3] / 2)
         f.wait(lambda: f.status().get("hover") is None, "la carte de survol reste ouverte")

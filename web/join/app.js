@@ -1,28 +1,30 @@
-/* Page d'invitation de Sion (join.sionchat.fr).
+/*
+ * Sion invitation page (join.sionchat.fr).
  *
- * Sert aussi les invitations à créer un compte, sur sa propre adresse :
- * /inscription#serveur=…&jeton=…[&espace=…][&expire=…] (format de
- * src-tauri/sion-matrix/src/inscription.rs). Tout est après le « # » : le
- * token n'atteint jamais le serveur de la page. Ce chemin est le seul que
- * l'app Android ouvre directement (App Links, .well-known/assetlinks.json).
+ * Also serves invitations to create an account, at their own address:
+ * /inscription#serveur=…&jeton=…[&espace=…][&expire=…] (format of
+ * src-tauri/sion-matrix/src/inscription.rs). Everything comes after the "#":
+ * the token never reaches the server of the page. It is the only path that the
+ * Android application opens directly (App Links, .well-known/assetlinks.json).
  *
- * Lit un lien au format de matrix.to : #/<adresse>[/<événement>]?via=…,
- * demande l'aperçu du salon à son serveur (room_summary, sans compte), puis
- * propose Sion et les autres applications Matrix. Les liens vers les autres
- * applications suivent ceux de matrix.to (github.com/matrix-org/matrix.to,
- * src/open/clients, Apache-2.0). Sion lit les mêmes adresses
- * (sion-gpui/src/backend/espaces.rs, adresse_espace). */
+ * Reads a link in the matrix.to format: #/<address>[/<event>]?via=…, asks the
+ * server of the room for its preview (room_summary, without an account), then
+ * offers Sion and the other Matrix applications. The links to those follow
+ * matrix.to (github.com/matrix-org/matrix.to, src/open/clients, Apache-2.0).
+ * Sion reads the same addresses (sion-gpui/src/backend/espaces.rs,
+ * adresse_espace).
+ */
 {
   const SITE = 'https://join.sionchat.fr/';
   const REPO = 'flamme-demon/Sion-Client';
   const RELEASES = `https://github.com/${REPO}/releases`;
   const DOWNLOADS = `${RELEASES}/download/`;
-  // Sion 3.0, la première version qui ouvre ces liens, est encore en bêta :
-  // la page propose la version la plus récente, bêta comprise.
+  // Sion 3.0, the first version that opens these links, is still in beta: the
+  // page offers the latest version, betas included.
   const WITH_PRERELEASES = true;
   const MAX_SERVERS = 8;
   const SAMPLE = window.SION_JOIN_SAMPLE || null;
-  // inscription.html, copie de index.html servie sous /inscription.
+  // inscription.html, a copy of index.html served at /inscription.
   const SIGNUP_PAGE = /\/inscription(?:\.html)?$/.test(location.pathname);
 
   const STRINGS = {
@@ -196,7 +198,7 @@
 
   const storage = {
     get(key) { try { return localStorage.getItem(key); } catch { return null; } },
-    set(key, value) { try { localStorage.setItem(key, value); } catch { /* navigation privée */ } },
+    set(key, value) { try { localStorage.setItem(key, value); } catch { /* private browsing */ } },
   };
   const preferred = storage.get('sion-join-lang');
   let lang = preferred === 'fr' || preferred === 'en' ? preferred
@@ -236,7 +238,7 @@
     if (typeof id !== 'string' || id.length < 2 || id.length > 255 || /[\s/]/.test(id)) return false;
     const server = serverOf(id);
     if (id[0] === '#' || id[0] === '@') return server !== null && id.indexOf(':') > 1 && SERVER.test(server);
-    // Salons v12 : identifiant sans serveur.
+    // v12 rooms: identifier without a server.
     if (id[0] === '!') return server === null || (id.indexOf(':') > 1 && SERVER.test(server));
     return false;
   }
@@ -249,7 +251,7 @@
     return { id, event: event || null, servers: servers.slice(0, MAX_SERVERS) };
   }
 
-  // Invitation à créer un compte : mêmes règles que lire_invitation
+  // Invitation to create an account: same rules as lire_invitation
   // (sion-matrix/src/inscription.rs).
   const TOKEN = /^[A-Za-z0-9._~-]{1,64}$/;
   function signupFrom(query) {
@@ -260,8 +262,8 @@
       if (i === -1) return 'bad';
       const key = pair.slice(0, i);
       const raw = pair.slice(i + 1);
-      // Recopié depuis la barre d'adresse, un lien arrive souvent décodé
-      // (« ! » au lieu de « %21 ») : seuls les champs décodés sont vérifiés.
+      // A link copied from the address bar often comes decoded ("!" instead of
+      // "%21"): only the decoded fields are checked.
       if (!['serveur', 'jeton', 'espace', 'expire'].includes(key) || key in fields || /\s/.test(raw)) return 'bad';
       const value = decode(raw);
       if (value === null) return 'bad';
@@ -269,7 +271,7 @@
     }
     const { serveur, jeton, espace, expire } = fields;
     if (!serveur || !SERVER.test(serveur) || !jeton || !TOKEN.test(jeton)) return 'bad';
-    // valid() : un alias a toujours son serveur, un ID v12 n'en a plus.
+    // valid(): an alias always has its server, a v12 id no longer does.
     if (espace !== undefined && !(/^[!#]/.test(espace) && valid(espace))) return 'bad';
     if (expire !== undefined && !/^\d{1,12}$/.test(expire)) return 'bad';
     return { signup: true, server: serveur.toLowerCase(), token: jeton, space: espace || null, expire: expire === undefined ? null : Number(expire) };
@@ -285,7 +287,7 @@
     return q;
   }
 
-  // #/<adresse>[/<événement>]?via=a&via=b (matrix.to, join.sionchat.fr).
+  // #/<address>[/<event>]?via=a&via=b (matrix.to, join.sionchat.fr).
   function fromFragment(hash) {
     if (SIGNUP_PAGE) return signupFrom(hash.replace(/^#/, ''));
     const rest = hash.replace(/^#\/?/, '');
@@ -333,7 +335,8 @@
     return via.length ? `${f}?${via.map((s) => `via=${encodeURIComponent(s)}`).join('&')}` : f;
   }
 
-  // matrix:roomid/…?action=join&via=… (MSC2312) ; « sion: » suit le même format.
+  // matrix:roomid/…?action=join&via=… (MSC2312); "sion:" follows the same
+  // format.
   function uri(scheme, target) {
     const bare = (s) => encodeURIComponent(s.slice(1));
     if (target.id[0] === '@') return `${scheme}:u/${bare(target.id)}?action=chat`;
@@ -367,7 +370,7 @@
   ];
   const usable = (client) => client.on.includes(platform) || (client.on.includes('web') && !mobile);
 
-  /* ---- Réseau ---- */
+  /* ---- Network ---- */
 
   function get(url, ms = 6000) {
     const abort = new AbortController();
@@ -385,7 +388,7 @@
       const wk = await get(`https://${server}/.well-known/matrix/client`, 4000);
       const base = wk && wk['m.homeserver'] && wk['m.homeserver'].base_url;
       if (typeof base === 'string' && /^https:\/\/[^\s/?#]+(\/[^\s?#]*)?$/.test(base)) return base.replace(/\/+$/, '');
-    } catch { /* pas de .well-known : le serveur répond lui-même */ }
+    } catch { /* no .well-known: the server answers itself */ }
     return `https://${server}`;
   }
 
@@ -410,7 +413,7 @@
     return get(`${base}/_matrix/client/v3/profile/${encodeURIComponent(target.id)}`);
   }
 
-  // Le token vaut-il encore ? Seul le serveur de l'invitation est interrogé.
+  // Is the token still valid? Only the server of the invitation is asked.
   async function tokenValid(invite) {
     if (SAMPLE) return SAMPLE.tokenValid !== false;
     const base = await homeserver(invite.server);
@@ -440,7 +443,7 @@
     return null;
   }
 
-  /* ---- État et rendu ---- */
+  /* ---- State and rendering ---- */
 
   const state = { view: 'home', bad: false, target: null, info: null, fresh: false, release: null, opened: false };
   let ticket = 0;
@@ -506,7 +509,7 @@
       : h('button', { type: 'button', class: 'btn sm', 'data-t-label': 'copyAddr', onclick: (e) => copy(target.id, e.currentTarget, 'copyAddr') }, t('copyAddr'));
     const mono = h('span', { class: 'mono', 'aria-hidden': 'true' }, client.name[0]);
     const name = h('a', { class: 'site', href: client.site, rel: 'noopener', title: t('site') }, client.name, h('span', { 'aria-hidden': 'true' }, ' ↗'));
-    // Les systèmes ne sont rappelés que là où l'application manque.
+    // The systems are only named where the application is missing.
     const where = here ? null : h('span', { class: 'where' }, client.on.map((os) => OS_NAMES[os]).join(' · '));
     return h('li', null, mono,
       h('div', null, h('strong', null, name), h('span', { class: 'desc' }, t(client.key)), where),
@@ -517,8 +520,8 @@
     const { target, info } = state;
     const user = target.id[0] === '@';
     const data = info && typeof info === 'object' ? info : null;
-    // Sans aperçu : l'alias ou la personne sans serveur, jamais un identifiant
-    // opaque en titre.
+    // Without a preview: the alias or the person without the server, never an
+    // opaque identifier as a title.
     const fallback = target.id[0] === '!' ? t('unnamed') : target.id.slice(0, target.id.indexOf(':'));
     const name = (user ? data && data.displayname : data && (data.name || data.canonical_alias)) || fallback;
     const address = !user && data && data.canonical_alias && target.id[0] === '!' ? data.canonical_alias : target.id;
@@ -643,7 +646,7 @@
       Object.assign(state, { view: 'signup', bad: false, target, info: expired ? null : 'wait' });
       render();
       if (expired) return;
-      // Pas de réponse lisible : rien n'est affirmé, Sion vérifiera.
+      // No readable answer: nothing is claimed, Sion will check.
       tokenValid(target).then((valid) => valid, () => null).then((valid) => {
         if (mine !== ticket) return;
         state.info = valid;
@@ -655,8 +658,8 @@
     Object.assign(state, { view: 'invite', bad: false, target, info: 'wait' });
     render();
     const lookup = target.id[0] === '@' ? profile(target) : summary(target);
-    // 403 : salon réservé à ses membres (accès « restricted » ou sur
-    // invitation) ; 404 partout : inconnu ; le reste : serveur muet.
+    // 403: room reserved to its members ("restricted" or invite-only access);
+    // 404 everywhere: unknown; anything else: no answer from the server.
     const failed = (error) => {
       const errors = (error && error.errors) || [error];
       if (errors.some((e) => e && e.status === 403)) return 'private';
@@ -670,7 +673,7 @@
     });
   }
 
-  /* ---- Événements ---- */
+  /* ---- Events ---- */
 
   let openTimer;
   const watchOpen = () => {
@@ -713,12 +716,12 @@
       return;
     }
     if (target.signup || SIGNUP_PAGE) {
-      // Chaque sorte de lien a sa page : on y va.
+      // Each kind of link has its page: go there.
       location.assign(target.signup ? signupLink(target) : `${SIGNUP_PAGE ? './' : ''}${fragment(target)}`);
       return;
     }
     const hash = fragment(target);
-    try { history.pushState(null, '', hash); } catch { /* cadre isolé */ }
+    try { history.pushState(null, '', hash); } catch { /* sandboxed frame */ }
     route(hash);
   });
   for (const b of document.querySelectorAll('[data-lang]')) {

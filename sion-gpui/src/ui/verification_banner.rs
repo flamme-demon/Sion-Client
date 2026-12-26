@@ -1,8 +1,8 @@
-//! Bannière de vérification persistante (VerificationBanner.tsx).
+//! Persistent verification banner.
 //!
-//! Elle vit dans la barre, au-dessus de la carte de profil, et signale une
-//! demande venue d'un autre appareil sans qu'il faille ouvrir Compte →
-//! Sécurité. En rail, une pastille la remplace et un clic déploie la barre.
+//! It lives in the bar, above the profile card, and reports a request that
+//! comes from another device without having to open Account → Security. In the
+//! rail, a badge replaces it and a click unfolds the bar.
 use super::*;
 
 impl SionApp {
@@ -29,8 +29,8 @@ impl SionApp {
                 point(px(12.), viewport.height - px(60.)),
                 size(px(240.), px(48.)),
             ));
-        // Le panneau Compte peut être ouvert : la bannière se pose alors en
-        // haut de la barre, jamais par-dessus le bas de son contenu.
+        // The Account panel may be open: the banner then goes at the top of the
+        // bar, never over the bottom of its content.
         let panel_open = self.overlay.as_ref().is_some_and(
             |overlay| matches!(&overlay.kind, OverlayKind::Page(page) if page.account_panel()),
         );
@@ -131,7 +131,7 @@ impl SionApp {
                         .child(self.caption(t("auth.crossDeviceWaiting")))
                         .child(self.button(
                             "verification-cancel",
-                            t("auth.cancel"),
+                            t("common.cancel"),
                             UiAction::Mutate(Mutation::CancelVerify, String::new(), Value::Null),
                             cx,
                         ));
@@ -167,7 +167,7 @@ impl SionApp {
                         ))
                         .child(self.button(
                             "verification-cancel",
-                            t("auth.cancel"),
+                            t("common.cancel"),
                             UiAction::Mutate(Mutation::CancelVerify, String::new(), Value::Null),
                             cx,
                         ));

@@ -1,25 +1,26 @@
-//! Relevé des statistiques WebRTC des vidéos (partage d'écran, caméra) : une
-//! ligne toutes les 30 s par piste, chez qui envoie comme chez qui reçoit.
+//! Report of the WebRTC statistics of the videos (screen share, camera): one
+//! line every 30 s per track, on the sending side as on the receiving side.
 //!
-//! Il dit où se perdent les images d'un partage saccadé : processeur ou
-//! réseau de l'émetteur (raison de limitation de l'encodeur), paquets perdus
-//! en route, images jetées ou décodées lentement chez le récepteur.
+//! It tells where the pictures of a choppy share are lost: processor or network
+//! of the sender (limitation reason of the encoder), packets lost on the way,
+//! pictures dropped or slowly decoded by the receiver.
 //!
-//! Les compteurs WebRTC sont cumulés depuis le début de la piste : chaque
-//! ligne rapporte l'écart avec le relevé précédent de la même piste. Le
-//! premier relevé ne fait que poser la référence.
+//! The WebRTC counters are cumulative since the start of the track: each line
+//! reports the difference with the previous report of the same track. The first
+//! report only sets the reference.
 
+use crate::sync_ext::LockExt;
 use livekit::webrtc::stats::{QualityLimitationReason, RtcStats};
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
-/// En deçà, les écarts sont trop bruités pour une cadence lisible.
+/// Below it, the differences are too noisy for a readable rate.
 const ECART_MIN: Duration = Duration::from_secs(5);
-/// Une piste sans relevé depuis ce délai est oubliée.
+/// A track without a report for this long is forgotten.
 const OUBLI: Duration = Duration::from_secs(120);
 
-/// Compteurs cumulés d'une vidéo reçue.
+/// Cumulative counters of a received video.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Reception {
     images_recues: u64,
@@ -28,8 +29,8 @@ pub struct Reception {
     paquets_recus: u64,
     paquets_perdus: i64,
     octets: u64,
-    /// `totalFreezesDuration` manque : le champ Rust `total_freeze_duration`
-    /// attend un autre nom et resterait à zéro.
+    /// `totalFreezesDuration` is missing: the Rust field
+    /// `total_freeze_duration` expects another name and would stay at zero.
     gels: u64,
     temps_decodage: f64,
     attente_tampon: f64,
@@ -71,13 +72,13 @@ impl Reception {
         })
     }
 
-    /// Une piste remplacée (réabonnement) repart de zéro.
+    /// A replaced track (new subscription) starts again from zero.
     fn repart_de_zero(&self, avant: &Self) -> bool {
         self.octets < avant.octets || self.images_recues < avant.images_recues
     }
 }
 
-/// Compteurs cumulés d'une vidéo envoyée.
+/// Cumulative counters of a sent video.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Envoi {
     images_capturees: u64,
@@ -89,8 +90,8 @@ pub struct Envoi {
     temps_compression: f64,
     attente_envoi: f64,
     limite: QualityLimitationReason,
-    /// Secondes cumulées passées limitées par le processeur, par le réseau,
-    /// par autre chose, et sans limite.
+    /// Cumulative seconds spent limited by the processor, by the network, by
+    /// something else, and without a limit.
     limite_processeur: f64,
     limite_reseau: f64,
     limite_autre: f64,
@@ -118,8 +119,8 @@ impl Envoi {
                 _ => None,
             })
             .collect();
-        // Caméra en simulcast : une sortie par couche. La couche active la
-        // plus grande décrit l'image ; le débit additionne toutes les couches.
+        // Simulcast camera: one output per layer. The largest active layer
+        // describes the picture; the bitrate adds up all the layers.
         let principale = sorties.iter().copied().max_by_key(|sortie| {
             let o = &sortie.outbound;
             (
@@ -184,7 +185,7 @@ impl Envoi {
         })
     }
 
-    /// Une piste republiée repart de zéro.
+    /// A track published again starts from zero.
     fn repart_de_zero(&self, avant: &Self) -> bool {
         self.octets < avant.octets || self.images_compressees < avant.images_compressees
     }
@@ -194,7 +195,7 @@ fn par_seconde(ecart: u64, secondes: f64) -> f64 {
     ecart as f64 / secondes
 }
 
-/// Durée moyenne en ms d'un cumul en secondes réparti sur `nombre` éléments.
+/// Average duration in ms of a total in seconds spread over `nombre` items.
 fn ms_par(cumul: f64, nombre: u64) -> f64 {
     if nombre == 0 {
         0.
@@ -207,8 +208,8 @@ fn kbit_par_seconde(octets: u64, secondes: f64) -> f64 {
     octets as f64 * 8. / 1000. / secondes
 }
 
-/// WebRTC peut taire l'implémentation : rien n'est alors affirmé sur le
-/// matériel.
+/// WebRTC may not name the implementation: nothing is then claimed about the
+/// hardware.
 fn implementation(nom: &str, materiel: bool) -> String {
     if nom.is_empty() {
         return "?".to_owned();
@@ -332,8 +333,8 @@ static RECEPTIONS: LazyLock<Mutex<HashMap<String, (Instant, Reception)>>> =
     LazyLock::new(Default::default);
 static ENVOIS: LazyLock<Mutex<HashMap<String, (Instant, Envoi)>>> = LazyLock::new(Default::default);
 
-/// Mémorise le relevé et rend le précédent de la même clé avec l'écart de
-/// temps, s'il est exploitable.
+/// Remembers the report and returns the previous one of the same key with the
+/// time difference, when it can be used.
 fn echanger<T>(
     releves: &Mutex<HashMap<String, (Instant, T)>>,
     cle: &str,
@@ -344,7 +345,7 @@ fn echanger<T>(
 where
     T: Clone,
 {
-    let mut releves = releves.lock().unwrap_or_else(|e| e.into_inner());
+    let mut releves = releves.lock_or_recover();
     releves.retain(|_, (instant, _)| maintenant.saturating_duration_since(*instant) < OUBLI);
     let precedent = releves.insert(cle.to_owned(), (maintenant, releve.clone()));
     let (instant, avant) = precedent?;
@@ -352,7 +353,7 @@ where
     (duree >= ECART_MIN && !repart_de_zero(&releve, &avant)).then_some((avant, releve, duree))
 }
 
-/// Journalise la réception de la vidéo `cle` ; rend la ligne écrite.
+/// Logs the reception of the video `cle`; returns the written line.
 pub fn journaliser_reception(cle: &str, stats: &[RtcStats], maintenant: Instant) -> Option<String> {
     let releve = Reception::depuis(stats)?;
     let (avant, apres, duree) = echanger(
@@ -367,8 +368,8 @@ pub fn journaliser_reception(cle: &str, stats: &[RtcStats], maintenant: Instant)
     Some(ligne)
 }
 
-/// Journalise l'envoi de la piste `cle` (`source` : « écran » ou « caméra ») ;
-/// rend la ligne écrite.
+/// Logs the sending of the track `cle` (`source`: "écran" or "caméra"); returns
+/// the written line.
 pub fn journaliser_envoi(
     cle: &str,
     source: &str,
@@ -467,7 +468,7 @@ mod tests {
             apres + Duration::from_secs(30),
         );
         assert!(ligne.is_some_and(|ligne| ligne.contains("reçues 10.0/s")));
-        // Deux relevés trop rapprochés ne donnent pas de cadence.
+        // Two reports too close to each other do not give a rate.
         let trop_tot = apres + Duration::from_secs(32);
         assert_eq!(
             journaliser_reception(cle, &reception(520, 5_200, 0, 5_200_000, 5.2), trop_tot),

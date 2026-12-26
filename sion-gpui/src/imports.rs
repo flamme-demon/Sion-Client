@@ -8,14 +8,15 @@ use sion_inference::MediaJob;
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{Arc, atomic::{AtomicBool, Ordering}},
     time::Duration,
 };
 
-/// Durée transmise au cœur pour un son : la durée **audible** du clip préparé,
-/// bornée à la limite du cœur (20 000 ms). L'enveloppe Ogg/Opus dépasse la
-/// coupe demandée de quelques millisecondes (pre-skip) et faisait refuser un
-/// extrait de exactement 20 s ; un extrait réellement plus long reste refusé.
+/// Duration given to the core for a sound: the **audible** duration of the
+/// prepared clip, bounded by the limit of the core (20,000 ms). The Ogg/Opus
+/// container exceeds the requested cut by a few milliseconds (pre-skip) and
+/// would have an excerpt of exactly 20 s refused; an excerpt that is really
+/// longer is still refused.
 fn sound_publish_duration(path: &Path) -> Result<i64> {
     let measured = audible_duration_ms(
         path,
@@ -28,29 +29,29 @@ fn sound_publish_duration(path: &Path) -> Result<i64> {
     Ok(measured)
 }
 
-/// Marge de décodage au-delà de la limite : le comptage s'arrête là, un clip
-/// plus long n'a pas besoin d'être décodé en entier pour être refusé.
+/// Decoding margin beyond the limit: the count stops there, a longer clip need
+/// not be decoded in full to be refused.
 const SOUND_DURATION_MARGIN_MS: u32 = 1_000;
 
-/// Durée **audible** d'un clip son, comptée en samples réellement décodés
-/// (48 kHz mono, PCM remis au callback : rien n'est gardé en mémoire).
+/// **Audible** duration of a sound clip, counted in samples really decoded (48
+/// kHz mono, PCM given to the callback: nothing is kept in memory).
 ///
-/// L'enveloppe d'un conteneur Ogg/Opus dépasse de quelques millisecondes la
-/// durée demandée à l'encodeur (pre-skip et dernière trame : 20 000 ms
-/// demandés donnent ≈ 20 007 ms de conteneur). La limite de 20 s porte sur ce
-/// que l'utilisateur entend, pas sur cette enveloppe : c'est le nombre de
-/// samples décodés qui décide, et c'est aussi la durée publiée.
+/// An Ogg/Opus container exceeds by a few milliseconds the duration asked of
+/// the encoder (pre-skip and last frame: 20,000 ms requested give ≈ 20,007 ms
+/// of container). The 20 s limit is about what the user hears, not about this
+/// container: the number of decoded samples decides, and it is also the
+/// published duration.
 pub fn audible_duration_ms(path: &Path, limit_ms: u32) -> Result<i64> {
     let module =
         crate::video_loader::available().context(t("gpui.ui.native_video_module_required"))?;
     let stopped = AtomicBool::new(false);
     let mut samples: u64 = 0;
     module.decode_audio(path, 0, limit_ms, 1, 48_000, &stopped, |pcm, _| {
-        // Mono : un échantillon par trame.
+        // Mono: one sample per frame.
         samples = samples.saturating_add(pcm.len() as u64);
         true
     })?;
-    // 48 samples par milliseconde, arrondi au plus proche.
+    // 48 samples per millisecond, rounded to the nearest.
     Ok(((samples + 24) / 48) as i64)
 }
 
@@ -101,8 +102,8 @@ fn probe_metadata(source: &Path, info: crate::video_loader::abi::Info) -> Result
     }))
 }
 
-/// Où l'utilisateur a pris le média. Tauri choisit explicitement l'un **ou**
-/// l'autre ; le port suit la même règle et ne devine jamais.
+/// Where the user took the media: explicitly one **or** the other, never
+/// guessed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SourceMode {
@@ -120,14 +121,11 @@ impl SourceMode {
     }
 }
 
-/// Origine **affichée** d'une source, distincte du mode technique.
+/// **Displayed** origin of a source, distinct from the technical mode.
 ///
-/// Tauri ne montre jamais « fichier » ou « lien » après coup : il montre le
-/// nom de la source, et la modale lien se ferme sur la source téléchargée.
-/// Le port garde donc cette information à part : après un téléchargement, le
-/// mode technique redevient `File` (une seule source stagée part au backend,
-/// jamais deux), mais l'interface sait encore que ce fichier vient d'un lien
-/// et affiche son titre et son adresse.
+/// After a download, the technical mode becomes `File` again (a single staged
+/// source goes to the backend, never two), but the interface still knows that
+/// this file comes from a link and shows its title and its address.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ImportOrigin {
@@ -157,16 +155,15 @@ pub enum ImportPhase {
 pub enum ImportIntent {
     #[default]
     None,
-    /// Le clic « Envoyer » : une préparation au plus, puis une publication.
+    /// The "Send" click: one preparation at most, then a publication.
     Send,
-    /// « Tester chez moi » : préparation locale puis écoute, jamais Matrix.
+    /// "Try it here": local preparation then playback, never Matrix.
     Test,
 }
 
-/// Intention en attente d'une préparation, corrélée au job qui la sert et à
-/// l'empreinte exacte de la sélection demandée. Consommée une seule fois :
-/// un résultat d'un autre job, ou pour une autre plage/source, ne la reprend
-/// jamais.
+/// Intent waiting for a preparation, matched to the job that serves it and to
+/// the exact fingerprint of the requested selection. Consumed only once: a
+/// result of another job, or for another range/source, never takes it.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ImportPending {
@@ -175,10 +172,10 @@ pub struct ImportPending {
     pub fingerprint: String,
 }
 
-/// Clic « Télécharger » sans analyse préalable : il ne vaut que pour la sonde
-/// qu'il a lancée (`job`) et pour l'adresse demandée. Distinct d'`ImportPending`
-/// (Envoyer/Tester) : cette intention ne prépare ni ne publie rien, elle
-/// enchaîne un téléchargement quand l'analyse revient.
+/// "Download" click without a prior analysis: it only holds for the probe it
+/// started (`job`) and for the requested address. Distinct from `ImportPending`
+/// (Send/Try): this intent prepares and publishes nothing, it chains a download
+/// when the analysis comes back.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct UrlDownloadIntent {
@@ -192,26 +189,26 @@ pub struct TimeRange {
     pub end: f64,
 }
 
-/// État d'un ajout de board, stocké dans `overlay.data["draft"]`.
+/// State of an addition to a board, stored in `overlay.data["draft"]`.
 ///
-/// Il porte la source stagée, la plage de téléchargement (grossière, propre aux
-/// longues sources) et la plage de découpe locale, le clip préparé et le job en
-/// cours. Le formulaire ne garde que les métadonnées (nom, catégorie, emoji,
-/// gain) et les bornes texte que le découpeur remplacera au lot 3/4.
+/// It carries the staged source, the download range (coarse, for the long
+/// sources) and the local cut range, the prepared clip and the job in progress.
+/// The form only keeps the metadata (name, category, emoji, gain) and the text
+/// bounds.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ImportDraft {
     pub mode: SourceMode,
-    /// Origine visible : vide, fichier local ou lien téléchargé. Après un
-    /// téléchargement, `mode` est `File` (technique) mais `origin` reste
-    /// `Link` avec `origin_url`/`origin_title` pour l'affichage et l'infobulle.
+    /// Visible origin: empty, local file or downloaded link. After a download,
+    /// `mode` is `File` (technical) but `origin` stays `Link` with
+    /// `origin_url`/`origin_title` for the display and the tooltip.
     pub origin: ImportOrigin,
     pub origin_url: Option<String>,
     pub origin_title: Option<String>,
     pub account: String,
     pub board: String,
     pub job: Option<u64>,
-    /// Copie privée de la source choisie (`cache/imports/source-<uuid>.<ext>`).
+    /// Private copy of the chosen source (`cache/imports/source-<uuid>.<ext>`).
     pub source_staged: Option<String>,
     pub source_name: Option<String>,
     pub source_size: u64,
@@ -219,52 +216,55 @@ pub struct ImportDraft {
     pub url: Option<String>,
     pub title: Option<String>,
     pub duration: Option<f64>,
-    /// yt-dlp présent ? `None` tant que la détection n'a pas répondu.
+    /// Is yt-dlp there? `None` until the detection has answered.
     pub installed: Option<bool>,
-    /// Analyse yt-dlp de l'URL : titre, durée, formats vidéo et poids audio.
+    /// yt-dlp analysis of the URL: title, duration, video formats and audio
+    /// size.
     pub info: Option<crate::chat_video::Info>,
-    /// Qualité choisie pour un mème (hauteur en pixels, 0 = originale).
+    /// Quality chosen for a meme (height in pixels, 0 = original).
     pub height: Option<u32>,
-    /// Fenêtre de téléchargement pour une source longue ; jamais la découpe.
+    /// Download window for a long source; never the cut.
     pub download_range: Option<TimeRange>,
-    /// Fenêtre publiée (<= 20 s son, <= 10 s mème).
+    /// Published window (<= 20 s for a sound, <= 10 s for a meme).
     pub clip_range: Option<TimeRange>,
     pub prepared_key: Option<String>,
-    /// Intention du dernier clic (Envoyer/Tester) en attente de la
-    /// préparation qu'elle a lancée. Jamais reportée sur une autre sélection.
+    /// Intent of the last click (Send/Try) waiting for the preparation it
+    /// started. Never carried over to another selection.
     pub pending: Option<ImportPending>,
-    /// Clic « Télécharger » en attente de sa propre sonde : le téléchargement
-    /// part quand l'analyse revient, si l'adresse n'a pas changé.
+    /// "Download" click waiting for its own probe: the download starts when the
+    /// analysis comes back, if the address has not changed.
     pub download_intent: Option<UrlDownloadIntent>,
     pub phase: ImportPhase,
     pub progress: Option<u8>,
-    /// Requête annulable du job en cours (`CancelOperation`).
+    /// Cancellable request of the job in progress (`CancelOperation`).
     pub cancel: Option<u64>,
-    /// Instagram a refusé la sonde anonyme : le choix du navigateur s'affiche.
+    /// Instagram refused the anonymous probe: the choice of the browser is
+    /// shown.
     pub login_required: bool,
-    /// Refus muet de X (tweet réservé aux comptes connectés, ou sans vidéo) :
-    /// le panneau le dit au lieu d'affirmer qu'une connexion est demandée.
+    /// Silent refusal of X (post reserved to connected accounts, or without a
+    /// video): the panel says so instead of claiming that a sign-in is
+    /// required.
     pub login_hidden: bool,
-    /// Navigateur choisi (identifiant yt-dlp) et URL canonique pour laquelle
-    /// il a été consenti ; `browser_verified` quand sa sonde a abouti. Un
-    /// téléchargement ne réutilise le navigateur que pour cette même URL.
+    /// Chosen browser (yt-dlp identifier) and canonical URL for which it was
+    /// allowed; `browser_verified` when its probe succeeded. A download only
+    /// reuses the browser for this same URL.
     pub browser: Option<String>,
     pub browser_url: Option<String>,
     pub browser_verified: bool,
     pub browser_probe: Option<u64>,
-    /// « Autre profil » déplié dans le panneau navigateur (dossier ou chemin).
+    /// "Other profile" unfolded in the browser panel (folder or path).
     pub browser_advanced: bool,
-    /// Profil consenti (nom ou dossier validé) : la sonde et les
-    /// téléchargements de cette URL utilisent exactement cette source.
+    /// Allowed profile (validated name or folder): the probe and the downloads
+    /// of this URL use exactly this source.
     pub browser_profile: Option<crate::config::Private>,
-    /// Case « Toujours utiliser ce profil pour ce site ».
+    /// "Always use this profile for this site" box.
     pub browser_always: bool,
-    /// Sonde partie d'office avec le profil « Toujours » de ce site.
+    /// Probe started at once with the "Always" profile of this site.
     pub browser_auto: bool,
-    /// yt-dlp en retard (installé, dernière) après un échec ordinaire.
+    /// yt-dlp out of date (installed, latest) after an ordinary failure.
     pub ytdlp_update: Option<(String, String)>,
     pub freshness_job: Option<u64>,
-    /// Sonde à relancer quand la mise à jour de yt-dlp aura abouti.
+    /// Probe to run again once the update of yt-dlp has succeeded.
     pub retry_after_install: Option<String>,
 }
 
@@ -281,8 +281,8 @@ impl ImportDraft {
         serde_json::from_value(value.clone()).unwrap_or_default()
     }
 
-    /// Oublie le refus Instagram, le navigateur consenti et la mise à jour
-    /// proposée : ils ne valaient que pour l'adresse précédente.
+    /// Forgets the Instagram refusal, the allowed browser and the offered
+    /// update: they only held for the previous address.
     pub fn clear_link_recovery(&mut self) {
         self.login_required = false;
         self.login_hidden = false;
@@ -301,8 +301,8 @@ impl ImportDraft {
         serde_json::to_value(self).unwrap_or(Value::Null)
     }
 
-    /// Change de mode en oubliant l'autre source : un import ne part jamais
-    /// sur deux sources, et l'interface ne montre que le champ choisi.
+    /// Changes the mode and forgets the other source: an import never starts
+    /// from two sources, and the interface only shows the chosen field.
     pub fn set_mode(&mut self, mode: SourceMode) {
         self.mode = mode;
         self.clear_source();
@@ -332,9 +332,9 @@ impl ImportDraft {
     pub fn clear_prepared(&mut self) {
         self.prepared_key = None;
         self.clip_range = None;
-        // Une intention sans clip n'a plus rien à reprendre : la sélection a
-        // changé ou la préparation a été abandonnée. Un téléchargement direct
-        // en attente de sonde tombe avec elle.
+        // An intent without a clip has nothing left to resume: the selection
+        // has changed or the preparation was given up. A direct download
+        // waiting for its probe falls with it.
         self.pending = None;
         self.download_intent = None;
         self.phase = ImportPhase::Idle;
@@ -343,8 +343,8 @@ impl ImportDraft {
         self.cancel = None;
     }
 
-    /// Consomme l'intention si — et seulement si — elle appartient à cette
-    /// sonde. L'appelant vérifie en plus l'empreinte rendue par la préparation.
+    /// Consumes the intent if, and only if, it belongs to this probe. The
+    /// caller also checks the fingerprint returned by the preparation.
     pub fn take_pending(&mut self, job: u64) -> Option<ImportPending> {
         if self
             .pending
@@ -357,10 +357,10 @@ impl ImportDraft {
         }
     }
 
-    /// Consomme l'intention de téléchargement direct pour cette sonde. Un
-    /// résultat, même refusé par les gardes 40 Mo/plage, la consomme : un clic
-    /// ne produit jamais deux téléchargements. `url` est l'adresse courante du
-    /// brouillon ; une adresse changée ne rend rien.
+    /// Consumes the direct download intent for this probe. A result, even
+    /// refused by the 40 MB/range guards, consumes it: a click never gives two
+    /// downloads. `url` is the current address of the draft; a changed address
+    /// returns nothing.
     pub fn take_download_intent(&mut self, job: u64, url: Option<&str>) -> Option<UrlDownloadIntent> {
         if self
             .download_intent
@@ -374,14 +374,14 @@ impl ImportDraft {
     }
 }
 
-/// Secondes arrondies au millième, comme la plage visible (`trim_seconds`).
+/// Seconds rounded to the thousandth, like the visible range (`trim_seconds`).
 fn fingerprint_seconds(seconds: f64) -> String {
     format!("{:.3}", (seconds * 1000.).round() / 1000.)
 }
 
-/// Empreinte de ce qui produit un clip : type, source stagée ou URL et plage
-/// au millième. Deux sélections de même empreinte réutilisent le même clip ;
-/// toute autre différence impose une préparation.
+/// Fingerprint of what makes a clip: type, staged source or URL and range to
+/// the thousandth. Two selections with the same fingerprint reuse the same
+/// clip; any other difference requires a preparation.
 pub fn import_fingerprint(
     meme: bool,
     source_staged: Option<&str>,
@@ -398,8 +398,8 @@ pub fn import_fingerprint(
     )
 }
 
-/// Empreinte de l'écho `import_fields` du backend, relue avec la même règle.
-/// Un écho dont la source ou la plage diffère n'est pas le clip demandé.
+/// Fingerprint of the `import_fields` echo of the backend, read with the same
+/// rule. An echo whose source or range differs is not the requested clip.
 pub fn import_fields_fingerprint(meme: bool, fields: &Value) -> Option<String> {
     if fields["meme"].as_bool().unwrap_or(meme) != meme {
         return None;
@@ -424,13 +424,13 @@ pub const SOUND_NAME_LIMIT: usize = 60;
 pub const MEME_NAME_LIMIT: usize = 40;
 pub const SOUND_KEEP_ORIGINAL_BYTES: u64 = 1024 * 1024;
 pub const SOUND_INPUT_MAX_BYTES: u64 = 30 * 1024 * 1024;
-/// Tauri n'analyse/décode jamais une piste audio téléchargée de plus de
-/// 40 Mo (blow-up RAM de la forme d'onde). Le port applique la même borne au
-/// fichier réellement téléchargé et à l'estimation yt-dlp.
+/// A downloaded audio track of more than 40 MB is never analysed/decoded (the
+/// waveform would take too much RAM). The limit applies to the file really
+/// downloaded and to the yt-dlp estimate.
 pub const SOUND_URL_MAX_BYTES: u64 = 40 * 1024 * 1024;
-/// Au-delà de cinq minutes, Tauri exige une plage de téléchargement.
+/// Beyond five minutes, a download range is required.
 pub const URL_RANGE_THRESHOLD_SECONDS: f64 = 5. * 60.;
-/// Garde de téléchargement vidéo d'un mème, avant découpe locale.
+/// Download guard of the video of a meme, before the local cut.
 pub const MEME_URL_MAX_BYTES: u64 = 256 * 1024 * 1024;
 
 pub fn clip_limits(meme: bool) -> (f64, f64) {
@@ -465,8 +465,8 @@ pub(crate) fn parse_seconds(text: &str) -> Option<f64> {
     Some(total)
 }
 
-/// Valide la fenêtre **publiée** : minimum et maximum propres à la board,
-/// `end > start`, valeurs finies. Ne connaît pas la durée de la source (voir
+/// Validates the **published** window: minimum and maximum of the board, `end >
+/// start`, finite values. Does not know the duration of the source (see
 /// [`validate_clip_against_source`]).
 pub fn clip_range(start: &str, end: &str, meme: bool) -> Result<(f64, f64)> {
     let start = parse_seconds(start).context(t("gpui.ui.invalid_start_enter_seconds_or_mm_ss"))?;
@@ -490,7 +490,7 @@ pub fn clip_range(start: &str, end: &str, meme: bool) -> Result<(f64, f64)> {
     Ok((start, end))
 }
 
-/// La fenêtre publiée doit tenir dans la source analysée.
+/// The published window must fit in the analysed source.
 pub fn validate_clip_against_source(start: f64, end: f64, source_duration: f64) -> Result<()> {
     anyhow::ensure!(
         source_duration.is_finite() && source_duration > 0.,
@@ -503,8 +503,8 @@ pub fn validate_clip_against_source(start: f64, end: f64, source_duration: f64) 
     Ok(())
 }
 
-/// Fenêtre de **téléchargement** (source longue) : pas de minimum de clip, pas
-/// de plafond de 20 s/10 s, seulement l'ordre et la durée connue de la source.
+/// **Download** window (long source): no clip minimum, no 20 s/10 s limit, only
+/// the order and the known duration of the source.
 pub fn source_range(start: &str, end: &str, source_duration: f64) -> Result<(f64, f64)> {
     let start = parse_seconds(start).context(t("gpui.ui.invalid_start_enter_seconds_or_mm_ss"))?;
     let end = parse_seconds(end).context(t("gpui.ui.invalid_end_enter_seconds_or_mm_ss"))?;
@@ -516,20 +516,19 @@ pub fn source_range(start: &str, end: &str, source_duration: f64) -> Result<(f64
     Ok((start, end))
 }
 
-/// La découpe locale doit rester dans la plage de téléchargement annoncée.
+/// The local cut must stay in the announced download range.
 pub fn clip_inside_download(start: f64, end: f64, download: TimeRange) -> bool {
     start >= download.start - 1e-6 && end <= download.end + 1e-6
 }
 
-/// Tauri : une source de plus de cinq minutes exige une plage explicite, même
-/// si le port télécharge ensuite tout le média (aucun `--download-sections`).
+/// A source of more than five minutes requires an explicit range, even though
+/// the whole media is then downloaded (no `--download-sections`).
 pub fn url_needs_range(duration: f64) -> bool {
     duration.is_finite() && duration > URL_RANGE_THRESHOLD_SECONDS
 }
 
-/// Plage de téléchargement saisie dans la carte lien. `None` quand la source
-/// est courte et que les deux champs sont vides ; une seule borne ou une plage
-/// invalide est refusée.
+/// Download range typed in the link card. `None` when the source is short and
+/// both fields are empty; a single bound or an invalid range is refused.
 pub fn url_download_range(
     duration: f64,
     start: &str,
@@ -547,14 +546,14 @@ pub fn url_download_range(
     Ok(Some(TimeRange { start, end }))
 }
 
-/// La garde 40 Mo de Tauri s'applique à la piste audio téléchargée, pas au
-/// fichier local choisi (borne 30 Mo distincte, `SOUND_INPUT_MAX_BYTES`).
+/// The 40 MB guard applies to the downloaded audio track, not to the chosen
+/// local file (separate 30 MB limit, `SOUND_INPUT_MAX_BYTES`).
 pub fn url_sound_size_allowed(bytes: u64) -> bool {
     bytes <= SOUND_URL_MAX_BYTES
 }
 
-/// Taille estimée d'un format pour la fenêtre demandée (la source entière
-/// reste téléchargée ; l'estimation sert à annoncer le coût réel).
+/// Estimated size of a format for the requested window (the whole source is
+/// still downloaded; the estimate serves to announce the real cost).
 pub fn url_format_size(size: u64, duration: f64, range: Option<TimeRange>) -> u64 {
     match range {
         Some(range) if duration.is_finite() && duration > 0. => {
@@ -565,7 +564,7 @@ pub fn url_format_size(size: u64, duration: f64, range: Option<TimeRange>) -> u6
     }
 }
 
-/// Nom de fichier de la source stagée : titre nettoyé, extension conservée.
+/// File name of the staged source: cleaned title, kept extension.
 pub fn source_file_name(title: &str, extension: &str, meme: bool) -> String {
     let stem: String = title
         .chars()
@@ -585,8 +584,8 @@ pub fn is_full_window(start: f64, end: f64, source_duration: f64) -> bool {
     start <= 0.05 && (end - source_duration).abs() < 0.05
 }
 
-/// Règle Tauri : un clip déjà complet, court et léger garde ses octets et son
-/// format d'origine ; seul le reste est réencodé en Opus.
+/// A clip that is already complete, short and light keeps its bytes and its
+/// original format; only the rest is re-encoded to Opus.
 pub fn keep_original(
     full_window: bool,
     clip_seconds: f64,
@@ -600,8 +599,8 @@ pub fn keep_original(
         && source_bytes <= max_bytes
 }
 
-/// Nom publié : obligatoire pour un son comme pour un mème, jamais déduit
-/// du fichier ; la limite est refusée plutôt que tronquée en silence.
+/// Published name: mandatory for a sound as for a meme, never deduced from the
+/// file; beyond the limit it is refused rather than silently truncated.
 pub fn published_name(meme: bool, raw: &str) -> Result<String> {
     let trimmed = raw.trim();
     anyhow::ensure!(!trimmed.is_empty(), t("gpui.importNameRequired"));
@@ -641,19 +640,19 @@ pub(crate) fn create_private_folder(folder: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Étape d'un import de board depuis une URL. `Detect`/`Install`/`Probe` sont
-/// les mêmes que dans le chat ; `Download*` réutilise `ytdlp` et le module
-/// vidéo natif, jamais un second téléchargeur.
+/// Step of a board import from a URL. `Detect`/`Install`/`Probe` are the same
+/// as in the chat; `Download*` reuses `ytdlp` and the native video module,
+/// never a second downloader.
 #[derive(Clone, Debug)]
 pub enum BoardUrlStep {
     Detect,
     Install,
-    /// yt-dlp en retard sur la dernière version ? Ne bloque pas le dialogue.
+    /// Is yt-dlp behind the latest version? Does not block the dialog.
     Freshness,
     Probe {
         url: String,
     },
-    /// Sonde Instagram consentie d'un clic sur un navigateur, comme le chat.
+    /// Instagram probe allowed by a click on a browser, like the chat.
     ProbeBrowser {
         url: String,
         browser: crate::video_browser::BrowserAccess,
@@ -674,15 +673,15 @@ pub enum BoardUrlStep {
     },
 }
 
-/// Source téléchargée, encore possédée par le backend. Si l'interface ne
-/// l'adopte pas (fenêtre fermée, autre URL, autre job), le fichier stagé est
-/// supprimé : aucune réponse tardive ne remplace le brouillon courant.
+/// Downloaded source, still owned by the backend. When the interface does not
+/// adopt it (closed window, other URL, other job), the staged file is deleted:
+/// no late answer replaces the current draft.
 pub struct BoardSource {
     pub staged: PathBuf,
     pub name: String,
     pub title: String,
-    /// Adresse d'origine, conservée pour l'affichage et l'infobulle après
-    /// adoption ; le payload de préparation/publication n'en porte aucune.
+    /// Original address, kept for the display and the tooltip after the
+    /// adoption; the preparation/publication payload carries none.
     pub url: String,
     pub size: u64,
     pub mime: String,
@@ -705,10 +704,9 @@ impl Drop for BoardSource {
     }
 }
 
-/// Garde de provenance d'un fichier de travail : il possède le chemin dès
-/// avant l'écriture/copie/renommage et ne le rend qu'au propriétaire final
-/// (`BoardSource` ou brouillon). Tout `?` ou panique entre les deux laisse
-/// zéro fichier, y compris une copie partielle.
+/// Origin guard of a work file: it owns the path before the write/copy/rename
+/// and only gives it to the final owner (`BoardSource` or draft). Any `?` or
+/// panic between the two leaves no file, not even a partial copy.
 struct OwnedTemp {
     path: PathBuf,
     keep: bool,
@@ -723,7 +721,8 @@ impl OwnedTemp {
         &self.path
     }
 
-    /// Transfère la propriété au fichier retourné ; le garde ne supprime plus.
+    /// Transfers the ownership to the returned file; the guard no longer
+    /// deletes.
     fn keep(mut self) -> PathBuf {
         self.keep = true;
         std::mem::take(&mut self.path)
@@ -738,9 +737,9 @@ impl Drop for OwnedTemp {
     }
 }
 
-/// `remove_file` borné aux verrous transitoires de Windows (antivirus,
-/// indexeur). Sous Linux, unlink d'un fichier ouvert réussit et la boucle
-/// s'arrête au premier essai. Retourne `true` quand le chemin n'existe plus.
+/// `remove_file` limited to the transient locks of Windows (antivirus,
+/// indexer). On Linux, unlinking an open file succeeds and the loop stops at
+/// the first attempt. Returns `true` when the path no longer exists.
 fn remove_import_file(path: &Path) -> bool {
     for attempt in 0..3 {
         match std::fs::remove_file(path) {
@@ -760,17 +759,17 @@ fn remove_import_file(path: &Path) -> bool {
     false
 }
 
-/// Vrai seulement quand l'absence est **établie** : `NotFound`. Un refus de
-/// permission (ou toute autre erreur) ne prouve rien et ne doit jamais faire
-/// croire que le chemin a disparu.
+/// True only when the absence is **established**: `NotFound`. A permission
+/// refusal (or any other error) proves nothing and must never suggest that the
+/// path is gone.
 fn certainly_absent(path: &Path) -> bool {
     std::fs::symlink_metadata(path)
         .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
 }
 
-/// Même règle pour un dossier de travail privé, avec le même confinement :
-/// seul un dossier directement sous `cache/imports` peut être retiré, jamais
-/// le cache lui-même ni un dossier d'une autre instance.
+/// Same rule for a private work folder, with the same confinement: only a
+/// folder directly under `cache/imports` can be removed, never the cache itself
+/// nor a folder of another instance.
 fn remove_import_directory(folder: &Path, path: &Path) -> bool {
     let Ok(folder) = folder.canonicalize() else {
         return false;
@@ -800,20 +799,20 @@ fn remove_import_directory(folder: &Path, path: &Path) -> bool {
     false
 }
 
-/// Supprime un temporaire d'import **sans passer par la file d'actions** :
-/// utilisable pendant `Drop`, quand le backend a déjà fermé ses événements.
-/// Même confinement que `discard_import` : le chemin doit être un fichier de
-/// `cache/imports` (vignette dérivée du même nom comprise) ou un dossier de
-/// travail privé directement sous `cache/imports`. Retourne `true` quand tout
-/// a disparu ; un échec laisse la propriété à l'appelant.
+/// Deletes an import temporary **without going through the action queue**:
+/// usable during `Drop`, when the backend has already closed its events. Same
+/// confinement as `discard_import`: the path must be a file of `cache/imports`
+/// (derived thumbnail of the same name included) or a private work folder
+/// directly under `cache/imports`. Returns `true` when everything is gone; a
+/// failure leaves the ownership to the caller.
 pub(crate) fn discard_import_file_sync(folder: &Path, path: &str) -> bool {
     let candidate = Path::new(path);
     if candidate.is_dir() {
         return remove_import_directory(folder, candidate);
     }
     let Ok(path) = local_import_file(folder, path) else {
-        // Un chemin déjà absent est relâché ; un refus de permission ou un
-        // chemin hors dossier garde la responsabilité.
+        // A path already missing is released; a permission refusal or a path
+        // outside the folder keeps the responsibility.
         return certainly_absent(candidate);
     };
     let mut removed = true;
@@ -828,9 +827,9 @@ pub(crate) fn discard_import_file_sync(folder: &Path, path: &str) -> bool {
     removed & remove_import_file(&path)
 }
 
-/// Point d'observation des tests de préparation : permet de fermer le
-/// registre entre l'écriture réelle des fichiers et leur enregistrement, sans
-/// dépendre du temps. Compilé uniquement pour les tests.
+/// Observation point of the preparation tests: allows closing the registry
+/// between the real writing of the files and their recording, without depending
+/// on time. Compiled only for the tests.
 #[cfg(test)]
 pub(crate) mod prepare_probe {
     use crate::sync_ext::LockExt;
@@ -849,10 +848,10 @@ pub(crate) mod prepare_probe {
     }
 
     pub(crate) fn install(written: mpsc::Sender<PathBuf>, release: mpsc::Receiver<()>) {
-        *slot().lock().unwrap_or_else(|error| error.into_inner()) = Some(Probe { written, release });
+        *slot().lock_or_recover() = Some(Probe { written, release });
     }
 
-    /// Signale le dossier de travail au test et attend sa libération.
+    /// Signals the work folder to the test and waits to be released.
     pub(crate) fn reach(work: &Path) {
         let probe = slot().lock_or_recover().take();
         let Some(probe) = probe else { return };
@@ -861,10 +860,9 @@ pub(crate) mod prepare_probe {
     }
 }
 
-/// Chemins exacts créés par les imports de cette instance. `close` les
-/// supprime synchroniquement à la sortie ; un résultat tardif enregistré
-/// après la fermeture est supprimé au moment de son enregistrement. Aucun
-/// balayage de dossier : seuls les chemins enregistrés sont concernés.
+/// Exact paths created by the imports of this instance. `close` deletes them
+/// synchronously at exit; a late result recorded after the closing is deleted
+/// when it is recorded. No folder scan: only the recorded paths are concerned.
 pub(crate) struct ImportTemps {
     closed: AtomicBool,
     paths: std::sync::Mutex<HashSet<PathBuf>>,
@@ -878,35 +876,35 @@ impl ImportTemps {
         }
     }
 
-    /// Enregistre un fichier **après** son écriture. Retourne `false` quand la
-    /// fermeture a déjà commencé : le fichier a été supprimé, ou reste
-    /// enregistré (pour une fermeture ultérieure) quand la suppression a
-    /// échoué, et l'appelant ne doit rien envoyer à l'interface.
+    /// Records a file **after** it was written. Returns `false` when the
+    /// closing has already begun: the file was deleted, or stays recorded (for
+    /// a later closing) when the deletion failed, and the caller must send
+    /// nothing to the interface.
     pub(crate) fn register(&self, folder: &Path, path: &Path) -> bool {
         if self.closed.load(Ordering::Acquire) {
-            // Supprimer d'abord : un échec garde le chemin enregistré pour la
-            // prochaine fermeture au lieu de laisser un fichier orphelin.
+            // Delete first: a failure keeps the path recorded for the next
+            // closing instead of leaving an orphan file.
             self.discard_owned(folder, path);
             return false;
         }
         self.paths.lock_or_recover().insert(path.to_path_buf());
         if self.closed.load(Ordering::Acquire) {
-            // Croisement avec `close` : même règle, la suppression décide de
-            // la responsabilité, jamais l'ordre d'insertion.
+            // Crossing with `close`: same rule, the deletion decides the
+            // responsibility, never the insertion order.
             self.discard_owned(folder, path);
             return false;
         }
         true
     }
 
-    /// Le brouillon a supprimé le fichier lui-même : ne plus le posséder.
+    /// The draft deleted the file itself: no longer own it.
     pub(crate) fn forget(&self, path: &Path) {
         self.paths.lock_or_recover().remove(path);
     }
 
-    /// Supprime un chemin possédé et ne relâche la responsabilité que si le
-    /// fichier a disparu (suppression réussie ou `NotFound` certain). Un échec
-    /// le laisse (ou le remet) enregistré pour la prochaine fermeture.
+    /// Deletes an owned path and only releases the responsibility when the file
+    /// is gone (successful deletion or certain `NotFound`). A failure leaves it
+    /// (or puts it back) recorded for the next closing.
     pub(crate) fn discard_owned(&self, folder: &Path, path: &Path) {
         let gone = path
             .to_str()
@@ -919,30 +917,27 @@ impl ImportTemps {
         }
     }
 
-    /// Rollback des cibles déjà promues : chacune suit la règle de propriété
-    /// de `discard_owned` (une suppression refusée reste possédée).
+    /// Rollback of the targets already promoted: each one follows the ownership
+    /// rule of `discard_owned` (a refused deletion stays owned).
     fn rollback_promoted(&self, folder: &Path, promoted: &[PathBuf]) {
         for target in promoted {
             self.discard_owned(folder, target);
         }
     }
 
-    /// Vrai dès que la fermeture a commencé : une promotion ou un résultat
-    /// tardif doit alors être abandonné sans erreur pour l'interface.
+    /// True as soon as the closing has begun: a promotion or a late result must
+    /// then be given up without an error for the interface.
     pub(crate) fn is_closed(&self) -> bool {
         self.closed.load(Ordering::Acquire)
     }
 
-    /// Ferme le registre puis supprime tous les chemins encore possédés.
-    /// Un chemin dont la suppression échoue reste possédé (nouvel essai lors
-    /// d'un prochain `close`) et n'est pas compté comme supprimé.
+    /// Closes the registry then deletes all the paths still owned. A path whose
+    /// deletion fails stays owned (new attempt at a later `close`) and is not
+    /// counted as deleted.
     pub(crate) fn close(&self, folder: &Path) -> usize {
         self.closed.store(true, Ordering::Release);
         let paths: Vec<PathBuf> = {
-            let mut owned = self
-                .paths
-                .lock()
-                .unwrap_or_else(|error| error.into_inner());
+            let mut owned = self.paths.lock_or_recover();
             owned.drain().collect()
         };
         let mut removed = 0;
@@ -960,18 +955,15 @@ impl ImportTemps {
         removed
     }
 
-    /// Déplace un fichier du dossier de travail privé vers `cache/imports`
-    /// **sous le verrou du registre** : `close` ne peut pas vider les chemins
-    /// entre le contrôle de `closed` et le renommage. Retourne le chemin
-    /// final, désormais possédé, ou `None` si la fermeture a déjà commencé
-    /// (la source reste alors dans le dossier de travail, possédé lui aussi).
+    /// Moves a file from the private work folder to `cache/imports` **under the
+    /// registry lock**: `close` cannot empty the paths between the check of
+    /// `closed` and the rename. Returns the final path, now owned, or `None`
+    /// when the closing has already begun (the source then stays in the work
+    /// folder, owned too).
     pub(crate) fn promote(&self, folder: &Path, path: &Path) -> Option<PathBuf> {
         let name = path.file_name()?;
         let target = folder.join(name);
-        let mut owned = self
-            .paths
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
+        let mut owned = self.paths.lock_or_recover();
         if self.closed.load(Ordering::Acquire) {
             return None;
         }
@@ -990,8 +982,8 @@ pub enum BoardUrlOutcome {
     Source(BoardSource),
 }
 
-/// Copie la source choisie dans `cache/imports/source-<uuid>.<ext>` en 0600.
-/// L'original de l'utilisateur n'est jamais déplacé ni supprimé.
+/// Copies the chosen source to `cache/imports/source-<uuid>.<ext>` in 0600. The
+/// original of the user is never moved nor deleted.
 pub fn stage_source(folder: &Path, original: &Path) -> Result<PathBuf> {
     create_private_folder(folder)?;
     let extension = original
@@ -1024,8 +1016,8 @@ pub fn stage_source(folder: &Path, original: &Path) -> Result<PathBuf> {
     Ok(staged.keep())
 }
 
-/// Un chemin de travail du profil : soit un clip préparé, soit une source
-/// stagée. Refuse tout fichier hors de `cache/imports`.
+/// A work path of the profile: either a prepared clip or a staged source.
+/// Refuses any file outside `cache/imports`.
 pub fn local_import_file(folder: &Path, path: &str) -> Result<PathBuf> {
     let path = PathBuf::from(path).canonicalize()?;
     anyhow::ensure!(
@@ -1035,10 +1027,13 @@ pub fn local_import_file(folder: &Path, path: &str) -> Result<PathBuf> {
     Ok(path)
 }
 
-/// Télécharge la piste audio entière (yt-dlp sans option ffmpeg), applique la
-/// garde 40 Mo sur le fichier réel, puis découpe la plage demandée avec le
-/// module natif. Aucun `--download-sections` : le coût est le téléchargement
-/// complet, jamais une section réseau.
+/// Phase and percentage of a linked download.
+type UrlProgress = Arc<dyn Fn(&'static str, u64) + Send + Sync>;
+
+/// Downloads the whole audio track (yt-dlp without an ffmpeg option), applies
+/// the 40 MB guard to the real file, then cuts the requested range with the
+/// native module. No `--download-sections`: the cost is the complete download,
+/// never a network section.
 #[allow(clippy::too_many_arguments)]
 fn download_audio_source(
     job: &MediaJob,
@@ -1131,9 +1126,9 @@ fn download_audio_source(
     })
 }
 
-/// Télécharge une vidéo de mème en réutilisant l'orchestration du chat
-/// (`chat_video::download` : formats yt-dlp, assemblage et découpe par le
-/// module natif), puis déplace la source dans `cache/imports` pour la board.
+/// Downloads the video of a meme by reusing the orchestration of the chat
+/// (`chat_video::download`: yt-dlp formats, assembly and cut by the native
+/// module), then moves the source to `cache/imports` for the board.
 fn download_video_source(
     job: &MediaJob,
     directory: &Path,
@@ -1179,10 +1174,10 @@ fn download_video_source(
     adopt_video_source(job, folder, &file, title, url)
 }
 
-/// Déplace (ou copie) la source déjà téléchargée dans `cache/imports`, la
-/// sonde puis la transfère à `BoardSource`. Les deux gardes de provenance sont
-/// armés avant le renommage/copie : un échec de sonde, une copie partielle ou
-/// une annulation ne laisse aucun `source-*` ni la source adoptée du chat.
+/// Moves (or copies) the source already downloaded to `cache/imports`, probes
+/// it then hands it to `BoardSource`. Both origin guards are armed before the
+/// rename/copy: a failed probe, a partial copy or a cancellation leaves neither
+/// a `source-*` file nor the source adopted from the chat.
 fn adopt_video_source(
     job: &MediaJob,
     folder: &Path,
@@ -1224,19 +1219,18 @@ fn adopt_video_source(
 }
 
 impl Backend {
-    /// Ferme le registre des temporaires d'import : chemins exacts supprimés
-    /// synchroniquement, sans dispatch d'action. Appelé par `shutdown`.
+    /// Closes the registry of the import temporaries: exact paths deleted
+    /// synchronously, without an action dispatch. Called by `shutdown`.
     pub(crate) fn close_import_temps(&self) -> usize {
         self.import_temps
             .close(&self.directory.join("cache/imports"))
     }
 
-    /// Sonde une copie déjà enregistrée. En cas d'échec (erreur de sonde ou
-    /// tâche de sonde interrompue), le nettoyage suit la règle de propriété
-    /// du registre, jamais l'ordre « oublier puis supprimer » : la copie est
-    /// d'abord supprimée, hors du thread async, et la responsabilité n'est
-    /// relâchée que si elle a réellement disparu. L'erreur rendue reste celle
-    /// de la sonde.
+    /// Probes a copy already recorded. On a failure (probe error or interrupted
+    /// probe task), the cleanup follows the ownership rule of the registry,
+    /// never the order "forget then delete": the copy is deleted first, outside
+    /// the async thread, and the responsibility is only released when it is
+    /// really gone. The returned error stays that of the probe.
     async fn probe_registered_staged(
         &self,
         job: MediaJob,
@@ -1249,8 +1243,8 @@ impl Backend {
             Ok(Err(error)) => error,
             Err(error) => error.into(),
         };
-        // Supprimer d'abord : le registre ne relâche la copie que si elle a
-        // réellement disparu (un refus la laisse possédée pour la fermeture).
+        // Delete first: the registry only releases the copy when it is really
+        // gone (a refusal leaves it owned for the closing).
         let temps = self.import_temps.clone();
         let folder = folder.to_path_buf();
         let staged = staged.to_path_buf();
@@ -1312,8 +1306,8 @@ impl Backend {
                 anyhow::ensure!(size <= SOUND_INPUT_MAX_BYTES, t("gpui.importSourceTooLarge"));
             }
             let staged = stage_source(&folder, &path)?;
-            // Registre de fermeture : si l'application s'arrête entre la copie
-            // et l'envoi, le fichier est déjà possédé et sera supprimé.
+            // Closing registry: when the application stops between the copy and
+            // the sending, the file is already owned and will be deleted.
             if !self.import_temps.register(&folder, &staged) {
                 return Ok(());
             }
@@ -1355,9 +1349,8 @@ impl Backend {
                 .await?;
             return Ok(());
         }
-        // Préparation : une seule source, choisie par le mode. Un fichier en
-        // mode lien (ou l'inverse) est une erreur explicite, jamais une
-        // priorité silencieuse.
+        // Preparation: a single source, chosen by the mode. A file in link mode
+        // (or the reverse) is an explicit error, never a silent priority.
         let mode = text("mode");
         let staged = text("source_staged");
         let url = text("url");
@@ -1370,10 +1363,10 @@ impl Backend {
         let (start, end) = clip_range(&text("start"), &text("end"), meme)?;
         let clip_seconds = end - start;
         create_private_folder(&folder)?;
-        // Tout ce que `prepare` écrit (téléchargement préparatoire, `.part`
-        // natifs, clip et vignette) vit dans un dossier de travail privé
-        // possédé **avant la première écriture**. Une fermeture pendant la
-        // conversion le retire sans connaître les noms des sorties.
+        // Everything `prepare` writes (preparatory download, native `.part`
+        // files, clip and thumbnail) lives in a private work folder owned
+        // **before the first write**. A closing during the conversion removes
+        // it without knowing the names of the outputs.
         let work = tempfile::Builder::new()
             .prefix("prepare-")
             .tempdir_in(&folder)?;
@@ -1397,7 +1390,8 @@ impl Backend {
                 std::fs::create_dir_all(&directory)?;
                 let module = crate::video_loader::available()
                     .context(t("gpui.ui.native_video_module_required"))?;
-                let source = if meme {
+
+                if meme {
                     // yt-dlp only writes the streams; the native module joins
                     // them (no download-side cut, no external program).
                     let streams = crate::ytdlp::media(
@@ -1436,8 +1430,7 @@ impl Backend {
                         "256M",
                         None,
                     )?
-                };
-                source
+                }
             } else {
                 local_import_file(&folder_worker, &staged)?
             };
@@ -1530,8 +1523,8 @@ impl Backend {
                     SOUND_KEEP_ORIGINAL_BYTES,
                 );
                 if kept_original {
-                    // Tauri garde le fichier d'origine quand la fenêtre le
-                    // couvre entièrement, qu'il dure <= 20 s et pèse <= 1 Mio.
+                    // The original file is kept when the window covers it
+                    // entirely, it lasts <= 20 s and weighs <= 1 MiB.
                     let bytes = std::fs::read(&source)?;
                     crate::config::private_write(&sound_output, &bytes)?;
                     let mut info = probe(&job, &sound_output)?;
@@ -1570,7 +1563,7 @@ impl Backend {
                 Ok(info)
             })();
             if let Err(error) = &convert {
-                // Une annulation ou un échec ne laisse pas de sortie partielle.
+                // A cancellation or a failure leaves no partial output.
                 if !meme {
                     let _ = std::fs::remove_file(&sound_output);
                 }
@@ -1581,15 +1574,14 @@ impl Backend {
             convert
         })
         .await;
-        // Le dossier de travail est possédé depuis avant l'écriture : un
-        // échec le retire, et s'il résiste il reste au registre pour la
-        // fermeture (jamais compté comme supprimé).
+        // The work folder has been owned since before the write: a failure
+        // removes it, and when it resists it stays in the registry until the
+        // closing (never counted as deleted).
         let discard_work = |this: &Self| {
-            if let Some(text) = work_path.to_str() {
-                if discard_import_file_sync(&folder, text) {
+            if let Some(text) = work_path.to_str()
+                && discard_import_file_sync(&folder, text) {
                     this.import_temps.forget(&work_path);
                 }
-            }
         };
         let mut prepared = match outcome {
             Ok(Ok(value)) => value,
@@ -1602,9 +1594,9 @@ impl Backend {
                 return Err(error.into());
             }
         };
-        // Promotion sous le verrou du registre : la fermeture ne peut pas
-        // passer entre le contrôle de `closed` et le renommage. Un refus
-        // laisse les sorties dans le dossier de travail, déjà possédé.
+        // Promotion under the registry lock: the closing cannot slip between
+        // the check of `closed` and the rename. A refusal leaves the outputs in
+        // the work folder, already owned.
         let mut promoted: Vec<PathBuf> = Vec::new();
         for key in ["file", "thumbnail"] {
             let Some(source) = prepared[key].as_str().map(PathBuf::from) else {
@@ -1628,12 +1620,12 @@ impl Backend {
                 }
             }
         }
-        // Le dossier de travail ne porte plus que le téléchargement
-        // préparatoire et les `.part` : il part maintenant, sinon la
-        // fermeture le possède encore.
+        // The work folder only holds the preparatory download and the `.part`
+        // files now: it goes at once, otherwise the closing still owns it.
         discard_work(self);
-        // Clip préparé et vignette sont possédés dès leur écriture : une
-        // fermeture pendant l'envoi les retire au lieu de les laisser.
+        // The prepared clip and the thumbnail are owned as soon as they are
+        // written: a closing during the sending removes them instead of leaving
+        // them.
         let mut owned = true;
         for key in ["file", "thumbnail"] {
             if let Some(path) = prepared[key].as_str() {
@@ -1647,9 +1639,9 @@ impl Backend {
         Ok(())
     }
 
-    /// Orchestration URL d'un board : mêmes étapes que le chat pour
-    /// détecter/installer/analyser, puis téléchargement borné et source stagée
-    /// possédée par le backend jusqu'à adoption par l'interface.
+    /// URL orchestration of a board: same steps as the chat to
+    /// detect/install/analyse, then a bounded download and a staged source
+    /// owned by the backend until the interface adopts it.
     pub(crate) async fn board_url(
         &self,
         id: u64,
@@ -1705,41 +1697,20 @@ impl Backend {
                     range,
                     browser,
                 } => {
-                    anyhow::ensure!(
-                        reqwest::Url::parse(&url)
-                            .is_ok_and(|parsed| matches!(parsed.scheme(), "http" | "https")),
-                        t("gpui.ui.an_http_or_https_address_is_required")
-                    );
-                    let job = MediaJob::reserve(format!("gpui-native-{id}"))
-                        .map_err(anyhow::Error::msg)?;
-                    let folder = self.directory.join("cache/imports");
                     let executable = crate::tools::resolve("yt-dlp");
-                    let progress_events = tx.clone();
-                    let temps = self.import_temps.clone();
-                    let source = tokio::task::spawn_blocking(move || {
-                        let source = download_audio_source(
-                            &job,
-                            &folder,
+                    self.download_board_source(id, url, move |job, folder, url, progress| {
+                        download_audio_source(
+                            job,
+                            folder,
                             &executable,
-                            &url,
+                            url,
                             &title,
                             range,
                             browser.as_ref(),
-                            move |phase, percent| {
-                                let _ = progress_events.try_send(Event::BoardUrlProgress {
-                                    id,
-                                    phase,
-                                    percent,
-                                });
-                            },
-                        )?;
-                        if !temps.register(&folder, &source.staged) {
-                            anyhow::bail!("import interrupted by application shutdown");
-                        }
-                        Ok::<BoardSource, anyhow::Error>(source)
+                            move |phase, percent| progress(phase, percent),
+                        )
                     })
-                    .await??;
-                    Ok(BoardUrlOutcome::Source(source))
+                    .await
                 }
                 BoardUrlStep::DownloadVideo {
                     url,
@@ -1749,46 +1720,25 @@ impl Backend {
                     duration,
                     browser,
                 } => {
-                    anyhow::ensure!(
-                        reqwest::Url::parse(&url)
-                            .is_ok_and(|parsed| matches!(parsed.scheme(), "http" | "https")),
-                        t("gpui.ui.an_http_or_https_address_is_required")
-                    );
-                    let job = MediaJob::reserve(format!("gpui-native-{id}"))
-                        .map_err(anyhow::Error::msg)?;
-                    let folder = self.directory.join("cache/imports");
                     let directory = self.directory.clone();
                     let executable = crate::tools::resolve("yt-dlp");
-                    let progress_events = tx.clone();
-                    let temps = self.import_temps.clone();
-                    let source = tokio::task::spawn_blocking(move || {
-                        let source = download_video_source(
-                            &job,
+                    self.download_board_source(id, url, move |job, folder, url, progress| {
+                        download_video_source(
+                            job,
                             &directory,
-                            &folder,
+                            folder,
                             &executable,
                             owner,
-                            &url,
+                            url,
                             height,
                             range,
                             &title,
                             duration,
                             browser,
-                            move |phase, percent| {
-                                let _ = progress_events.try_send(Event::BoardUrlProgress {
-                                    id,
-                                    phase,
-                                    percent,
-                                });
-                            },
-                        )?;
-                        if !temps.register(&folder, &source.staged) {
-                            anyhow::bail!("import interrupted by application shutdown");
-                        }
-                        Ok::<BoardSource, anyhow::Error>(source)
+                            move |phase, percent| progress(phase, percent),
+                        )
                     })
-                    .await??;
-                    Ok(BoardUrlOutcome::Source(source))
+                    .await
                 }
             }
         }
@@ -1802,6 +1752,36 @@ impl Backend {
         Ok(())
     }
 
+    /// Fetches a linked sound or video into the import folder, away from the
+    /// asynchronous threads, and records it so that closing Sion removes it.
+    async fn download_board_source(
+        &self,
+        id: u64,
+        url: String,
+        download: impl FnOnce(&MediaJob, &Path, &str, UrlProgress) -> Result<BoardSource> + Send + 'static,
+    ) -> Result<BoardUrlOutcome> {
+        anyhow::ensure!(
+            reqwest::Url::parse(&url).is_ok_and(|parsed| matches!(parsed.scheme(), "http" | "https")),
+            t("gpui.ui.an_http_or_https_address_is_required")
+        );
+        let job = MediaJob::reserve(format!("gpui-native-{id}")).map_err(anyhow::Error::msg)?;
+        let folder = self.directory.join("cache/imports");
+        let events = self.events.clone();
+        let temps = self.import_temps.clone();
+        let source = tokio::task::spawn_blocking(move || {
+            let progress = move |phase, percent| {
+                let _ = events.try_send(Event::BoardUrlProgress { id, phase, percent });
+            };
+            let source = download(&job, &folder, &url, Arc::new(progress))?;
+            if !temps.register(&folder, &source.staged) {
+                anyhow::bail!("import interrupted by application shutdown");
+            }
+            Ok(source)
+        })
+        .await??;
+        Ok(BoardUrlOutcome::Source(source))
+    }
+
     pub(super) fn import_path(&self, path: &str) -> Result<PathBuf> {
         local_import_file(&self.directory.join("cache/imports"), path)
     }
@@ -1812,9 +1792,9 @@ impl Backend {
         let Ok(path) = self.import_path(&text) else {
             return;
         };
-        // Supprimer d'abord, oublier seulement si le chemin n'existe plus :
-        // un échec (verrou Windows, antivirus) garde la propriété pour la
-        // fermeture au lieu de la perdre sur une suppression non aboutie.
+        // Delete first, only forget when the path no longer exists: a failure
+        // (Windows lock, antivirus) keeps the ownership for the closing instead
+        // of losing it on an unfinished deletion.
         let folder = self.directory.join("cache/imports");
         let removed = {
             let folder = folder.clone();
@@ -1824,8 +1804,8 @@ impl Backend {
                 .unwrap_or(false)
         };
         if removed {
-            // Les deux formes du chemin : le registre stocke le chemin
-            // construit et `import_path` le canonique.
+            // Both forms of the path: the registry stores the built path and
+            // `import_path` the canonical one.
             self.import_temps.forget(Path::new(&text));
             self.import_temps.forget(&path);
         }
@@ -1863,9 +1843,9 @@ impl Backend {
             );
             duration
         } else {
-            // Le son se juge sur sa durée audible : l'enveloppe du conteneur
-            // dépasse la coupe demandée de quelques millisecondes et faisait
-            // refuser un extrait de exactement 20 s par le cœur (`> 20 000`).
+            // The sound is judged on its audible duration: the container
+            // exceeds the requested cut by a few milliseconds and would have
+            // the core refuse an excerpt of exactly 20 s (`> 20,000`).
             let check = path.clone();
             tokio::task::spawn_blocking(move || sound_publish_duration(&check)).await??
         };
@@ -1948,8 +1928,8 @@ impl Backend {
         if let Some(staged) = fields["source_staged"].as_str() {
             self.discard_import(Path::new(staged)).await;
         }
-        // La publication Matrix a réussi : un rafraîchissement raté ne doit
-        // pas rouvrir l'erreur sur un fichier déjà supprimé.
+        // The Matrix publication succeeded: a failed refresh must not bring the
+        // error back on a file already deleted.
         if let Err(error) = self.load_boards(board.map(str::to_owned)).await {
             log::warn!("[Sion][boards] rafraîchissement après publication : {error}");
         }
@@ -1965,23 +1945,9 @@ impl Backend {
 mod tests {
     use super::*;
 
-    /// WAV mono 16 bits d'une seconde, suffisant pour une vraie conversion.
+    /// One second of silence.
     fn sample_wav() -> Vec<u8> {
-        let sample_bytes = 48000u32 * 2;
-        let mut bytes = Vec::from(&b"RIFF"[..]);
-        bytes.extend((36 + sample_bytes).to_le_bytes());
-        bytes.extend(b"WAVEfmt ");
-        bytes.extend(16u32.to_le_bytes());
-        bytes.extend(1u16.to_le_bytes());
-        bytes.extend(1u16.to_le_bytes());
-        bytes.extend(48000u32.to_le_bytes());
-        bytes.extend(96000u32.to_le_bytes());
-        bytes.extend(2u16.to_le_bytes());
-        bytes.extend(16u16.to_le_bytes());
-        bytes.extend(b"data");
-        bytes.extend(sample_bytes.to_le_bytes());
-        bytes.resize(44 + sample_bytes as usize, 0);
-        bytes
+        crate::test_support::wav(48_000, 1, 1., |_, _| 0.)
     }
 
     #[test]
@@ -2012,7 +1978,7 @@ mod tests {
 
     #[test]
     fn the_download_range_is_not_the_clip_range() {
-        // Une plage de téléchargement peut couvrir une heure, la découpe non.
+        // A download range may cover an hour, the cut may not.
         assert_eq!(source_range("0", "1:00:00", 3600.).unwrap(), (0., 3600.));
         assert!(source_range("30:00", "20:00", 3600.).is_err());
         assert!(source_range("0", "1:00:01", 3600.).is_err());
@@ -2043,8 +2009,8 @@ mod tests {
             }
         );
         assert!(url_download_range(900., "0", "16:00", true).is_err());
-        // Une source courte n'a pas de plage imposée mais une plage saisie
-        // reste validée contre sa durée.
+        // A short source has no mandatory range, but a typed one is still
+        // validated against its duration.
         assert_eq!(url_download_range(100., "", "", false).unwrap(), None);
         assert!(url_download_range(100., "0", "101", false).is_err());
     }
@@ -2053,7 +2019,7 @@ mod tests {
     fn the_sound_guard_is_forty_megabytes_on_the_downloaded_track() {
         assert!(url_sound_size_allowed(SOUND_URL_MAX_BYTES));
         assert!(!url_sound_size_allowed(SOUND_URL_MAX_BYTES + 1));
-        // La borne locale reste celle du fichier choisi, 30 Mo.
+        // The local limit stays that of the chosen file, 30 MB.
         assert_ne!(SOUND_URL_MAX_BYTES, SOUND_INPUT_MAX_BYTES);
         assert_eq!(SOUND_INPUT_MAX_BYTES, 30 * 1024 * 1024);
     }
@@ -2070,35 +2036,14 @@ mod tests {
         assert_eq!(source_file_name("   ", "ogg", false), "audio.ogg");
     }
 
-    /// WAV mono 16 bits 48 kHz de `seconds` secondes, ton audible : la
-    /// conversion native travaille sur un vrai flux, pas des octets factices.
+    /// A sound the native conversion can really work on.
     fn tone_wav(seconds: f64) -> Vec<u8> {
-        let rate = 48_000u32;
-        let frames = (seconds.max(0.1) * f64::from(rate)).round() as u32;
-        let data = frames * 2;
-        let mut bytes = Vec::with_capacity(44 + data as usize);
-        bytes.extend_from_slice(b"RIFF");
-        bytes.extend_from_slice(&(36 + data).to_le_bytes());
-        bytes.extend_from_slice(b"WAVEfmt ");
-        bytes.extend_from_slice(&16u32.to_le_bytes());
-        bytes.extend_from_slice(&1u16.to_le_bytes());
-        bytes.extend_from_slice(&1u16.to_le_bytes());
-        bytes.extend_from_slice(&rate.to_le_bytes());
-        bytes.extend_from_slice(&(rate * 2).to_le_bytes());
-        bytes.extend_from_slice(&2u16.to_le_bytes());
-        bytes.extend_from_slice(&16u16.to_le_bytes());
-        bytes.extend_from_slice(b"data");
-        bytes.extend_from_slice(&data.to_le_bytes());
-        for index in 0..frames {
-            let time = f64::from(index) / f64::from(rate);
-            let sample = (0.5 * (std::f64::consts::TAU * 330.0 * time).sin() * 30_000.0) as i16;
-            bytes.extend_from_slice(&sample.to_le_bytes());
-        }
-        bytes
+        use crate::test_support::{tone, wav};
+        wav(48_000, 1, seconds.max(0.1), |time, _| tone(330., 0.45, time))
     }
 
-    /// Vraie conversion, puis la valeur exacte que `publish_import` transmet au
-    /// cœur (`ajouter_son_dans`) pour un son.
+    /// Real conversion, then the exact value that `publish_import` gives to the
+    /// core (`ajouter_son_dans`) for a sound.
     #[test]
     fn a_twenty_second_sound_is_published_with_its_audible_duration() {
         let directory = tempfile::tempdir().unwrap();
@@ -2115,9 +2060,9 @@ mod tests {
         };
         let exact = cut("exact.ogg", 0, 20_000);
         let container = module.info(&exact).unwrap().duration_ms as i64;
-        // Reproduction du défaut : l'enveloppe du conteneur dépasse la coupe
-        // demandée (pre-skip Opus) et c'est cette valeur que `publish`
-        // transmettait au cœur, qui refuse tout > 20 000 ms.
+        // The container exceeds the requested cut (Opus pre-skip): giving this
+        // value to the core would be refused, since it rejects anything >
+        // 20,000 ms.
         assert!(
             (20_000..20_100).contains(&container),
             "enveloppe du conteneur : {container} ms"
@@ -2126,20 +2071,20 @@ mod tests {
             sound_publish_duration(&exact).expect("un extrait de 20,000 s pile est publiable");
         assert!(published <= 20_000, "durée transmise : {published} ms");
         assert!(published >= 19_990, "durée audible perdue : {published} ms");
-        // Source déplacée : même coupe de 20 s, même limite.
+        // Moved source: same 20 s cut, same limit.
         let moved = cut("moved.ogg", 2_500, 20_000);
         let published = sound_publish_duration(&moved).expect("extrait déplacé de 20 s");
         assert!(
             (19_990..=20_000).contains(&published),
             "déplacé : {published} ms"
         );
-        // Un son réellement plus long reste refusé.
+        // A sound that is really longer is still refused.
         let longer = cut("longer.ogg", 0, 21_000);
         assert!(
             sound_publish_duration(&longer).is_err(),
             "21 s acceptées par la limite"
         );
-        // Court : la mesure suit la coupe, pas une constante.
+        // Short: the measure follows the cut, not a constant.
         let short = cut("short.ogg", 5_000, 3_000);
         let published = sound_publish_duration(&short).unwrap();
         assert!((2_990..=3_010).contains(&published), "court : {published} ms");
@@ -2246,36 +2191,17 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn url_sound_import_downloads_then_cuts_with_the_native_encoder() {
-        use crate::config::Preferences;
-        use std::os::unix::fs::PermissionsExt;
         let directory = tempfile::tempdir().unwrap();
-        let bin = directory.path().join("yt-dlp.py");
-        std::fs::write(
-            &bin,
-            include_str!("../../build-scripts/fixtures/chat-video-ytdlp.py"),
-        )
-        .unwrap();
-        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o700)).unwrap();
-        let fixtures =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../crates/sion-video/tests/fixtures");
-        let log = directory.path().join("calls.jsonl");
-        std::fs::write(
-            bin.with_extension("json"),
+        use crate::test_support::{fake_downloader, video_fixture};
+        let (bin, log) = fake_downloader(
+            directory.path(),
             json!({
-                "video": fixtures.join("fixture-video-h264-short-gop.mp4"),
-                "audio": fixtures.join("fixture-audio-aac.m4a"),
-                "log": log,
-            })
-            .to_string(),
-        )
-        .unwrap();
+                "video": video_fixture("fixture-video-h264-short-gop.mp4"),
+                "audio": video_fixture("fixture-audio-aac.m4a"),
+            }),
+        );
         crate::tools::set("yt-dlp", bin.to_string_lossy().into_owned());
-        let (backend, events) = Backend::with_vault(
-            directory.path().into(),
-            &Preferences::default(),
-            std::sync::Arc::new(sion_matrix::CoffreMemoire::refusant()),
-        )
-        .unwrap();
+        let (backend, events) = crate::test_support::backend(directory.path());
         // `with_vault` configures the tool paths from the preferences.
         crate::tools::set("yt-dlp", bin.to_string_lossy().into_owned());
         backend.runtime.block_on(async {
@@ -2331,38 +2257,19 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn board_url_audio_reuses_the_chat_probe_and_downloads_then_cuts() {
-        use crate::config::Preferences;
-        use std::os::unix::fs::PermissionsExt;
         let directory = tempfile::tempdir().unwrap();
-        let bin = directory.path().join("yt-dlp.py");
-        std::fs::write(
-            &bin,
-            include_str!("../../build-scripts/fixtures/chat-video-ytdlp.py"),
-        )
-        .unwrap();
-        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o700)).unwrap();
-        let fixtures =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../crates/sion-video/tests/fixtures");
+        use crate::test_support::{fake_downloader, video_fixture};
         let media = Path::new(env!("CARGO_MANIFEST_DIR")).join("../build-scripts/fixtures/media");
-        let log = directory.path().join("calls.jsonl");
-        std::fs::write(
-            bin.with_extension("json"),
+        let (bin, log) = fake_downloader(
+            directory.path(),
             json!({
-                "video": fixtures.join("fixture-video-h264-short-gop.mp4"),
-                "combined": fixtures.join("fixture-av.mp4"),
+                "video": video_fixture("fixture-video-h264-short-gop.mp4"),
+                "combined": video_fixture("fixture-av.mp4"),
                 "audio": media.join("tone-4s.m4a"),
                 "long_audio": media.join("tone-40s.m4a"),
-                "log": log,
-            })
-            .to_string(),
-        )
-        .unwrap();
-        let (backend, events) = Backend::with_vault(
-            directory.path().into(),
-            &Preferences::default(),
-            std::sync::Arc::new(sion_matrix::CoffreMemoire::refusant()),
-        )
-        .unwrap();
+            }),
+        );
+        let (backend, events) = crate::test_support::backend(directory.path());
         crate::tools::set("yt-dlp", bin.to_string_lossy().into_owned());
         async fn next_url(
             events: &async_channel::Receiver<Event>,
@@ -2434,8 +2341,8 @@ mod tests {
                     0o600
                 );
             }
-            // Réponse non adoptée (fenêtre fermée, autre job) : le fichier
-            // stagé disparaît, aucune source périmée ne traîne.
+            // Answer not adopted (closed window, other job): the staged file
+            // disappears, no stale source is left.
             drop(source);
             assert!(!staged.exists(), "une source non adoptée doit être supprimée");
 
@@ -2484,30 +2391,11 @@ mod tests {
 
     #[test]
     fn converts_an_excerpt_without_changing_the_original() {
-        use crate::config::Preferences;
         let directory = tempfile::tempdir().unwrap();
         let original = directory.path().join("original.wav");
-        let sample_bytes = 48000u32 * 2;
-        let mut bytes = Vec::from(&b"RIFF"[..]);
-        bytes.extend((36 + sample_bytes).to_le_bytes());
-        bytes.extend(b"WAVEfmt ");
-        bytes.extend(16u32.to_le_bytes());
-        bytes.extend(1u16.to_le_bytes());
-        bytes.extend(1u16.to_le_bytes());
-        bytes.extend(48000u32.to_le_bytes());
-        bytes.extend(96000u32.to_le_bytes());
-        bytes.extend(2u16.to_le_bytes());
-        bytes.extend(16u16.to_le_bytes());
-        bytes.extend(b"data");
-        bytes.extend(sample_bytes.to_le_bytes());
-        bytes.resize(44 + sample_bytes as usize, 0);
+        let bytes = sample_wav();
         std::fs::write(&original, &bytes).unwrap();
-        let (backend, events) = Backend::with_vault(
-            directory.path().into(),
-            &Preferences::default(),
-            std::sync::Arc::new(sion_matrix::CoffreMemoire::refusant()),
-        )
-        .unwrap();
+        let (backend, events) = crate::test_support::backend(directory.path());
         backend.runtime.block_on(async {
             let staged = stage_source(&backend.directory.join("cache/imports"), &original).unwrap();
             backend.media_import(51, "prepare", json!({ "mode": "file", "source_staged": staged, "url": "", "start": "0.1", "end": "0.6", "name": "Extrait test", "meme": false }), None).await.unwrap();
@@ -2526,9 +2414,9 @@ mod tests {
         });
     }
 
-    /// Un garde de provenance « possède » le fichier tant que le propriétaire
-    /// final ne l'a pas adopté : tout échec entre la création et le transfert
-    /// doit laisser zéro fichier, une adoption doit le conserver.
+    /// An origin guard "owns" the file until the final owner adopts it: any
+    /// failure between the creation and the transfer must leave no file, an
+    /// adoption must keep it.
     #[test]
     fn a_provenance_guard_removes_until_the_owner_adopts() {
         let directory = tempfile::tempdir().unwrap();
@@ -2548,9 +2436,8 @@ mod tests {
         assert!(path.exists(), "le propriétaire final garde le fichier");
     }
 
-    /// Fenêtre P2 : la source adoptée depuis le chat est renommée/copiée puis
-    /// sondée. Une sonde en erreur ne doit laisser ni `source-*` stagée ni
-    /// fichier partiel ; avant le garde, le `source-*` restait orphelin.
+    /// The source adopted from the chat is renamed/copied then probed. A failed
+    /// probe must leave neither a staged `source-*` nor a partial file.
     #[test]
     fn a_failed_video_probe_leaves_no_staged_source() {
         let directory = tempfile::tempdir().unwrap();
@@ -2571,10 +2458,9 @@ mod tests {
         assert!(!adopted.exists(), "la source adoptée est rendue au garde");
     }
 
-    /// Le registre de fermeture ne supprime que les chemins exacts qu'il a
-    /// enregistrés : sentinelle d'une autre instance et original hors dossier
-    /// survivent. Un résultat tardif enregistré après la fermeture est refusé
-    /// et immédiatement supprimé.
+    /// The closing registry only deletes the exact paths it recorded: the
+    /// sentinel of another instance and an original outside the folder survive.
+    /// A late result recorded after the closing is refused and deleted at once.
     #[test]
     fn closing_the_import_registry_removes_only_its_own_paths() {
         let directory = tempfile::tempdir().unwrap();
@@ -2600,8 +2486,9 @@ mod tests {
         assert!(!late.exists(), "un résultat tardif ne laisse rien");
     }
 
-    /// Nettoyage synchrone de la fermeture : même confinement que
-    /// `local_import_file`, vignette du même nom comprise, et rien d'autre.
+    /// Synchronous cleanup of the closing: same confinement as
+    /// `local_import_file`, thumbnail of the same name included, and nothing
+    /// else.
     #[test]
     fn a_synchronous_discard_stays_inside_the_import_folder() {
         let directory = tempfile::tempdir().unwrap();
@@ -2622,23 +2509,17 @@ mod tests {
         assert!(original.exists(), "un original hors dossier est refusé");
     }
 
-    /// Ctrl+Q pendant `prepare` : la conversion a écrit ses fichiers mais le
-    /// registre ne les connaît pas encore. La fermeture doit les retirer (y
-    /// compris les `.part` natifs) et le worker libéré ne doit ni promouvoir
-    /// ni envoyer de résultat au receveur arrêté.
+    /// Ctrl+Q during `prepare`: the conversion has written its files but the
+    /// registry does not know them yet. The closing must remove them (native
+    /// `.part` files included) and the released worker must neither promote nor
+    /// send a result to the stopped receiver.
     #[test]
     fn quitting_during_prepare_leaves_neither_output_nor_working_folder() {
-        use crate::config::Preferences;
         let directory = tempfile::tempdir().unwrap();
         let original = directory.path().join("original.wav");
         let bytes = sample_wav();
         std::fs::write(&original, &bytes).unwrap();
-        let (backend, events) = Backend::with_vault(
-            directory.path().into(),
-            &Preferences::default(),
-            std::sync::Arc::new(sion_matrix::CoffreMemoire::refusant()),
-        )
-        .unwrap();
+        let (backend, events) = crate::test_support::backend(directory.path());
         let folder = backend.directory.join("cache/imports");
         std::fs::create_dir_all(&folder).unwrap();
         let staged = stage_source(&folder, &original).unwrap();
@@ -2689,13 +2570,14 @@ mod tests {
             "seule la source stagée et le dossier de travail vivent dans le cache : {entries:?}"
         );
         assert!(entries.contains(&staged) && entries.contains(&work));
-        // Fichier partiel de l'encodeur natif : il vit dans le dossier de
-        // travail, jamais à la racine du cache.
+        // Partial file of the native encoder: it lives in the work folder,
+        // never at the root of the cache.
         let part = work.join(".encode-91.part");
         std::fs::write(&part, b"partiel").unwrap();
 
-        // Ctrl+Q : fermeture synchrone du registre, puis arrêt du receveur.
-        // Le worker est encore bloqué à la barrière pendant cette étape.
+        // Ctrl+Q: synchronous closing of the registry, then stop of the
+        // receiver. The worker is still blocked at the barrier during this
+        // step.
         let removed = backend.close_import_temps();
         assert!(removed >= 2, "la fermeture doit posséder la source et le dossier de travail : {removed}");
         events.close();
@@ -2720,9 +2602,9 @@ mod tests {
         assert_eq!(std::fs::read(&original).unwrap(), bytes, "l'original reste intact");
     }
 
-    /// Promotion sous verrou : une sortie du dossier de travail devient un
-    /// fichier possédé de `cache/imports`, et une fermeture déjà commencée la
-    /// refuse au lieu de la laisser apparaître après le drain.
+    /// Promotion under the lock: an output of the work folder becomes an owned
+    /// file of `cache/imports`, and a closing already begun refuses it instead
+    /// of letting it appear after the drain.
     #[test]
     fn promotion_under_the_registry_is_owned_and_refused_after_close() {
         let directory = tempfile::tempdir().unwrap();
@@ -2750,8 +2632,8 @@ mod tests {
         std::fs::remove_dir_all(&refused_work).unwrap();
     }
 
-    /// Un rollback dont la suppression est refusée ne relâche aucune cible :
-    /// la fermeture suivante les possède encore et les retire.
+    /// A rollback whose deletion is refused releases no target: the next
+    /// closing still owns them and removes them.
     #[cfg(unix)]
     #[test]
     fn a_failed_rollback_keeps_promoted_files_owned() {
@@ -2784,7 +2666,7 @@ mod tests {
         assert!(!clip.exists() && !thumb.exists() && !work.exists());
     }
 
-    /// Un rollback réussi rend les cibles au néant et ne les possède plus.
+    /// A successful rollback removes the targets and no longer owns them.
     #[test]
     fn a_successful_rollback_releases_promoted_files() {
         let directory = tempfile::tempdir().unwrap();
@@ -2810,8 +2692,8 @@ mod tests {
         assert!(!work.exists());
     }
 
-    /// Un fichier déjà absent avec certitude est relâché : une absence
-    /// constatée par `NotFound` ne laisse pas une entrée morte au registre.
+    /// A file certainly missing is released: an absence seen through `NotFound`
+    /// leaves no dead entry in the registry.
     #[test]
     fn a_rollback_releases_a_file_already_absent() {
         let directory = tempfile::tempdir().unwrap();
@@ -2825,7 +2707,7 @@ mod tests {
         assert!(temps.register(&folder, &work));
         let clip = temps.promote(&folder, &source).expect("clip promu");
         std::fs::remove_file(&clip).unwrap();
-        temps.rollback_promoted(&folder, &[clip.clone()]);
+        temps.rollback_promoted(&folder, &[clip]);
         assert_eq!(
             temps.close(&folder),
             1,
@@ -2834,10 +2716,10 @@ mod tests {
         assert!(!work.exists());
     }
 
-    /// Même règle pour un résultat tardif : un `register` refusé après
-    /// fermeture ne relâche la responsabilité que si la suppression a abouti.
-    /// Une suppression refusée laisse le chemin enregistré, et la fermeture
-    /// suivante retente au lieu de laisser le fichier orphelin.
+    /// Same rule for a late result: a `register` refused after the closing only
+    /// releases the responsibility when the deletion succeeded. A refused
+    /// deletion leaves the path recorded, and the next closing tries again
+    /// instead of leaving an orphan file.
     #[cfg(unix)]
     #[test]
     fn a_refused_late_register_keeps_ownership_when_discard_fails() {
@@ -2864,23 +2746,16 @@ mod tests {
         assert!(!late.exists(), "le fichier tardif part à la reprise");
     }
 
-    /// Windows simulé par des permissions POSIX : une suppression refusée
-    /// n'est ni comptée ni oubliée ; la fermeture retente avec la propriété
-    /// conservée.
+    /// Windows simulated by POSIX permissions: a refused deletion is neither
+    /// counted nor forgotten; the closing tries again with the kept ownership.
     #[cfg(unix)]
     #[test]
     fn a_failed_discard_keeps_registry_ownership() {
-        use crate::config::Preferences;
         use std::os::unix::fs::PermissionsExt;
         let directory = tempfile::tempdir().unwrap();
         let original = directory.path().join("prise.wav");
         std::fs::write(&original, b"RIFF-faux-audio").unwrap();
-        let (backend, _events) = Backend::with_vault(
-            directory.path().into(),
-            &Preferences::default(),
-            std::sync::Arc::new(sion_matrix::CoffreMemoire::refusant()),
-        )
-        .unwrap();
+        let (backend, _events) = crate::test_support::backend(directory.path());
         let folder = backend.directory.join("cache/imports");
         let staged = stage_source(&folder, &original).unwrap();
         assert!(backend.import_temps.register(&folder, &staged));
@@ -2899,26 +2774,19 @@ mod tests {
         assert!(original.exists(), "l'original reste intact");
     }
 
-    /// Branche `choose` de `media_import` : une sonde en erreur ne doit pas
-    /// relâcher la copie stagée avant que sa suppression ait réussi. Sous
-    /// refus de suppression (permissions POSIX), la copie reste possédée et
-    /// part à la fermeture ; l'original et une sentinelle d'une autre
-    /// instance survivent aux deux tentatives.
+    /// `choose` branch of `media_import`: a failed probe must not release the
+    /// staged copy before its deletion succeeded. When the deletion is refused
+    /// (POSIX permissions), the copy stays owned and goes at the closing; the
+    /// original and a sentinel of another instance survive both attempts.
     #[cfg(unix)]
     #[test]
     fn a_failed_probe_keeps_the_staged_copy_owned_until_removal_succeeds() {
-        use crate::config::Preferences;
         use std::os::unix::fs::PermissionsExt;
         let directory = tempfile::tempdir().unwrap();
         let original = directory.path().join("original.mp4");
         let original_bytes = b"pas une video".to_vec();
         std::fs::write(&original, &original_bytes).unwrap();
-        let (backend, _events) = Backend::with_vault(
-            directory.path().into(),
-            &Preferences::default(),
-            std::sync::Arc::new(sion_matrix::CoffreMemoire::refusant()),
-        )
-        .unwrap();
+        let (backend, _events) = crate::test_support::backend(directory.path());
         let folder = backend.directory.join("cache/imports");
         let staged = stage_source(&folder, &original).unwrap();
         assert!(backend.import_temps.register(&folder, &staged));
@@ -2966,20 +2834,14 @@ mod tests {
         );
     }
 
-    /// La branche de fermeture vide le registre attaché au backend sans
-    /// attendre un dispatch d'action ni arrêter les services globaux.
+    /// The closing branch empties the registry attached to the backend without
+    /// waiting for an action dispatch nor stopping the global services.
     #[test]
     fn backend_shutdown_discards_the_imports_it_still_owns() {
-        use crate::config::Preferences;
         let directory = tempfile::tempdir().unwrap();
         let original = directory.path().join("prise.wav");
         std::fs::write(&original, b"RIFF-faux-audio").unwrap();
-        let (backend, _events) = Backend::with_vault(
-            directory.path().into(),
-            &Preferences::default(),
-            std::sync::Arc::new(sion_matrix::CoffreMemoire::refusant()),
-        )
-        .unwrap();
+        let (backend, _events) = crate::test_support::backend(directory.path());
         let folder = backend.directory.join("cache/imports");
         let staged = stage_source(&folder, &original).unwrap();
         assert!(backend.import_temps.register(&folder, &staged));
@@ -2988,9 +2850,9 @@ mod tests {
         assert!(original.exists(), "l'original reste intact");
     }
 
-    /// L'empreinte d'un envoi couvre le type, la source et la plage arrondie
-    /// au millième : un clip préparé ne vaut que pour cette sélection exacte,
-    /// et l'écho du backend doit produire la même chaîne.
+    /// The fingerprint of a sending covers the type, the source and the range
+    /// rounded to the thousandth: a prepared clip only holds for this exact
+    /// selection, and the echo of the backend must give the same string.
     #[test]
     fn an_import_fingerprint_covers_kind_source_and_millisecond_range() {
         let range = TimeRange {
@@ -3018,8 +2880,9 @@ mod tests {
             import_fingerprint(false, Some("cache/imports/source-a.ogg"), None, TimeRange { start: 1.5, end: 8.251 }),
             "un millième de plus est une autre plage"
         );
-        // L'écho `import_fields` du backend doit reproduire l'empreinte de la
-        // demande, sinon la reprise d'envoi jetterait un clip valide.
+        // The `import_fields` echo of the backend must reproduce the
+        // fingerprint of the request, otherwise resuming the sending would
+        // throw a valid clip away.
         let echoed = json!({
             "meme": false,
             "source_staged": "cache/imports/source-a.ogg",
@@ -3028,12 +2891,12 @@ mod tests {
             "end": "8.250",
         });
         assert_eq!(import_fields_fingerprint(false, &echoed), Some(sound));
-        // Sans plage lisible, aucune reprise : jamais un clip à l'aveugle.
+        // Without a readable range, nothing is resumed: never a blind clip.
         assert_eq!(import_fields_fingerprint(false, &json!({"meme": false})), None);
     }
 
-    /// Une intention d'envoi/test n'est consommée qu'une fois et seulement
-    /// pour la préparation qu'elle a demandée.
+    /// A send/try intent is only consumed once and only for the preparation it
+    /// asked for.
     #[test]
     fn an_import_intent_is_single_use_and_correlated_with_its_job() {
         let mut draft = ImportDraft::new("@moi:sion.test", "!board:sion.test");
@@ -3055,9 +2918,9 @@ mod tests {
         assert!(draft.pending.is_none(), "changer de sélection annule la continuation");
     }
 
-    /// Le clic « Télécharger » sans analyse n'enchaîne que sur la sonde qu'il a
-    /// lancée, à l'adresse qu'il a demandée, et une seule fois : une autre
-    /// sonde, une adresse changée ou un second résultat ne prolongent rien.
+    /// The "Download" click without an analysis only chains on the probe it
+    /// started, at the address it asked for, and only once: another probe, a
+    /// changed address or a second result extend nothing.
     #[test]
     fn a_one_click_download_continues_only_its_own_probe_once() {
         let mut draft = ImportDraft::new("@moi:sion.test", "!board:sion.test");

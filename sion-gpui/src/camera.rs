@@ -1,14 +1,11 @@
-//! Capture caméra native du client GPUI.
+//! Native camera capture of the GPUI client.
 //!
-//! Reprend l'API publique de `src-tauri/src/camera_capture.rs` (`devices` et
-//! `CameraCapture`) mais sans processus : la liste et le flux I420 viennent du
-//! module `sion-video` (`sion_video_cameras_v1` / `sion_video_camera_v1`,
-//! `libavdevice` v4l2 ou dshow). Les effets (`sion-camera-effects`) et la
-//! publication LiveKit sont inchangés ; une seule image est en attente dans
-//! `Latest` pour que le traitement ne retarde jamais la capture.
-//!
-//! Le fichier Tauri n'est ni modifié ni compilé ici : il garde son processus
-//! `ffmpeg` pour le client Tauri.
+//! Offers the public API of `src-tauri/src/camera_capture.rs` (`devices` and
+//! `CameraCapture`) but without a process: the list and the I420 stream come
+//! from the `sion-video` module (`sion_video_cameras_v1` /
+//! `sion_video_camera_v1`, `libavdevice` v4l2 or dshow). The effects
+//! (`sion-camera-effects`) and the LiveKit publication are unchanged; a single
+//! frame waits in `Latest` so that the processing never delays the capture.
 use crate::sync_ext::LockExt;
 use livekit::webrtc::video_frame::{I420Buffer, VideoFrame, VideoRotation};
 use livekit::webrtc::video_frame::{VideoBuffer, native::VideoFrameBufferExt};
@@ -23,16 +20,15 @@ use std::time::Instant;
 pub const PREVIEW_KEY: &str = "camera:local-preview";
 static SEQUENCE: AtomicU64 = AtomicU64::new(1);
 
-/// Réveil coalescé de l'aperçu privé : le moteur l'appelle à chaque nouvelle
-/// copie conforme mise dans le slot, et lors d'une invalidation (arrêt,
-/// changement de capture, reconfiguration d'effets), jamais pour exposer une
-/// trame brute, en attente ou en échec. L'UI s'y abonne au lieu de sonder à
-/// intervalle fixe.
+/// Coalesced wake-up of the private preview: the engine calls it at each new
+/// conforming copy placed in the slot, and on an invalidation (stop, change of
+/// capture, reconfigured effects), never to expose a raw, pending or failed
+/// frame. The UI subscribes to it instead of polling.
 pub type PreviewNotify = Arc<dyn Fn() + Send + Sync>;
 
-/// Convertit une image I420 (effets déjà appliqués) en `RenderImage` GPUI.
-/// Utilisée par l'aperçu privé L2 et par la voie publique locale une fois la
-/// piste publiée : une seule conversion, une seule convention de canaux.
+/// Converts an I420 frame (effects already applied) into a GPUI `RenderImage`.
+/// Used by the private preview and by the local public path once the track is
+/// published: a single conversion, a single channel convention.
 pub fn preview_render_image(
     frame: PreviewFrame,
 ) -> Option<Arc<gpui::RenderImage>> {
@@ -68,32 +64,29 @@ pub fn preview_render_image(
         .map(|image| Arc::new(gpui::RenderImage::new(vec![image::Frame::new(image)])))
 }
 
-/// Dernière image réellement utilisable (I420, effets appliqués), conservée
-/// pour l'aperçu privé de la future modale. Le port ne la convertit pas en
-/// `RenderImage` ici : aucune image n'entre dans la carte `videos` partagée
-/// tant que l'UI d'aperçu n'existe pas, donc aucun panneau/PiP ne peut
-/// afficher la caméra locale.
-#[allow(dead_code)] // Dimensions lues par la conversion `RenderImage` de l'UI L2.
+/// Last really usable frame (I420, effects applied), kept for the private
+/// preview of the dialog. It is not converted into a `RenderImage` here: no
+/// frame enters the shared `videos` map, so no panel or PiP can show the local
+/// camera before it is published.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PreviewFrame {
-    /// Copie partagée : le clone d'une frame par le consommateur ne recopie
-    /// pas les plans I420 à 30 fps.
+    /// Shared copy: cloning a frame does not copy the I420 planes at 30 fps.
     pub bytes: Arc<[u8]>,
     pub width: u32,
     pub height: u32,
-    /// Numéro croissant de la copie d'aperçu dans cette capture. L'UI ne
-    /// reconvertit une image que si ce numéro a changé.
+    /// Growing number of the preview copy in this capture. The UI only converts
+    /// a frame again when this number has changed.
     pub seq: u64,
-    /// Révision des effets sous laquelle cette copie a été produite : une
-    /// conversion qui se termine après une reconfiguration est rejetée.
+    /// Revision of the effects under which this copy was made: a conversion
+    /// that ends after a reconfiguration is rejected.
     pub revision: u64,
-    /// Instant de capture de la trame source, pour mesurer la latence de la
-    /// voie d'aperçu sans horloge supplémentaire.
+    /// Capture time of the source frame, to measure the latency of the preview
+    /// path without another clock.
     pub captured: Instant,
 }
 
-/// Identité d'une copie d'aperçu, sans ses plans I420 : ce qu'il faut pour
-/// décider si une conversion terminée peut encore être adoptée.
+/// Identity of a preview copy, without its I420 planes: what is needed to
+/// decide whether a finished conversion can still be adopted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PreviewStamp {
     pub attempt: u64,
@@ -101,16 +94,15 @@ pub struct PreviewStamp {
     pub revision: u64,
 }
 
-/// Règle d'admission d'une copie convertie, partagée par la tuile publique
-/// locale et l'aperçu privé : la capture doit être la tentative courante, les
-/// effets stables et de la même révision, le slot doit encore appartenir à
-/// cette tentative/révision, et la copie doit être plus récente que la
-/// dernière adoptée.
+/// Admission rule of a converted copy, shared by the local public tile and the
+/// private preview: the capture must be the current attempt, the effects stable
+/// and of the same revision, the slot must still belong to this
+/// attempt/revision, and the copy must be more recent than the last adopted
+/// one.
 ///
-/// La séquence du slot peut avoir avancé : une conversion plus lente que la
-/// source (30 im/s produites, 12,5 converties) n'est pas périmée pour autant.
-/// Seule une copie d'un autre slot, d'une autre révision ou déjà adoptée est
-/// refusée.
+/// The sequence of the slot may have moved on: a conversion slower than the
+/// source (30 fps produced, 12.5 converted) is not stale for that reason. Only
+/// a copy of another slot, of another revision or already adopted is refused.
 pub fn preview_admit(
     candidate: PreviewStamp,
     slot: Option<PreviewStamp>,
@@ -131,10 +123,10 @@ pub fn preview_admit(
         && candidate.seq > last_seq
 }
 
-/// Tentative et séquence de référence pour adopter une copie : le moteur fait
-/// foi même si l'UI n'a pas encore reçu l'événement d'état qui porte la
-/// nouvelle tentative. Une copie d'une autre tentative repart de zéro ; une
-/// rafale de la même tentative conserve la dernière séquence peinte.
+/// Attempt and reference sequence to adopt a copy: the engine decides even when
+/// the UI has not received the state event with the new attempt yet. A copy of
+/// another attempt starts from zero; a burst of the same attempt keeps the last
+/// painted sequence.
 pub fn preview_rebase(modal_attempt: u64, modal_seq_seen: u64, frame: PreviewStamp) -> (u64, u64) {
     if modal_attempt == frame.attempt {
         (modal_attempt, modal_seq_seen)
@@ -143,24 +135,17 @@ pub fn preview_rebase(modal_attempt: u64, modal_seq_seen: u64, frame: PreviewSta
     }
 }
 
-/// Ce qu'une image est devenue. Une image non conforme n'est jamais poussée
-/// dans la `NativeVideoSource` : le fond brut ne peut donc pas fuiter, ni en
-/// aperçu, ni sur une piste déjà publiée.
+/// What a frame became. A non-conforming frame is never pushed into the
+/// `NativeVideoSource`: the raw background can therefore not leak, neither in
+/// the preview nor on a track already published.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Delivery {
     Sent,
-    /// Effets demandés mais pas encore prêts pour cette image.
+    /// Effects requested but not ready yet for this frame.
     EffectsPending,
     EffectsFailed(String),
-    /// Taille ou tampon invalide.
+    /// Invalid size or buffer.
     Invalid,
-}
-
-/// Kept for the same API as the Tauri capture module; the GPUI voice surface
-/// still builds its keys inline.
-#[allow(dead_code)]
-pub fn camera_key(identity: &str) -> String {
-    format!("camera:{identity}")
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -176,12 +161,12 @@ pub struct CameraDevice {
 /// reports the explicit error.
 pub fn devices() -> Result<Vec<CameraDevice>, String> {
     let module = crate::video_loader::available()
-        .ok_or_else(|| "Module vidéo natif indisponible : caméras inaccessibles".to_string())?;
+        .ok_or_else(|| crate::i18n::t("gpui.errors.cameraModuleMissing").to_owned())?;
     let listing = module
         .cameras()
-        .map_err(|error| format!("Caméras indisponibles : {error}"))?;
+        .map_err(|error| crate::i18n::args("gpui.errors.camerasUnavailable", &[("error", error.to_string())]))?;
     serde_json::from_value::<Vec<CameraDevice>>(listing)
-        .map_err(|error| format!("Liste de caméras illisible : {error}"))
+        .map_err(|error| crate::i18n::args("gpui.errors.camerasUnavailable", &[("error", error.to_string())]))
 }
 
 /// Device-side options for the module, from the same V4L2 mode probe the
@@ -214,18 +199,14 @@ fn capture_options(_device: &CameraDevice) -> serde_json::Value {
 }
 
 pub struct CameraCapture {
-    /// Première image **utilisable** (effets conformes) reçue. Jamais mis à
-    /// vrai par un fil créé ou par une image de bootstrap.
+    /// First **usable** frame (conforming effects) received. Never set by a
+    /// created thread or by a bootstrap frame.
     pub ready: Arc<AtomicBool>,
     pub error: Arc<Mutex<Option<String>>>,
-    #[allow(dead_code)] // Conservé pour l'API de `camera_capture.rs` et les logs.
-    pub device: CameraDevice,
-    #[allow(dead_code)] // Idem : la sonde de 12 s part de la tentative, pas d'ici.
-    pub started: Instant,
-    /// Images brutes prises dans la file par le fil de traitement : distingue
-    /// « le périphérique ne livre rien » de « les effets ne suivent pas ».
+    /// Raw frames taken from the queue by the processing thread: tells "the
+    /// device delivers nothing" from "the effects cannot keep up".
     pub frames: Arc<AtomicU64>,
-    /// Dernière image utilisable, bornée à une copie (aperçu privé).
+    /// Last usable frame, limited to one copy (private preview).
     pub preview: Arc<Mutex<Option<PreviewFrame>>>,
     token: u64,
     stopping: Arc<AtomicBool>,
@@ -241,7 +222,7 @@ impl CameraCapture {
         notify: PreviewNotify,
     ) -> Result<Self, String> {
         let module = crate::video_loader::available()
-            .ok_or_else(|| "Module vidéo natif indisponible : caméra impossible".to_string())?;
+            .ok_or_else(|| crate::i18n::t("gpui.errors.cameraModuleMissing").to_owned())?;
         log::debug!(
             "[Sion][caméra] flux natif {}x{} à {} im/s",
             crate::video_loader::abi::CAMERA_WIDTH,
@@ -249,7 +230,7 @@ impl CameraCapture {
             crate::video_loader::abi::CAMERA_FPS
         );
         let options = capture_options(&device);
-        let device_id = device.id.clone();
+        let device_id = device.id;
         let ready = Arc::new(AtomicBool::new(false));
         let stopping = Arc::new(AtomicBool::new(false));
         let error = Arc::new(Mutex::new(None));
@@ -282,11 +263,10 @@ impl CameraCapture {
                     if stopped.load(Ordering::Acquire) {
                         break;
                     }
-                    // Une nouvelle configuration d'effets (préparation ou
-                    // commit) invalide la copie précédente : elle est retirée
-                    // avant tout nouveau traitement, pour qu'aucune trame
-                    // brute ou ancien rendu ne reste exposé pendant la
-                    // préparation.
+                    // A new effect configuration (preparation or commit)
+                    // invalidates the previous copy: it is removed before any
+                    // new processing, so that neither a raw frame nor an old
+                    // rendering stays exposed during the preparation.
                     let revision_now = control.revision();
                     if control.applying() || revision_now != preview_revision {
                         preview_revision = revision_now;
@@ -305,9 +285,10 @@ impl CameraCapture {
                     let start = Instant::now();
                     let queue_ms = captured.elapsed().as_secs_f32() * 1000.0;
                     let mut preview_frame = None;
-                    // Révision lue avant le traitement : si une reconfiguration
-                    // suit l'envoi, la copie garde l'ancienne révision et la
-                    // tuile la rejette au lieu d'afficher un ancien rendu.
+                    // Revision read before the processing: when a
+                    // reconfiguration follows the sending, the copy keeps the
+                    // old revision and the tile rejects it instead of showing
+                    // an old rendering.
                     let frame_revision = revision_now;
                     let delivery = deliver_i420(
                         &source,
@@ -321,10 +302,10 @@ impl CameraCapture {
                     );
                     match &delivery {
                         Delivery::Sent => {
-                            // Première image utilisable seulement : effets
-                            // conformes et image réelle. Le module natif ne
-                            // livre que des images décodées ; aucun seuil de
-                            // luminance ne décide à sa place.
+                            // First usable frame only: conforming effects and
+                            // real frame. The native module only delivers
+                            // decoded frames; no luminance threshold decides in
+                            // its place.
                             first.store(true, Ordering::Release);
                             if let Some(frame) = preview_frame {
                                 preview_seq += 1;
@@ -345,11 +326,11 @@ impl CameraCapture {
                         Delivery::EffectsFailed(message) => {
                             first.store(false, Ordering::Release);
                             *processor_error
-                                .lock()
-                                .unwrap_or_else(|error| error.into_inner()) =
+                                .lock_or_recover() =
                                 Some(message.clone());
-                            // Un échec d'effets doit arrêter la tentative sans
-                            // attendre la sonde de 12 s ; une seule annonce.
+                            // A failure of the effects must stop the attempt
+                            // without waiting for the 12 s probe; a single
+                            // announcement.
                             if !notified {
                                 notified = true;
                                 std::thread::spawn(move || crate::voice::camera_failed(token));
@@ -367,7 +348,7 @@ impl CameraCapture {
                     }
                     {
                         let mut status =
-                            control.status.lock().unwrap_or_else(|error| error.into_inner());
+                            control.status.lock_or_recover();
                         status.capture_ms = start.elapsed().as_secs_f32() * 1000.0;
                         status.queue_ms = queue_ms;
                         status.fps = fps;
@@ -379,7 +360,7 @@ impl CameraCapture {
             Ok(processor) => processor,
             Err(error) => {
                 frames.close();
-                return Err(format!("Traitement caméra : {error}"));
+                return Err(crate::i18n::args("gpui.errors.cameraFailed", &[("error", error.to_string())]));
             }
         };
         let queue = frames.clone();
@@ -404,7 +385,7 @@ impl CameraCapture {
                         Ok(()) => String::new(),
                     };
                     let message = if message.trim().is_empty() {
-                        "La caméra a cessé de transmettre.".to_string()
+                        crate::i18n::t("gpui.errors.cameraStopped").to_owned()
                     } else {
                         message.chars().take(300).collect()
                     };
@@ -417,14 +398,12 @@ impl CameraCapture {
                 stopping.store(true, Ordering::Release);
                 frames.close();
                 let _ = processor.join();
-                return Err(format!("Capture caméra : {error}"));
+                return Err(crate::i18n::args("gpui.errors.cameraFailed", &[("error", error.to_string())]));
             }
         };
         Ok(Self {
             ready,
             error,
-            device,
-            started: Instant::now(),
             frames: frames_seen,
             preview,
             token,
@@ -439,14 +418,14 @@ impl CameraCapture {
         self.token == token
     }
 
-    /// Drapeau d'arrêt partagé : l'intention de fermeture le lève
-    /// immédiatement, sans attendre la boucle de commandes ni le `Drop`.
+    /// Shared stop flag: the intent to close raises it at once, without waiting
+    /// for the command loop or for the `Drop`.
     pub fn stopping_handle(&self) -> Arc<AtomicBool> {
         self.stopping.clone()
     }
 
-    /// Coupe la lecture et le traitement au plus vite. La libération des fils
-    /// et du nœud V4L2 reste faite par `Drop`, sur la tâche d'arrêt.
+    /// Cuts the reading and the processing as soon as possible. Releasing the
+    /// threads and the V4L2 node is still done by `Drop`, on the stop task.
     pub fn request_stop(&self) {
         self.stopping.store(true, Ordering::Release);
         self.frames_queue.close();
@@ -468,9 +447,9 @@ impl Drop for CameraCapture {
     }
 }
 
-/// Une frame n'est envoyable que si la configuration n'a pas changé depuis
-/// l'instantané pris avant le traitement **et** qu'aucune configuration n'est
-/// en cours de préparation (révision stable mais snapshot encore ancien).
+/// A frame can only be sent when the configuration has not changed since the
+/// snapshot taken before the processing **and** no configuration is being
+/// prepared (stable revision but snapshot still old).
 fn frame_config_is_current(revision: u64, control: &sion_camera_effects::Control) -> bool {
     !control.applying() && control.revision() == revision
 }
@@ -485,7 +464,7 @@ pub fn deliver_i420(
     control: &Arc<sion_camera_effects::Control>,
     mut preview: Option<&mut Option<PreviewFrame>>,
 ) -> Delivery {
-    if width < 2 || height < 2 || width > 1920 || height > 1920 || width % 2 != 0 || height % 2 != 0
+    if width < 2 || height < 2 || width > 1920 || height > 1920 || !width.is_multiple_of(2) || !height.is_multiple_of(2)
     {
         return Delivery::Invalid;
     }
@@ -498,7 +477,8 @@ pub fn deliver_i420(
     dy.copy_from_slice(&bytes[..y]);
     du.copy_from_slice(&bytes[y..y + y / 4]);
     dv.copy_from_slice(&bytes[y + y / 4..]);
-    // Appliquer la rotation aux pixels : le rendu natif lit les plans I420.
+    // Apply the rotation to the pixels: the native render reads the I420
+    // planes.
     if rotation == 90 || rotation == 180 || rotation == 270 {
         let (rw, rh) = if rotation == 180 {
             (width, height)
@@ -526,20 +506,20 @@ pub fn deliver_i420(
         }
         buffer = rotated;
     }
-    // Révision lue AVANT toute décision : si la configuration change pendant
-    // le traitement (ou entre l'instantané « effets actifs » et l'envoi), la
-    // frame a pu être calculée avec une autre configuration. Elle est alors
-    // retenue pour cette image, jamais envoyée telle quelle. Une préparation
-    // en cours (fond décodé hors verrou) retient aussi la frame : la révision
-    // n'a pas encore bougé, mais le snapshot lu est déjà périmé.
+    // Revision read BEFORE any decision: when the configuration changes during
+    // the processing (or between the "active effects" snapshot and the
+    // sending), the frame may have been computed with another configuration. It
+    // is then held back, never sent as it is. A preparation in progress
+    // (background decoded outside the lock) holds the frame back too: the
+    // revision has not moved yet, but the snapshot read is already stale.
     if control.applying() {
         return Delivery::EffectsPending;
     }
     let revision = control.revision();
     if effects.enabled() {
         use livekit::webrtc::video_frame::VideoFormatType;
-        // Réduire les plans YUV en SIMD avant la conversion RGBA ; le
-        // détourage ne travaille déjà que sur un côté de 640 pixels.
+        // Reduce the YUV planes with SIMD before the RGBA conversion; the
+        // segmentation already works on a 640 pixel side.
         let scale = (640.0 / buffer.width().max(buffer.height()) as f32).min(1.0);
         let (w, h) = (
             ((buffer.width() as f32 * scale) as u32 / 2 * 2).max(2),
@@ -561,9 +541,10 @@ pub fn deliver_i420(
             return Delivery::Invalid;
         };
         let processed = effects.process(image);
-        // Statut et révision sont relus ensemble : une reconfiguration qui a
-        // remplacé la configuration avant cette lecture a un numéro différent
-        // et rejette l'image, même si `process` a rendu un fond de secours.
+        // Status and revision are read again together: a reconfiguration that
+        // replaced the configuration before this reading has a different number
+        // and rejects the frame, even when `process` returned a fallback
+        // background.
         let (ready, error) = {
             let status = control.status.lock_or_recover();
             (status.ready, status.error.clone())
@@ -595,25 +576,25 @@ pub fn deliver_i420(
             }
         }
     } else if !frame_config_is_current(revision, control) {
-        // Les effets viennent d'être activés pendant l'instantané : cette
-        // image brute ne doit pas partir sous la nouvelle configuration.
+        // The effects have just been turned on during the snapshot: this raw
+        // frame must not leave under the new configuration.
         return Delivery::EffectsPending;
     }
     if !frame_config_is_current(revision, control) {
         return Delivery::EffectsPending;
     }
     if let Some(slot) = preview.as_deref_mut() {
-        // Ce qui est copié est l'image RÉELLEMENT envoyée : effets appliqués,
-        // jamais le fond brut quand le processeur a rendu un secours.
+        // What is copied is the frame REALLY sent: effects applied, never the
+        // raw background when the processor returned a fallback.
         *slot = Some(preview_from_buffer(&buffer));
     }
     source.capture_frame(&VideoFrame::new(VideoRotation::VideoRotation0, buffer));
     Delivery::Sent
 }
 
-/// Publie une copie conforme dans le slot « dernière image » puis réveille
-/// les consommateurs. Le verrou est lâché avant le réveil : le consommateur
-/// peut relire immédiatement sans attendre le fil de traitement.
+/// Publishes a conforming copy in the "last frame" slot then wakes the
+/// consumers. The lock is released before the wake-up: the consumer can read
+/// again at once without waiting for the processing thread.
 fn store_preview(
     slot: &Mutex<Option<PreviewFrame>>,
     notify: &PreviewNotify,
@@ -632,9 +613,8 @@ fn store_preview(
     notify();
 }
 
-/// Copie bornée de l'image envoyée, pour l'aperçu privé (I420, effets
-/// appliqués). Aucune conversion GPU ici : la future modale choisit son
-/// instant de conversion.
+/// Bounded copy of the sent frame, for the private preview (I420, effects
+/// applied). No GPU conversion here: the dialog chooses when to convert.
 pub fn preview_from_buffer(buffer: &I420Buffer) -> PreviewFrame {
     let (width, height) = (buffer.width(), buffer.height());
     let (y, u, v) = buffer.data();
@@ -657,17 +637,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn camera_and_share_of_the_same_participant_have_distinct_streams() {
-        let identity = "@membre:example.org:appareil";
-        assert_ne!(camera_key(identity), identity);
-        assert_ne!(camera_key(identity), PREVIEW_KEY);
-        assert_eq!(PREVIEW_KEY, "camera:local-preview");
-    }
-
-    #[test]
     fn l_apercu_privé_copie_l_image_effectivement_envoyée() {
-        // Tampon I420 post-effets : l'aperçu doit refléter ce qui part vers
-        // LiveKit, pas la trame brute du périphérique.
+        // I420 buffer after the effects: the preview must reflect what leaves
+        // for LiveKit, not the raw frame of the device.
         let mut buffer = I420Buffer::with_strides(4, 2, 4, 2, 2);
         let (y, u, v) = buffer.data_mut();
         y.fill(120);
@@ -682,10 +654,10 @@ mod tests {
 
     #[test]
     fn une_reconfiguration_invalide_la_frame_en_cours() {
-        // Règle de revue : la frame lue avant `process` ne part que si la
-        // configuration n'a pas été remplacée entre-temps. `Control::configure`
-        // incrémente la révision avant d'écrire le statut, donc une frame
-        // calculée pendant une bascule d'effets est rejetée.
+        // The frame read before `process` only leaves when the configuration
+        // was not replaced in the meantime. `Control::configure` increments the
+        // revision before writing the status, so a frame computed during a
+        // change of effects is rejected.
         let control = std::sync::Arc::new(sion_camera_effects::Control::default());
         let revision = control.revision();
         assert!(frame_config_is_current(revision, &control));
@@ -701,9 +673,9 @@ mod tests {
 
     #[test]
     fn chaque_copie_conforme_est_publiee_et_reveille_le_consommateur() {
-        // Une copie post-effets met à jour le slot « dernière image » et
-        // réveille le consommateur exactement une fois ; le seq sert de
-        // déduplicateur côté UI, la révision rejette une conversion tardive.
+        // A copy after the effects updates the "last frame" slot and wakes the
+        // consumer exactly once; the seq deduplicates on the UI side, the
+        // revision rejects a late conversion.
         let slot = Mutex::new(None);
         let calls = Arc::new(AtomicU64::new(0));
         let count = calls.clone();
@@ -732,9 +704,9 @@ mod tests {
 
     #[test]
     fn une_conversion_plus_lente_que_la_source_reste_admissible() {
-        // La source a déjà produit la copie 9 quand la conversion de la copie
-        // 1 se termine : même tentative, même révision, le slot a seulement
-        // avancé. Rejeter par égalité de séquence affamerait la tuile locale.
+        // The source has already produced copy 9 when the conversion of copy 1
+        // ends: same attempt, same revision, the slot has only moved on.
+        // Rejecting by equality of the sequence would starve the local tile.
         let candidate = PreviewStamp {
             attempt: 7,
             seq: 1,
@@ -751,8 +723,8 @@ mod tests {
             false,
             3,
         ));
-        // La copie suivante, lue dans le slot après la conversion, passe
-        // aussi ; une copie déjà adoptée ne repart pas.
+        // The next copy, read in the slot after the conversion, goes through
+        // too; a copy already adopted does not leave again.
         assert!(preview_admit(
             PreviewStamp {
                 seq: 9,
@@ -840,9 +812,9 @@ mod tests {
 
     #[test]
     fn une_premiere_trame_adopte_la_tentative_du_moteur_avant_l_evenement_state() {
-        // L'UI n'a pas encore vu la tentative 5 : sa référence reste 0. La
-        // copie du moteur est autoritaire et doit être adoptée sans attendre
-        // une deuxième frame (caméra lente ou arrêtée après la première).
+        // The UI has not seen attempt 5 yet: its reference stays 0. The copy of
+        // the engine decides and must be adopted without waiting for a second
+        // frame (slow camera, or stopped after the first one).
         let first = PreviewStamp {
             attempt: 5,
             seq: 1,
@@ -850,7 +822,7 @@ mod tests {
         };
         assert_eq!(preview_rebase(0, 0, first), (5, 0));
         assert!(preview_admit(first, Some(first), 0, true, false, 2));
-        // Une rafale de la même tentative garde la dernière séquence peinte.
+        // A burst of the same attempt keeps the last painted sequence.
         let later = PreviewStamp { seq: 8, ..first };
         assert_eq!(preview_rebase(5, 1, later), (5, 1));
         assert!(preview_admit(later, Some(later), 1, true, false, 2));

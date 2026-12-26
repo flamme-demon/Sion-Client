@@ -1,21 +1,21 @@
-//! Menu contextuel d'un salon et fenêtre « Paramètres du salon ».
+//! Context menu of a room and "Room settings" window.
 //!
-//! Le menu reprend celui des espaces : clic droit sur une ligne de salon (rail
-//! large ou compact) ou sur l'onglet des conversations privées. La fenêtre
-//! reprend l'anatomie de « Gérer l'Espace » : onglets à gauche, contenu
-//! défilant, ligne de statut en bas, contrôles conditionnés aux droits réels
-//! du salon (`m.room.power_levels`), jamais un bouton qui échouera au serveur
-//! sans le dire.
+//! The menu follows that of the spaces: right click on a room line (wide or
+//! compact rail) or on the direct messages tab. The window follows the anatomy
+//! of "Manage the space": tabs on the left, scrolling content, status line at
+//! the bottom, controls conditioned by the real rights of the room
+//! (`m.room.power_levels`), never a button that will fail on the server without
+//! saying so.
 //!
-//! Rien n'appelle le réseau depuis l'exécuteur GPUI : chaque lecture et chaque
-//! écriture passe par `Action::Query` / `Action::Mutate`, et toute donnée reçue
-//! est rangée avec l'identifiant du salon qui l'a demandée.
+//! Nothing calls the network from the GPUI executor: each reading and each
+//! writing goes through `Action::Query` / `Action::Mutate`, and any received
+//! data is stored with the identifier of the room that asked for it.
 
 use super::*;
 
 // ── Menu contextuel ─────────────────────────────────────────────────────────
 
-/// Entrées du menu d'un salon. Les séparateurs se déduisent de l'ordre.
+/// Entries of the menu of a room. The separators follow from the order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum RoomMenuEntry {
     MarkRead,
@@ -27,12 +27,11 @@ pub(super) enum RoomMenuEntry {
     CleanDms,
 }
 
-/// Entrées du menu d'un salon, dans l'ordre du client Tauri complété par ce
-/// que l'utilisateur a demandé (paramètres et invitation au clic droit).
+/// Entries of the menu of a room, in order.
 ///
-/// `can_manage` vaut `None` quand les détails du salon n'ont pas encore été
-/// chargés : on propose alors « Paramètres du salon », la fenêtre dira
-/// elle-même si le compte n'a que la lecture.
+/// `can_manage` is `None` when the details of the room are not loaded yet:
+/// "Room settings" is then offered, the window will say by itself when the
+/// account is read-only.
 pub(super) fn room_menu_entries(
     is_dm: bool,
     can_manage: Option<bool>,
@@ -50,8 +49,8 @@ pub(super) fn room_menu_entries(
     entries
 }
 
-/// Menu de l'onglet « Conversations privées » : une seule action, la règle de
-/// nettoyage du client Tauri (`NavigationEspaces.tsx`).
+/// Menu of the "Direct messages" tab: a single action, the cleaning of the
+/// empty ones.
 pub(super) fn dm_tab_menu_entries() -> Vec<RoomMenuEntry> {
     vec![RoomMenuEntry::CleanDms]
 }
@@ -141,12 +140,12 @@ impl RoomTab {
 
     pub(super) fn label(self) -> &'static str {
         match self {
-            Self::General => t("spaces.general"),
+            Self::General => t("settings.tabGeneral"),
             Self::Access => t("spaces.access"),
             Self::Roles => t("gpui.roomTabRoles"),
             Self::Members => t("members.title"),
             Self::Conservation => t("conservation.title"),
-            Self::Advanced => t("gpui.roomTabAdvanced"),
+            Self::Advanced => t("settings.tabAdvanced"),
         }
     }
 
@@ -167,8 +166,8 @@ pub(super) enum RoomRequest {
     Overview,
     Conservation,
     Directory,
-    /// La mutation porte son payload : au succès, la fenêtre applique la
-    /// valeur envoyée avant que le magasin local n'ait vu passer la synchro.
+    /// The mutation carries its payload: on success, the window applies the
+    /// value sent before the local store has seen the synchronisation.
     Mutation {
         kind: Mutation,
         target: String,
@@ -176,8 +175,8 @@ pub(super) enum RoomRequest {
     },
 }
 
-/// Chemin d'un champ dans l'aperçu d'un salon. Une liste de segments plutôt
-/// qu'une chaîne à points : les types d'événements en contiennent
+/// Path of a field in the overview of a room. A list of segments rather than a
+/// dotted string: the event types contain dots
 /// (`powerLevels.events.m.room.name`).
 pub(super) type RoomFieldPath = Vec<String>;
 
@@ -188,22 +187,22 @@ fn room_path(segments: &[&str]) -> RoomFieldPath {
         .collect()
 }
 
-/// État de la fenêtre. Chaque cache porte l'identifiant du salon.
+/// State of the window. Each cache carries the identifier of the room.
 pub(super) struct RoomDialog {
     pub room: String,
     pub tab: RoomTab,
     pub busy: bool,
-    /// Contrôle dont l'action est en cours : il affiche « … ».
+    /// Control whose action is in progress: it shows "…".
     pub busy_control: Option<String>,
-    /// Ligne de statut : (message, erreur).
+    /// Status line: (message, error).
     pub status: Option<(String, bool)>,
     pub overview: Option<(String, Value)>,
-    /// Valeurs envoyées qu'une relecture n'a pas encore confirmées : le
-    /// magasin local de matrix-sdk ne voit l'état qu'à la synchro suivante,
-    /// donc une relecture immédiate renvoie l'ancienne valeur.
+    /// Values sent that a reading has not confirmed yet: the local store of
+    /// matrix-sdk only sees the state at the next synchronisation, so an
+    /// immediate reading returns the old value.
     pub overrides: Vec<(RoomFieldPath, Value)>,
-    /// Nombre de lectures d'aperçu reçues (le vérificateur s'en sert pour
-    /// prouver qu'une relecture a bien eu lieu).
+    /// Number of overview readings received (the checker uses it to prove that
+    /// a new reading did happen).
     pub overview_reads: u32,
     pub conservation: Option<(String, Value)>,
     pub conservation_preview: Option<(String, Value)>,
@@ -218,11 +217,11 @@ pub(super) struct RoomDialog {
     pub encryption_prompt: bool,
     pub conservation_unlimited: bool,
     pub conservation_days: Entity<InputState>,
-    /// Valeurs chargées du nom et du sujet : le bouton Enregistrer ne
-    /// s'active que lorsque la saisie s'en écarte.
+    /// Loaded values of the name and the topic: the Save button only becomes
+    /// active when the input differs from them.
     pub loaded_name: String,
     pub loaded_topic: String,
-    /// Partie locale de l'alias publié, éditable.
+    /// Local part of the published alias, editable.
     pub alias: Entity<InputState>,
     pub alias_loaded: bool,
     pub last_sync_refresh: Option<Instant>,
@@ -294,7 +293,7 @@ impl RoomDialog {
     }
 }
 
-/// Nom stable d'une mutation de salon, pour le journal d'aperçu.
+/// Stable name of a room mutation, for the preview log.
 #[cfg(debug_assertions)]
 pub(super) fn room_action_name(kind: &Mutation) -> &'static str {
     match kind {
@@ -315,9 +314,9 @@ pub(super) fn room_action_name(kind: &Mutation) -> &'static str {
     }
 }
 
-// ── Aides pures, testées sans interface ─────────────────────────────────────
+// --- Pure helpers, tested without an interface ---
 
-/// Seuils de `m.room.power_levels`, avec les valeurs par défaut de Matrix.
+/// Thresholds of `m.room.power_levels`, with the Matrix default values.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct RoomPower {
     pub users_default: i64,
@@ -331,7 +330,7 @@ pub(super) struct RoomPower {
 }
 
 impl RoomPower {
-    /// Seuil d'un type d'événement : `events` d'abord, puis `state_default`.
+    /// Threshold of an event type: `events` first, then `state_default`.
     pub(super) fn event(&self, key: &str) -> i64 {
         self.events.get(key).copied().unwrap_or(self.state_default)
     }
@@ -362,7 +361,7 @@ pub(super) fn room_power(value: &Value) -> RoomPower {
     }
 }
 
-/// Ce que le compte peut faire dans ce salon, contrôle par contrôle.
+/// What the account can do in this room, control by control.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct RoomRights {
     pub edit: bool,
@@ -372,7 +371,7 @@ pub(super) struct RoomRights {
     pub invite: bool,
     pub ban: bool,
     pub encryption: bool,
-    /// Adresse publiée (`m.room.canonical_alias`).
+    /// Published address (`m.room.canonical_alias`).
     pub alias: bool,
 }
 
@@ -389,8 +388,8 @@ pub(super) fn room_rights(moi: i64, power: &RoomPower) -> RoomRights {
     }
 }
 
-/// Garde-fous d'un changement de niveau. Le serveur refuserait de toute façon ;
-/// les dire avant l'envoi évite un aller-retour et une erreur opaque.
+/// Safeguards of a level change. The server would refuse anyway; saying it
+/// before the sending avoids a round trip and an opaque error.
 pub(super) fn level_guard(
     moi: i64,
     current: i64,
@@ -414,31 +413,32 @@ pub(super) fn level_guard(
     Ok(())
 }
 
-/// Rôle affiché pour un niveau. Les paliers sont ceux de Sion (0/50/100),
-/// comme dans le client Tauri ; un niveau intermédiaire reste « Membre ».
+/// Displayed role for a level. The steps are those of Sion (0/50/100); a level
+/// in between stays "Member".
 pub(super) fn room_role_key(level: i64) -> &'static str {
     if level >= 100 {
         "spaces.admin"
     } else if level >= 50 {
-        "spaces.moderator"
+        "contextMenu.roleModerator"
     } else {
-        "spaces.member"
+        "channels.alreadyMember"
     }
 }
 
-/// Lien d'invitation du salon (page Sion), même encodage que celui des espaces.
+/// Invitation link of the room (Sion page), same encoding as that of the
+/// spaces.
 pub(super) fn room_link(room: &str, servers: &[String]) -> String {
     spaces::space_link(room, servers)
 }
 
-/// Domaine du salon (`!opaque:sionchat.fr`), celui où vit l'alias.
+/// Domain of the room (`!opaque:sionchat.fr`), the one where the alias lives.
 pub(super) fn room_domain(room: &str) -> Option<&str> {
     room.split_once(':')
         .map(|(_, domain)| domain)
         .filter(|domain| !domain.is_empty())
 }
 
-/// Partie locale d'un alias (`#général:sion.test` → `général`).
+/// Local part of an alias (`#general:sion.test` → `general`).
 pub(super) fn room_alias_local(alias: &str) -> &str {
     alias
         .strip_prefix('#')
@@ -447,8 +447,8 @@ pub(super) fn room_alias_local(alias: &str) -> &str {
         .unwrap_or("")
 }
 
-/// Alias complet à partir de la partie locale saisie, sur le domaine du
-/// salon. Refuse le vide, les espaces et un second deux-points.
+/// Complete alias from the typed local part, on the domain of the room. Refuses
+/// an empty value, spaces and a second colon.
 pub(super) fn room_alias_full(local: &str, room: &str) -> Result<String, &'static str> {
     let local = local.trim().trim_start_matches('#');
     if local.is_empty()
@@ -464,8 +464,8 @@ pub(super) fn room_alias_full(local: &str, room: &str) -> Result<String, &'stati
     Ok(format!("#{local}:{domain}"))
 }
 
-/// Membre visé par un changement de niveau : le payload peut le porter
-/// (`user`) ou le passer en cible (`target`), comme `RoomMemberRole`.
+/// Member targeted by a level change: the payload may carry them (`user`) or
+/// pass them as the target (`target`), like `RoomMemberRole`.
 fn room_member_target(target: &str, fields: &Value) -> Option<String> {
     fields["user"]
         .as_str()
@@ -474,8 +474,8 @@ fn room_member_target(target: &str, fields: &Value) -> Option<String> {
         .or_else(|| (!target.is_empty() && fields["key"].is_null()).then(|| target.to_owned()))
 }
 
-/// Champs de l'aperçu qu'une mutation doit laisser affichés même si la
-/// relecture arrive avant la synchro qui les confirme.
+/// Fields of the overview that a mutation must keep displayed even when the
+/// reading arrives before the synchronisation that confirms them.
 pub(super) fn room_overrides(
     kind: &Mutation,
     target: &str,
@@ -554,10 +554,10 @@ fn room_set_field(value: &mut Value, path: &[String], wanted: Value) {
     }
 }
 
-/// Applique les valeurs envoyées sur un aperçu fraîchement relu : une valeur
-/// identique confirme l'envoi (l'override tombe), une valeur différente est
-/// remplacée par celle qui vient d'être écrite. Sans cela, la relecture qui
-/// précède la synchro réaffichait l'ancienne sélection.
+/// Applies the values sent to a freshly read overview: an identical value
+/// confirms the sending (the override goes), a different value is replaced with
+/// the one just written. Without this, the reading that comes before the
+/// synchronisation would show the old selection again.
 pub(super) fn room_apply_overrides(
     overview: &mut Value,
     overrides: &mut Vec<(RoomFieldPath, Value)>,
@@ -571,7 +571,8 @@ pub(super) fn room_apply_overrides(
     });
 }
 
-/// Effets d'une mutation sur l'aperçu, liste et niveau de membre comprises.
+/// Effects of a mutation on the overview, list and level of the member
+/// included.
 pub(super) fn room_optimistic(overview: &mut Value, kind: &Mutation, target: &str, fields: &Value) {
     let mut overrides = room_overrides(kind, target, fields);
     room_apply_overrides(overview, &mut overrides);
@@ -592,14 +593,12 @@ pub(super) fn room_optimistic(overview: &mut Value, kind: &Mutation, target: &st
             if let Some(invitations) = overview
                 .get_mut("invitations")
                 .and_then(Value::as_array_mut)
-            {
-                if !invitations
+                && !invitations
                     .iter()
                     .any(|entry| entry["userId"].as_str() == Some(target))
                 {
                     invitations.push(json!({ "userId": target, "displayName": target }));
                 }
-            }
         }
         Mutation::Unban => {
             if let Some(banned) = overview.get_mut("bannis").and_then(Value::as_array_mut) {
@@ -608,19 +607,19 @@ pub(super) fn room_optimistic(overview: &mut Value, kind: &Mutation, target: &st
         }
         _ => {}
     }
-    // Demande acceptée (invitation) ou refusée (expulsion) : elle quitte la
-    // liste sans attendre la synchro.
+    // Request accepted (invitation) or refused (kick): it leaves the list
+    // without waiting for the synchronisation.
     if matches!(kind, Mutation::Invite | Mutation::Kick) && fields["knock"] == true {
         access::drop_request(overview, "demandes", target);
     }
 }
 
-/// Un contrôle modifiable est inerte pendant une opération.
+/// An editable control is inert during an operation.
 pub(super) fn room_control_enabled(allowed: bool, busy: bool) -> bool {
     allowed && !busy
 }
 
-/// Libellé d'un contrôle : « … » quand son action est celle en cours.
+/// Label of a control: "…" when its action is the one in progress.
 pub(super) fn room_busy_label(busy_control: Option<&str>, control: &str, label: &str) -> String {
     if busy_control == Some(control) {
         "…".to_owned()
@@ -629,8 +628,8 @@ pub(super) fn room_busy_label(busy_control: Option<&str>, control: &str, label: 
     }
 }
 
-/// Enregistrer ne s'active que si le nom ou le sujet diffère des valeurs
-/// chargées, et jamais pendant un envoi.
+/// Save only becomes active when the name or the topic differs from the loaded
+/// values, and never during a sending.
 pub(super) fn room_save_enabled(
     name: &str,
     topic: &str,
@@ -644,7 +643,7 @@ pub(super) fn room_save_enabled(
 // ── Ouverture / fermeture ───────────────────────────────────────────────────
 
 impl SionApp {
-    /// Clic droit sur une ligne de salon (ou sur l'onglet MP avec `@dm`).
+    /// Right click on a room line (or on the direct messages tab with `@dm`).
     pub(super) fn open_room_menu(
         &mut self,
         room: String,
@@ -683,9 +682,9 @@ impl SionApp {
         self.room_menu = None;
         self.clean_dms = None;
         let dialog = RoomDialog::new(room, tab, name, topic, window, cx);
-        // Le bouton Enregistrer suit la saisie : sans ces abonnements, le
-        // champ changeait sans redessiner la fenêtre et le bouton restait
-        // gris (ou actif) jusqu'au prochain événement.
+        // The Save button follows the typing: without these subscriptions, the
+        // field would change without drawing the window again and the button
+        // would stay grey (or active) until the next event.
         self.room_subscriptions.clear();
         self.room_subscriptions
             .push(cx.subscribe(&dialog.name, |_, _, _: &InputEvent, cx| cx.notify()));
@@ -702,13 +701,14 @@ impl SionApp {
         self.clear_room_bounds();
         self.room_dialog = None;
         self.room_subscriptions.clear();
-        // Les champs détruisaient avec eux le focus : Échap et les raccourcis
-        // de la fenêtre restaient muets après la fermeture.
+        // The fields took the focus away with them: Escape and the shortcuts of
+        // the window would stay silent after the closing.
         self.focus.focus(window, cx);
     }
 
-    /// Purge la trace des rectangles de la fenêtre : sans cela, un contrôle
-    /// disparu garderait ses bornes et le vérificateur croirait le voir.
+    /// Purges the trace of the rectangles of the window: otherwise, a control
+    /// that disappeared would keep its bounds and the checker would believe it
+    /// sees it.
     fn clear_room_bounds(&self) {
         #[cfg(debug_assertions)]
         if self.preview_mode {
@@ -719,8 +719,8 @@ impl SionApp {
         }
     }
 
-    /// Purge les caches de conservation (seule lecture qui n'est pas couverte
-    /// par les overrides).
+    /// Purges the retention caches (the only reading that the overrides do not
+    /// cover).
     fn room_forced(&mut self) {
         if let Some(dialog) = &mut self.room_dialog {
             dialog.conservation = None;
@@ -737,8 +737,8 @@ impl SionApp {
         self.room_request_with(kind, false, window, cx);
     }
 
-    /// `force` relit sans se fier au cache : c'est la relecture qui suit une
-    /// mutation et celle qui répond à une synchro.
+    /// `force` reads again without trusting the cache: it is the reading that
+    /// follows a mutation and the one that answers a synchronisation.
     fn room_request_with(
         &mut self,
         kind: RoomRequest,
@@ -755,8 +755,8 @@ impl SionApp {
         let deja = match &kind {
             RoomRequest::Overview => dialog.cached(&dialog.overview).is_some(),
             RoomRequest::Conservation => dialog.cached(&dialog.conservation).is_some(),
-            // Le bouton vide `directory` avant de chercher : seul un terme
-            // déjà répondu reste en cache.
+            // The button empties `directory` before searching: only a term
+            // already answered stays cached.
             RoomRequest::Directory => dialog.cached(&dialog.directory).is_some(),
             RoomRequest::Mutation { .. } => true,
         };
@@ -822,9 +822,9 @@ impl SionApp {
         });
     }
 
-    /// Rafraîchit la fenêtre après une synchro : c'est le moment où le
-    /// magasin local voit enfin l'état envoyé. Sans nouvel aperçu, la valeur
-    /// optimiste resterait affichée sans jamais être confirmée.
+    /// Refreshes the window after a synchronisation: this is when the local
+    /// store finally sees the state sent. Without a new overview, the
+    /// optimistic value would stay displayed without ever being confirmed.
     pub(super) fn room_sync_refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(dialog) = &mut self.room_dialog else {
             return;
@@ -842,20 +842,16 @@ impl SionApp {
         self.room_request_with(RoomRequest::Overview, true, window, cx);
     }
 
-    /// Réponse attendue par la fenêtre (ou par le nettoyage des MP).
+    /// Answer expected by the window (or by the cleaning of the direct
+    /// messages).
     pub(super) fn room_event(
         &mut self,
         event: &Event,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let (id, data, error) = match event {
-            Event::Completed { id, data } => (*id, Some(data.clone()), None),
-            Event::Failed {
-                id: Some(id),
-                message,
-            } => (*id, None, Some(message.clone())),
-            _ => return false,
+        let Some((id, data, error)) = event.reply() else {
+            return false;
         };
         if self.clean_dms_request == Some(id) {
             self.clean_dms_request = None;
@@ -864,7 +860,7 @@ impl SionApp {
                     let rooms = data.as_array().cloned().unwrap_or_default();
                     self.clean_dms = Some(rooms);
                 }
-                (None, Some(message)) => self.notice = Some((message.into(), Instant::now())),
+                (None, Some(message)) => self.notice = Some((message.to_owned(), Instant::now())),
                 _ => {}
             }
             return true;
@@ -883,11 +879,11 @@ impl SionApp {
         if let Some(dialog) = &mut self.room_dialog {
             match &request {
                 RoomRequest::Overview => {
-                    if let Some(data) = &data {
+                    if let Some(data) = data {
                         let mut data = data.clone();
-                        // La relecture qui précède la synchro renvoie
-                        // l'ancienne valeur : les overrides gardent celle qui
-                        // vient d'être envoyée jusqu'à confirmation.
+                        // The reading that comes before the synchronisation
+                        // returns the old value: the overrides keep the one
+                        // just sent until it is confirmed.
                         room_apply_overrides(&mut data, &mut dialog.overrides);
                         dialog.overview_reads += 1;
                         if !dialog.alias_loaded {
@@ -899,23 +895,23 @@ impl SionApp {
                                 .alias
                                 .update(cx, |input, cx| input.set_value(alias, window, cx));
                         }
-                        dialog.overview = Some((room.clone(), data));
+                        dialog.overview = Some((room, data));
                     }
                 }
                 RoomRequest::Conservation => {
-                    if let Some(data) = &data {
-                        dialog.conservation = Some((room.clone(), data.clone()));
+                    if let Some(data) = data {
+                        dialog.conservation = Some((room, data.clone()));
                     }
                 }
                 RoomRequest::Directory => {
-                    if let Some(data) = &data {
-                        dialog.directory = Some((room.clone(), data.clone()));
+                    if let Some(data) = data {
+                        dialog.directory = Some((room, data.clone()));
                     }
                 }
                 RoomRequest::Mutation { .. } => {}
             }
-            if let Some(message) = &error {
-                dialog.status = Some((message.clone(), true));
+            if let Some(message) = error {
+                dialog.status = Some((message.to_owned(), true));
             }
             dialog.busy = !dialog.pending.is_empty();
             if !dialog.busy {
@@ -927,10 +923,8 @@ impl SionApp {
             target,
             fields,
         } = request
-        {
-            if error.is_none() {
+            && error.is_none() {
                 let left = data
-                    .as_ref()
                     .and_then(|data| data.get("left"))
                     .and_then(Value::as_bool)
                     .unwrap_or(false);
@@ -951,12 +945,11 @@ impl SionApp {
                     self.room_request_with(RoomRequest::Conservation, true, window, cx);
                 }
             }
-        }
         true
     }
 
-    /// Au succès d'une mutation : garde la valeur envoyée sur l'aperçu et la
-    /// rejouera tant que la relecture ne l'a pas confirmée.
+    /// On the success of a mutation: keeps the value sent on the overview and
+    /// applies it again as long as the reading has not confirmed it.
     fn room_mutation_success(&mut self, kind: &Mutation, target: &str, fields: &Value) {
         let Some(dialog) = &mut self.room_dialog else {
             return;
@@ -974,8 +967,8 @@ impl SionApp {
         }
         if let Some((_, overview)) = dialog.overview.as_mut() {
             room_optimistic(overview, kind, target, fields);
-            // Demande traitée : la liste filtrée tient jusqu'à ce que la
-            // relecture la confirme (la synchro peut avoir du retard).
+            // Handled request: the filtered list holds until the reading
+            // confirms it (the synchronisation may be late).
             if matches!(kind, Mutation::Invite | Mutation::Kick) && fields["knock"] == true {
                 let path = room_path(&["demandes"]);
                 let value = overview["demandes"].clone();
@@ -1006,9 +999,8 @@ impl SionApp {
         }
     }
 
-    /// Mutation de salon : `room` est toujours celui de la fenêtre.
-    /// `control` est l'identifiant du contrôle cliqué : il affiche « … »
-    /// pendant l'opération.
+    /// Room mutation: `room` is always that of the window. `control` is the
+    /// identifier of the clicked control: it shows "…" during the operation.
     pub(super) fn room_mutate(
         &mut self,
         kind: Mutation,
@@ -1046,9 +1038,9 @@ impl SionApp {
             }
             self.room_mutation_success(&kind, &target, &fields);
             self.room_preview_apply(&kind, &target, &fields, window, cx);
-            // Le serveur n'est pas là, mais la relecture qui suit une mutation
-            // existe : on la simule pour que l'aperçu garde la valeur envoyée
-            // quand la fixture renvoie encore l'ancienne.
+            // There is no server, but the reading that follows a mutation
+            // exists: it is simulated so that the overview keeps the value sent
+            // while the fixture still returns the old one.
             if self.room_dialog.is_some() {
                 self.room_request_with(RoomRequest::Overview, true, window, cx);
             }
@@ -1079,9 +1071,9 @@ impl SionApp {
         cx.notify();
     }
 
-    /// Effets locaux en aperçu : pas de serveur, mais la fenêtre reste vivante.
-    /// Les champs de l'aperçu sont déjà appliqués par
-    /// `room_mutation_success` ; il ne reste ici que les états de formulaire.
+    /// Local effects in preview mode: no server, but the window stays alive.
+    /// `room_mutation_success` has already applied the fields of the overview;
+    /// only the form states are left here.
     #[cfg(debug_assertions)]
     fn room_preview_apply(
         &mut self,
@@ -1119,7 +1111,7 @@ impl SionApp {
         self.room_status(t("spaces.saved").to_owned(), false);
     }
 
-    /// Écrit (ou efface) l'état de la fenêtre pour le vérificateur.
+    /// Writes (or erases) the state of the window for the checker.
     #[cfg(debug_assertions)]
     fn remove_preview_room_dialog(&self) {
         let _ = std::fs::remove_file(self.backend.directory.join("preview-room-dialog.json"));
@@ -1154,9 +1146,9 @@ impl SionApp {
         } else {
             room_menu_entries(is_dm, can_manage, can_invite)
         };
-        let separators = usize::from(entries.iter().any(|entry| *entry == RoomMenuEntry::Leave));
+        let separators = usize::from(entries.contains(&RoomMenuEntry::Leave));
         let height = px(12. + entries.len() as f32 * 34. + separators as f32 * 9.);
-        // Près d'un bord bas ou droit, le menu sortait de la fenêtre.
+        // Keeps the menu in the window near a bottom or right edge.
         let x = position
             .x
             .min(fenetre.width - px(240.) - px(8.))
@@ -1204,7 +1196,7 @@ impl SionApp {
                 RoomMenuEntry::CopyLink => UiAction::RoomCopyLink(room_link(
                     &identifiant,
                     &spaces::space_servers(
-                        &self.user_id(),
+                        self.user_id(),
                         self.rooms.iter().find(|salon| salon.id == identifiant),
                     ),
                 )),
@@ -1245,10 +1237,10 @@ impl SionApp {
                     ),
             );
         }
-        // Un fond transparent ferme le menu au clic ailleurs : sans lui, un
-        // menu sans entrée choisie restait posé au-dessus de la fenêtre.
-        // Parité Tauri (`MenuMessage.tsx`) : une molette hors du menu ferme le
-        // menu et laisse le chat défiler dessous (pas de stop_propagation).
+        // A transparent background closes the menu on a click elsewhere:
+        // without it, a menu without a chosen entry would stay above the
+        // window. A wheel outside the menu closes it and lets the chat scroll
+        // below (no stop_propagation).
         div()
             .id("room-menu-layer")
             .absolute()
@@ -1268,7 +1260,7 @@ impl SionApp {
             .into_any_element()
     }
 
-    /// Bandeau de confirmation du nettoyage des MP vides.
+    /// Confirmation of the cleaning of the empty direct messages.
     pub(super) fn render_clean_dms(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
         let rooms = self.clean_dms.clone().unwrap_or_default();
@@ -1323,7 +1315,7 @@ impl SionApp {
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(p.text)
                     .child(t_args(
-                        "gpui.roomCleanDmsConfirm",
+                        "channels.cleanDmsConfirm",
                         &[("count", rooms.len().to_string())],
                     )),
             )
@@ -1339,7 +1331,7 @@ impl SionApp {
                             .px(px(14.))
                             .py(px(8.))
                             .text_size(px(12.))
-                            .child(t("auth.cancel")),
+                            .child(t("common.cancel")),
                     )
                     .child(
                         self.filled_button(
@@ -1369,7 +1361,7 @@ impl SionApp {
     }
 }
 
-// ── Rendu : fenêtre des paramètres ──────────────────────────────────────────
+// --- Render: settings window ---
 
 impl SionApp {
     pub(super) fn render_room_dialog(&mut self, cx: &mut Context<Self>) -> AnyElement {
@@ -1436,7 +1428,7 @@ impl SionApp {
                 .as_bytes(),
             );
         }
-        // Le logo de l'en-tête ne s'édite qu'avec le droit de renommer.
+        // The logo of the header can only be edited with the right to rename.
         let can_edit = dialog
             .cached(&dialog.overview)
             .map(|overview| {
@@ -1461,7 +1453,7 @@ impl SionApp {
         let is_dm = salon.as_ref().map(|salon| salon.is_dm).unwrap_or(false);
         let mut corps = div().flex().flex_1().min_h_0();
         if !is_dm {
-            corps = corps.child(self.render_room_tabs(room.clone(), tab, cx));
+            corps = corps.child(self.render_room_tabs(tab, cx));
         }
         let content = if is_dm {
             self.render_dm_info(&room, cx)
@@ -1475,9 +1467,9 @@ impl SionApp {
                 RoomTab::Advanced => self.render_room_advanced(&room, cx),
             }
         };
-        // Pendant une opération, tout le contenu modifiable est grisé et un
-        // voile absorbe les clics ; les onglets et la croix restent hors du
-        // voile, donc utilisables.
+        // During an operation, all the editable content is greyed out and a
+        // veil absorbs the clicks; the tabs and the cross stay outside the
+        // veil, so they can be used.
         let content = if busy {
             div()
                 .relative()
@@ -1612,7 +1604,6 @@ impl SionApp {
 
     fn render_room_tabs(
         &mut self,
-        room: String,
         tab: RoomTab,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -1629,40 +1620,13 @@ impl SionApp {
             .border_color(p.border)
             .child(self.record_bounds("roomdlg-tabs"));
         for onglet in RoomTab::ALL {
-            let actif = onglet == tab;
             column = column.child(
-                div()
-                    .id(SharedString::from(format!("roomdlg-tab-{}", onglet.id())))
-                    .relative()
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .px(px(10.))
-                    .py(px(9.))
-                    .rounded(px(10.))
-                    .text_size(px(13.))
-                    .text_color(if actif { p.accent } else { p.text })
-                    .when(actif, |d| d.bg(p.high))
-                    .hover(|d| d.bg(p.high).cursor_pointer())
-                    .child(self.record_bounds(&format!("roomdlg-tab-{}", onglet.id())))
-                    .child(Icon::new(onglet.icon()).size(px(16.)).text_color(if actif {
-                        p.accent
-                    } else {
-                        p.outline
-                    }))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_ellipsis()
-                            .child(onglet.label()),
-                    )
+                self.dialog_tab(&format!("roomdlg-tab-{}", onglet.id()), onglet.icon(), onglet.label(), onglet == tab)
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.room_select_tab(onglet, window, cx);
                     })),
             );
         }
-        let _ = room;
         column.into_any_element()
     }
 
@@ -1692,8 +1656,8 @@ impl SionApp {
         cx.notify();
     }
 
-    /// Logo de l'en-tête : cliquable avec le droit de gérer le salon, badge
-    /// crayon et infobulle ; simple vignette sinon (aucun clic, aucun badge).
+    /// Logo of the header: clickable with the right to manage the room, pencil
+    /// badge and tooltip; a simple thumbnail otherwise (no click, no badge).
     fn room_header_avatar(
         &mut self,
         room: &str,
@@ -1703,11 +1667,7 @@ impl SionApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let p = self.palette;
-        let fond = {
-            let mut c = p.accent_container;
-            c.a = 0.15;
-            c
-        };
+        let fond = p.accent_container.alpha(0.15);
         let mut cadre = div().relative().flex_shrink_0().size(px(36.));
         let tuile: AnyElement = if can_edit {
             self.bare_control("room-avatar", UiAction::RoomAvatar(room.to_owned()), cx)
@@ -1763,8 +1723,8 @@ impl SionApp {
         cadre.into_any_element()
     }
 
-    /// Bouton principal : plein et cliquable quand l'action est possible,
-    /// grisé et inerte sinon (rien n'a changé, ou une opération est en cours).
+    /// Main button: filled and clickable when the action is possible, grey and
+    /// inert otherwise (nothing changed, or an operation is in progress).
     fn room_primary(
         &self,
         id: &str,
@@ -1837,27 +1797,11 @@ impl SionApp {
         label: &str,
         input: impl Into<super::components::TextEntry<'a>>,
     ) -> AnyElement {
-        let p = self.palette;
-        div()
-            .relative()
-            .flex()
-            .flex_col()
-            .gap(px(5.))
-            .child(
-                div()
-                    .text_size(px(11.))
-                    .text_color(p.muted)
-                    .child(label.to_owned()),
-            )
-            .child(input.into().field(
-                p.high,
-                self.room_dialog.as_ref().is_some_and(|dialog| dialog.busy),
-            ))
-            .child(self.record_bounds(&format!("roomdlg-field-{id}")))
-            .into_any_element()
+        let busy = self.room_dialog.as_ref().is_some_and(|dialog| dialog.busy);
+        self.dialog_field(&format!("roomdlg-field-{id}"), label, input, busy)
     }
 
-    /// Pilule de choix (règle d'accès, historique, seuils) : une seule active.
+    /// Choice pill (join rule, history, thresholds): only one is active.
     fn room_choice(
         &self,
         id: String,
@@ -2003,7 +1947,7 @@ impl SionApp {
             .into_any_element()
     }
 
-    // ── Général ─────────────────────────────────────────────────────────────
+    // --- General ---
 
     fn render_room_general(&mut self, room: &str, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
@@ -2041,7 +1985,7 @@ impl SionApp {
                         return;
                     };
                     let name = dialog.name.read(cx).value().trim().to_owned();
-                    let topic = dialog.description.read(cx).value().to_owned();
+                    let topic = dialog.description.read(cx).value();
                     if name.is_empty() {
                         this.room_status(t("gpui.roomNameRequired").to_owned(), true);
                         cx.notify();
@@ -2058,7 +2002,7 @@ impl SionApp {
                 }));
             }
             body = body
-                .child(self.room_section(t("spaces.general"), "general"))
+                .child(self.room_section(t("settings.tabGeneral"), "general"))
                 .child(self.room_field("name", t("channels.editName"), &dialog.name))
                 .child(self.room_field("topic", t("channels.editTopic"), &dialog.description))
                 .child(enregistrer);
@@ -2076,9 +2020,9 @@ impl SionApp {
         body = body.child(
             self.room_section(t("gpui.roomType"), "type")
                 .child(div().text_size(px(12.)).text_color(p.text).child(if voice {
-                    t("channels.typeVoice")
+                    t("common.voice")
                 } else {
-                    t("channels.typeText")
+                    t("common.text")
                 }))
                 .child(
                     div()
@@ -2094,7 +2038,7 @@ impl SionApp {
         self.room_tab_content("general", body.into_any_element())
     }
 
-    // ── Accès ───────────────────────────────────────────────────────────────
+    // --- Access ---
 
     fn render_room_access(&mut self, room: &str, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
@@ -2121,7 +2065,7 @@ impl SionApp {
             .map(|salon| salon.id.clone());
         let join_label = match rule.as_str() {
             "public" => t("channels.accessPublic"),
-            "restricted" => t("gpui.roomAccessRestricted"),
+            "restricted" => t("spaces.members"),
             "knock" => t("gpui.access.ruleKnock"),
             "knock_restricted" => t("gpui.access.ruleKnockRestricted"),
             _ => t("channels.accessInvite"),
@@ -2138,11 +2082,11 @@ impl SionApp {
                 ("public", t("channels.accessPublic"), true),
                 (
                     "restricted",
-                    t("gpui.roomAccessRestricted"),
+                    t("spaces.members"),
                     parent_space.is_some(),
                 ),
                 ("invite", t("channels.accessInvite"), true),
-                // Sur demande : chacun peut demander, un modérateur accepte.
+                // On request: anyone can ask, a moderator accepts.
                 (
                     "knock",
                     t("gpui.access.ruleKnock"),
@@ -2233,8 +2177,8 @@ impl SionApp {
             ));
         }
         let mut body = div().flex().flex_col().gap(px(12.)).child(join_section);
-        // Demandes d'accès : affichées dès que la règle les permet, ou s'il
-        // en reste d'une règle précédente.
+        // Requests to join: displayed as soon as the rule allows them, or when
+        // some are left from an earlier rule.
         if sion_matrix::regle_accepte_demande(&rule) || !requests.is_empty() {
             body = body.child(
                 self.room_section(t("gpui.access.requestsSection"), "knock").child(
@@ -2269,7 +2213,7 @@ impl SionApp {
             let libelle_retirer = room_busy_label(
                 busy_control,
                 "roomdlg-alias-remove",
-                t("gpui.roomAliasRemove"),
+                t("common.remove"),
             );
             let domaine = room_domain(room).unwrap_or_default().to_owned();
             address_section = address_section
@@ -2382,19 +2326,20 @@ impl SionApp {
         self.room_tab_content("access", body.into_any_element())
     }
 
-    /// Lien d'invitation du salon, avec les serveurs de routage du compte et du
-    /// vocal — le même que celui copié par « Copier le lien ».
+    /// Invitation link of the room, with the routing servers of the account and
+    /// of the voice, the same as the one copied by "Copy the link".
     pub(super) fn room_invite_link(&self, room: &str) -> String {
         let salon = self.rooms.iter().find(|salon| salon.id == room);
-        let servers = spaces::space_servers(&self.user_id(), salon);
+        let servers = spaces::space_servers(self.user_id(), salon);
         room_link(room, &servers)
     }
 }
 
-// ── Rôles et permissions ────────────────────────────────────────────────────
+// --- Roles and permissions ---
 
 impl SionApp {
-    /// Seuil courant d'une clé de `m.room.power_levels` (`events.<type>` incluse).
+    /// Current threshold of a key of `m.room.power_levels` (`events.<type>`
+    /// included).
     fn room_threshold_value(power: &RoomPower, key: &str) -> i64 {
         match key {
             "events_default" => power.events_default,
@@ -2432,11 +2377,11 @@ impl SionApp {
         for (key, label) in if editable {
             vec![
                 ("events_default", t("gpui.roomThresholdSend")),
-                ("invite", t("gpui.roomThresholdInvite")),
-                ("kick", t("gpui.roomThresholdKick")),
-                ("ban", t("gpui.roomThresholdBan")),
+                ("invite", t("channels.invite")),
+                ("kick", t("contextMenu.kickRoomShort")),
+                ("ban", t("contextMenu.banShort")),
                 ("state_default", t("gpui.roomThresholdEdit")),
-                ("events.m.room.power_levels", t("gpui.roomThresholdPower")),
+                ("events.m.room.power_levels", t("admin.actions.permissions")),
                 ("events.m.room.pinned_events", t("gpui.roomThresholdPin")),
             ]
         } else {
@@ -2509,21 +2454,7 @@ impl SionApp {
                 .bg(self.palette.high)
                 .child(self.record_bounds(&format!("roomdlg-level-{index}")))
                 .child(self.avatar_tile(avatar.as_deref(), &name, 26., true))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .child(div().text_size(px(12.)).text_ellipsis().child(name))
-                        .child(
-                            div()
-                                .text_size(px(10.))
-                                .text_color(self.palette.muted)
-                                .text_ellipsis()
-                                .child(id.clone()),
-                        ),
-                );
+                .child(self.name_and_id(name, id.clone()));
             if is_me {
                 row = row.child(self.room_caption(t("gpui.roomRoleSelf")));
             } else if rights.roles {
@@ -2566,7 +2497,7 @@ impl SionApp {
     }
 }
 
-// ── Membres et bannis ───────────────────────────────────────────────────────
+// --- Members and banned users ---
 
 impl SionApp {
     fn render_room_members(&mut self, _room: &str, cx: &mut Context<Self>) -> AnyElement {
@@ -2609,21 +2540,7 @@ impl SionApp {
                     .bg(p.high)
                     .child(self.record_bounds(&format!("roomdlg-member-{index}")))
                     .child(self.avatar_tile(avatar.as_deref(), &name, 26., true))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .child(div().text_size(px(12.)).text_ellipsis().child(name))
-                            .child(
-                                div()
-                                    .text_size(px(10.))
-                                    .text_color(p.muted)
-                                    .text_ellipsis()
-                                    .child(id),
-                            ),
-                    )
+                    .child(self.name_and_id(name, id))
                     .child(
                         div()
                             .text_size(px(10.))
@@ -2691,27 +2608,9 @@ impl SionApp {
                 .rounded(px(10.))
                 .bg(p.high)
                 .child(self.record_bounds(&format!("roomdlg-ban-{index}")))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .child(div().text_size(px(12.)).text_ellipsis().child(name))
-                        .child(
-                            div()
-                                .text_size(px(10.))
-                                .text_color(p.muted)
-                                .text_ellipsis()
-                                .child(if reason.is_empty() {
-                                    id.clone()
-                                } else {
-                                    reason
-                                }),
-                        ),
-                );
+                .child(self.name_and_id(name, if reason.is_empty() { id.clone() } else { reason }));
             if room_control_enabled(rights.ban, busy) {
-                let target = id.clone();
+                let target = id;
                 row = row.child(
                     self.control(
                         SharedString::from(format!("roomdlg-unban-{index}")),
@@ -3097,7 +2996,7 @@ impl SionApp {
     }
 }
 
-// ── Avancé ──────────────────────────────────────────────────────────────────
+// --- Advanced ---
 
 impl SionApp {
     fn render_room_advanced(&mut self, room: &str, cx: &mut Context<Self>) -> AnyElement {
@@ -3117,7 +3016,7 @@ impl SionApp {
         let mut body = div().flex().flex_col().gap(px(12.));
 
         let mut security = self
-            .room_section(t("gpui.roomEncryption"), "encryption")
+            .room_section(t("gpui.ui.encryption"), "encryption")
             .child(
                 div()
                     .text_size(px(12.))
@@ -3140,7 +3039,7 @@ impl SionApp {
                                     .px(px(10.))
                                     .py(px(6.))
                                     .text_size(px(11.))
-                                    .child(t("auth.cancel"))
+                                    .child(t("common.cancel"))
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.act(UiAction::RoomEncryptionPrompt(false), window, cx);
                                     })),
@@ -3259,7 +3158,7 @@ impl SionApp {
                         .px(px(10.))
                         .py(px(6.))
                         .text_size(px(11.))
-                        .child(t("auth.cancel")),
+                        .child(t("common.cancel")),
                     )
                     .child(
                         self.danger_control("roomdlg-leave-confirm", UiAction::Noop, cx)
@@ -3297,17 +3196,13 @@ impl SionApp {
         self.room_tab_content("advanced", body.into_any_element())
     }
 
-    /// Quitte le salon ouvert dans la fenêtre, en déconnectant d'abord son
-    /// appel vocal comme le fait le client Tauri.
+    /// Leaves the room open in the window, after ending its voice call.
     pub(super) fn leave_current_room(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(dialog) = &self.room_dialog else {
             return;
         };
         let room = dialog.room.clone();
-        #[cfg(feature = "native-voice")]
         let connected = self.voice.room.as_deref() == Some(room.as_str());
-        #[cfg(not(feature = "native-voice"))]
-        let connected = false;
         if connected {
             self.act(UiAction::LeaveVoice, window, cx);
         }
@@ -3349,7 +3244,7 @@ impl SionApp {
         );
     }
 
-    // ── Informations d'un MP ────────────────────────────────────────────────
+    // --- Information of a direct message ---
 
     fn render_dm_info(&mut self, room: &str, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
@@ -3425,7 +3320,7 @@ impl SionApp {
                             .px(px(10.))
                             .py(px(6.))
                             .text_size(px(11.))
-                            .child(t("auth.cancel")),
+                            .child(t("common.cancel")),
                         )
                         .child(
                             self.danger_control("roomdlg-dm-leave-confirm", UiAction::Noop, cx)
@@ -3462,16 +3357,17 @@ impl SionApp {
     }
 }
 
-// ── Nettoyage des conversations privées vides ──────────────────────────────
+// --- Cleaning of the empty direct messages ---
 
 impl SionApp {
-    /// Demande la liste des MP vides, puis affiche la confirmation.
+    /// Asks for the list of the empty direct messages, then shows the
+    /// confirmation.
     pub(super) fn open_clean_dms(&mut self, cx: &mut Context<Self>) {
         #[cfg(debug_assertions)]
         if self.preview_mode {
-            // Même règle que le chemin réel : l'aperçu lit les membres du
-            // salon dans `details`, donc une conversation où quelqu'un est
-            // encore présent n'est jamais proposée.
+            // Same rule as the real path: the preview reads the members of the
+            // room from `details`, so a conversation where someone is still
+            // present is never offered.
             let me = self.user_id().to_owned();
             let rooms: Vec<Value> = self
                 .rooms
@@ -3492,7 +3388,7 @@ impl SionApp {
                 .map(|salon| json!({ "room": salon.id, "name": salon.name }))
                 .collect();
             if rooms.is_empty() {
-                self.notice = Some((t("gpui.roomCleanDmsNone").into(), Instant::now()));
+                self.notice = Some((t("channels.cleanDmsNone").into(), Instant::now()));
             } else {
                 self.clean_dms = Some(rooms);
             }
@@ -3510,8 +3406,8 @@ impl SionApp {
         cx.notify();
     }
 
-    /// Quitte chaque conversation listée. En aperçu, l'effet local tient lieu
-    /// de serveur et le payload est écrit pour le vérificateur.
+    /// Leaves each listed conversation. In preview mode, the local effect
+    /// stands for the server and the payload is written for the checker.
     pub(super) fn confirm_clean_dms(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         let Some(rooms) = self.clean_dms.clone() else {
             return;
@@ -3551,7 +3447,7 @@ impl SionApp {
                 self.forget_preview_bounds(&format!("compact-room-{id}"));
             }
             self.notice = Some((
-                t_args("gpui.roomCleanDmsDone", &[("count", ids.len().to_string())]).into(),
+                t_args("channels.cleanDmsDone", &[("count", ids.len().to_string())]),
                 Instant::now(),
             ));
             cx.notify();
@@ -3571,20 +3467,20 @@ impl SionApp {
         self.forget_preview_bounds("clean-dms");
         self.notice = Some((
             t_args(
-                "gpui.roomCleanDmsDone",
+                "channels.cleanDmsDone",
                 &[("count", rooms.len().to_string())],
-            )
-            .into(),
+            ),
             Instant::now(),
         ));
         cx.notify();
     }
 }
 
-// ── Lectures pour les gestionnaires d'actions ───────────────────────────────
+// --- Readings for the action handlers ---
 
 impl SionApp {
-    /// Droits du salon ouvert dans la fenêtre, relus à l'instant du clic.
+    /// Rights of the room open in the window, read again at the time of the
+    /// click.
     pub(super) fn room_current_rights(&self) -> Option<(String, i64, RoomRights)> {
         let dialog = self.room_dialog.as_ref()?;
         let overview = dialog.cached(&dialog.overview)?;
@@ -3596,7 +3492,7 @@ impl SionApp {
         ))
     }
 
-    /// Espace parent du salon (premier rattachement), pour l'accès restreint.
+    /// Parent space of the room (first link), for the restricted access.
     pub(super) fn room_parent_space(&self, room: &str) -> Option<String> {
         self.rooms
             .iter()
@@ -3604,7 +3500,7 @@ impl SionApp {
             .map(|salon| salon.id.clone())
     }
 
-    /// Niveau actuel d'un membre du salon (pour les garde-fous).
+    /// Current level of a member of the room (for the safeguards).
     pub(super) fn room_member_level(&self, user: &str) -> Option<i64> {
         let dialog = self.room_dialog.as_ref()?;
         let overview = dialog.cached(&dialog.overview)?;
@@ -3615,7 +3511,7 @@ impl SionApp {
             .and_then(|member| member["powerLevel"].as_i64())
     }
 
-    /// Rang d'un membre dans la liste (pour viser ses boutons de rôle).
+    /// Rank of a member in the list (to aim at their role buttons).
     pub(super) fn room_member_index(&self, user: &str) -> Option<usize> {
         let dialog = self.room_dialog.as_ref()?;
         let overview = dialog.cached(&dialog.overview)?;
@@ -3626,11 +3522,11 @@ impl SionApp {
     }
 }
 
-// ── Fixtures d'aperçu ───────────────────────────────────────────────────────
+// --- Preview fixtures ---
 
-/// Ce que `Query::RoomSettings` renverrait pour ce salon, sans serveur.
-/// Le salon `!preview-room-member` n'accorde aucun droit : la fenêtre doit s'y
-/// réduire à la lecture, contrôles absents.
+/// What `Query::RoomSettings` would return for this room, without a server. The
+/// `!preview-room-member` room grants no right: the window must be read-only
+/// there, without controls.
 #[cfg(debug_assertions)]
 pub(super) fn room_settings_fixture(room: &str) -> Value {
     let dm = room == "!preview-dm:sion.test";
@@ -3717,7 +3613,7 @@ pub(super) fn room_settings_fixture(room: &str) -> Value {
         "membres": members,
         "bannis": banned,
         "invitations": invited,
-        // Une demande d'accès à traiter, visible des modérateurs seulement.
+        // A request to join to handle, only visible to the moderators.
         "demandes": if moi >= 50 {
             json!([{"userId": "@paul:sion.test", "displayName": "Paul", "reason": "Salut, c'est Paul du Discord"}])
         } else {
@@ -3774,7 +3670,7 @@ pub(super) fn room_conservation_fixture(room: &str) -> Value {
     })
 }
 
-// ── Tests des fonctions pures ──────────────────────────────────────────────
+// --- Tests of the pure functions ---
 
 #[cfg(test)]
 mod tests {
@@ -3800,7 +3696,7 @@ mod tests {
 
     #[test]
     fn le_menu_propose_parametres_invitation_et_depart_selon_les_droits() {
-        // Gestionnaire d'un salon : toutes les entrées, dans l'ordre du menu.
+        // Manager of a room: all the entries, in the order of the menu.
         let entries = room_menu_entries(false, Some(true), true);
         assert_eq!(
             entries,
@@ -3813,8 +3709,8 @@ mod tests {
                 RoomMenuEntry::Leave,
             ]
         );
-        // Compte sans droits : pas d'invitation ni de conservation, mais les
-        // informations restent accessibles (la fenêtre s'ouvre en lecture).
+        // Account without rights: neither invitation nor retention, but the
+        // information stays reachable (the window opens read-only).
         let entries = room_menu_entries(false, Some(false), false);
         assert_eq!(
             entries,
@@ -3825,9 +3721,9 @@ mod tests {
                 RoomMenuEntry::Leave,
             ]
         );
-        // Détails pas encore chargés : on propose les paramètres, la fenêtre
-        // décidera des droits ; la conservation reste offerte (elle ne dépend
-        // pas des droits du salon).
+        // Details not loaded yet: the settings are offered, the window will
+        // decide the rights; the retention stays offered (it does not depend on
+        // the rights of the room).
         let entries = room_menu_entries(false, None, false);
         assert!(entries.contains(&RoomMenuEntry::Conservation));
     }
@@ -3866,16 +3762,17 @@ mod tests {
         let rights = room_rights(50, &power);
         assert!(rights.edit);
         assert!(rights.access);
-        // La visibilité de l'historique exige 100 dans ce salon.
+        // The visibility of the history requires 100 in this room.
         assert!(!rights.history);
         assert!(!rights.roles);
         assert!(rights.invite);
         assert!(rights.ban);
         assert!(!rights.encryption);
-        // L'adresse publiée suit `state_default` (50) : ce compte y a droit.
+        // The published address follows `state_default` (50): this account has
+        // the right.
         assert!(rights.alias);
 
-        // Sans droit : aucun contrôle d'administration.
+        // Without a right: no administration control.
         let rights = room_rights(
             0,
             &room_power(&json!({
@@ -3884,7 +3781,7 @@ mod tests {
         );
         assert!(!rights.edit && !rights.access && !rights.invite && !rights.ban);
 
-        // Créateur (infini) : tout est permis, même au-delà de 100.
+        // Creator (infinite): everything is allowed, even beyond 100.
         let rights = room_rights(
             i64::MAX,
             &room_power(&json!({
@@ -3904,7 +3801,7 @@ mod tests {
         assert_eq!(level_guard(50, 50, 0, false), Err("gpui.roomLevelPeer"));
         assert_eq!(level_guard(100, 0, 0, true), Err("gpui.roomLevelSelf"));
         assert_eq!(level_guard(100, 0, 42, false), Err("gpui.roomLevelChoices"));
-        // Le créateur (infini) peut tout, sauf se rétrograder lui-même.
+        // The creator (infinite) can do everything, except demote themselves.
         assert_eq!(level_guard(i64::MAX, 100, 0, false), Ok(()));
         assert_eq!(
             level_guard(i64::MAX, 100, 0, true),
@@ -3915,8 +3812,8 @@ mod tests {
     #[test]
     fn les_roles_suivent_les_trois_paliers_du_client_tauri() {
         assert_eq!(room_role_key(100), "spaces.admin");
-        assert_eq!(room_role_key(50), "spaces.moderator");
-        assert_eq!(room_role_key(0), "spaces.member");
+        assert_eq!(room_role_key(50), "contextMenu.roleModerator");
+        assert_eq!(room_role_key(0), "channels.alreadyMember");
     }
 
     #[test]
@@ -3932,7 +3829,7 @@ mod tests {
             Some(&only_me),
             me
         ));
-        // Quelqu'un est encore là : on ne quitte pas.
+        // Someone is still there: do not leave.
         let two = vec![member(me), member("@camille:sion.test")];
         assert!(!clean_dm_rule(
             true,
@@ -3943,7 +3840,7 @@ mod tests {
             Some(&two),
             me
         ));
-        // Un participant vocal, une bibliothèque, un salon : hors règle.
+        // A voice participant, a library, a room: outside the rule.
         assert!(!clean_dm_rule(
             true,
             false,
@@ -3980,9 +3877,9 @@ mod tests {
             Some(&only_me),
             me
         ));
-        // Détails inconnus : on ne décide pas à la place du serveur.
+        // Unknown details: do not decide in place of the server.
         assert!(!clean_dm_rule(true, false, false, "join", 0, None, me));
-        // Invitation non acceptée : rien à quitter.
+        // Invitation not accepted: nothing to leave.
         assert!(!clean_dm_rule(
             true,
             false,
@@ -4016,11 +3913,12 @@ mod tests {
         let fields = json!({ "value": "invited" });
         let mut overrides = room_overrides(&Mutation::RoomHistory, "", &fields);
         assert_eq!(overrides.len(), 1);
-        // La relecture qui précède la synchro renvoie l'ancienne valeur.
+        // The reading that comes before the synchronisation returns the old
+        // value.
         room_apply_overrides(&mut overview, &mut overrides);
         assert_eq!(overview["historyVisibility"], json!("invited"));
         assert_eq!(overrides.len(), 1, "non confirmé : l'override reste");
-        // Une relecture suivante confirme : l'override tombe.
+        // A later reading confirms: the override goes.
         room_apply_overrides(&mut overview, &mut overrides);
         assert_eq!(overview["historyVisibility"], json!("invited"));
         assert!(
@@ -4124,7 +4022,7 @@ mod tests {
             "Sujet",
             false
         ));
-        // Les espaces de bord ne comptent pas comme un changement de nom.
+        // The spaces at the ends do not count as a change of name.
         assert!(!room_save_enabled(
             " Général ",
             "Sujet",
@@ -4146,7 +4044,7 @@ mod tests {
             "Sujet",
             false
         ));
-        // Pendant l'envoi, même modifié, il reste inerte.
+        // During the sending, even when changed, it stays inert.
         assert!(!room_save_enabled(
             "Général 2",
             "Sujet",
@@ -4161,7 +4059,7 @@ mod tests {
         assert!(room_control_enabled(true, false));
         assert!(!room_control_enabled(true, true));
         assert!(!room_control_enabled(false, false));
-        // Le contrôle cliqué affiche « … », les autres gardent leur libellé.
+        // The clicked control shows "…", the others keep their label.
         assert_eq!(
             room_busy_label(Some("roomdlg-save"), "roomdlg-save", "Enregistrer"),
             "…"
@@ -4186,7 +4084,7 @@ mod tests {
             room_alias_full(" général ", "!abc:sionchat.fr"),
             Ok("#général:sionchat.fr".into())
         );
-        // Le dièse saisi par erreur est toléré, pas un second domaine.
+        // A hash typed by mistake is accepted, not a second domain.
         assert_eq!(
             room_alias_full("#salon", "!abc:sionchat.fr"),
             Ok("#salon:sionchat.fr".into())

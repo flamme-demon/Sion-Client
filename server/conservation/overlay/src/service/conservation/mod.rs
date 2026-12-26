@@ -1,5 +1,6 @@
-//! Extension optionnelle Sion : état Matrix pour les règles, aperçu obligatoire,
-//! worker indépendant du client et collecte conservatrice des références média.
+//! Optional Sion extension: Matrix state for the rules, mandatory preview, a
+//! worker independent of the clients and a conservative collection of media
+//! references.
 mod planner;
 
 use crate::{Dep, globals, media, rooms, users};
@@ -27,9 +28,9 @@ use std::{
 };
 use tokio::sync::{Mutex, Notify, RwLock};
 
-// Les écritures normales prennent ce verrou seulement pendant leur commit.
-// Le worker prend try_write après son audit et abandonne les fichiers si une
-// référence a changé entre-temps. Il ne bloque jamais le chat pour un scan.
+// Ordinary writes take this lock only during their commit. The worker takes
+// try_write after its audit and gives up on the files when a reference changed
+// meanwhile. It never blocks the chat for a scan.
 pub(crate) static MEDIA_BARRIER: RwLock<()> = RwLock::const_new(());
 pub(crate) static MEDIA_EPOCH: AtomicU64 = AtomicU64::new(0);
 const RULE: &str = "com.sion.retention";
@@ -99,7 +100,7 @@ impl crate::Service for Service {
                 _ = self.stop.notified() => break,
                 _ = ticker.tick() => {
                     if !self.server.running() { break; }
-                    // Une erreur d'audit arrête ce cycle, jamais le homeserver.
+                    // An audit error stops this cycle, never the homeserver.
                     if self.run().await.is_err() { self.db["global"].put(HEALTH, Json(json!({"lastRun":now(), "failed":true}))); }
                 }
             }
@@ -231,8 +232,8 @@ impl Service {
                     UserPowerLevel::Int(n) => i64::from(n),
                     _ => -1,
                 };
-                // Un auteur suspendu, verrouillé ou désactivé ne continue pas
-                // à faire appliquer une règle destructive avec ses pouvoirs.
+                // A suspended, locked or deactivated author does not keep
+                // enforcing a destructive rule with their powers.
                 let eligible = UserId::parse(&user)
                     .ok()
                     .is_some_and(|u| self.globals.user_is_local(&u));
@@ -260,9 +261,9 @@ impl Service {
             tokio::task::yield_now().await;
         }
         if full {
-            // Lire toute la timeline brute, y compris les salons sans état
-            // courant. Une référence ne disparaît pas parce qu'un salon n'est
-            // plus présent dans la liste des salons accessibles.
+            // Reads the whole raw timeline, rooms without a current state
+            // included. A reference does not disappear because a room is no
+            // longer among the accessible ones.
             let events = self.db["pduid_pdu"].raw_stream();
             pin_mut!(events);
             while let Some((key, raw)) = events.try_next().await? {
@@ -286,8 +287,8 @@ impl Service {
                 if kind == "m.room.encrypted" {
                     world.opaque = true;
                 }
-                // Les PDUs des salons v12 omettent room_id. Le préfixe de la
-                // clé persistée fournit le contexte, aussi pour le backfill.
+                // The PDUs of v12 rooms omit room_id. The prefix of the stored
+                // key gives the context, for the backfill too.
                 if !matches!(key.len(), 16 | 24) {
                     return Err!("Conservation: invalid timeline key");
                 }
@@ -334,7 +335,7 @@ impl Service {
                     .map(|r| r.id.clone()),
             );
             self.db["global"].put(LIBRARIES, Json(&library_ids));
-            // Les outliers peuvent contenir des références absentes du fil.
+            // Outliers may hold references missing from the timeline.
             let outliers = self.db["eventid_outlierpdu"].raw_stream();
             pin_mut!(outliers);
             while let Some((_, raw)) = outliers.try_next().await? {
@@ -482,8 +483,8 @@ impl Service {
         let fingerprint = Self::fingerprint(&world, scope, user, &changes);
         if action == "preview" {
             let mut visible = planner::modified(&world, user.as_str(), &changes);
-            // Les références restent dans l'audit global, mais les messages
-            // d'un salon privé non rejoint ne contribuent pas aux compteurs.
+            // The references stay in the global audit, but the messages of a
+            // private room that was not joined do not count.
             for m in &visible.messages {
                 if !visible.rooms[&m.room].members.contains_key(user.as_str()) {
                     visible
@@ -575,7 +576,7 @@ impl Service {
         let mut removed = 0_usize;
         for (room_id, event_id, actor) in plan.events.iter().take(500) {
             self.server.check_running()?;
-            // Avant chaque message, revalider toutes les règles et les droits.
+            // Checks all rules and rights again before each message.
             let mut recheck = vec![RoomId::parse(room_id).unwrap()];
             if let Some(parent) = world
                 .rooms
@@ -622,15 +623,15 @@ impl Service {
             }
             let mut candidates = BTreeSet::new();
             planner::urls(&content, &mut candidates);
-            // Un fichier incertain ou réutilisé n'entre jamais dans la file de
-            // suppression. À saturation, conserver le média et poursuivre les
-            // messages : l'incertitude ne doit pas devenir une suppression.
+            // An uncertain or reused file never enters the deletion queue. When
+            // full, keep the media and go on with the messages: uncertainty
+            // must not become a deletion.
             for url in candidates {
                 if plan.files.contains(&url) && pending.len() < 5000 {
                     pending.entry(url).or_insert_with(now);
                 }
             }
-            // Persisté avant la redaction pour pouvoir reprendre après crash.
+            // Stored before the redaction, to resume after a crash.
             self.db["global"].put(PENDING, Json(&pending));
             let room_id = RoomId::parse(room_id).unwrap();
             let sender = UserId::parse(actor).unwrap();
@@ -655,8 +656,8 @@ impl Service {
                 failures += 1;
             }
         }
-        // Ne supprimer que des fichiers issus de messages expirés, après un
-        // délai de grâce de 48 h et un NOUVEL audit complet après les redactions.
+        // Only deletes files of expired messages, after a grace period of 48 h
+        // and a NEW complete audit after the redactions.
         let epoch = MEDIA_EPOCH.load(Ordering::Acquire);
         let remaining = self.world(true).await?;
         let mut referenced = remaining.permanent.clone();

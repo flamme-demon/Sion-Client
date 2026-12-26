@@ -1,5 +1,4 @@
 import { create } from "zustand";
-import { moteurRust } from "../services/moteur";
 import {
   initAdminService,
   getServerVersion,
@@ -111,7 +110,7 @@ export const useAdminStore = create<AdminState>((set, get) => ({
       adminCheckInterval = setTimeout(tick, delay);
     };
     const tick = async () => {
-      if (!savedHomeserverUrl || (!savedAccessToken && !moteurRust())) { scheduleNext(); return; }
+      if (!savedHomeserverUrl || (!savedAccessToken && false)) { scheduleNext(); return; }
       const wasAdmin = get().isAdmin;
       try {
         await getRoomsList();
@@ -123,7 +122,7 @@ export const useAdminStore = create<AdminState>((set, get) => ({
       } catch (err) {
         if (err instanceof AdminApiError && (err.status === 403 || err.status === 401)) {
           if (wasAdmin) {
-            // N'est plus admin
+            // No longer an admin
             set({ isAdmin: false });
           }
         }

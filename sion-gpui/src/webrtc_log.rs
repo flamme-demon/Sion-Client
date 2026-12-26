@@ -1,19 +1,16 @@
-//! Journalisation libwebrtc pour le partage d'écran et le diagnostic vocal.
+//! libwebrtc logging for the screen share and the voice diagnostic.
 //!
-//! Le portail xdg ScreenCast ne parle qu'en messages WebRTC (`RTC_LOG`), pas
-//! dans le journal GPUI : sans ce puits, une capture qui n'obtient aucune
-//! image ne laisse aucune trace de l'endroit où la séquence s'arrête. On
-//! reprend le filtre de Tauri (`voice_engine::install_webrtc_log_sink`) en y
-//! ajoutant les jalons du portail, qui ne contiennent pas tous « portal ».
+//! The xdg ScreenCast portal only speaks through WebRTC messages (`RTC_LOG`),
+//! not in the GPUI log: without this sink, a capture that gets no picture
+//! leaves no trace of the place where the sequence stops. The filter also keeps
+//! the milestones of the portal, which do not all contain "portal".
 //!
-//! Depuis que ce puits relaie aussi les WARN/ERROR, il rend visibles les
-//! messages bénins que Tauri affiche déjà sans conséquence. Le classement
-//! ci-dessous les abaisse en debug : seuls les ERROR (dédupliqués) et les
-//! WARN des fichiers de capture/portail/encodeur restent en warn, et les
-//! jalons portail restent en info. Les diagnostics `[Sion][capture]` du
-//! capteur vendored, émis en LS_WARNING pour apparaître dans tous les
-//! journaux, sont des jalons : ils passent en info. `SION_WEBRTC_LOG=all`
-//! réaffiche tout.
+//! As this sink also relays the WARN/ERROR, it would show harmless messages.
+//! The classification below lowers them to debug: only the ERROR (deduplicated)
+//! and the WARN of the capture/portal/encoder files stay as warn, and the
+//! portal milestones stay as info. The `[Sion][capture]` diagnostics of the
+//! vendored capturer, sent as LS_WARNING to appear in all the logs, are
+//! milestones: they go to info. `SION_WEBRTC_LOG=all` shows everything again.
 
 use crate::sync_ext::LockExt;
 use std::collections::HashMap;
@@ -22,7 +19,7 @@ use std::time::{Duration, Instant};
 
 use webrtc_sys::webrtc::ffi::LoggingSeverity;
 
-/// Jalons du portail conservés pour le diagnostic (`--check-portal-screencast`).
+/// Portal milestones kept for the diagnostic (`--check-portal-screencast`).
 static PORTAL_MESSAGES: OnceLock<Mutex<Vec<String>>> = OnceLock::new();
 const MAX_PORTAL_MESSAGES: usize = 256;
 
@@ -30,13 +27,13 @@ fn portal_messages() -> &'static Mutex<Vec<String>> {
     PORTAL_MESSAGES.get_or_init(|| Mutex::new(Vec::new()))
 }
 
-/// Dernière émission de chaque ERROR pour ne pas répéter la même file:ligne.
+/// Last output of each ERROR so as not to repeat the same file:line.
 static REPEATS: OnceLock<Mutex<HashMap<String, Repeat>>> = OnceLock::new();
 
-/// Une ERROR identique n'est réaffichée qu'après ce délai (compteur joint).
+/// An identical ERROR is only shown again after this delay (with a counter).
 const REPEAT_INTERVAL: Duration = Duration::from_secs(60);
 
-/// Borne la table de déduplication ; un dépassement la vide.
+/// Bounds the deduplication table; an overflow empties it.
 const MAX_REPEAT_KEYS: usize = 256;
 
 #[derive(Debug)]
@@ -45,7 +42,7 @@ struct Repeat {
     notified: Instant,
 }
 
-/// Niveau final d'un message après classement.
+/// Final level of a message after the classification.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Relay {
     Drop,
@@ -55,8 +52,8 @@ pub(crate) enum Relay {
     Error,
 }
 
-/// Vrai pour un message de la séquence ScreenCast/PipeWire, y compris ceux
-/// qui ne citent ni « portal » ni « PipeWire » (« Desktop session requested »).
+/// True for a message of the ScreenCast/PipeWire sequence, including those that
+/// name neither "portal" nor "PipeWire" ("Desktop session requested").
 fn portal_milestone(message: &str) -> bool {
     const JALONS: &[&str] = &[
         "CreateRawScreenCapturer",
@@ -84,7 +81,7 @@ fn portal_milestone(message: &str) -> bool {
     JALONS.iter().any(|jalon| message.contains(jalon))
 }
 
-/// Messages génériques de capture (mêmes termes que le filtre de Tauri).
+/// Generic capture messages.
 fn capture_message(message: &str) -> bool {
     message.contains("PipeWire")
         || message.contains("pipewire")
@@ -96,40 +93,39 @@ fn capture_message(message: &str) -> bool {
         || message.contains("ayland")
 }
 
-/// Messages connus, déjà présents chez Tauri, sans action pour le diagnostic :
-/// ils sont visibles en debug seulement.
+/// Known messages, without an action for the diagnostic: only visible in debug.
 fn benign_message(message: &str) -> bool {
     const BENINS: &[&str] = &[
-        // Sondage de latence sur une piste reçue déjà retirée.
+        // Latency poll on a received track already removed.
         "Can't query latency",
         "Attempting to get RTP receive parameters",
-        // Absence de feedback TWCC chez un pair ancien.
+        // No TWCC feedback from an older peer.
         "Inconsistent congestion control feedback types",
-        // Candidats TCP vus sur le même composant que l'UDP.
+        // TCP candidates seen on the same component as the UDP.
         "Candidate has an unknown component",
         "DataChannelObserver - adapter needed",
-        // STUN IPv6 que le serveur ignore.
+        // IPv6 STUN that the server ignores.
         "STUN server address is incompatible",
         "SDP munging:",
-        // Histogrammes APM absents du build.
+        // APM histograms missing from the build.
         "Will not log any `WebRTC.Audio.Apm.",
-        // L'ADM rebranche son transport pendant le partage.
+        // The ADM connects its transport again during the share.
         "Setting audio transport while media is active",
     ];
     BENINS.iter().any(|benin| message.contains(benin))
 }
 
-/// Diagnostics volontaires de Sion dans le code vendored (`[Sion][capture]`
-/// pour le capteur, `[Sion][réseau]` pour la politique ICE). Ils sont émis en
-/// `LS_WARNING` uniquement pour traverser les filtres par défaut de libwebrtc :
-/// pour ce puits ce sont des jalons, donc de l'info, pas des avertissements.
+/// Deliberate diagnostics of Sion in the vendored code (`[Sion][capture]` for
+/// the capturer, `[Sion][réseau]` for the ICE policy). They are sent as
+/// `LS_WARNING` only to go through the default filters of libwebrtc: for this
+/// sink they are milestones, so info, not warnings.
 fn sion_diagnostic(message: &str) -> bool {
     message.contains("[Sion][capture]")
         || message.contains("[Sion][réseau]")
         || message.contains("[Sion][audio]")
 }
 
-/// Fichiers dont un WARN reste utile (capture, portail, encodeurs).
+/// Files whose WARN stays useful (capture, portal, encoders).
 fn capture_file(source: &str) -> bool {
     const FICHIERS: &[&str] = &[
         "desktop_capturer",
@@ -143,7 +139,7 @@ fn capture_file(source: &str) -> bool {
     FICHIERS.iter().any(|fichier| source.contains(fichier))
 }
 
-/// Emplacement `fichier:ligne` du préfixe `(fichier:ligne):` des logs WebRTC.
+/// `file:line` place of the `(file:line):` prefix of the WebRTC logs.
 fn source_location(message: &str) -> Option<&str> {
     let rest = message.trim_start().strip_prefix('(')?;
     let end = rest.find(')')?;
@@ -152,8 +148,8 @@ fn source_location(message: &str) -> Option<&str> {
     Some(inside)
 }
 
-/// Vrai si le message provient d'un fichier de capture/portail/encodeur, ou,
-/// à défaut d'emplacement, cite un terme de capture.
+/// True when the message comes from a capture/portal/encoder file or, without a
+/// place, names a capture term.
 fn capture_context(message: &str) -> bool {
     match source_location(message) {
         Some(source) => capture_file(source),
@@ -161,7 +157,7 @@ fn capture_context(message: &str) -> bool {
     }
 }
 
-/// Classe un message WebRTC. `everything` correspond à `SION_WEBRTC_LOG=all`.
+/// Classifies a WebRTC message. `everything` matches `SION_WEBRTC_LOG=all`.
 pub(crate) fn classify(message: &str, severity: LoggingSeverity, everything: bool) -> Relay {
     if everything {
         return match severity {
@@ -175,13 +171,14 @@ pub(crate) fn classify(message: &str, severity: LoggingSeverity, everything: boo
         return Relay::Debug;
     }
     match severity {
-        // Une ERROR n'est jamais écartée, mais peut être dédupliquée.
+        // An ERROR is never dropped, but may be deduplicated.
         LoggingSeverity::Error => Relay::Error,
-        // Hors capture, un WARN n'apporte rien : debug (visible si activé).
+        // Outside the capture, a WARN brings nothing: debug (visible when
+        // enabled).
         LoggingSeverity::Warning => {
             if sion_diagnostic(message) {
-                // Jalons volontaires du capteur Sion, émis en WARNING pour
-                // traverser le filtre libwebrtc : info, pas warn.
+                // Deliberate milestones of the Sion capturer, sent as WARNING
+                // to go through the libwebrtc filter: info, not warn.
                 Relay::Info
             } else if capture_context(message) {
                 Relay::Warn
@@ -189,7 +186,7 @@ pub(crate) fn classify(message: &str, severity: LoggingSeverity, everything: boo
                 Relay::Debug
             }
         }
-        // Les jalons du portail restent en info.
+        // The portal milestones stay as info.
         LoggingSeverity::Info => {
             if portal_milestone(message) || capture_context(message) {
                 Relay::Info
@@ -201,13 +198,13 @@ pub(crate) fn classify(message: &str, severity: LoggingSeverity, everything: boo
     }
 }
 
-/// Faut-il réémettre maintenant une ERROR déjà vue `count` fois, la dernière
-/// émission remontant à `since` ?
+/// Should an ERROR already seen `count` times be output again now, the last
+/// output being `since` old?
 pub(crate) fn repeat_due(count: u64, since: Duration) -> bool {
     count <= 1 || since >= REPEAT_INTERVAL
 }
 
-/// Clé de déduplication : emplacement `fichier:ligne`, sinon début du message.
+/// Deduplication key: `file:line` place, otherwise start of the message.
 fn repeat_key(message: &str) -> String {
     source_location(message)
         .map(str::to_owned)
@@ -238,20 +235,22 @@ fn relay_error(message: &str) {
     }
 }
 
-/// `SION_WEBRTC_LOG=all` : relu par le puits (fn pointer sans capture).
+/// `SION_WEBRTC_LOG=all`: read again by the sink (fn pointer without a
+/// capture).
 static EVERYTHING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Vrai une fois le puits Sion installé : le pont `log` du vendor libwebrtc
-/// émet alors la même ligne en double (voir `diagnostic::Logger`).
+/// True once the Sion sink is installed: the `log` bridge of the libwebrtc
+/// vendor then outputs the same line twice (see `diagnostic::Logger`).
 static INSTALLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Vrai si `install()` a déjà pris le relais des messages WebRTC.
+/// True when `install()` already took the WebRTC messages over.
 pub fn installed() -> bool {
     INSTALLED.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-/// Installe le puits WebRTC du processus. Idempotent et volontairement fuité :
-/// le C++ garde un pointeur vers le Rust logger pour toute la vie du processus.
+/// Installs the WebRTC sink of the process. Idempotent and leaked on purpose:
+/// the C++ side keeps a pointer to the Rust logger for the whole life of the
+/// process.
 pub fn install() {
     use std::sync::atomic::Ordering;
     use std::sync::Once;
@@ -270,11 +269,10 @@ pub fn install() {
             if portal_milestone(&message) {
                 // Each share adds its milestones for the whole process life:
                 // keep the first ones for the diagnostic, never an unbounded log.
-                if let Ok(mut trace) = portal_messages().lock() {
-                    if trace.len() < MAX_PORTAL_MESSAGES {
+                if let Ok(mut trace) = portal_messages().lock()
+                    && trace.len() < MAX_PORTAL_MESSAGES {
                         trace.push(message.clone());
                     }
-                }
             }
             match classify(&message, severity, everything) {
                 Relay::Drop => {}
@@ -294,7 +292,7 @@ pub fn install() {
     });
 }
 
-/// Copie des jalons du portail observés depuis l'installation du puits.
+/// Copy of the portal milestones observed since the sink was installed.
 #[cfg(debug_assertions)]
 pub fn observed_portal_milestones() -> Vec<String> {
     portal_messages()
@@ -323,9 +321,9 @@ mod tests {
         ] {
             assert!(portal_milestone(message), "{message}");
         }
-        // Le filtre générique « capture » ne couvre que les messages qui
-        // citent PipeWire/Wayland/portal ; les jalons ci-dessus n'en ont pas
-        // besoin puisque `portal_milestone` les garde déjà.
+        // The generic "capture" filter only covers the messages that name
+        // PipeWire/Wayland/portal; the milestones above do not need it since
+        // `portal_milestone` already keeps them.
         assert!(capture_message("Opening the PipeWire remote.\n"));
         assert!(capture_message(
             "DesktopCapturer::CreateRawScreenCapturer creates ...\n"
@@ -349,7 +347,7 @@ mod tests {
     fn une_error_hors_capture_reste_relayee_mais_les_benins_passent_en_debug() {
         let error = "(adm_helpers.cc:64): Unable to set recording device.\n";
         assert_eq!(classify(error, LoggingSeverity::Error, false), Relay::Error);
-        // Bénins connus : Tauri les affiche sans conséquence.
+        // Known harmless messages.
         assert_eq!(
             classify(
                 "(audio_device_pulse_linux.cc:1965): Can't query latency\n",
@@ -402,7 +400,7 @@ mod tests {
             ),
             Relay::Warn
         );
-        // Hors capture : debug, pas warn.
+        // Outside the capture: debug, not warn.
         assert_eq!(
             classify(
                 "(data_channel.cc:10): unrelated warning\n",
@@ -411,7 +409,7 @@ mod tests {
             ),
             Relay::Debug
         );
-        // INFO : seuls les jalons portail et la capture restent visibles.
+        // INFO: only the portal milestones and the capture stay visible.
         assert_eq!(
             classify(
                 "(screencast_portal.cc:10): Starting the portal session.\n",
@@ -432,9 +430,9 @@ mod tests {
 
     #[test]
     fn les_diagnostics_de_capture_sion_passent_en_info() {
-        // Le capteur vendored émet ces lignes en LS_WARNING pour traverser le
-        // filtre par défaut de libwebrtc : dans le journal GPUI ce sont des
-        // jalons (premières images, mode du curseur), donc de l'info.
+        // The vendored capturer sends these lines as LS_WARNING to go through
+        // the default filter of libwebrtc: in the GPUI log they are milestones
+        // (first pictures, cursor mode), so info.
         for message in [
             "(desktop_capturer.cpp:188): [Sion][capture] image #1 1920x1080\n",
             "(desktop_capturer.cpp:193): [Sion][capture] image #5 1920x1080\n",
@@ -445,15 +443,15 @@ mod tests {
                 Relay::Info,
                 "{message}"
             );
-            // Si la même ligne arrive déjà en info, elle reste un jalon.
+            // When the same line already arrives as info, it stays a milestone.
             assert_eq!(
                 classify(message, LoggingSeverity::Info, false),
                 Relay::Info,
                 "{message}"
             );
         }
-        // Un vrai avertissement du même fichier reste un warn : c'est le
-        // préfixe qui décide, pas le fichier.
+        // A real warning of the same file stays a warn: the prefix decides, not
+        // the file.
         assert_eq!(
             classify(
                 "(desktop_capturer.cpp:200): frame pool exhausted\n",
@@ -462,7 +460,7 @@ mod tests {
             ),
             Relay::Warn
         );
-        // La politique ICE vendored émet sa synthèse dans le même style.
+        // The vendored ICE policy outputs its summary in the same style.
         assert_eq!(
             classify(
                 "(sion_network.cpp:250): [Sion][réseau] interface par défaut: enp2s0f1 ; secours: wlp3s0 ; ignorées (virtuelles): docker0\n",
@@ -471,8 +469,8 @@ mod tests {
             ),
             Relay::Info
         );
-        // `SION_WEBRTC_LOG=all` garde la sévérité brute : l'abaissement ne
-        // s'applique qu'au classement normal.
+        // `SION_WEBRTC_LOG=all` keeps the raw severity: the lowering only
+        // applies to the normal classification.
         assert_eq!(
             classify(
                 "(desktop_capturer.cpp:188): [Sion][capture] image #1 1920x1080\n",
@@ -485,7 +483,7 @@ mod tests {
 
     #[test]
     fn la_reconstruction_du_moteur_audio_reste_dans_le_journal() {
-        // Émise en LS_WARNING par l'AdmProxy Sion : un jalon, gardé en info.
+        // Sent as LS_WARNING by the Sion AdmProxy: a milestone, kept as info.
         assert_eq!(
             classify(
                 "(adm_proxy.cpp:230): [Sion][audio] AdmProxy: platform ADM rebuilt\n",
@@ -494,7 +492,7 @@ mod tests {
             ),
             Relay::Info
         );
-        // Son échec est une ERROR, relayée comme les autres.
+        // Its failure is an ERROR, relayed like the others.
         assert_eq!(
             classify(
                 "(adm_proxy.cpp:217): [Sion][audio] AdmProxy: platform ADM rebuild failed, Init() error=-1\n",

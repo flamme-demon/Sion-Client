@@ -59,7 +59,7 @@ it("ne propose que les salons où écrire, le plus récent d'abord", async () =>
   expect(dialogue()).toBeNull();
   await recevoir({ texte: "https://sion.test/" });
   expect(lignes()).toEqual(["Alice", "photos"]);
-  // La recherche porte aussi sur le nom de l'espace.
+  // The search also covers the name of the space.
   const champ = document.querySelector<HTMLInputElement>(".sion-partage input")!;
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(champ, "famille");

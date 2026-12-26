@@ -10,24 +10,17 @@ import { useCompteurPanneau } from "../layout/panneauxCompteurs";
 import "./TextPanel.css";
 
 /**
- * Liste complète des messages épinglés d'un salon.
+ * Complete list of the pinned messages of a room.
  *
- * La barre des épinglés fait défiler les pins un par un, et seulement ceux dont
- * le message est déjà chargé : un épinglé de plusieurs mois en disparaissait.
- * Ce panneau les montre tous, en allant chercher sur le serveur ceux que le fil
- * local ne contient pas, et permet d'en rejoindre un directement.
- *
- * **Panneau ancrable, et non bulle flottante.** La première version s'ancrait
- * sous son bandeau en `position: absolute`. Or la vidéo d'un partage n'est pas
- * un élément de la page mais une fenêtre NATIVE posée par-dessus — sous-surface
- * Wayland, fenêtre enfant Win32 — qu'aucun `z-index` ne peut franchir : la
- * liste passait dessous dès qu'un partage était affiché (18/09). En panneau,
- * elle se déplace hors de la zone vidéo, comme la soundboard.
+ * The bar of the pinned messages goes through the pins one by one, and only
+ * those whose message is already loaded: one that is several months old
+ * disappears from it. This panel shows them all, fetches from the server those
+ * the local thread does not hold, and lets one jump to any of them.
  */
 export function PinnedListPanel() {
   const { t } = useTranslation();
   const activeChannel = useAppStore((s) => s.activeChannel);
-  // Re-lire quand les épingles changent pendant que le panneau est ouvert.
+  // Read again when the pins change while the panel is open.
   const pinnedVersion = useMatrixStore((s) => s.pinnedVersion);
   const [pins, setPins] = useState<PinnedSummary[] | null>(null);
   useCompteurPanneau("pinned", pins?.length ?? null);
@@ -53,13 +46,13 @@ export function PinnedListPanel() {
       }}>
         {pins === null && (
           <div style={{ padding: '10px 8px', fontSize: 12, color: 'var(--color-outline)' }}>
-            {t("chat.loading")}
+            {t("common.loading")}
           </div>
         )}
 
         {pins?.length === 0 && (
           <div style={{ padding: '10px 8px', fontSize: 12, color: 'var(--color-outline)' }}>
-            {t("chat.pinnedNone", { defaultValue: "Aucun message épinglé" })}
+            {t("chat.pinnedNone")}
           </div>
         )}
 
@@ -69,11 +62,11 @@ export function PinnedListPanel() {
             type="button"
             onClick={() => allerAuMessage(pin.eventId)}
             className="sion-epingle"
-            title={plainPreview(pin.text) || t("chat.attachedFile", { defaultValue: "Fichier joint" })}
+            title={plainPreview(pin.text) || t("chat.attachedFile")}
           >
-            {/* Vignette du média : une image et une vidéo se reconnaissent d'un
-                coup d'œil, là où le libellé « Fichier joint » ne disait rien de
-                leur nature. */}
+            {/* Thumbnail of the media: a picture and a video are recognised at
+                a glance, where the label "Attached file" said nothing of their
+                nature. */}
             {pin.mediaUrl && pin.media === "image" && (
               <img
                 src={pin.mediaUrl}
@@ -96,7 +89,7 @@ export function PinnedListPanel() {
                 </span>
               </div>
               <div className="sion-epingle-texte">
-                {plainPreview(pin.text) || t("chat.attachedFile", { defaultValue: "Fichier joint" })}
+                {plainPreview(pin.text) || t("chat.attachedFile")}
               </div>
             </div>
           </button>
@@ -107,8 +100,8 @@ export function PinnedListPanel() {
 }
 
 /**
- * Affiche d'une vidéo épinglée : la vignette du serveur quand il en a une
- * (`mediaUrl` la désigne alors), sinon un simple cadre marqué ▶.
+ * Poster of a pinned video: the thumbnail of the server when there is one
+ * (`mediaUrl` then points to it), otherwise a plain frame marked ▶.
  */
 function AfficheVideo({ pin }: { pin: PinnedSummary }) {
   const image = pin.mediaUrl && pin.mediaUrl !== pin.sourceUrl ? pin.mediaUrl : null;
@@ -117,7 +110,7 @@ function AfficheVideo({ pin }: { pin: PinnedSummary }) {
       {image && (
         <img src={image} alt="" loading="lazy" style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
       )}
-      {/* Le triangle distingue une vidéo d'une image au premier regard. */}
+      {/* The triangle tells a video from a picture at first sight. */}
       <span aria-hidden style={{
         position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center',
         color: 'var(--color-on-surface)', fontSize: 16, textShadow: '0 1px 3px var(--color-surface)',

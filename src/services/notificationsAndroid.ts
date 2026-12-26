@@ -1,18 +1,18 @@
 import { useMatrixStore } from "../stores/useMatrixStore";
 import { useSettingsStore } from "../stores/useSettingsStore";
-import { SUR_ANDROID } from "../utils/plateforme";
 
 interface PontNotifications {
   saveRoomInfo?(id: string, nom: string, mp: boolean): void;
   setNotificationMode?(mode: string): void;
 }
 
-/** Le moteur Rust annonce la connexion avant la liste des salons. Une
- * copie faite seulement à la connexion laissait donc le service Android
- * sans aucun MP, qu'il filtrait ensuite en mode « Mentions » ou « Minimal ».
- * Garde les informations à jour pendant toute la session. */
+/**
+ * The core announces the connection before the list of the rooms. A copy made
+ * only at the connection would therefore leave the Android service without any
+ * direct message, which it would then filter out in the "Mentions" or "Minimal"
+ * mode. Keeps the information up to date during the whole session.
+ */
 export function synchroniserNotificationsAndroid(): () => void {
-  if (!SUR_ANDROID) return () => {};
   const pont = (window as unknown as { __SION__?: PontNotifications }).__SION__;
   if (!pont) return () => {};
 

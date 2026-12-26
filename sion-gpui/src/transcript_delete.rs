@@ -1,26 +1,27 @@
-//! Suppression d'une session de transcription (plan 4.9) : file d'ids
-//! persistée, machine d'état de reprise (404, 403, 429, 5xx) et reprise
-//! après redémarrage. Aucun texte de transcription n'entre jamais dans le
-//! fichier de reprise : uniquement des ids, le salon, le mode et le curseur.
+//! Deletion of a transcription session: persisted queue of ids, state machine
+//! for the resumption (404, 403, 429, 5xx) and resumption after a restart. No
+//! transcription text ever enters the resumption file: only ids, the room, the
+//! mode and the cursor.
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-/// Dossier des files, sous le dossier de données du profil.
+/// Folder of the queues, under the data folder of the profile.
 pub const DOSSIER: &str = "transcript-deletion";
-/// Attente de base après un 5xx ou un 429 sans `retry_after_ms`.
+/// Base wait after a 5xx or a 429 without `retry_after_ms`.
 pub const BACKOFF_BASE_MS: u64 = 500;
-/// Plafond du backoff local (le `retry_after_ms` du serveur, lui, est suivi).
+/// Limit of the local backoff (the `retry_after_ms` of the server is followed
+/// as it is).
 pub const BACKOFF_MAX_MS: u64 = 30_000;
 
-/// Ce que l'utilisateur a demandé.
+/// What the user asked for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ModeSuppression {
-    /// « Retirer ma participation » : mes événements seulement.
+    /// "Withdraw my participation": only the user's own events.
     Own,
-    /// « Supprimer la session » : tout le contenu, puis kick et leave.
+    /// "Delete the session": all the content, then kick and leave.
     All,
 }
 
@@ -34,7 +35,7 @@ impl ModeSuppression {
     }
 }
 
-/// Faits lus avant une suppression : pouvoir, contenu et membres joints.
+/// Facts read before a deletion: power, content and joined members.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FaitsSuppression {
     pub power: i64,
@@ -42,18 +43,18 @@ pub struct FaitsSuppression {
     pub members: Vec<String>,
 }
 
-/// Un événement de contenu tel que le cœur le liste.
+/// A content event as the core lists it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct EvenementContenu {
     pub id: String,
     pub type_: String,
     pub sender: String,
-    /// Déjà redacted (`unsigned.redacted_because`) : jamais remis en file.
+    /// Already redacted (`unsigned.redacted_because`): never queued again.
     pub supprime: bool,
 }
 
-/// Construit la file initiale. `m.room.create` et les types inconnus sont
-/// écartés ; en mode `Own`, seuls mes événements entrent (plan 4.9).
+/// Builds the initial queue. `m.room.create` and the unknown types are left
+/// out; in `Own` mode, only the user's own events enter.
 pub fn construire_file(
     mode: ModeSuppression,
     account: &str,
@@ -77,13 +78,13 @@ pub fn construire_file(
     file
 }
 
-/// L'action « Supprimer la session » n'est offerte qu'au starter (PL 100).
+/// The "Delete the session" action is only offered to the starter (PL 100).
 pub fn offre_suppression_complete(pouvoir: Option<i64>) -> bool {
     pouvoir.is_some_and(|niveau| niveau >= 100)
 }
 
-/// Une session dont le salon est tombstoné doit arrêter mon ASR quand c'est
-/// bien cette session qui tourne dans le vocal courant.
+/// A session whose room has a tombstone must stop the local ASR when it really
+/// is the session running in the current voice room.
 pub fn tombe_stoppe_asr(
     voix_courante: Option<&str>,
     parent_supprime: Option<&str>,
@@ -95,23 +96,23 @@ pub fn tombe_stoppe_asr(
         && session_liee == Some(salon_supprime)
 }
 
-/// Attente locale après `attempts` échecs transitoires.
+/// Local wait after `attempts` transient failures.
 pub fn backoff_ms(attempts: u32) -> u64 {
     let exposant = attempts.saturating_sub(1).min(6);
     (BACKOFF_BASE_MS * (1_u64 << exposant)).min(BACKOFF_MAX_MS)
 }
 
-/// Ce que le moteur doit faire après une issue.
+/// What the engine must do after an outcome.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Etape {
     Continuer,
     Attendre(u64),
-    /// 403 : la file reste intacte, l'utilisateur reprendra à la main.
+    /// 403: the queue stays intact, the user will resume by hand.
     Bloque,
 }
 
-/// File persistée. `done` sert à la progression et à la reprise ; `cursor`
-/// est le nombre d'ids traités (redondant volontaire, lisible dans le JSON).
+/// Persisted queue. `done` serves the progress and the resumption; `cursor` is
+/// the number of ids handled (redundant on purpose, readable in the JSON).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TacheSuppression {
     pub account: String,
@@ -127,8 +128,8 @@ pub struct TacheSuppression {
     pub kicks: Vec<String>,
     #[serde(default)]
     pub tombstone: bool,
-    /// Leave/forget acquitté : une file dont le contenu est vide n'est pas
-    /// terminée tant que le salon n'a pas été quitté.
+    /// Acknowledged leave/forget: a queue whose content is empty is not
+    /// finished until the room was left.
     #[serde(default)]
     pub quitte: bool,
     pub total: usize,
@@ -173,12 +174,12 @@ impl TacheSuppression {
         }
     }
 
-    /// Prochain contenu à redacter.
+    /// Next content to redact.
     pub fn prochain(&self) -> Option<&str> {
         self.pending.first().map(String::as_str)
     }
 
-    /// Prochaine expulsion, seulement une fois tout le contenu traité.
+    /// Next kick, only once all the content was handled.
     pub fn prochaine_expulsion(&self) -> Option<&str> {
         if self.pending.is_empty() {
             self.kicks.first().map(String::as_str)
@@ -195,8 +196,8 @@ impl TacheSuppression {
         (self.done.len(), self.total.max(self.done.len()))
     }
 
-    /// Applique l'issue d'une redaction. L'id reste en tête tant que
-    /// l'opération n'a pas réussi : 429/5xx ne le consomment jamais.
+    /// Applies the outcome of a redaction. The id stays at the head until the
+    /// operation succeeded: 429/5xx never consume it.
     pub fn appliquer(&mut self, issue: &sion_matrix::IssueRedaction) -> Etape {
         use sion_matrix::IssueRedaction as Issue;
         match issue {
@@ -225,17 +226,17 @@ impl TacheSuppression {
         }
     }
 
-    /// Expulsion traitée (succès ou échec non bloquant) : on passe au
-    /// suivant, le leave final ne dépend d'aucun kick.
+    /// Kick handled (success or non-blocking failure): go to the next one, the
+    /// final leave depends on no kick.
     pub fn expulsion_traitee(&mut self) {
         if !self.kicks.is_empty() {
             self.kicks.remove(0);
         }
     }
 
-    /// Reprise : la file est confrontée à une relecture du fil. Les ids déjà
-    /// redacted (ou disparus) sortent de `pending` et entrent dans `done`.
-    /// Aucun doublon possible après un redémarrage.
+    /// Resumption: the queue is compared with a new reading of the timeline.
+    /// The ids already redacted (or gone) leave `pending` and enter `done`. No
+    /// duplicate is possible after a restart.
     pub fn reprendre(&mut self, redacted: &HashSet<String>, presents: &[String]) {
         let presents: HashSet<&str> = presents.iter().map(String::as_str).collect();
         let mut restants = Vec::with_capacity(self.pending.len());
@@ -253,8 +254,8 @@ impl TacheSuppression {
     }
 }
 
-/// Empreinte stable (FNV-1a 64) du couple compte + salon : un nom de fichier
-/// sûr, sans caractère Matrix.
+/// Stable hash (FNV-1a 64) of the account + room pair: a safe file name,
+/// without Matrix characters.
 pub fn empreinte(account: &str, room: &str) -> String {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     for octet in account.bytes().chain([0]).chain(room.bytes()) {
@@ -270,8 +271,8 @@ pub fn chemin(directory: &Path, account: &str, room: &str) -> PathBuf {
         .join(format!("{}.json", empreinte(account, room)))
 }
 
-/// Écriture atomique : fichier temporaire puis renommage. Un arrêt brutal ne
-/// laisse jamais un JSON tronqué à la place de la file.
+/// Atomic write: temporary file then rename. A sudden stop never leaves a
+/// truncated JSON in place of the queue.
 pub fn ecrire(directory: &Path, tache: &TacheSuppression) -> std::io::Result<()> {
     let path = chemin(directory, &tache.account, &tache.room);
     if let Some(parent) = path.parent() {
@@ -288,7 +289,7 @@ pub fn lire(directory: &Path, account: &str, room: &str) -> Option<TacheSuppress
     serde_json::from_slice(&bytes).ok()
 }
 
-/// Toutes les files d'un compte, pour la reprise au démarrage.
+/// All the queues of an account, to resume them at startup.
 pub fn lister(directory: &Path, account: &str) -> Vec<TacheSuppression> {
     let Ok(entries) = std::fs::read_dir(directory.join(DOSSIER)) else {
         return Vec::new();
@@ -313,7 +314,7 @@ pub fn lister(directory: &Path, account: &str) -> Vec<TacheSuppression> {
     taches
 }
 
-/// Retire la file terminée (le fichier ne survit pas à la suppression).
+/// Removes the finished queue (the file does not outlive the deletion).
 pub fn oublier(directory: &Path, tache: &TacheSuppression) {
     let _ = std::fs::remove_file(chemin(directory, &tache.account, &tache.room));
 }
@@ -434,7 +435,7 @@ mod tests {
         assert_eq!(tache.pending, vec!["$c"]);
         assert_eq!(tache.done, vec!["$a", "$b"]);
         assert_eq!(tache.cursor, 2);
-        // Une seconde reprise ne redouble rien.
+        // A second resumption doubles nothing.
         tache.reprendre(&redacted, &["$c".to_string()]);
         assert_eq!(tache.pending, vec!["$c"]);
         assert_eq!(tache.done, vec!["$a", "$b"]);

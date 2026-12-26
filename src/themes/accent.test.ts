@@ -19,7 +19,7 @@ describe("couleur d'accent", () => {
     expect(Object.keys(t).sort()).toEqual([...TOKENS_ACCENT].sort());
     const resolus = resolveThemeTokens(SION_DARK, "#7e57c2");
     expect(resolus["color-primary"]).toBe(t["color-primary"]);
-    // Surfaces et couleurs d'état : celles du thème.
+    // Surfaces and state colours: those of the theme.
     expect(resolus["color-surface"]).toBe(SION_DARK.tokens["color-surface"]);
     expect(resolus["color-error"]).toBe(SION_DARK.tokens["color-error"]);
     expect(resolus["color-green"]).toBe(SION_DARK.tokens["color-green"]);
@@ -29,7 +29,7 @@ describe("couleur d'accent", () => {
     const sombre = tokensAccent("#00897b", "dark")!;
     const clair = tokensAccent("#00897b", "light")!;
     expect(sombre["color-primary"]).not.toBe(clair["color-primary"]);
-    // Le primary d'un thème clair doit être plus foncé que celui d'un sombre.
+    // The primary of a light theme must be darker than that of a dark one.
     const luminosite = (hex: string) => parseInt(hex.slice(1, 3), 16) + parseInt(hex.slice(3, 5), 16) + parseInt(hex.slice(5, 7), 16);
     expect(luminosite(clair["color-primary"])).toBeLessThan(luminosite(sombre["color-primary"]));
   });
@@ -38,8 +38,8 @@ describe("couleur d'accent", () => {
     expect(resolveThemeTokens(SION_LIGHT, null)).toEqual(resolveThemeTokens(SION_LIGHT));
   });
 
-  // Garde-fou : aucune pastille proposée ne doit rendre un thème livré
-  // illisible — c'est la promesse faite à l'utilisateur qui clique.
+  // Safeguard: no offered swatch may make a built-in theme unreadable, which is
+  // the promise made to the user who clicks.
   const cas = BUILTIN_THEMES.flatMap((theme) => ACCENTS_PROPOSES.map((a) => [theme.name, a.id, theme, a.hex] as const));
   it.each(cas)("%s + %s respecte les seuils de contraste", (_, __, theme, hex) => {
     expect(defautsDeContraste(resolveThemeTokens(theme, hex))).toEqual([]);

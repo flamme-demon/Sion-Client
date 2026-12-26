@@ -15,8 +15,8 @@
 .sion-membre-nom { font-size: 14px; }
 .sion-membre-presence-inconnue { display: block; font-size: 10px; color: var(--color-on-surface-variant); }
 .sion-carte-panneau[data-panneau="members"] { container: carte-membres / size; }
-/* Les rangées larges présentent les états en colonnes ; chaque groupe
-   défile séparément pour garder les quatre titres visibles. */
+/* The wide rows present the states in columns; each group scrolls separately to
+   keep the four titles visible. */
 :is(.sion-panneau--top, .sion-panneau--bottom) .sion-panneau-recherche { flex: 1; min-width: 100px; max-width: 240px; }
 .sion-panneau-recherche:empty { display: none; }
 .sion-panneau-recherche .sion-membres-recherche { padding: 0; }
@@ -38,8 +38,8 @@
 :is(.sion-panneau--top, .sion-panneau--bottom) .sion-membre { padding: 5px 8px; height: 48px; }
 :is(.sion-panneau--top, .sion-panneau--bottom) .sion-membre-nom { line-height: 1.25; }
 :is(.sion-panneau--top, .sion-panneau--bottom) .sion-membre-salon { margin-top: 2px; }
-/* Une bande basse devient une rangée de petites cartes. Le passage dépend
-   de la hauteur de la carte, sans redessiner les membres à chaque pixel. */
+/* A low band becomes a row of small cards. The switch depends on the height of
+   the card, without redrawing the members at each pixel. */
 @container carte-membres (max-height: 160px) {
   :is(.sion-panneau--top, .sion-panneau--bottom) .sion-panneau-entete { padding: 4px 10px; }
   :is(.sion-panneau--top, .sion-panneau--bottom) .sion-membres-recherche .sion-recherche-panneau { min-height: 24px; }

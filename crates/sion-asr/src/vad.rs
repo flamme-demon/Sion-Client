@@ -1,4 +1,5 @@
-//! VAD locale : Silero 6.2 (32 ms), avec repli earshot 2.x (16 ms).
+//! Local voice activity detection: Silero 6.2 (32 ms), falling back to earshot
+//! 2.x (16 ms).
 
 use std::path::Path;
 use transcribe_cpp::{Model, VadSession, VadSessionOptions};

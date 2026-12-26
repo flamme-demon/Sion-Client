@@ -1,9 +1,9 @@
 /**
- * Accueil d'un compte neuf (clé de récupération, profil, premier espace).
+ * Welcome of a new account (recovery key, profile, first space).
  *
- * L'étape est gardée : un compte validé plus tard, ou Sion fermé en route, le
- * reprend là où il en était. Sans elle, l'accueil reviendrait à la clé et en
- * proposerait une nouvelle, qui annulerait celle déjà mise de côté.
+ * The step is kept: an account approved later, or Sion closed on the way,
+ * resumes where it stopped. Without it, the welcome would go back to the key
+ * and offer a new one, which would cancel the one already put aside.
  */
 import { create } from "zustand";
 
@@ -24,7 +24,7 @@ function lire(): { utilisateur: string | null; etape: EtapeBienvenue } {
     if (typeof garde?.utilisateur === "string") {
       return { utilisateur: garde.utilisateur, etape: garde.etape === 1 || garde.etape === 2 ? garde.etape : 0 };
     }
-  } catch { /* illisible : pas d'accueil en cours */ }
+  } catch { /* unreadable: no welcome in progress */ }
   return { utilisateur: null, etape: 0 };
 }
 
@@ -32,7 +32,7 @@ function garder(utilisateur: string | null, etape: EtapeBienvenue) {
   try {
     if (utilisateur) localStorage.setItem(CLE, JSON.stringify({ utilisateur, etape }));
     else localStorage.removeItem(CLE);
-  } catch { /* stockage indisponible : l'accueil vaut pour cette ouverture */ }
+  } catch { /* storage not available: the welcome holds for this opening */ }
 }
 
 export const useBienvenueStore = create<EtatBienvenue>((set, get) => ({

@@ -1,27 +1,26 @@
-//! Export Markdown local de la session de transcription affichée.
+//! Local Markdown export of the displayed transcription session.
 //!
-//! Le document reprend exactement le corpus de « Copier » (lignes déjà
-//! formatées `[HH:MM] Nom : texte`) et y ajoute le compte-rendu local déjà
-//! obtenu pour la session, s'il existe. Le clic fige un instantané, écrit
-//! hors du rendu dans le dossier des téléchargements (sans jamais écraser) ;
-//! la ligne apparaît dans le centre de téléchargements, un échec s'affiche
-//! aussi sous les actions.
+//! The document contains exactly the corpus of "Copy" (lines already formatted
+//! as `[HH:MM] Name: text`) and adds the local summary already obtained for the
+//! session, if any. The click freezes a snapshot, written outside the render to
+//! the download folder (without ever overwriting); the line appears in the
+//! download centre, a failure also shows under the actions.
 
 use super::*;
 use crate::ui::transcripts::{speaker_name, transcript_date};
 use std::path::PathBuf;
 use std::time::Duration;
 
-/// Retour visuel du bouton d'export et dernière erreur d'écriture.
+/// Visual feedback of the export button and last write error.
 #[derive(Clone, Debug, Default)]
 pub(super) struct TranscriptExport {
-    /// Export réussi, affiché brièvement sur le bouton.
+    /// Successful export, shown briefly on the button.
     pub done: bool,
-    /// Erreur d'écriture du dernier essai.
+    /// Write error of the last attempt.
     pub error: Option<String>,
 }
 
-/// Document Markdown : titre, participants, résumé puis transcription.
+/// Markdown document: title, participants, summary then transcription.
 pub(super) fn transcript_markdown(
     room_name: &str,
     date_label: &str,
@@ -31,19 +30,22 @@ pub(super) fn transcript_markdown(
 ) -> String {
     let mut document = format!(
         "# {} — {} — {}\n",
-        t("transcript.exportTitle"),
+        t("transcript.title"),
         room_name.trim(),
         date_label.trim()
     );
     if !participants.is_empty() {
-        document.push_str(&format!("\nParticipants : {}\n", participants.join(", ")));
+        document.push_str(&format!(
+            "\n{}\n",
+            crate::i18n::args("gpui.transcriptParticipants", &[("names", participants.join(", "))])
+        ));
     }
     if let Some(summary) = summary.map(str::trim).filter(|text| !text.is_empty()) {
-        document.push_str("\n## Résumé\n\n");
+        document.push_str(&format!("\n## {}\n\n", t("transcript.summaryTab")));
         document.push_str(summary);
         document.push('\n');
     }
-    document.push_str("\n## Transcription\n\n");
+    document.push_str(&format!("\n## {}\n\n", t("transcript.title")));
     for line in lines {
         document.push_str(line.trim_end());
         document.push('\n');
@@ -51,13 +53,13 @@ pub(super) fn transcript_markdown(
     document
 }
 
-/// Nom de fichier proposé : `transcript-<salon>-<AAAA-MM-JJ>.md`.
+/// Suggested file name: `transcript-<room>-<YYYY-MM-DD>.md`.
 pub(super) fn export_file_name(room: &str, date_iso: &str) -> String {
     format!("transcript-{}-{}.md", file_part(room), date_iso.trim())
 }
 
-/// Lettres (accents compris), chiffres, `-` et `_` survivent ; tout le reste
-/// devient un seul `-`, et un nom vide retombe sur `salon`.
+/// Letters (accents included), digits, `-` and `_` survive; everything else
+/// becomes a single `-`, and an empty name falls back to `salon`.
 fn file_part(room: &str) -> String {
     let mut part = String::new();
     for character in room.trim().chars() {
@@ -86,8 +88,8 @@ fn export_date_iso(ts: i64) -> String {
 }
 
 impl SionApp {
-    /// Horodatage de référence du document : début de la session regardée,
-    /// sinon première ligne du corpus (anciennes lignes sans id).
+    /// Reference timestamp of the document: start of the session being looked
+    /// at, otherwise first line of the corpus (older lines without an id).
     fn export_reference_ts(&self, room: &str) -> i64 {
         let model = self.transcript_model(room);
         let viewed = if self.transcript_tab_history {
@@ -107,7 +109,7 @@ impl SionApp {
         ts.unwrap_or_else(|| chrono::Utc::now().timestamp_millis())
     }
 
-    /// Intervenants du corpus affiché, dans l'ordre d'apparition.
+    /// Speakers of the displayed corpus, in order of appearance.
     fn export_participants(&self, room: &str) -> Vec<String> {
         let users = self.transcript_room_users(room);
         let viewed = if self.transcript_tab_history {
@@ -125,8 +127,8 @@ impl SionApp {
         participants
     }
 
-    /// Clic « Exporter .md » : instantané de la session affichée, écrit hors
-    /// du rendu dans le dossier des téléchargements.
+    /// "Export .md" click: snapshot of the displayed session, written outside
+    /// the render to the download folder.
     pub(super) fn transcript_export(&mut self, cx: &mut Context<Self>) {
         let (account, room, session) = self.transcript_summary_parts();
         let (_, lines) = self.transcript_corpus_lines();
@@ -161,10 +163,9 @@ impl SionApp {
         self.transcript_export.done = false;
         self.transcript_export.error = None;
         cx.notify();
-        // Rangé sans question dans le dossier des téléchargements, comme
-        // « Enregistrer » ; la ligne apparaît dans le centre (downloads.rs).
-        // Sonde de harnais : écrit à l'emplacement imposé, pour que le
-        // contenu du fichier soit vérifiable.
+        // Stored in the download folder without a question, like "Save"; the
+        // line appears in the centre (downloads.rs). Harness probe: writes to
+        // the imposed place, so that the content of the file can be checked.
         let forced_path = std::env::var_os("SION_GPUI_TEST_EXPORT_PATH").map(PathBuf::from);
         let dir = self.download_dir();
         let id = self.downloads.begin(
@@ -173,8 +174,8 @@ impl SionApp {
             "",
             false,
         );
-        // L'écriture disque tourne sur le runtime Tokio du backend, comme les
-        // autres exports GPUI ; l'issue revient par un canal.
+        // The disk write runs on the Tokio runtime of the backend, like the
+        // other GPUI exports; the outcome comes back through a channel.
         let (written_tx, written_rx) = tokio::sync::oneshot::channel();
         self.backend.runtime.spawn(async move {
             let size = document.len() as u64;
@@ -198,7 +199,7 @@ impl SionApp {
                 this.finish_download(id, written.map(Some), cx);
             });
             if ok {
-                // Confirmation brève, sans toucher à un export plus récent.
+                // Brief confirmation, without touching a more recent export.
                 cx.background_executor().timer(Duration::from_secs(2)).await;
                 let _ = view.update(cx, |this, cx| {
                     if this.transcript_export.done {
@@ -215,7 +216,7 @@ impl SionApp {
 #[cfg(test)]
 mod tests {
     use super::{export_file_name, transcript_markdown};
-    use crate::i18n::t;
+    use crate::i18n::{args, t};
 
     fn lines() -> Vec<String> {
         vec![
@@ -236,11 +237,14 @@ mod tests {
         );
         assert!(document.starts_with(&format!(
             "# {} — Salon Général — 22/11/2026\n",
-            t("transcript.exportTitle")
+            t("transcript.title")
         )));
-        assert!(document.contains("Participants : Alice, Bob"));
-        assert!(document.contains("## Résumé\n\nDécisions prises."));
-        assert!(document.contains("## Transcription\n\n[10:00] Alice : Bonjour"));
+        assert!(document.contains(&args(
+            "gpui.transcriptParticipants",
+            &[("names", "Alice, Bob".to_owned())]
+        )));
+        assert!(document.contains(&format!("## {}\n\nDécisions prises.", t("transcript.summaryTab"))));
+        assert!(document.contains(&format!("## {}\n\n[10:00] Alice : Bonjour", t("transcript.title"))));
         assert!(document.ends_with("[10:01] Bob : Salut\n"));
     }
 
@@ -248,10 +252,10 @@ mod tests {
     fn markdown_omits_empty_optional_blocks() {
         let document = transcript_markdown("Salon", "22/11/2026", &[], None, &lines());
         assert!(!document.contains("Participants"));
-        assert!(!document.contains("## Résumé"));
-        assert!(document.contains("## Transcription"));
+        assert!(!document.contains(&format!("## {}", t("transcript.summaryTab"))));
+        assert!(document.contains(&format!("## {}", t("transcript.title"))));
         let blank_summary = transcript_markdown("Salon", "22/11/2026", &[], Some("  "), &lines());
-        assert!(!blank_summary.contains("## Résumé"));
+        assert!(!blank_summary.contains(&format!("## {}", t("transcript.summaryTab"))));
     }
 
     #[test]

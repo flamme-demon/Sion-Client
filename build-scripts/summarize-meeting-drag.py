@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tableau récapitulatif des glissers mesurés (lecture seule)."""
+"""Summary table of the measured drags (read only)."""
 import json
 import sys
 from pathlib import Path

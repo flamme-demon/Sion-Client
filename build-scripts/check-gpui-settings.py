@@ -19,9 +19,9 @@ ui=importlib.util.module_from_spec(spec);spec.loader.exec_module(ui)
 feedback_spec=importlib.util.spec_from_file_location("feedback",ROOT/"build-scripts/check-gpui-feedback.py")
 feedback=importlib.util.module_from_spec(feedback_spec);feedback_spec.loader.exec_module(feedback)
 
-# Cartes de chaque rubrique et contrôles qu'elles portent : le contrôle doit
-# rester dans le rect de sa carte ET dans la colonne de contenu de la fenêtre.
-# Un suffixe « * » désigne un préfixe (thèmes, pastilles d'accent, modules).
+# Cards of each section and the controls they carry: the control must stay in
+# the rectangle of its card AND in the content column of the window. A trailing
+# "*" means a prefix (themes, accent swatches, modules).
 CARD_CONTROLS={
     "appearance":{
         "settings-theme-grid":["theme-sion-*","theme-custom-*"],
@@ -70,7 +70,7 @@ CARD_CONTROLS={
     "tools":{
         "advanced-models-card":["advanced-models","advanced-models-label"],
         "advanced-tts-card":["advanced-tts-pick","advanced-tts-pick-label","advanced-tts-engine","advanced-tts-engine-label"],
-        # Chemin personnalisé replié par défaut : état, vérification et repli.
+        # Custom path folded by default: state, check and folding.
         "advanced-yt-dlp-card":["advanced-ytdlp-state","advanced-ytdlp-versions","advanced-ytdlp-versions-label","advanced-ytdlp-custom"],
     },
     "diagnostic":{
@@ -87,8 +87,8 @@ CARD_CONTROLS={
         "settings-layout-reset-card":["layout-reset","layout-reset-label"],
     },
 }
-# Présence exigée pendant le défilement : ces contrôles ont déjà fui (select
-# codec et segments du partage) ou servent de témoins par rubrique.
+# Presence required while scrolling: these controls have already leaked (codec
+# select and segments of the share) or serve as witnesses for each section.
 REQUIRED={
     "appearance":["theme-sion-dark","font-minus","bg-tile-pins","theme-export"],
     "language":["settings-language-fr","settings-default-channel"],
@@ -113,8 +113,9 @@ def contains(outer,inner):
             and inner[1]+inner[3]<=outer[1]+outer[3]+1)
 
 def stable_layout(f,tries=40):
-    """Image stable de la trace : record_bounds réécrit le fichier en cours de
-    peinture, une lecture isolée peut tomber entre deux clés."""
+    """Stable image of the trace: record_bounds rewrites the file while painting, a
+    lone reading may fall between two keys.
+    """
     previous=None
     for _ in range(tries):
         try:
@@ -127,20 +128,20 @@ def stable_layout(f,tries=40):
     return data
 
 def audit_section(f,section):
-    """Défile la rubrique de haut en bas et vérifie chaque contrôle enregistré.
+    """Scrolls the section from top to bottom and checks each recorded control.
 
-    Tout rect de contrôle doit rester dans le rect de sa carte et dans la
-    colonne de contenu de la fenêtre. Les clés d'une autre rubrique traînent
-    dans la trace (record_bounds ne les purge pas) : la table ci-dessus ne cite
-    que celles de la rubrique courante.
+    Every rectangle of a control must stay in that of its card and in the
+    content column of the window. The keys of another section linger in the
+    trace (record_bounds does not purge them): the table above only names those
+    of the current section.
     """
     f.click("settings-nav-"+section)
     time.sleep(.35)
     area=f.bounds("settings-scroll-area")
     f.point(area[0]+area[2]/2,area[1]+area[3]/2)
     f.xdo("click","--repeat",40,"--delay",8,4)
-    # La trace peut garder les rects de la visite précédente tant que la
-    # nouvelle image n'est pas peinte : laisser le rendu logiciel finir.
+    # The trace may keep the rectangles of the previous visit until the new
+    # image is painted: let the software rendering finish.
     time.sleep(.8)
     seen=set(); captured=set(); previous=None
     for _ in range(24):
@@ -160,18 +161,18 @@ def audit_section(f,section):
                     continue
                 if name==card_key:
                     continue
-                # Carte et contrôle entièrement visibles : une carte hors du
-                # viewport ne repeint plus et garde son rect d'une autre
-                # position de défilement, alors que son enfant visible est à jour.
+                # Card and control entirely visible: a card outside the viewport
+                # is no longer repainted and keeps its rectangle from another
+                # scroll position, while its visible child is up to date.
                 visible=(b[1]>=viewport[0]-1 and b[1]+b[3]<=viewport[1]+1
                          and card[1]>=viewport[0]-1 and card[1]+card[3]<=viewport[1]+1)
                 if not visible:
                     continue
                 seen.add(name)
                 if not contains(card,b):
-                    # preview-layout.json est réécrit à chaque record_bounds :
-                    # une lecture peut mélanger deux images. Rejouer sur une
-                    # image posée ; un vrai débordement persiste, un mélange non.
+                    # preview-layout.json is rewritten at each record_bounds: a
+                    # reading may mix two images. Try again on a settled image; a
+                    # real overflow persists, a mix does not.
                     for _ in range(3):
                         time.sleep(.45)
                         retry=stable_layout(f)
@@ -180,7 +181,7 @@ def audit_section(f,section):
                 assert contains(card,b),f"{section}: {name} {b} hors de {card_key} {card}"
                 assert b[0]>=column[0]-1 and b[0]+b[2]<=column[1]+1,\
                     f"{section}: {name} {b} hors de la colonne de contenu {column}"
-        # Captures des cartes de partage, entièrement visibles.
+        # Captures of the share cards, entirely visible.
         for key,shot in (("share-settings-card","audit-share"),("share-dock-card","audit-share-dock")):
             if section=="share" and shot not in captured and key in data:
                 b=data[key]
@@ -228,10 +229,10 @@ def exercise(window,process,log,destination):
             except (FileNotFoundError,KeyError,json.JSONDecodeError):
                 time.sleep(.05);continue
             if b[1]>p[1]+4 and b[1]+b[3]<p[1]+p[3]-4:
-                # La trace est publiée à la peinture : après le dernier cran de
-                # molette il faut une image de plus pour que le rect se pose.
-                # Rendu sans ce délai, le clic partait 63 px trop bas et le menu
-                # ne s'ouvrait jamais (Canal au démarrage restait « Aucun »).
+                # The trace is published at paint: after the last wheel notch,
+                # one more image is needed for the rectangle to settle. Without
+                # this delay, the click landed 63 px too low and the menu never
+                # opened.
                 time.sleep(.25)
                 try:
                     if bounds(name)==b:return b
@@ -244,14 +245,15 @@ def exercise(window,process,log,destination):
         b=show(name) if scroll else bounds(name)
         point(b[0]+b[2]/2,b[1]+b[3]/2);xdo("click",1);time.sleep(.15)
     def choose(name,steps,expected=None):
-        # Le clic synthétique rate parfois sous Lavapipe (image d'ouverture pas
-        # encore peinte quand les flèches partent) : trois essais complets, puis
-        # échec nommé. Le choix lui-même reste vérifié par l'état mémorisé.
+        # The synthetic click sometimes misses under Lavapipe (opening image not
+        # painted yet when the arrows are sent): three whole attempts, then a
+        # named failure. The choice itself is still checked by the remembered
+        # state.
         for attempt in range(3):
             click(name)
             time.sleep(.6)
-            # Le menu de GPUI Kit peut s'ouvrir sous le pointeur (recalé dans
-            # la fenêtre) : son survol déplacerait la sélection clavier.
+            # The menu of GPUI Kit may open under the pointer (kept inside the
+            # window): its hover would move the keyboard selection.
             panel=bounds("settings-panel");point(panel[0]+panel[2]/2,panel[1]+60)
             for _ in range(steps):key("Down");time.sleep(.08)
             key("Return")
@@ -269,10 +271,11 @@ def exercise(window,process,log,destination):
         subprocess.run(["import","-window",window,str(path)],check=True,timeout=8)
         return path
     def ensure(name,predicate,message,attempts=3,scroll=True):
-        """Clique jusqu'à ce que l'état attendu soit mémorisé (3 essais bornés).
+        """Clicks until the expected state is remembered (3 attempts at most).
 
-        Sous Lavapipe, un clic synthétique peut partir pendant une image lente
-        et ne rien toucher ; l'échec final reste nommé."""
+        Under Lavapipe, a synthetic click may leave during a slow image and
+        touch nothing; the final failure stays named.
+        """
         for _ in range(attempts):
             click(name,scroll)
             deadline=time.monotonic()+2.5
@@ -289,8 +292,8 @@ def exercise(window,process,log,destination):
         for _ in range(3):
             click(name)
             time.sleep(.5)
-            # Même précaution que `choose` pour les menus (sans effet sur la
-            # capture d'un raccourci, qui garde le focus clavier).
+            # Same precaution as `choose` for the menus (no effect on the
+            # capture of a shortcut, which keeps the keyboard focus).
             panel=bounds("settings-panel");point(panel[0]+panel[2]/2,panel[1]+60)
             for value in keys:
                 key(value);time.sleep(.12)
@@ -302,7 +305,7 @@ def exercise(window,process,log,destination):
                 time.sleep(.05)
         raise AssertionError(message)
     def section(name):
-        """Ouvre une rubrique par sa navigation, puis remonte en haut."""
+        """Opens a section from the navigation, then goes back to the top."""
         for _ in range(3):
             click("settings-nav-"+name,False)
             try:
@@ -318,8 +321,9 @@ def exercise(window,process,log,destination):
                 and inner[0]+inner[2]<=outer[0]+outer[2]+1
                 and inner[1]+inner[3]<=outer[1]+outer[3]+1)
     def layout():
-        """Image stable des rectangles : record_bounds réécrit le fichier en
-        cours de peinture, une lecture isolée peut mélanger deux images."""
+        """Stable image of the rectangles: record_bounds rewrites the file while
+        painting, a lone reading may mix two images.
+        """
         previous=None
         for _ in range(80):
             try:
@@ -366,24 +370,24 @@ def exercise(window,process,log,destination):
     assert contains(initial["settings-background-card"],initial["settings-background-row-chat"]), \
         "Détail du fond Conversation hors de son groupe"
     capture("appearance-top")
-    # Apparence (maquette C) : thème, accent et texte côte à côte, fonds,
-    # thèmes personnalisés ; la langue et la sauvegarde ont leur rubrique.
+    # Appearance: theme, accent and text side by side, backgrounds, custom
+    # themes; the language and the backup have their own section.
     sections=("settings-theme-grid","settings-text-card","settings-background-card","settings-appearance-card")
     tops=[initial[key][1] for key in sections if key in initial]
     assert len(tops)>=3 and tops==sorted(tops),f"Ordre des blocs d'Apparence : {dict(zip(sections,tops))}"
     accent,text=initial["settings-accent-row"],initial["settings-text-card"]
     assert accent[0]+accent[2]<=text[0] and abs(accent[1]-text[1])<30, \
         f"Accent et texte doivent être côte à côte : {accent} {text}"
-    # Une vignette de fond choisit le panneau détaillé dessous.
+    # A background thumbnail chooses the detailed panel below.
     ensure("bg-tile-members",lambda:"settings-background-row-members" in read("preview-layout.json"),
            "La vignette Membres n'affiche pas son détail")
     capture("appearance-background-members")
     ensure("bg-tile-chat",lambda:bounds("settings-background-row-chat")[1]>0,"Retour à la vignette Conversation")
     for name in ("settings-locale-card","settings-profile-card","page-disposition","settings-disposition-card"):
         assert name not in initial,f"{name} ne doit plus être rendu dans Apparence"
-    # Survol de la couleur personnalisée : la roue reste entière. Le bouton du
-    # sélecteur, plus petit et calé en haut à gauche, y peignait un carré
-    # sombre au survol tant que la roue était dessous.
+    # Hovering the custom colour: the wheel stays whole. The button of the
+    # selector, smaller and set at the top left, painted a dark square on it on
+    # hover as long as the wheel was underneath.
     wheel=show("accent-custom");point(wheel[0]+wheel[2]*.35,wheel[1]+wheel[3]*.35);time.sleep(.4)
     shot=Image.open(capture("custom-accent-hover")).convert("RGB")
     cx,cy,radius=wheel[0]+wheel[2]/2,wheel[1]+wheel[3]/2,wheel[2]*.3
@@ -395,9 +399,9 @@ def exercise(window,process,log,destination):
     capture("appearance-light")
     ensure("theme-sion-dark",lambda:prefs()["theme_id"]=="sion-dark","Le thème sombre n’est pas mémorisé")
 
-    # Recherche : insensible aux accents, la navigation ne garde que ce qui
-    # correspond. Les rects d'une rubrique masquée restent dans la trace, d'où
-    # la vérification par position (la rubrique trouvée remonte sous la recherche).
+    # Search: ignores accents, the navigation only keeps what matches. The
+    # rectangles of a hidden section stay in the trace, hence the check by position
+    # (the section found moves up under the search).
     search=initial["settings-search"]
     point(search[0]+search[2]/2,search[1]+search[3]/2);xdo("click",1);time.sleep(.2)
     xdo("type","--window",window,"--delay",30,"camera")
@@ -412,7 +416,7 @@ def exercise(window,process,log,destination):
     wait(lambda:abs(bounds("settings-nav-links")[1]-initial["settings-nav-links"][1])<1,
          "La navigation ne revient pas après la recherche")
 
-    # Langue et démarrage : Langue → Canal au démarrage → Rejoindre en vocal.
+    # Language and startup: Language → Channel at startup → Join by voice.
     section("language")
     current=layout()
     locale=current["settings-locale-card"]
@@ -466,7 +470,7 @@ def exercise(window,process,log,destination):
     painted(destination/"settings-language.png",after["settings-default-channel-icon"],3,
             "Le logo du canal choisi n'est pas peint dans le champ")
 
-    # Audio : cycle de vie des périphériques, puis réglages mémorisés.
+    # Audio: life cycle of the devices, then remembered settings.
     section("audio");wait(lambda:read("preview-interactions.json")["audio_settings_active"],"Cycle de vie Audio absent")
     capture("audio-top")
     assert "audio-camera" not in read("preview-layout.json"),"Le lien vers Caméra fait doublon avec sa rubrique"
@@ -478,12 +482,12 @@ def exercise(window,process,log,destination):
     ensure("setting-muted-alert",lambda:not prefs()["muted_speak_alert"],"Alerte micro coupé non mémorisée")
     capture("audio-bottom")
 
-    # Caméra : même cycle de vie que l'audio (énumération des périphériques).
+    # Camera: same life cycle as audio (listing of the devices).
     section("camera")
     wait(lambda:read("preview-interactions.json")["settings"]["page"]=="Camera","Caméra ne charge pas sa page")
     capture("camera")
 
-    # Transcription et IA.
+    # Transcription and AI.
     section("transcription");wait(lambda:not read("preview-interactions.json")["audio_settings_active"],"Audio reste actif après changement de rubrique")
     capture("transcription")
     ensure("transcription-model-whisper-base",lambda:prefs()["transcription_preset"]=="whisper-base","Modèle non mémorisé")
@@ -494,13 +498,13 @@ def exercise(window,process,log,destination):
     assert contains(button,bounds("settings-asr-download-label")),"Libellé Télécharger hors de son bouton"
     ensure("settings-asr-download",lambda:read("preview-settings-action.json")["action"]=="asr-model","Téléchargement du modèle non raccordé")
     ensure("transcription-model-parakeet-v3",lambda:prefs()["transcription_preset"]=="parakeet-v3","Parakeet non mémorisé")
-    # Revenir à Whisper : le sélecteur de langue reste alors rendu, et l'audit
-    # de containment qui visite la rubrique plus tard vérifie un contrôle réel
-    # au lieu d'un rectangle laissé par une frame précédente.
+    # Back to Whisper: the language selector is then rendered, and the
+    # containment audit that visits the section later checks a real control
+    # instead of a rectangle left by a previous frame.
     ensure("transcription-model-whisper-base",lambda:prefs()["transcription_preset"]=="whisper-base","Retour à Whisper non mémorisé")
 
-    # Liens et GIF : défauts GPUI (serveur puis appareil, chiffrés coupés)
-    # puis les trois contrôles.
+    # Links and GIFs: GPUI defaults (server then device, encrypted rooms off),
+    # then the three controls.
     section("links")
     assert prefs()["link_previews"] is True,"Aperçus désactivés par défaut"
     assert prefs()["preview_source"]=="server_then_client","Source par défaut inattendue"
@@ -516,7 +520,7 @@ def exercise(window,process,log,destination):
     ensure("setting-link-previews",lambda:not prefs()["link_previews"],"Aperçus non désactivés")
     ensure("setting-gifs",lambda:prefs()["enable_gifs"],"GIF non activés")
 
-    # Notifications et sons.
+    # Notifications and sounds.
     section("notifications");capture("notifications-top")
     ensure("notification-mode-all",lambda:prefs()["notification_mode"]=="all","Notifications non mémorisées")
     ensure("cue-preview-join",lambda:read("preview-settings-action.json")=={"action":"cue-preview","key":"join"},"Préécoute mal ciblée")
@@ -527,7 +531,7 @@ def exercise(window,process,log,destination):
          "Après le formulaire URL, la fenêtre ne revient pas sur Notifications")
     show("cue-preview-undeafen");capture("notifications-bottom")
 
-    # Partage d'écran.
+    # Screen share.
     section("share");capture("share")
 
     # Raccourcis.
@@ -535,19 +539,19 @@ def exercise(window,process,log,destination):
     ensure_key("record-shortcut-mute",["F7"],lambda:prefs()["mute_shortcut"]=="f7","Raccourci non mémorisé")
     capture("shortcuts")
 
-    # Mises à jour, outils, diagnostic, sauvegarde : la page Avancé de Tauri,
-    # découpée ; ses données ne sont chargées qu'une fois.
+    # Updates, tools, diagnostics, backup: the former Advanced page, split; its
+    # data are loaded only once.
     section("updates");capture("updates")
     section("tools");capture("tools")
     data=read("preview-interactions.json")["advanced"]["data"]
     assert set(data["tools"])=={"yt-dlp"},"Outil non supprimé des réglages"
     assert data["video_module"]["ok"],"Module vidéo intégré absent"
     assert "advanced-path-ffmpeg" not in read("preview-layout.json"),"Champ ffmpeg encore présent"
-    # Module en état de marche : pas de carte (elle n'apparaît qu'en panne).
+    # Working module: no card (it only appears on a failure).
     assert "advanced-video-module-card" not in read("preview-layout.json"),"Carte du module affichée sans panne"
     card=bounds("advanced-yt-dlp-card")
     assert contains(card,bounds("advanced-ytdlp-state")),"État de yt-dlp hors de sa carte"
-    # Gérer les modèles : la page Modèles s'ouvre dans la fenêtre, avec un retour.
+    # Manage the models: the Models page opens in the window, with a way back.
     ensure("advanced-models",lambda:read("preview-interactions.json")["settings"]["page"]=="Models",
            "« Gérer les modèles » n'ouvre pas la page Modèles")
     wait(lambda:read("preview-interactions.json")["settings"]["section"]=="tools",
@@ -564,7 +568,7 @@ def exercise(window,process,log,destination):
         "La sauvegarde du profil doit précéder la purge du cache"
     capture("storage")
 
-    # Disposition : les trois cartes sont rendues d'emblée, sans section repliée.
+    # Layout: the three cards are rendered at once, without a folded section.
     section("layout")
     wait(lambda:all(name in read("preview-layout.json") for name in
                     ("settings-disposition-card","settings-modules-card","settings-sizes-card","settings-disposition-advanced-hint")),
@@ -574,11 +578,11 @@ def exercise(window,process,log,destination):
     show("settings-modules-card");capture("layout-modules")
     show("settings-sizes-card");capture("layout-sizes")
 
-    # Audit générique de largeur : chaque rubrique est défilée en entier et
-    # chaque contrôle enregistré doit rester dans sa carte et dans la colonne.
+    # Generic width audit: each section is scrolled whole and each recorded
+    # control must stay in its card and in the column.
     audit_sections(feedback.Fixture(window,process,log,destination),destination)
 
-    # Fermer par le fond, puis rouvrir par la roue dentée : Apparence.
+    # Close with the background, then open again with the gear: Appearance.
     xdo("mousemove","--window",window,40,450);time.sleep(.15);xdo("click",1)
     wait(lambda:read("preview-interactions.json")["settings"] is None,"Un clic hors de la fenêtre ne la ferme pas")
     wait(lambda:not read("preview-interactions.json")["blocking_overlay"],"Le chat reste bloqué après fermeture")
@@ -591,8 +595,9 @@ def exercise(window,process,log,destination):
     print("OK paramètres : fenêtre, recherche, thèmes, langue et canal, audio, caméra, transcription, liens, sons, raccourcis, outils, diagnostic, sauvegarde, disposition",flush=True)
 
 def exercise_english(window,process,log,destination):
-    """Audit des rubriques en anglais : libellés plus longs, cas limite de la
-    navigation (228 px) et de la colonne de contenu."""
+    """Audit of the sections in English: longer labels, limit case of the
+    navigation (228 px) and of the content column.
+    """
     f=feedback.Fixture(window,process,log,destination)
     f.xdo("windowactivate","--sync",window)
     f.wait(lambda:"settings-panel" in f.load("preview-layout.json"),"Fenêtre Paramètres absente (EN)")

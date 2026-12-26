@@ -17,27 +17,25 @@ describe("update version selection", () => {
   });
   it("keeps previews opt-in even if a release was incorrectly marked stable", () => {
     const releases = [release("2.1.0-alpha.1"), release("2.0.0", { prerelease: false })];
-    expect(selectUpdate(releases, "2.0.0-beta.7", false, "linux-x86_64")?.version).toBe("2.0.0");
-    expect(selectUpdate(releases, "2.0.0-beta.7", true, "linux-x86_64")?.version).toBe("2.1.0-alpha.1");
+    expect(selectUpdate(releases, "2.0.0-beta.7", false)?.version).toBe("2.0.0");
+    expect(selectUpdate(releases, "2.0.0-beta.7", true)?.version).toBe("2.1.0-alpha.1");
   });
   it("ignores publication order, drafts and invalid tags", () => {
     const releases = [release("2.0.0-beta.8"), release("2.0.0-beta.10"), release("3.0.0", { draft: true }), release("latest")];
-    expect(selectUpdate(releases, "2.0.0-beta.7", true, "windows-x86_64")?.version).toBe("2.0.0-beta.10");
+    expect(selectUpdate(releases, "2.0.0-beta.7", true)?.version).toBe("2.0.0-beta.10");
   });
   it("never downgrades when opting out", () => {
-    expect(selectUpdate([release("2.0.0")], "2.1.0-alpha.1", false, "linux-x86_64")).toBeNull();
+    expect(selectUpdate([release("2.0.0")], "2.1.0-alpha.1", false)).toBeNull();
   });
   it("skips releases whose Android build failed", () => {
     const newest = release("2.0.0-beta.10");
     newest.assets = newest.assets.filter((a) => !a.name.endsWith(".apk"));
-    expect(selectUpdate([newest, release("2.0.0-beta.9")], "2.0.0-beta.7", true, "android-aarch64")?.version).toBe("2.0.0-beta.9");
-    expect(selectUpdate([newest], "2.0.0-beta.7", true, "linux-x86_64")?.version).toBe("2.0.0-beta.10");
+    expect(selectUpdate([newest, release("2.0.0-beta.9")], "2.0.0-beta.7", true)?.version).toBe("2.0.0-beta.9");
+    expect(selectUpdate([newest], "2.0.0-beta.7", true)).toBeNull();
   });
-  it("selects a compatible artifact and keeps unsigned old releases manual", () => {
-    expect(getAsset(release("2.0.0").assets, "android-aarch64")?.name).toMatch(/arm64.apk$/);
-    expect(getAsset(release("2.0.0").assets, "android-x86_64")).toBeUndefined();
-    const old = release("2.0.0", { assets: release("2.0.0").assets.slice(0, 3) });
-    expect(selectUpdate([old], "1.0.0", false, "windows-x86_64")?.integrated).toBe(false);
+  it("selects the arm64 APK among the other packages", () => {
+    expect(getAsset(release("2.0.0").assets)?.name).toMatch(/arm64.apk$/);
+    expect(getAsset([{ name: "Sion-2.0.0-x86_64.apk", browser_download_url: "https://example.com/x86" }])).toBeUndefined();
   });
 });
 

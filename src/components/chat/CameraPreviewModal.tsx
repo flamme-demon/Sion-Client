@@ -69,14 +69,14 @@ export function CameraPreviewModal({ onClose }: { onClose: () => void }) {
   };
   return createPortal(<div className="sion-camera-backdrop" onClick={onClose}>
     <div ref={dialog} className="sion-camera-dialog" data-effects-open={effectsOpen} role="dialog" aria-modal="true" aria-labelledby="camera-preview-title" onClick={(e) => e.stopPropagation()}>
-      <header><h2 id="camera-preview-title"><CameraIcon />{t("camera.title")}</h2><button type="button" aria-label={t("chat.close")} onClick={onClose}><CloseIcon /></button></header>
+      <header><h2 id="camera-preview-title"><CameraIcon />{t("camera.title")}</h2><button type="button" aria-label={t("common.close")} onClick={onClose}><CloseIcon /></button></header>
       <p>{t(published ? "camera.effects.liveHint" : "camera.previewHint")}</p>
       <div className="sion-camera-modal-body">
       <div className="sion-camera-preview-layout"><section className="sion-camera-source">
       <div className="sion-camera-preview">
         <div className="sion-camera-preview-image">
         <CameraStream streamKey={CAMERA_PREVIEW_KEY} label={t("camera.preview")} />
-        {!ready && <span>{loading || busy ? t("chat.loading") : !devices.length ? t("camera.noDevice") : t("camera.waiting")}</span>}
+        {!ready && <span>{loading || busy ? t("common.loading") : !devices.length ? t("camera.noDevice") : t("camera.waiting")}</span>}
         </div>
         <button type="button" className="sion-camera-effects-toggle sion-camera-video-action absolute" disabled={!effectsAvailable} aria-expanded={effectsOpen} onClick={() => setEffectsOpen((open) => !open)}><span aria-hidden="true">✦</span>{t("camera.effects.title")}</button>
       </div>
@@ -88,7 +88,7 @@ export function CameraPreviewModal({ onClose }: { onClose: () => void }) {
       </section>{effectsOpen && effectsAvailable && <CameraEffectsPanel onError={setError} />}</div>
       {(error || engineError) && <p className="sion-camera-error" role="alert">{error || engineError}</p>}
       </div>
-      <footer>{published ? <button type="button" data-camera-activate onClick={onClose}>{t("camera.effects.done")}</button> : <><button type="button" onClick={onClose}>{t("camera.cancel")}</button><button type="button" data-camera-activate disabled={!ready || busy || !!error || !!engineError} onClick={() => { void activate(); }}>{t("camera.activate")}</button></>}</footer>
+      <footer>{published ? <button type="button" data-camera-activate onClick={onClose}>{t("camera.effects.done")}</button> : <><button type="button" onClick={onClose}>{t("common.cancel")}</button><button type="button" data-camera-activate disabled={!ready || busy || !!error || !!engineError} onClick={() => { void activate(); }}>{t("camera.activate")}</button></>}</footer>
     </div>
   </div>, document.body);
 }

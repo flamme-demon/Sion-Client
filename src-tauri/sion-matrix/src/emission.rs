@@ -1,11 +1,11 @@
-//! Envoi (tranche T3) : les contenus de `envoi.rs`, envoyés par matrix-sdk.
+//! Sending: the contents of `envoi.rs`, sent by matrix-sdk.
 //!
-//! Tout part par `send_raw` : le JSON est exactement celui du moteur JS, et
-//! matrix-sdk le chiffre d'office dans un salon chiffré. Le message revient
-//! ensuite par la synchro, dans le fil du salon. Chaque envoi rend
-//! l'identifiant serveur de l'événement. Les textes et réponses peuvent
-//! recevoir la transaction de l'écho local de l'interface : la synchro la
-//! restitue pour remplacer cet écho, même si elle arrive avant l'accusé.
+//! Everything goes through `send_raw`: matrix-sdk encrypts the JSON by itself
+//! in an encrypted room. The message then comes back through the sync, in the
+//! thread of the room. Each send returns the server identifier of the event.
+//! Texts and replies can take the transaction of the local echo of the
+//! interface: the sync gives it back to replace that echo, even when it arrives
+//! before the acknowledgement.
 use std::future::IntoFuture;
 use std::io::Cursor;
 
@@ -22,7 +22,7 @@ fn id_evenement(id: &str) -> Resultat<OwnedEventId> {
     EventId::parse(id).map_err(|e| Erreur::Autre(format!("identifiant d'événement invalide {id} : {e}")))
 }
 
-/// Membres rejoints (`getJoinedMembers`), nommés d'après TOUT l'état du salon.
+/// Joined members, named after the WHOLE state of the room.
 async fn membres_rejoints(salon: &Room) -> Vec<Membre> {
     let tous = salon.members(RoomMemberships::all()).await.unwrap_or_default();
     let mut noms = membres::noms_du_salon(&tous);
@@ -49,7 +49,7 @@ async fn envoyer_transaction(salon: &Room, type_: &str, contenu: Value, transact
 }
 
 impl CoeurMatrix {
-    /// Message texte, avec mentions (`sendTextMessage`).
+    /// Text message, with mentions.
     pub async fn envoyer_texte(&self, salon: &str, corps: &str) -> Resultat<String> {
         self.envoyer_texte_transaction(salon, corps, None).await
     }
@@ -65,19 +65,12 @@ impl CoeurMatrix {
         resultat
     }
 
-    /// Réponse à un message (`sendReply`). Visant un message d'un fil, ou le
-    /// départ d'un fil, elle part dans ce fil (`m.thread`) : Element et les
-    /// autres clients à fils la retrouvent au bon endroit.
-    pub async fn repondre(&self, salon: &str, cible: &str, corps: &str) -> Resultat<String> {
-        self.repondre_transaction(salon, cible, corps, None).await
-    }
-
     pub async fn repondre_transaction(&self, salon: &str, cible: &str, corps: &str, transaction: Option<&str>) -> Resultat<String> {
         let cible = id_evenement(cible)?;
         let salon = self.salon(salon).await?;
         let membres = if corps.contains('@') { membres_rejoints(&salon).await } else { Vec::new() };
-        // En boîte comme les autres futurs profonds de matrix-sdk (lib.rs) :
-        // sans elle, rustc 1.98 ne calcule plus la taille de `matrix_repondre`.
+        // Boxed like the other deep futures of matrix-sdk (lib.rs): otherwise
+        // rustc 1.98 can no longer compute the size of `matrix_repondre`.
         let contenu = match Box::pin(crate::fil::racine_de_reponse(&salon, &cible)).await {
             Some(racine) => {
                 log::info!("[Sion][envoi] réponse dans le fil {racine} salon={}", salon.room_id());
@@ -88,11 +81,11 @@ impl CoeurMatrix {
         envoyer_transaction(&salon, "m.room.message", contenu, transaction).await
     }
 
-    /// Message envoyé au fil lancé par `racine`, sans viser de réponse :
-    /// saisie du panneau de fil, ou nouveau fil sur un message ordinaire.
-    /// Une `racine` qui est elle-même dans un fil renvoie au départ de ce fil.
-    /// Le dernier message du fil est cité en repli (`is_falling_back`) pour
-    /// les clients sans fils.
+    /// Message sent to the thread started by `racine`, without a target reply:
+    /// input of the thread panel, or new thread on an ordinary message. A
+    /// `racine` that is itself in a thread leads back to the start of that
+    /// thread. The last message of the thread is quoted as a fallback
+    /// (`is_falling_back`) for clients without threads.
     pub async fn envoyer_dans_fil_transaction(&self, salon: &str, racine: &str, corps: &str, transaction: Option<&str>) -> Resultat<String> {
         let racine = id_evenement(racine)?;
         let salon = self.salon(salon).await?;
@@ -103,7 +96,7 @@ impl CoeurMatrix {
         envoyer_transaction(&salon, "m.room.message", contenu, transaction).await
     }
 
-    /// Fichier envoyé au fil lancé par `racine` (mêmes règles que
+    /// File sent to the thread started by `racine` (same rules as
     /// [`Self::envoyer_dans_fil_transaction`]).
     #[allow(clippy::too_many_arguments)]
     pub async fn envoyer_fichier_dans_fil_transaction(
@@ -122,7 +115,7 @@ impl CoeurMatrix {
         envoyer_transaction(&salon, "m.room.message", Value::Object(contenu), transaction).await
     }
 
-    /// Édition d'un message (`editMessage`) — chiffrée dans un salon chiffré.
+    /// Edits a message, encrypted in an encrypted room.
     pub async fn editer(&self, salon: &str, cible: &str, texte: &str) -> Resultat<String> {
         // Keep the SDK's deeply nested future layout inside the Matrix crate.
         Box::pin(self.editer_(salon, cible, texte)).await
@@ -139,7 +132,7 @@ impl CoeurMatrix {
         envoyer(&salon, "m.room.message", contenu).await
     }
 
-    /// Suppression (`redactMessage`) : message, réaction, vote…
+    /// Deletes a message, reaction, vote…
     pub async fn supprimer(&self, salon: &str, cible: &str) -> Resultat<()> {
         let cible = id_evenement(cible)?;
         let salon = self.salon(salon).await?;
@@ -147,8 +140,8 @@ impl CoeurMatrix {
         Ok(())
     }
 
-    /// Réaction (`sendReaction`). La retirer = supprimer l'événement de
-    /// réaction (identifiant fourni par le fil, `reactions[].eventIds`).
+    /// Reaction. Removing it = deleting the reaction event (identifier given by
+    /// the thread, `reactions[].eventIds`).
     pub async fn reagir(&self, salon: &str, cible: &str, cle: &str) -> Resultat<String> {
         let cible = id_evenement(cible)?;
         let salon = self.salon(salon).await?;
@@ -161,7 +154,7 @@ impl CoeurMatrix {
         envoyer(&salon, "m.room.message", envoi::poke()).await
     }
 
-    /// Sondage (`createPoll`) ; `fin` : échéance en ms depuis l'epoch.
+    /// Poll; `fin`: deadline in ms since the epoch.
     pub async fn creer_sondage(
         &self,
         salon: &str,
@@ -180,21 +173,21 @@ impl CoeurMatrix {
         envoyer(&salon, "m.poll.start", contenu).await
     }
 
-    /// Vote (`votePoll`) ; remplace le vote précédent, vide = retrait.
+    /// Vote; replaces the previous one, empty = withdrawn.
     pub async fn voter(&self, salon: &str, sondage: &str, reponses: &[String]) -> Resultat<String> {
         let sondage = id_evenement(sondage)?;
         let salon = self.salon(salon).await?;
         envoyer(&salon, "m.poll.response", envoi::vote(sondage.as_str(), reponses)).await
     }
 
-    /// Clôture d'un sondage (`endPoll`).
+    /// Closes a poll.
     pub async fn clore_sondage(&self, salon: &str, sondage: &str) -> Resultat<String> {
         let sondage = id_evenement(sondage)?;
         let salon = self.salon(salon).await?;
         envoyer(&salon, "m.poll.end", envoi::fin_sondage(sondage.as_str())).await
     }
 
-    /// Épingle un message, ou le désépingle s'il l'était (`pinMessage`).
+    /// Pins a message, or unpins it when it was pinned.
     pub async fn epingler(&self, salon: &str, cible: &str) -> Resultat<()> {
         let cible = id_evenement(cible)?;
         let salon = self.salon(salon).await?;
@@ -204,9 +197,8 @@ impl CoeurMatrix {
         Ok(())
     }
 
-    /// Fichier (`sendFileMessage`) : téléversé chiffré si le salon l'est.
-    /// La vidéo arrive déjà préparée (WebM) par l'appelant, avec ses
-    /// dimensions et sa durée.
+    /// File: uploaded encrypted when the room is. Videos arrive already
+    /// prepared (WebM) by the caller, with their size and duration.
     pub async fn envoyer_fichier(
         &self,
         salon: &str,
@@ -229,8 +221,8 @@ impl CoeurMatrix {
         envoyer_transaction(&salon, "m.room.message", contenu, transaction).await
     }
 
-    /// GIF choisi dans le sélecteur (`sendImageUrl`) : téléchargé puis
-    /// téléversé, corps « GIF ».
+    /// GIF chosen in the picker: downloaded then uploaded, with "GIF" as its
+    /// body.
     pub async fn envoyer_image_url(&self, salon: &str, url: &str) -> Resultat<String> {
         let salon = self.salon(salon).await?;
         let reponse = matrix_sdk::reqwest::get(url).await.map_err(|e| Erreur::Autre(e.to_string()))?;
@@ -242,15 +234,15 @@ impl CoeurMatrix {
         envoyer(&salon, "m.room.message", contenu).await
     }
 
-    /// Taille maximale d'un envoi annoncée par le serveur (`getMaxUploadSize`).
+    /// Largest upload announced by the server.
     pub async fn taille_max_envoi(&self) -> Resultat<u64> {
         let client = self.client().await.ok_or(Erreur::PasDeSession)?;
         Ok(u64::from(Box::pin(client.load_or_fetch_max_upload_size()).await?))
     }
 }
 
-/// Départ du fil où va un envoi visant `racine` (le départ de son fil si
-/// c'est une réponse de fil), et la dernière réponse à citer en repli.
+/// Start of the thread a message for `racine` goes to (the start of its thread
+/// when it is a thread reply), and the last reply to quote as a fallback.
 async fn fil_et_repli(salon: &Room, racine: &EventId) -> (String, String) {
     let racine = Box::pin(crate::fil::racine_de_reponse(salon, racine)).await.unwrap_or_else(|| racine.to_string());
     let cible = crate::fil::cible_de_repli(salon, &racine).await;
@@ -266,7 +258,7 @@ async fn televerser(salon: &Room, octets: Vec<u8>, corps: &str, mime: &str, info
     if let Some(miniature) = infos.miniature.as_ref().filter(|m| !m.octets.is_empty()) {
         match televerser_octets(&client, miniature.octets.clone(), "image/jpeg", chiffre).await {
             Ok(source) => envoi::avec_miniature(&mut contenu, source, miniature),
-            // L'aperçu est facultatif : son échec ne fait pas perdre l'envoi.
+            // The preview is optional: its failure does not lose the message.
             Err(e) => log::debug!("[Sion][envoi] miniature indisponible : {e}"),
         }
     }

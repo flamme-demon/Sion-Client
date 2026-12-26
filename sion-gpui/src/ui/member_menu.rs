@@ -1,6 +1,6 @@
 use super::*;
 
-/// Bannière de l'aperçu (scénario `parity-member-menu-admin`).
+/// Banner of the preview (`parity-member-menu-admin` scenario).
 pub(super) const PREVIEW_BANNER: &str = "mxc://sion.test/preview-banner";
 
 #[derive(Clone)]
@@ -13,7 +13,7 @@ pub(super) struct MemberMenu {
     pub request: u64,
     pub data: Value,
     common_open: bool,
-    /// Sous-menu « Modération » ouvert à côté du menu.
+    /// "Moderation" submenu open next to the menu.
     moderation_open: bool,
 }
 
@@ -25,29 +25,29 @@ pub(super) enum MemberAction {
     LocalMute,
     ResetVolume,
     KickVoice,
-    /// Expulser du salon, avec un motif (Tauri `contextMenu.kickRoom`).
+    /// Kick from the room, with a reason.
     Kick,
     Ban,
     Role(i64),
     Common,
-    /// Ouvre ou ferme le sous-menu Modération.
+    /// Opens or closes the Moderation submenu.
     Moderation,
     OpenRoom(String),
     Suspend,
 }
 
-/// Actions de modération proposées sur un membre, selon les niveaux de
-/// pouvoir du salon. Mêmes règles que Tauri (`UserContextMenu.tsx`).
+/// Moderation actions offered on a member, following the power levels of the
+/// room.
 #[derive(Debug, PartialEq, Eq)]
 struct MemberRights {
-    /// Sortir du vocal n'est qu'un signal Sion (`com.sion.voice_kick`), pas
-    /// une expulsion Matrix : un admin peut en sortir un autre, et le niveau
-    /// infini d'un créateur de salon (v12) compte pour 100.
+    /// Kicking from the voice is only a Sion signal (`com.sion.voice_kick`),
+    /// not a Matrix kick: an admin can do it to another one, and the infinite
+    /// level of a room creator (v12) counts as 100.
     voice_kick: bool,
-    /// Expulsion et bannissement Matrix : niveau strictement supérieur, sinon
-    /// le serveur refuse.
+    /// Matrix kick and ban: strictly higher level, otherwise the server
+    /// refuses.
     moderate: bool,
-    /// Changer un rôle exige d'être admin, au-dessus de la cible.
+    /// Changing a role requires being an admin, above the target.
     change_role: bool,
 }
 
@@ -121,10 +121,10 @@ impl SionApp {
         cx.notify();
     }
 
-    /// Rend un élément du fil (avatar, nom de l'auteur, mention) cliquable :
-    /// un clic, gauche ou droit, ouvre la carte de profil de la personne au
-    /// lieu du menu du message. Sous une fenêtre, l'aperçu d'un message garde
-    /// son propre menu.
+    /// Makes an element of the timeline (avatar, name of the author, mention)
+    /// clickable: a click, left or right, opens the profile card of the person
+    /// instead of the menu of the message. Under a window, the preview of a
+    /// message keeps its own menu.
     pub(super) fn opens_profile(
         &self,
         id: String,
@@ -140,7 +140,8 @@ impl SionApp {
                 return;
             }
             let room = this.preferences.active_room.clone().unwrap_or_default();
-            // La photo à jour du salon, sinon celle du message.
+            // The up-to-date picture of the room, otherwise that of the
+            // message.
             let avatar = this
                 .details
                 .get(&room)
@@ -167,7 +168,6 @@ impl SionApp {
 
     pub(super) fn apply_member_volumes(&mut self) {
         self.persist();
-        #[cfg(feature = "native-voice")]
         if !self.preview_mode {
             self.backend
                 .voice
@@ -255,13 +255,12 @@ impl SionApp {
                     _ => FormKind::AdminAccount(if resume { "resume" } else { "suspend" }),
                 };
                 self.open_form(form, menu.user, window, cx);
-                if let Some(overlay) = &mut self.overlay {
-                    if !account_action {
+                if let Some(overlay) = &mut self.overlay
+                    && !account_action {
                         overlay.room = menu.room;
-                        // Nommée dans la phrase de confirmation.
+                        // Named in the confirmation sentence.
                         overlay.data = json!({"name": menu.name});
                     }
-                }
                 return;
             }
             _ => None,
@@ -278,16 +277,15 @@ impl SionApp {
         }
     }
 
-    /// La personne est dans le vocal de ce salon : déclaration Matrix
-    /// (`m.call.member`) ou pair de la session LiveKit en cours, comme
-    /// `targetInVoice` de Tauri. Le Kick et le volume n'ont de sens qu'alors.
+    /// The person is in the voice of this room: Matrix declaration
+    /// (`m.call.member`) or peer of the LiveKit session in progress. The kick
+    /// and the volume only make sense then.
     fn member_in_voice(&self, user: &str, room: &str) -> bool {
         let declared = self
             .rooms
             .iter()
             .find(|r| r.id == room && r.has_voice)
             .is_some_and(|r| self.voice_people(r).iter().any(|person| person.matrix_id == user));
-        #[cfg(feature = "native-voice")]
         let connected = self.voice.connected
             && self.voice.room.as_deref() == Some(room)
             && self
@@ -295,13 +293,11 @@ impl SionApp {
                 .participants
                 .iter()
                 .any(|id| id == user || id.starts_with(&format!("{user}:")));
-        #[cfg(not(feature = "native-voice"))]
-        let connected = false;
         declared || connected
     }
 
-    /// Ligne du menu : icône, libellé, élément à droite éventuel. Une
-    /// couleur `danger` teinte l'icône et le libellé.
+    /// Line of the menu: icon, label, element on the right if any. A `danger`
+    /// colour tints the icon and the label.
     #[allow(clippy::too_many_arguments)]
     fn member_menu_row(
         &self,
@@ -331,9 +327,9 @@ impl SionApp {
             .child(self.record_bounds(id))
     }
 
-    /// Bouton rapide sous l'en-tête : une tuile, icône et libellé court.
-    /// `active` (coupé, ignoré) la peint à l'accent ; l'infobulle donne le
-    /// libellé complet.
+    /// Quick button under the header: a tile, icon and short label. `active`
+    /// (muted, ignored) paints it in the accent colour; the tooltip gives the
+    /// complete label.
     #[allow(clippy::too_many_arguments)]
     fn member_quick_action(
         &self,
@@ -381,7 +377,7 @@ impl SionApp {
             .child(self.record_bounds(id))
     }
 
-    /// Étiquette d'information sous le nom (en vocal, version du client).
+    /// Information label under the name (in voice, version of the client).
     fn member_chip(&self, icon: IconName, label: String) -> Div {
         let p = self.palette;
         div()
@@ -398,8 +394,8 @@ impl SionApp {
             .child(label)
     }
 
-    /// Un des deux segments du rôle ; le rôle actuel est peint à l'accent
-    /// et ne renvoie rien.
+    /// One of the two segments of the role; the current role is painted in the
+    /// accent colour and sends nothing.
     fn member_role_segment(
         &self,
         id: &'static str,
@@ -430,10 +426,10 @@ impl SionApp {
             .child(self.record_bounds(id))
     }
 
-    /// Menu d'un membre en carte de profil (maquette B) : bannière et avatar,
-    /// nom et identifiant, boutons rapides (message, poke, coupure pour soi,
-    /// ignorer et, en vocal avec les droits, Kick), volume, salons en commun,
-    /// puis la modération dans un sous-menu qui s'ouvre à côté.
+    /// Menu of a member as a profile card: banner and avatar, name and
+    /// identifier, quick buttons (message, poke, mute for oneself, ignore and,
+    /// in voice with the rights, kick), volume, rooms in common, then the
+    /// moderation in a submenu that opens on the side.
     pub(super) fn render_member_menu(
         &mut self,
         window: &Window,
@@ -467,14 +463,14 @@ impl SionApp {
             .get(&menu.room)
             .and_then(|d| d.membres.iter().find(|m| m.user_id == menu.user))
             .is_some_and(|m| matches!(m.presence.as_deref(), Some("online" | "unavailable")));
-        // Volume proposé en vocal, ou quand un réglage existe déjà (Tauri).
+        // Volume offered in voice, or when a setting already exists.
         let listening = !own
             && (in_voice || self.preferences.participant_volumes.contains_key(&menu.user));
         let moderation = can_moderate || can_change_role || server_admin;
         let separator = || div().h(px(1.)).mx(px(10.)).my(px(4.)).bg(p.highest);
 
-        // ── En-tête : bannière 3:1 exacte, comme l'éditeur de recadrage et
-        // Tauri, ou un simple bandeau ; l'avatar la chevauche.
+        // --- Header: exact 3:1 banner, like the cropping editor, or a plain
+        // strip; the avatar overlaps it. ---
         let mut bandeau = div()
             .relative()
             .w_full()
@@ -487,10 +483,10 @@ impl SionApp {
                 .child(self.record_bounds("member-menu-banner"))
                 .child(self.watch_image(banner, 512))
                 .children(self.images.get(banner).map(|image| {
-                    // Hors du flux : la taille propre de l'image (1500×500)
-                    // ne doit pas agrandir le bandeau.
-                    // L'image suit l'arrondi du menu : le découpage du
-                    // bandeau est rectangulaire.
+                    // Outside the flow: the own size of the picture (1500×500)
+                    // must not enlarge the strip. The picture follows the
+                    // rounding of the menu: the strip is cropped to a
+                    // rectangle.
                     img(image.clone())
                         .absolute()
                         .inset_0()
@@ -507,7 +503,7 @@ impl SionApp {
         } else if power >= 50 {
             ("contextMenu.roleModerator", p.accent_container, p.on_accent_container)
         } else {
-            ("contextMenu.roleUser", p.highest, p.muted)
+            ("channels.alreadyMember", p.highest, p.muted)
         };
         let avatar = self.avatar_tile(menu.avatar.as_deref(), &menu.name, 56., true);
         let identity = div()
@@ -553,7 +549,7 @@ impl SionApp {
             );
         let mut chips = Vec::new();
         if in_voice {
-            chips.push(self.member_chip(IconName::Headphone, t("gpui.memberMenu.inVoice").into()));
+            chips.push(self.member_chip(IconName::Headphone, t("members.groups.voice").into()));
         }
         if let Some(version) = menu.data["version"]["version"]
             .as_str()
@@ -619,11 +615,11 @@ impl SionApp {
                 .child(self.member_quick_action(
                     "member-direct-message",
                     IconName::MessageCircle,
-                    t("gpui.memberMenu.message"),
+                    t("chat.previewTitle"),
                     MemberAction::Message,
                     false,
                     None,
-                    Some("gpui.privateMessage"),
+                    Some("shareIn.direct"),
                     cx,
                 ))
                 .child(self.member_quick_action(
@@ -640,9 +636,9 @@ impl SionApp {
                     "member-local-mute",
                     IconName::VolumeOff,
                     t(if muted {
-                        "gpui.memberMenu.unmute"
+                        "contextMenu.unmute"
                     } else {
-                        "gpui.memberMenu.mute"
+                        "contextMenu.mute"
                     }),
                     MemberAction::LocalMute,
                     muted,
@@ -658,7 +654,7 @@ impl SionApp {
                     "member-ignore",
                     IconName::EyeOff,
                     t(if is_ignored {
-                        "gpui.memberMenu.ignored"
+                        "contextMenu.ignored"
                     } else {
                         "contextMenu.ignore"
                     }),
@@ -672,8 +668,8 @@ impl SionApp {
                     }),
                     cx,
                 ));
-            // Sortir du vocal : en accès rapide, seulement quand la personne
-            // y est et que les droits le permettent.
+            // Kick from the voice: in quick access, only when the person is
+            // there and the rights allow it.
             if can_voice_kick && in_voice {
                 quick = quick.child(self.member_quick_action(
                     "member-kick",
@@ -688,7 +684,7 @@ impl SionApp {
             }
             card = card.child(quick);
 
-            // ── Volume, pour soi ──────────────────────────────────────────
+            // --- Volume, for oneself ---
             if listening {
                 card = card.child(
                     div()
@@ -745,7 +741,7 @@ impl SionApp {
             }
         }
 
-        // ── Salons en commun, puis l'entrée du sous-menu Modération ────────
+        // --- Rooms in common, then the entry of the Moderation submenu ---
         let mut rows = div().flex().flex_col().px(px(6.)).pb(px(6.));
         let mut has_rows = false;
         if let Some(common) = menu.data["common"]
@@ -808,7 +804,7 @@ impl SionApp {
                 self.member_menu_row(
                     "member-moderation",
                     IconName::Shield,
-                    t("gpui.memberMenu.moderation"),
+                    t("contextMenu.moderation"),
                     MemberAction::Moderation,
                     None,
                     Some(
@@ -829,7 +825,7 @@ impl SionApp {
             card.child(div().h(px(if own { 12. } else { 2. })))
         };
 
-        // ── Sous-menu Modération ───────────────────────────────────────────
+        // --- Moderation submenu ---
         let max_height = (f32::from(window.viewport_size().height) - 16.).max(80.);
         let submenu = if moderation && menu.moderation_open {
             let mut submenu = div()
@@ -895,7 +891,7 @@ impl SionApp {
                             .bg(p.card)
                             .child(self.member_role_segment(
                                 "member-role-user",
-                                t("contextMenu.roleUser"),
+                                t("channels.alreadyMember"),
                                 0,
                                 power < 50,
                                 cx,
@@ -953,7 +949,7 @@ impl SionApp {
                                     div()
                                         .text_size(px(11.))
                                         .text_color(p.outline)
-                                        .child(t("gpui.memberMenu.suspendHint")),
+                                        .child(t("contextMenu.suspendHint")),
                                 ),
                         )
                         .child(self.record_bounds(id)),
@@ -964,8 +960,8 @@ impl SionApp {
             None
         };
 
-        // Placé d'après sa taille réelle (bannière, droits, version) : GPUI
-        // le remonte ou le décale pour qu'il tienne dans la fenêtre.
+        // Placed from its real size (banner, rights, version): GPUI moves it up
+        // or aside so that it fits in the window.
         let menu_box = self.with_scrollbar(
             "member-menu",
             ScrollbarAxis::Vertical,
@@ -981,9 +977,9 @@ impl SionApp {
                 .child(self.record_scroll_bounds("member-menu", (0., 0.)))
                 .child(card),
         );
-        // Le sous-menu s'ouvre à droite, aligné sur le bas du menu (son
-        // entrée est la dernière ligne) ; à gauche s'il n'y a pas la place,
-        // sans déplacer le menu.
+        // The submenu opens on the right, aligned with the bottom of the menu
+        // (its entry is the last line); on the left when there is no room,
+        // without moving the menu.
         let flip = submenu.is_some()
             && f32::from(menu.position.x) + MENU_WIDTH + 4. + SUBMENU_WIDTH + 8.
                 > f32::from(window.viewport_size().width);
@@ -1030,7 +1026,7 @@ mod tests {
     #[test]
     fn un_admin_sort_un_autre_admin_du_vocal_sans_pouvoir_l_expulser() {
         assert_eq!(rights(100, 100), (true, false, false));
-        // Créateur d'un salon v12 : niveau infini, compté pour 100.
+        // Creator of a v12 room: infinite level, counted as 100.
         assert_eq!(rights(100, i64::MAX), (true, false, false));
     }
 

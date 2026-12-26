@@ -4,14 +4,11 @@ import { useMatrixStore } from "../stores/useMatrixStore";
 import { ErreurApiAdmin } from "./matrixCore";
 import { apercuConservation, CHEMIN_CONSERVATION, enregistrerConservation, lireConservation, politiqueValide } from "./conservationService";
 
-const appels = vi.hoisted(() => ({ requete: vi.fn(), rust: true }));
-vi.mock("../i18n", () => ({ default: { t: (s: string) => s } }));
-vi.mock("./moteur", () => ({ moteurRust: () => appels.rust }));
-vi.mock("./matrixService", () => ({ getMatrixClient: () => ({ getHomeserverUrl: () => "https://test.invalid/", getAccessToken: () => "jeton-de-test" }) }));
+const appels = vi.hoisted(() => ({ requete: vi.fn() }));
 vi.mock("./matrixCore", async (original) => ({ ...await original<typeof import("./matrixCore")>(), requeteAdmin: appels.requete }));
 const changement = [{ roomId: "!space:hs", policy: { mode: "days" as const, days: 90 } }];
 beforeEach(() => {
-  appels.rust = true; appels.requete.mockReset();
+  appels.requete.mockReset();
   useMatrixStore.setState({ currentUserId: "@admin:hs", channels: [
     { id: "!space:hs", name: "Equipe", isSpace: true, boardRoomId: "!board:hs", spaceChildren: ["!chat:hs", "!board:hs"], hasVoice: false, voiceUsers: [], createdAt: 0, lastActivity: 0 },
     ...["chat", "board"].map((id) => ({ id: `!${id}:hs`, name: id, hasVoice: false, voiceUsers: [], createdAt: 0, lastActivity: 0 })),

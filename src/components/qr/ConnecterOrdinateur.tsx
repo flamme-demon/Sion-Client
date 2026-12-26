@@ -9,8 +9,10 @@ import { ScannerQr } from "./ScannerQr";
 
 type Ecran = "scan" | core.SuiviAutorisation | { type: "fini" } | { type: "echec"; texte: string };
 
-/** Débuts d'un QR code de connexion Matrix (MSC4388, puis MSC4108) : un autre
- *  se refuse aussitôt, sans fermer la caméra. Le cœur vérifie le reste. */
+/**
+ * Starts of a Matrix sign-in QR code (MSC4388, then MSC4108): any other is
+ * refused at once, without closing the camera. The core checks the rest.
+ */
 const PREFIXES = ["IO_ELEMENT_MSC4388", "MATRIX"].map((p) => [...p].map((c) => c.charCodeAt(0)));
 
 const ERREURS: Record<string, string> = {
@@ -26,21 +28,22 @@ function Bouton({ nom, faire, second = false }: { nom: string; faire: () => void
 }
 
 /**
- * « Connecter un ordinateur » : le téléphone scanne le QR code affiché par
- * Sion sur l'ordinateur, montre un code à y recopier, puis ouvre la page du
- * serveur où accepter. L'ordinateur reçoit aussi les clés : il est vérifié
- * d'office. L'échange est dans `sion-matrix/src/connexion_qr.rs`.
+ * "Connect a computer": the phone scans the QR code shown by Sion on the
+ * computer, displays a code to type there, then opens the page of the server
+ * where to accept. The computer also receives the keys: it is verified at once.
+ * The exchange is in `sion-matrix/src/connexion_qr.rs`.
  */
 export function ConnecterOrdinateur({ onFermer }: { onFermer: () => void }) {
   const { t } = useTranslation();
   const utilisateur = useAuthStore((s) => s.credentials?.userId);
   const serveur = utilisateur?.split(":").slice(1).join(":") ?? "";
   const [ecran, setEcran] = useState<Ecran>("scan");
-  // Seul l'essai en cours parle à l'écran : un ancien qui finit se tait.
+  // Only the current attempt speaks to the screen: an older one that ends stays
+  // silent.
   const essai = useRef(0);
   const ferme = useRef(false);
 
-  // Fermer cet écran, de quelque façon que ce soit, arrête l'échange.
+  // Closing this screen, in any way, stops the exchange.
   useEffect(() => {
     ferme.current = false;
     return () => {
@@ -56,8 +59,8 @@ export function ConnecterOrdinateur({ onFermer }: { onFermer: () => void }) {
     const arreter = await core.surAutorisation((suivi) => {
       if (!actif() || suivi.type === "repos") return;
       setEcran(suivi);
-      // L'adresse porte le code de l'ordinateur : elle ne se journalise pas.
-      if (suivi.type === "page") void openExternalUrl(suivi.url);
+      // The address carries the code of the computer: it is not logged.
+      if (suivi.type === "page") openExternalUrl(suivi.url);
     });
     try {
       if (!actif()) return;
@@ -89,13 +92,13 @@ export function ConnecterOrdinateur({ onFermer }: { onFermer: () => void }) {
           void autoriser(octets);
           return null;
         }}
-        // Le scanner se ferme aussi après une lecture : l'échange continue.
+        // The scanner also closes after a reading: the exchange goes on.
         onFermer={() => { if (essai.current === 0) onFermer(); }}
       />
     );
   }
 
-  const annuler = <button type="button" className="sion-entree-lien" onClick={onFermer}>{t("auth.cancel")}</button>;
+  const annuler = <button type="button" className="sion-entree-lien" onClick={onFermer}>{t("common.cancel")}</button>;
   const tete = (icone: NomIcone, titre: string, texte?: string) => (
     <div className="sion-ordi-tete" role="status">
       <span className="sion-ordi-pastille"><Icone nom={icone} taille={30} /></span>
@@ -120,7 +123,7 @@ export function ConnecterOrdinateur({ onFermer }: { onFermer: () => void }) {
       contenu = (
         <>
           {tete("globe", t("connectPc.pageTitle"), t("connectPc.pageText", { server: serveur }))}
-          <Bouton nom={t("connectPc.reopen")} faire={() => void openExternalUrl(ecran.url)} />
+          <Bouton nom={t("connectPc.reopen")} faire={() => openExternalUrl(ecran.url)} />
           {annuler}
         </>
       );
@@ -134,7 +137,7 @@ export function ConnecterOrdinateur({ onFermer }: { onFermer: () => void }) {
           <h1>{t("connectPc.error.title")}</h1>
           <Refus texte={ecran.texte} />
           <Bouton nom={t("connectPc.retry")} faire={recommencer} />
-          <Bouton nom={t("qr.close")} second faire={onFermer} />
+          <Bouton nom={t("common.close")} second faire={onFermer} />
         </>
       );
       break;

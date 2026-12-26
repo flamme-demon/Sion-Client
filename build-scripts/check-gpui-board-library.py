@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Bibliothèque ancrée : vrais clics sur deux boards en haut, sans compte ni envoi."""
+"""Anchored library: real clicks on two boards at the top, without an account or anything
+sent.
+"""
 import importlib.util
 import os
 from pathlib import Path

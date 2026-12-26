@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useAppStore } from "../../stores/useAppStore";
 import { useTranscriptStore } from "../../stores/useTranscriptStore";
@@ -14,18 +14,14 @@ export function TranscriptInviteBanner() {
   const connectedVoice = useAppStore((s) => s.connectedVoiceChannel);
   const armedPeers = useTranscriptStore((s) => s.armedPeers);
   const session = useTranscriptStore((s) => (connectedVoice ? s.sessions[connectedVoice] : undefined)) || null;
-  const [dismissed, setDismissed] = useState(false);
-
-  // A new/changed invitation cancels a previous dismissal.
   const armedKey = armedPeers.map((p) => p.identity).sort().join("|");
-  useEffect(() => {
-    setDismissed(false);
-  }, [armedKey]);
+  // A new/changed invitation cancels a previous dismissal.
+  const [dismissedKey, setDismissedKey] = useState<string | null>(null);
 
   const sessionActive = !!session && !session.endedAt;
 
   if (
-    dismissed ||
+    dismissedKey === armedKey ||
     !connectedVoice ||
     activeChannel !== connectedVoice ||
     armedPeers.length === 0 ||
@@ -47,15 +43,12 @@ export function TranscriptInviteBanner() {
     }}>
       <MicIcon />
       <span style={{ flex: 1, minWidth: 0, fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-        {t("transcript.invitation", {
-          name: armedPeers.map((p) => p.name).join(", "),
-          defaultValue: "{{name}} souhaite lancer la transcription.",
-        })}
+        {t("transcript.invitation", { name: armedPeers.map((p) => p.name).join(", ") })}
       </span>
       <button
         type="button"
-        onClick={() => setDismissed(true)}
-        title={t("members.close", { defaultValue: "Fermer" })}
+        onClick={() => setDismissedKey(armedKey)}
+        title={t("common.close")}
         style={{
           border: 'none', background: 'transparent', cursor: 'pointer', flexShrink: 0,
           color: 'var(--color-on-secondary-container)', fontSize: 16, padding: 2, lineHeight: 1, opacity: 0.7,

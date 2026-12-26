@@ -1,13 +1,12 @@
 #!/usr/bin/env python3
-"""Ordinateur connecté en scannant son QR code, de bout en bout et en local.
+"""Computer signed in by scanning its QR code, from end to end and locally.
 
-La vraie application (pas l'aperçu) affiche le QR code ; il est lu sur une
-capture d'écran par jsQR, le décodeur du téléphone ; un téléphone de
-remplacement (`examples/telephone_qr.rs`) l'autorise ; une fausse personne
-accepte sur la page d'un Continuwuity jetable (Docker, 127.0.0.1).
-Aucun compte réel, ni trousseau, ni serveur extérieur.
+The real application (not the preview) displays the QR code; it is read from a screen
+capture by jsQR, the decoder of the phone; a stand-in phone (`examples/telephone_qr.rs`)
+authorises it; a fake person accepts on the page of a disposable Continuwuity (Docker,
+127.0.0.1). No real account, keyring or outside server.
 
-  python3 build-scripts/run-gpui-headless.py python3 build-scripts/check-gpui-qr-login.py
+python3 build-scripts/run-gpui-headless.py python3 build-scripts/check-gpui-qr-login.py
 """
 import importlib.util
 import json
@@ -28,7 +27,7 @@ spec = importlib.util.spec_from_file_location("entrees", ROOT / "build-scripts/c
 entrees = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(entrees)
 SORTIE = ROOT / "sion-gpui/artifacts/entry/qr-reel"
-# Bouton principal du thème sombre par défaut.
+# Main button of the default dark theme.
 ACCENT = (0xA8, 0xC7, 0xFA)
 JSQR = """const jsQR = require("jsqr"); const fs = require("fs"); const [l, h] = process.argv.slice(1).map(Number);
 const lu = (jsQR.default ?? jsQR)(new Uint8ClampedArray(fs.readFileSync(0)), l, h, { inversionAttempts: "dontInvert" });
@@ -46,7 +45,7 @@ def capture(fenetre, nom):
 
 
 def bouton_principal(image):
-    """Centre du plus haut bouton plein à la couleur d'accent, ou None."""
+    """Centre of the tallest solid button in the accent colour, or None."""
     largeur, hauteur = image.size
     points = image.load()
     proche = lambda c: all(abs(a - b) <= 6 for a, b in zip(c, ACCENT))
@@ -95,7 +94,7 @@ def main():
             profil.mkdir()
             (profil / "preferences.json").write_text(json.dumps({
                 "server": serveur, "global_shortcuts": False, "shortcuts_revision": 1, "language": "fr",
-                # Laissés par le compte précédent de cet ordinateur.
+                # Left by the previous account of this computer.
                 "account": "@ancien:cw.test", "default_channel": "!vocal:cw.test", "auto_join_voice": True,
                 "drafts": {"!vocal:cw.test": "brouillon"}}))
             env = {**os.environ, "SION_GPUI_DATA_DIR": str(profil), "SION_TAURI_DATA_DIR": f"{temporaire}/t", "SION_TAURI_WEBVIEW_DIR": f"{temporaire}/w",
@@ -105,7 +104,8 @@ def main():
                 application = subprocess.Popen(["nice", "-n", "15", str(ROOT / "src-tauri/target/debug/sion-gpui")], env=env, stdout=journal, stderr=journal, start_new_session=True)
             fenetre = jusqua(lambda: xdo("search", "--onlyvisible", "--pid", application.pid).split(), 30, "Fenêtre absente")[0]
             xdo("windowfocus", "--sync", fenetre)
-            # Le bouton descend quand le serveur répond : deux captures d'accord.
+            # The button goes down when the server answers: two captures must
+            # agree.
             places = [None]
 
             def bouton_pose():

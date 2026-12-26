@@ -71,9 +71,10 @@ def main():
             state = f.load("preferences.json")["share_volumes"].get(share, {})
             return state.get("volume", 1.), state.get("muted", False)
 
-        # ── Curseur de volume du partage (tuile, puis plein écran) ────────
-        # Le gain est réel (préférence → moteur) ; le clic place le curseur,
-        # zéro coupe le son comme le `<input type="range">` de Tauri.
+        # --- Volume slider of the share (tile, then full screen) ---
+        #
+        # The gain is real (preference → engine); the click places the cursor,
+        # zero mutes the sound.
         click_fraction("share-volume-tab-Partage fictif", 0.25)
         f.wait(lambda: abs(volume()[0] - 0.25) < 0.06 and not volume()[1],
                f"Le curseur de volume de la tuile ne suit pas : {volume()}")
@@ -98,10 +99,11 @@ def main():
         time.sleep(.3)
         print("OK: volume du partage dans la tuile et le plein écran (0, 25, 50, 75 %, coupure)", flush=True)
 
-        # ── Souris partagée : garde commune position + clic ───────────────
-        # Journal relevé à la frontière de VoiceService, APRÈS la garde : une
-        # entrée prouve une émission réelle, son absence un refus. Les gestes
-        # sont de vrais mouvements et clics X11, pas des appels de méthode.
+        # --- Shared mouse: common guard for the position and the click ---
+        #
+        # Log recorded at the border of VoiceService, AFTER the guard: an entry
+        # proves a real sending, its absence a refusal. The actions are real X11
+        # moves and clicks, not method calls.
         def cursor_events():
             return command("status")["cursor"]
 
@@ -121,8 +123,8 @@ def main():
                     (rect[3] * fy - (th - ih) / 2.) / ih)
 
         share = "Partage fictif"
-        # Le test de volume vient de refermer le plein écran : attendre que le
-        # panneau soit réellement revenu avant de viser la tuile.
+        # The volume test has just closed the full screen: wait until the panel
+        # is really back before aiming at the tile.
         for _ in range(20):
             if command("status")["fullscreen"] is False:
                 break
@@ -144,8 +146,8 @@ def main():
             f"Normalisation ON : {moved[-1]} != ({ex:.3}, {ey:.3})"
         assert clicked[-1]["t"] == share, clicked
 
-        # Image suspendue (budget réseau) : la tuile reste, plus de pixels ni
-        # de coordonnées à publier, même avec le réglage actif.
+        # Suspended picture (network budget): the tile stays, no more pixels or
+        # coordinates to publish, even with the setting on.
         command("suspend")
         time.sleep(.3)
         suspended = len(cursor_events())
@@ -156,8 +158,8 @@ def main():
         command("frame")
         time.sleep(.3)
 
-        # OFF par un vrai clic sur le bouton du panneau. Le pointeur a quitté
-        # la tuile : son expire de survol est déjà parti, on mesure ensuite.
+        # Off with a real click on the button of the panel. The pointer has left
+        # the tile: its hover expiry is already gone, measure afterwards.
         button = f.bounds("share-cursor")
         f.point(button[0] + button[2] / 2, button[1] + button[3] / 2)
         time.sleep(.3)
@@ -181,7 +183,7 @@ def main():
         time.sleep(.3)
         assert len(cursor_events()) == off, "Rester OFF ne publie rien, pas même un expire"
 
-        # OFF vaut aussi en plein écran, et Échap garde son rôle local.
+        # Off also applies in full screen, and Escape keeps its local role.
         command("fullscreen")
         time.sleep(.35)
         assert command("status")["fullscreen"] is True
@@ -196,8 +198,8 @@ def main():
         time.sleep(.3)
         assert command("status")["fullscreen"] is False, "Échap ne ferme pas le plein écran"
 
-        # Réactivé : même geste réel, position et clic sortent, et la
-        # normalisation vaut pour le plein écran comme pour la tuile.
+        # On again: same real action, position and click go out, and the
+        # normalisation holds for the full screen as for the tile.
         f.click("share-cursor")
         f.wait(lambda: f.load("preferences.json")["layout"]["share_cursor"] is True,
                "Le bouton ne réactive pas « souris partagée »")
@@ -213,7 +215,8 @@ def main():
         assert moved and clicked, f"Plein écran ON : position et clic attendus : {delta}"
         assert abs(moved[-1]["x"] - .5) < .03 and abs(moved[-1]["y"] - .5) < .03, moved[-1]
 
-        # Barres noires du plein écran : aucune coordonnée inventée hors image.
+        # Black bars of the full screen: no coordinate invented outside the
+        # picture.
         scale = min(width / 1280., height / 720., 1.)
         off_x, off_y = (width - 1280. * scale) / 2., (height - 720. * scale) / 2.
         assert off_x > 8 or off_y > 8, "Le plein écran ne laisse pas de barres à tester"
@@ -267,10 +270,11 @@ def main():
                 r, g, b = image.getpixel((image.width // 2, image.height // 2))
                 assert r > b + 100, (secondary, r, g, b)
 
-        # ── Commandes de l'incrustation système (PiP) ─────────────────────
-        # La pastille et la souris partagée sont pilotées par les mêmes
-        # méthodes que les clics ; les fixtures ne prouvent ni Wayland ni un
-        # vrai pair qui recevrait le pointeur.
+        # --- Commands of the system picture-in-picture ---
+        #
+        # The badge and the shared mouse are driven by the same methods as the
+        # clicks; the fixtures prove neither Wayland nor a real peer receiving
+        # the pointer.
         pip = before["pip"]
         assert before["pip_open"] is True, before
         assert pip["cursor_enabled"] is False, pip
@@ -279,18 +283,19 @@ def main():
         assert pip["window"] == [480, 270], pip
         assert pip["last_cursor"] is None, pip
 
-        # Souris coupée par défaut : un mouvement ne publie rien.
+        # Mouse off by default: a move publishes nothing.
         assert command("pip-move", x=0.5, y=0.5)["pip"]["last_cursor"] is None
-        # Activée : le centre de la tuile tombe au centre du flux.
+        # On: the centre of the tile falls at the centre of the stream.
         assert command("pip-cursor")["pip"]["cursor_enabled"] is True
         moved = command("pip-move", x=0.5, y=0.5)
         last = moved["pip"]["last_cursor"]
         assert last and last != "hide", moved
         px_x, px_y = (float(value) for value in last.split(","))
         assert abs(px_x - 0.5) < 0.02 and abs(px_y - 0.5) < 0.02, last
-        # Le PiP a sa propre option : il publie par sa source, indépendamment
-        # du réglage du panneau. La publication est asynchrone : relire le
-        # rapport jusqu'à ce que la frontière du service l'ait consignée.
+        # The PiP has its own option: it publishes through its source,
+        # independently of the setting of the panel. The publication is
+        # asynchronous: read the report again until the border of the service
+        # has recorded it.
         published = []
         for _ in range(15):
             published = command("status")["cursor"]
@@ -301,9 +306,9 @@ def main():
         else:
             raise AssertionError(f"Le PiP ne publie pas par sa propre source : {published}")
 
-        # Capture de la pastille visible (retour, son, souris, plein écran).
-        # `xdotool --name` matche toutes les fenêtres Sion sous Xvfb ; le PiP
-        # est la dernière ouverte, donc le plus grand identifiant.
+        # Capture of the visible badge (back, sound, mouse, full screen).
+        # `xdotool --name` matches all the Sion windows under Xvfb; the PiP is
+        # the last one opened, so the largest identifier.
         all_windows = subprocess.check_output(
             ["xdotool", "search", "--onlyvisible", "--pid", str(process.pid)],
             text=True,
@@ -316,18 +321,18 @@ def main():
         with Image.open(pip_png).convert("RGB") as image:
             assert image.width >= 480 and image.height >= 270, image.size
 
-        # Coupée : un dernier `hide` part une seule fois.
+        # Off: a last `hide` leaves only once.
         off = command("pip-cursor")
         assert off["pip"]["cursor_enabled"] is False, off
         assert off["pip"]["last_cursor"] == "hide", off
         assert command("pip-cursor")["pip"]["cursor_enabled"] is True
         assert command("pip-cursor")["pip"]["cursor_enabled"] is False
 
-        # Son du partage : même préférence que la tuile du panneau.
+        # Sound of the share: same preference as the tile of the panel.
         assert command("pip-mute")["pip"]["muted"] is True
         assert command("pip-mute")["pip"]["muted"] is False
 
-        # Double-clic : agrandi 768×432, puis taille normale mémorisée.
+        # Double click: enlarged to 768×432, then normal size remembered.
         assert command("pip-dblclick")["pip"]["large"] is True
         time.sleep(.35)
         grand = command("status")
@@ -337,17 +342,17 @@ def main():
         normal = command("status")
         assert normal["pip"]["window"] == [480, 270], normal
 
-        # Retour dans Sion : le PiP se ferme et ses clés quittent `pips`.
-        # Le nettoyage de `pips` est différé au cycle d'effets suivant (le
-        # harnais tient SionApp pendant la commande) : on relit l'état après.
+        # Back to Sion: the PiP closes and its keys leave `pips`. The cleaning
+        # of `pips` is deferred to the next effect cycle (the harness holds
+        # SionApp during the command): read the state again afterwards.
         command("pip-back")
         time.sleep(.2)
         back = command("status")
         assert back["pip_open"] is False, back
         assert back["pip"] is None, back
 
-        # Géométrie restaurée : normale, puis agrandie après un double-clic
-        # mémorisé à la fermeture.
+        # Geometry restored: normal, then enlarged after a double click
+        # remembered at closing.
         command("pip")
         time.sleep(.3)
         restored = command("status")
@@ -362,7 +367,7 @@ def main():
         restored_large = command("status")
         assert restored_large["pip"]["large"] is True, restored_large
         assert restored_large["pip"]["window"] == [768, 432], restored_large
-        # Revenir à la taille normale avant la suite du scénario.
+        # Back to the normal size before the rest of the scenario.
         command("pip-dblclick")
         time.sleep(.35)
         command("pip-back")

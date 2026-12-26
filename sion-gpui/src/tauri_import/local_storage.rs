@@ -1,16 +1,15 @@
-//! Lecture du localStorage des WebView du client Tauri, sur une copie.
+//! Reads the localStorage of the WebViews of the Tauri client, from a copy.
 //!
-//! - Linux/macOS (WebKitGTK) : SQLite `tauri_localhost_0.localstorage`,
-//!   table `ItemTable(key TEXT, value BLOB)` ; les valeurs sont de l'UTF-16LE
-//!   sans préfixe.
-//! - Windows (WebView2) : LevelDB
-//!   `…\EBWebView\Default\Local Storage\leveldb`. Les clés ont la forme
-//!   `_<origine>\0\x01<clé>` (les anciennes versions utilisent `\0` seul), et
-//!   les valeurs commencent par `0x00` (UTF-16LE) ou `0x01` (Latin-1).
+//! - Linux/macOS (WebKitGTK): SQLite `tauri_localhost_0.localstorage`, table
+//!   `ItemTable(key TEXT, value BLOB)`; the values are UTF-16LE without a
+//!   prefix.
+//! - Windows (WebView2): LevelDB `…\EBWebView\Default\Local Storage\leveldb`.
+//!   The keys have the form `_<origin>\0\x01<key>` (the old versions use `\0`
+//!   alone), and the values start with `0x00` (UTF-16LE) or `0x01` (Latin-1).
 //!
-//! Aucune valeur de secret n'est lue : les clés d'authentification sont
-//! écartées avant tout accès à leur valeur. Sur LevelDB, l'itérateur fournit
-//! la valeur avec la clé ; elle est ignorée sans être décodée ni conservée.
+//! No secret value is read: the authentication keys are left out before any
+//! access to their value. On LevelDB, the iterator gives the value with the
+//! key; it is ignored without being decoded nor kept.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -20,17 +19,17 @@ use rusty_leveldb::LdbIterator;
 
 use super::TauriProfile;
 
-/// Clés dont la valeur ne doit jamais être lue ni journalisée.
+/// Keys whose value must never be read nor logged.
 pub const SECRET_PREFIXES: [&str; 1] = ["sion_auth_credentials"];
 
 pub fn is_secret_key(key: &str) -> bool {
     SECRET_PREFIXES.iter().any(|prefix| key.starts_with(prefix))
 }
 
-/// Lit tous les couples clé/valeur utiles du localStorage Tauri.
+/// Reads all the useful key/value pairs of the Tauri localStorage.
 ///
-/// Le dossier webview est détecté par son contenu : un fichier `CURRENT`
-/// désigne LevelDB, un fichier `*.localstorage` désigne WebKitGTK.
+/// The webview folder is detected by its content: a `CURRENT` file means
+/// LevelDB, a `*.localstorage` file means WebKitGTK.
 pub fn read_local_storage(profile: &TauriProfile) -> Result<BTreeMap<String, String>> {
     if profile.webview_dir.join("CURRENT").is_file()
         || profile
@@ -98,8 +97,8 @@ fn choisir_base_webkit(directory: &Path) -> Option<PathBuf> {
 }
 
 fn lire_sqlite(path: &Path) -> Result<BTreeMap<String, String>> {
-    // Ouvert en lecture-écriture SUR LA COPIE : SQLite doit pouvoir rejouer le
-    // WAL et recréer le -shm. Aucune écriture n'est demandée par notre code.
+    // Opened for reading and writing ON THE COPY: SQLite must be able to replay
+    // the WAL and create the -shm again. This code asks for no write.
     let connection = rusqlite::Connection::open(path)
         .with_context(|| format!("ouverture SQLite {}", path.display()))?;
     let mut keys = connection
@@ -124,7 +123,7 @@ fn lire_sqlite(path: &Path) -> Result<BTreeMap<String, String>> {
     Ok(values)
 }
 
-/// WebKitGTK stocke l'UTF-16LE brut. Un BOM éventuel est retiré.
+/// WebKitGTK stores raw UTF-16LE. A possible BOM is removed.
 pub fn decode_webkit_value(value: &[u8]) -> String {
     let value = value.strip_prefix(&[0xff, 0xfe]).unwrap_or(value);
     if value.len().is_multiple_of(2) {
@@ -162,7 +161,7 @@ fn read_leveldb_dir(directory: &Path) -> Result<BTreeMap<String, String>> {
         if !origine_tauri(&origin) || is_secret_key(&script_key) {
             continue;
         }
-        // La valeur n'est décodée qu'après le filtre de secret.
+        // The value is only decoded after the secret filter.
         values.insert(script_key, decode_leveldb_value(&value));
     }
     Ok(values)
@@ -191,7 +190,7 @@ fn origine_tauri(origin: &str) -> bool {
     )
 }
 
-/// `_<origine>\0\x01<clé>` (Chromium récent) ou `_<origine>\0<clé>`.
+/// `_<origin>\0\x01<key>` (recent Chromium) or `_<origin>\0<key>`.
 pub fn parse_storage_key(key: &[u8]) -> Option<(String, String)> {
     let body = key.strip_prefix(b"_")?;
     let separator = body.iter().position(|byte| *byte == 0)?;
@@ -204,9 +203,9 @@ pub fn parse_storage_key(key: &[u8]) -> Option<(String, String)> {
     Some((origin, script))
 }
 
-/// `0x00` = UTF-16LE, `0x01` = Latin-1. Les versions récentes de Chromium
-/// écrivent parfois de l'UTF-8 derrière l'un ou l'autre préfixe : on retombe
-/// sur UTF-8 quand la lecture annoncée produit un texte invalide.
+/// `0x00` = UTF-16LE, `0x01` = Latin-1. The recent versions of Chromium
+/// sometimes write UTF-8 behind either prefix: fall back to UTF-8 when the
+/// announced reading gives an invalid text.
 pub fn decode_leveldb_value(value: &[u8]) -> String {
     let Some((&prefix, body)) = value.split_first() else {
         return String::new();
@@ -228,8 +227,8 @@ pub fn decode_leveldb_value(value: &[u8]) -> String {
             String::from_utf8_lossy(body).into_owned()
         }
         1 => {
-            // Latin-1 stricte, comme le plan. UTF-8 valide avec des octets
-            // hauts est préféré quand Chromium a changé d'encodage.
+            // Strict Latin-1. Valid UTF-8 with high bytes is preferred when
+            // Chromium changed its encoding.
             if body.iter().any(|byte| *byte >= 0x80)
                 && let Ok(text) = std::str::from_utf8(body)
             {
@@ -306,7 +305,7 @@ mod tests {
             &settings,
         )
         .unwrap();
-        // Le secret ne doit jamais ressortir.
+        // The secret must never come out.
         let mut secret = vec![0x00];
         secret.extend_from_slice(&utf16("jeton-secret"));
         db.put(
@@ -364,8 +363,8 @@ mod tests {
         assert!(!std::fs::read(&database).unwrap().is_empty());
     }
 
-    /// Vérification sur une COPIE du profil réel (jamais le profil lui-même).
-    /// N'affiche que des noms de clés, jamais une valeur.
+    /// Check on a COPY of the real profile (never the profile itself). Only
+    /// prints key names, never a value.
     #[test]
     fn real_profile_copy_reads_key_names_only() {
         let (Ok(data), Ok(webview)) = (

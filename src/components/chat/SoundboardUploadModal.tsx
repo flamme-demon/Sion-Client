@@ -1,3 +1,4 @@
+import { formatBytes } from "../../utils/formatBytes";
 import { useState, useRef, useEffect, useId } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
@@ -21,7 +22,7 @@ import {
   styleBoutonImportBoard as styleBouton,
 } from "./boardImportStyles";
 
-/** Hauteur du sélecteur d'emoji, et marge qui le sépare du bouton. */
+/** Height of the emoji picker, and margin between it and the button. */
 const EMOJI_PANEL_H = 300;
 const EMOJI_PANEL_GAP = 8;
 
@@ -59,14 +60,13 @@ export function SoundboardUploadModal({ existingCategories, maxSize, onClose, on
   const [pickerBox, setPickerBox] = useState<{ left: number; top: number; width: number } | null>(null);
 
   /**
-   * Ancre le sélecteur d'emoji dans le repère de la fenêtre.
+   * Anchors the emoji picker in the coordinates of the window.
    *
-   * Le modal défile désormais et rogne ce qui déborde, donc un panneau en
-   * `absolute` y serait coupé — c'est exactement le symptôme signalé. En
-   * `fixed`, il échappe au rognage ; en contrepartie sa position doit être
-   * calculée à la main, et recalculée quand le modal défile.
+   * The dialog scrolls and crops what overflows, so an `absolute` panel would
+   * be cut there. As `fixed`, it escapes the cropping; in return its position
+   * must be computed by hand, and again when the dialog scrolls.
    *
-   * Il s'ouvre sous le bouton, ou au-dessus quand la place manque.
+   * It opens under the button, or above it when room is short.
    */
   const placePicker = () => {
     const r = emojiRowRef.current?.getBoundingClientRect();
@@ -81,9 +81,9 @@ export function SoundboardUploadModal({ existingCategories, maxSize, onClose, on
     setPickerBox({ left, top, width });
   };
 
-  // Le modal défile sous un panneau `fixed`, qui resterait sinon collé à
-  // l'écran pendant que son bouton s'en va. `capture` est indispensable : le
-  // défilement du modal ne remonte pas jusqu'à la fenêtre.
+  // The dialog scrolls under a `fixed` panel, which would otherwise stay stuck
+  // to the screen while its button goes away. `capture` is essential: the
+  // scrolling of the dialog does not bubble up to the window.
   useEffect(() => {
     if (!showEmojiPicker) return;
     const onMove = () => placePicker();
@@ -113,7 +113,7 @@ export function SoundboardUploadModal({ existingCategories, maxSize, onClose, on
     // The input can be larger than the upload cap — we trim + re-encode below.
     // Only reject truly huge files to protect decodeAudioData's memory use.
     if (f.size > MAX_INPUT_SIZE) {
-      setError(`Fichier trop lourd (max ${Math.round(MAX_INPUT_SIZE / 1024 / 1024)} MB)`);
+      setError(t("soundboard.fileTooLarge", { size: formatBytes(MAX_INPUT_SIZE) }));
       return;
     }
     regionRef.current = null;
@@ -156,8 +156,8 @@ export function SoundboardUploadModal({ existingCategories, maxSize, onClose, on
 
   const peutEnvoyer = (!!editing || !!file) && !!label.trim() && !busy;
 
-  // Le portail sort la fenêtre des modules qui utilisent `contain: strict`.
-  // Le fond ne ferme pas l'éditeur : on conserve la source et le découpage.
+  // The portal takes the window out of the modules that use `contain: strict`.
+  // The background does not close the editor: the source and the cut are kept.
   return createPortal(
     <div
       onClick={(e) => e.stopPropagation()}
@@ -320,9 +320,9 @@ export function SoundboardUploadModal({ existingCategories, maxSize, onClose, on
         </div>
 
         <div className="sion-board-import-actions" style={{ display: 'flex', flexShrink: 0, flexWrap: 'wrap', gap: 8, justifyContent: 'flex-end' }}>
-          <button type="button" onClick={onClose} style={styleBouton(false)}>{t("auth.cancel")}</button>
+          <button type="button" onClick={onClose} style={styleBouton(false)}>{t("common.cancel")}</button>
           <button type="button" onClick={handleSubmit} disabled={!peutEnvoyer} style={styleBouton(true, peutEnvoyer)}>
-            {busy ? '…' : editing ? t("soundboard.editBtn") : t("soundboard.uploadBtn")}
+            {busy ? '…' : editing ? t("common.save") : t("common.send")}
           </button>
         </div>
       </div>

@@ -88,7 +88,7 @@ The screenshots show a fictional community; the same ones in French (the default
 | Frontend | React 19.3, TypeScript 6.0, Vite 8.3, Tailwind CSS v4, Zustand 5 |
 | Desktop app | `sion-gpui`: native Rust UI on [GPUI](https://www.gpui.rs/) (Linux, Windows) |
 | Android app | [Tauri 2](https://tauri.app/) with the Android WebView and the React frontend. The Tauri desktop client was archived in December 2026 |
-| Matrix | Native Rust core `sion-matrix` on [matrix-sdk](https://crates.io/crates/matrix-sdk) 0.19 (sync, crypto, verification, MatrixRTC). matrix-js-sdk supports the browser/development alternative |
+| Matrix | Native Rust core `sion-matrix` on [matrix-sdk](https://crates.io/crates/matrix-sdk) 0.19 (sync, crypto, verification, MatrixRTC). |
 | Voice/Video | LiveKit Rust SDK (`livekit` + a patched `webrtc-sys`), native audio device and RNNoise |
 | i18n | react-i18next 18, i18next 27 |
 

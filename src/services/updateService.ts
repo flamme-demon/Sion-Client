@@ -18,7 +18,6 @@ export interface UpdateInfo {
   downloadUrl: string;
   releaseUrl: string;
   notes: string;
-  integrated: boolean;
 }
 
 function parseVersion(version: string) {
@@ -50,22 +49,19 @@ export function compareVersions(a: string, b: string): number {
   return 0;
 }
 
-export function getAsset(assets: ReleaseAsset[], platform: string): ReleaseAsset | undefined {
+export function getAsset(assets: ReleaseAsset[]): ReleaseAsset | undefined {
   return assets.find((asset) => {
     const name = asset.name.toLowerCase();
-    if (platform === "android-aarch64") return name.endsWith(".apk") && /arm64|aarch64|universal/.test(name);
-    if (platform === "windows-x86_64") return name.endsWith(".exe") && !/uninstall|arm64|aarch64/.test(name);
-    if (platform === "linux-x86_64") return name.endsWith(".appimage") && !/arm64|aarch64/.test(name);
-    return false;
+    return name.endsWith(".apk") && /arm64|aarch64|universal/.test(name);
   });
 }
 
-export function selectUpdate(releases: Release[], current: string, experimental: boolean, platform: string): UpdateInfo | null {
+export function selectUpdate(releases: Release[], current: string, experimental: boolean): UpdateInfo | null {
   const candidates = releases.filter((release) => {
     const version = parseVersion(release.tag_name);
     return version && !release.draft &&
       (experimental || (!release.prerelease && !version.pre.length)) &&
-      compareVersions(release.tag_name, current) > 0 && getAsset(release.assets ?? [], platform);
+      compareVersions(release.tag_name, current) > 0 && getAsset(release.assets ?? []);
   }).sort((a, b) => compareVersions(b.tag_name, a.tag_name));
   const latest = candidates[0];
   if (!latest) return null;
@@ -75,27 +71,17 @@ export function selectUpdate(releases: Release[], current: string, experimental:
     ? prerelease as "alpha" | "beta" | "rc" : "experimental";
   return {
     tag: latest.tag_name, version, channel,
-    downloadUrl: getAsset(latest.assets, platform)!.browser_download_url,
+    downloadUrl: getAsset(latest.assets)!.browser_download_url,
     releaseUrl: latest.html_url || `https://github.com/${GITHUB_REPO}/releases/tag/${latest.tag_name}`,
     notes: latest.body ?? "",
-    integrated: platform.startsWith("android-") || latest.assets.some((asset) => asset.name === "updater.json"),
   };
 }
 
-const cache = new Map<string, { time: number; update: UpdateInfo | null }>();
+const cache = new Map<boolean, { time: number; update: UpdateInfo | null }>();
 export async function checkForUpdate(experimental = false, force = false): Promise<UpdateInfo | null> {
-  let platform: string;
-  if (window.__TAURI_INTERNALS__) {
-    const { invoke } = await import("@tauri-apps/api/core");
-    platform = await invoke<string>("update_platform");
-  } else {
-    platform = /Android/.test(navigator.userAgent) ? "android-aarch64" :
-      /Windows/.test(navigator.userAgent) ? "windows-x86_64" : "linux-x86_64";
-  }
-  const key = `${experimental}:${platform}`;
-  const cached = cache.get(key);
+  const cached = cache.get(experimental);
   if (!force && cached && Date.now() - cached.time < CHECK_INTERVAL) return cached.update;
-  console.info(`[Sion][mise-a-jour] recherche : version=${__APP_VERSION__}, plateforme=${platform}, expérimental=${experimental}, forcée=${force}`);
+  console.info(`[Sion][mise-a-jour] recherche : version=${__APP_VERSION__}, expérimental=${experimental}, forcée=${force}`);
   const releases: Release[] = [];
   // Releases are ordered by publication date, not SemVer. Examine multiple pages.
   for (let page = 1; page <= 5; page++) {
@@ -110,9 +96,9 @@ export async function checkForUpdate(experimental = false, force = false): Promi
     releases.push(...batch);
     if (batch.length < 100) break;
   }
-  const update = selectUpdate(releases, __APP_VERSION__, experimental, platform);
+  const update = selectUpdate(releases, __APP_VERSION__, experimental);
   console.info(`[Sion][mise-a-jour] ${releases.length} release(s) reçue(s), mise à jour=${update?.version ?? "aucune"}`);
   // Failed requests never poison the hourly cache.
-  cache.set(key, { time: Date.now(), update });
+  cache.set(experimental, { time: Date.now(), update });
   return update;
 }

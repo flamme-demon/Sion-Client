@@ -27,7 +27,7 @@ function VideoGallery({ streams, focus }: { streams: MeetingStream[]; focus: str
   </div>;
 }
 
-/** Un seul hôte pour webcams ET partages, même si aucune webcam n'est active. */
+/** A single host for webcams AND shares, even when no webcam is active. */
 export function VideoMeeting() {
   const { t } = useTranslation();
   const streams = useMeetingStreams();

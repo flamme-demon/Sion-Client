@@ -1,26 +1,23 @@
-//! Voix générées — clonage vocal local via audio.cpp.
+//! Generated voices: local voice cloning through audio.cpp.
 //!
-//! Un moteur unique (`audiocpp_cli`, ggml) pilote plusieurs familles de modèles
-//! TTS. L'utilisateur choisit son modèle comme il choisit déjà son modèle ASR,
-//! et le moteur comme les modèles sont téléchargés à la demande dans
-//! `<app-data>` — rien n'est empaqueté (les poids pèsent 4 à 7 Go par modèle).
+//! One engine (`audiocpp_cli`, ggml) runs several families of TTS models. The
+//! model is chosen as for transcription, and the engine and models are
+//! downloaded on demand into `<app-data>`; nothing is bundled (a model weighs 4
+//! to 7 GB).
 //!
-//! Le flux est volontairement hors-ligne : on produit un WAV à partir d'un
-//! extrait de référence + du texte, puis ce WAV rejoint le pipeline soundboard
-//! existant (upload Matrix + rediffusion). Personne n'attend en direct, donc la
-//! latence de génération (~10-20 s) est sans conséquence.
+//! The flow is offline on purpose: a WAV is produced from a reference excerpt
+//! and a text, then follows the usual path of the soundboard. Nobody waits
+//! live, so the generation time (~10-20 s) does not matter.
 //!
-//! Deux pièges tirés du POC, encodés dans le catalogue plutôt que laissés à
-//! l'appelant :
-//!  - Chatterbox est en `--language en` PAR DÉFAUT et lit alors le français
-//!    avec un accent anglais ; il faut lui passer la langue explicitement.
-//!  - Higgs et Qwen3 exigent `--reference-text`, la transcription exacte de
-//!    l'extrait. Chatterbox s'en passe (il n'encode que le timbre).
+//! Two traps are encoded in the catalog rather than left to the caller:
+//! - Chatterbox defaults to `--language en` and then reads French with an
+//!   English accent; the language must be given.
+//! - Higgs and Qwen3 require `--reference-text`, the exact transcript of the
+//!   excerpt. Chatterbox does without (it only encodes the timbre).
 //!
-//! Le binaire n'est distribué en release que pour Windows côté amont. Sur
-//! Linux/macOS il faut le compiler (CMake + Ninja + `spirv-headers` pour le
-//! backend Vulkan), d'où le sélecteur de chemin manuel — même échappatoire que
-//! pour ffmpeg.
+//! Upstream only publishes the binary for Windows. On Linux and macOS it has to
+//! be compiled (CMake + Ninja + `spirv-headers` for Vulkan), hence the manual
+//! path picker.
 
 #![cfg(not(target_os = "android"))]
 
@@ -31,36 +28,36 @@ use std::time::Duration;
 
 use crate::{Context, hidden_command};
 
-/// Un modèle TTS installable. Les deux drapeaux de capacité évitent que
-/// l'appelant (et l'UI) aient à connaître les particularités de chaque famille.
+/// A TTS model that can be installed. The two capability flags spare the caller
+/// and the interface from knowing each family.
 struct TtsModel {
-    /// Identifiant stable, utilisé par le front et persisté dans les réglages.
+    /// Stable identifier, stored in the settings.
     id: &'static str,
-    /// Valeur passée à `--family`.
+    /// Value given to `--family`.
     family: &'static str,
-    /// Valeur passée à `--task` : `clon` pour Chatterbox, `tts` pour les autres.
+    /// Value given to `--task`: `clon` for Chatterbox, `tts` for the others.
     task: &'static str,
-    /// Dépôt Hugging Face source.
+    /// Hugging Face repository.
     repo: &'static str,
-    /// Dossier d'installation sous `<app-data>/tts-models/`.
+    /// Installation folder under `<app-data>/tts-models/`.
     dir: &'static str,
-    /// Fichiers à récupérer : (chemin distant dans le dépôt, chemin local).
-    /// Les deux diffèrent quand le dépôt préfixe ses fichiers (cas de Higgs).
+    /// Files to fetch: (remote path in the repository, local path). They differ
+    /// when the repository prefixes its files (Higgs).
     files: &'static [(&'static str, &'static str)],
-    /// Chemin passé à `--model` : soit le dossier, soit un fichier précis.
+    /// Path given to `--model`: the folder, or one file.
     model_arg: Option<&'static str>,
-    /// La famille exige la transcription exacte de l'extrait de référence.
+    /// The family requires the exact transcript of the reference excerpt.
     needs_reference_text: bool,
-    /// La famille a besoin qu'on lui impose la langue (défaut inadapté).
+    /// The family must be told the language (its default does not fit).
     needs_language: bool,
-    /// Taille approximative, affichée avant téléchargement.
+    /// Approximate size, shown before downloading.
     size_mb: u64,
 }
 
-/// Catalogue. Les listes de fichiers suivent les `model_specs/<family>.json`
-/// d'audio.cpp — qui exige parfois des variantes qu'on croirait superflues :
-/// Chatterbox charge les TROIS T3 (anglais, multilingue v2 ET v3), en omettre
-/// une fait échouer le chargement.
+/// Catalog. The file lists follow the `model_specs/<family>.json` of audio.cpp,
+/// which sometimes requires variants that look superfluous: Chatterbox loads
+/// all THREE T3 (English, multilingual v2 AND v3), and fails to load without
+/// one of them.
 const MODELS: &[TtsModel] = &[
     TtsModel {
         id: "chatterbox",
@@ -93,8 +90,8 @@ const MODELS: &[TtsModel] = &[
         task: "tts",
         repo: "audio-cpp/audio.cpp-gguf",
         dir: "Higgs-Audio-v3-TTS-4B-GGUF",
-        // Paquet autonome : le GGUF embarque tokenizer et métadonnées. Le dépôt
-        // préfixe ses fichiers, on aplatit à l'installation.
+        // Self-contained package: the GGUF embeds tokenizer and metadata. The
+        // repository prefixes its files; they are flattened when installed.
         files: &[(
             "Higgs-Audio-v3-TTS-4B-GGUF/higgs-audio-v3-tts-4b-q8_0.gguf",
             "higgs-audio-v3-tts-4b-q8_0.gguf",
@@ -146,7 +143,7 @@ fn find_model(id: &str) -> Option<&'static TtsModel> {
     MODELS.iter().find(|m| m.id == id)
 }
 
-/// Description d'un modèle exposée au front (catalogue + état d'installation).
+/// Description of a model for the interface (catalog + installation state).
 #[derive(serde::Serialize)]
 pub struct TtsModelInfo {
     pub id: String,
@@ -165,9 +162,9 @@ fn model_dir(app: &Context, m: &TtsModel) -> Option<std::path::PathBuf> {
     Some(models_root(app)?.join(m.dir))
 }
 
-/// Un modèle est installé quand TOUS ses fichiers sont là. Un téléchargement
-/// interrompu laisse un dossier partiel qu'audio.cpp refuserait de charger avec
-/// une erreur peu parlante — mieux vaut le signaler comme absent et réinstaller.
+/// A model is installed when ALL its files are there. An interrupted download
+/// leaves a partial folder that audio.cpp would refuse with an obscure error;
+/// reporting it as missing is better.
 fn model_installed(app: &Context, m: &TtsModel) -> bool {
     installed_model_dir(app, m).is_some()
 }
@@ -206,8 +203,8 @@ fn engine_bin_name() -> &'static str {
     }
 }
 
-/// Le binaire répond-il ? Sonde `--help` plutôt que `--version` : le CLI
-/// d'audio.cpp n'expose pas de `--version` et sortirait en erreur.
+/// Does the binary answer? Probed with `--help`: the CLI has no `--version` and
+/// would exit with an error.
 fn engine_runs(bin: &std::path::Path, cancel: &AtomicBool) -> bool {
     crate::process_output::output(
         hidden_command(bin).arg("--help"),
@@ -222,8 +219,8 @@ fn engine_runs(bin: &std::path::Path, cancel: &AtomicBool) -> bool {
     .unwrap_or(false)
 }
 
-/// Chemin du moteur : d'abord celui choisi manuellement (Linux/macOS, où
-/// l'amont ne publie pas de binaire), sinon l'installation gérée.
+/// Path of the engine: the one chosen by hand first (Linux and macOS have no
+/// upstream binary), otherwise the managed installation.
 pub async fn detect_tts_engine(app: Context, custom_path: Option<String>) -> Option<String> {
     tokio::task::spawn_blocking(move || detect_engine(&app, custom_path, &AtomicBool::new(false)))
         .await
@@ -248,17 +245,16 @@ fn detect_engine(
     })
 }
 
-/// Dossier `model_specs/` associé à un binaire donné.
+/// `model_specs/` folder of a given binary.
 ///
-/// audio.cpp y lit la description de chaque famille (fichiers requis, préfixes
-/// de tenseurs). Seuls les modèles GGUF embarquent leur spec ; les modèles
-/// safetensors — Chatterbox, Qwen3 — échouent sans lui sur
-/// `model spec not found for family '…'`.
+/// audio.cpp reads the description of each family there (required files, tensor
+/// prefixes). Only GGUF models embed their spec; the safetensors ones
+/// (Chatterbox, Qwen3) fail without it on `model spec not found for family
+/// '…'`.
 ///
-/// On remonte depuis le binaire parce que les deux dispositions rencontrées le
-/// placent à des profondeurs différentes : `build/bin/audiocpp_cli` avec
-/// `model_specs/` à la racine du dépôt (compilation locale), ou côte à côte
-/// dans l'archive de release.
+/// The search goes up from the binary because it sits at different depths:
+/// `build/bin/audiocpp_cli` with `model_specs/` at the root of the repository
+/// (local build), or side by side in the release archive.
 fn model_specs_dir(bin: &std::path::Path) -> Option<std::path::PathBuf> {
     let mut cur = bin.parent()?;
     for _ in 0..4 {
@@ -271,7 +267,7 @@ fn model_specs_dir(bin: &std::path::Path) -> Option<std::path::PathBuf> {
     None
 }
 
-/// Sélecteur natif pour un `audiocpp_cli` compilé soi-même.
+/// Native picker for a self-compiled `audiocpp_cli`.
 pub async fn pick_tts_engine_path() -> Option<String> {
     rfd::AsyncFileDialog::new()
         .set_title("Sélectionner audiocpp_cli")
@@ -280,24 +276,21 @@ pub async fn pick_tts_engine_path() -> Option<String> {
         .map(|h| h.path().to_string_lossy().to_string())
 }
 
-/// Tag de la release Sion qui héberge le moteur.
+/// Tag of the Sion release that hosts the engine.
 ///
-/// Volontairement figé, et distinct des releases applicatives : le moteur ne
-/// bouge qu'au rythme d'audio.cpp. Pointer `/releases/latest/` obligerait à
-/// ré-attacher 76 Mo à chaque version de Sion, sous peine de casser le
-/// téléchargement dès la publication suivante.
+/// Fixed on purpose and distinct from application releases: pointing at
+/// `/releases/latest/` would mean attaching 76 MB again to each version of
+/// Sion.
 ///
-/// Pour le mettre à jour : relancer le workflow `audiocpp.yml` sur un nouveau
-/// tag d'audio.cpp, publier une release `audiocpp-<version>`, puis changer
-/// cette constante.
+/// To update it: run the `audiocpp.yml` workflow on a new audio.cpp tag,
+/// publish an `audiocpp-<version>` release, then change this constant.
 const ENGINE_RELEASE_TAG: &str = "audiocpp-0.4.2";
 
-/// Archive à récupérer selon la plateforme.
+/// Archive to fetch for the platform.
 ///
-/// Windows est servi directement par l'amont. Linux et macOS n'ont pas de
-/// binaire publié : ils viennent d'une release Sion dédiée, alimentée par le
-/// workflow `audiocpp.yml` — qui joint aussi `model_specs/`, indispensable aux
-/// modèles safetensors.
+/// Windows comes straight from upstream. Linux and macOS come from a dedicated
+/// Sion release, filled by the `audiocpp.yml` workflow, which also includes the
+/// `model_specs/` needed by safetensors models.
 fn engine_archive_url() -> Option<(String, bool)> {
     let sion = |asset: &str| {
         format!(
@@ -318,9 +311,8 @@ fn engine_archive_url() -> Option<(String, bool)> {
     }
 }
 
-/// Récupère le moteur. En cas d'absence de build publié pour la plateforme,
-/// l'utilisateur peut toujours compiler audio.cpp et désigner son binaire via
-/// `pick_tts_engine_path`.
+/// Fetches the engine. Without a published build for the platform, audio.cpp
+/// can still be compiled and its binary chosen with `pick_tts_engine_path`.
 pub async fn download_tts_engine(app: Context) -> Result<String, String> {
     let (url, is_zip) = engine_archive_url().ok_or(
         "aucun build audio.cpp pour cette plateforme — compilez-le puis \
@@ -388,7 +380,7 @@ pub async fn download_tts_engine(app: Context) -> Result<String, String> {
     if !status.success() {
         return Err("décompression échouée".into());
     }
-    // Le bit exécutable ne survit pas toujours à l'extraction selon l'outil.
+    // Some extraction tools drop the executable bit.
     #[cfg(unix)]
     if let Some(bin) = crate::find_file(&dir, engine_bin_name()) {
         use std::os::unix::fs::PermissionsExt;
@@ -405,21 +397,11 @@ pub async fn download_tts_engine(app: Context) -> Result<String, String> {
     Ok(bin.to_string_lossy().into_owned())
 }
 
-// ─────────────────────────────────────────────────────────────────────────
-// Modèles
+// --- Models ---
 
-pub fn delete_tts_model(app: Context, model: String) -> Result<(), String> {
-    let m = find_model(&model).ok_or("modèle inconnu")?;
-    let dir = model_dir(&app, m).ok_or("app-data indisponible")?;
-    if dir.exists() {
-        std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
-    }
-    Ok(())
-}
-
-/// Télécharge tous les fichiers d'un modèle. La progression est pondérée par le
-/// nombre de fichiers, ce qui suffit ici : un seul fichier domine le volume
-/// dans chaque modèle, et pondérer par octets demanderait un HEAD par fichier.
+/// Downloads all the files of a model. Progress is weighted by the number of
+/// files, which is enough: one file dominates each model, and weighting by size
+/// would cost a HEAD per file.
 pub async fn download_tts_model(app: Context, model: String) -> Result<String, String> {
     let m = find_model(&model).ok_or("modèle inconnu")?;
     if let Some(dir) = installed_model_dir(&app, m) {
@@ -451,8 +433,8 @@ pub async fn download_tts_model(app: Context, model: String) -> Result<String, S
             return Err(format!("{remote}: HTTP {}", resp.status()));
         }
         let total = resp.content_length();
-        // .part puis rename : un téléchargement tué ne laisse jamais un fichier
-        // tronqué que `model_installed` compterait à tort comme présent.
+        // .part then rename: an interrupted download never leaves a truncated
+        // file that `model_installed` would count as present.
         let part = dir.join(format!("{local}.part"));
         if let Some(parent) = part.parent() {
             std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
@@ -474,14 +456,12 @@ pub async fn download_tts_model(app: Context, model: String) -> Result<String, S
     Ok(dir.to_string_lossy().into_owned())
 }
 
-// ─────────────────────────────────────────────────────────────────────────
-// Génération
+// --- Generation ---
 
-/// Une génération met ~10-20 s sur GPU, nettement plus en CPU sur un long
-/// texte. 15 min laisse une marge confortable avant de déclarer le processus
-/// bloqué.
+/// A generation takes ~10-20 s on a GPU and much longer on a CPU with a long
+/// text. 15 min leaves a comfortable margin.
 const TTS_TIMEOUT: Duration = Duration::from_secs(15 * 60);
-/// audio.cpp écrit peu sur stdout ; au-delà, c'est qu'il boucle.
+/// audio.cpp writes little to stdout; beyond this it is looping.
 const TTS_MAX_OUTPUT: usize = 1024 * 1024;
 
 /// Bound output and lifetime, then reap the entire process tree before retrying.
@@ -504,23 +484,19 @@ fn run_bounded(mut cmd: std::process::Command, cancel: &AtomicBool) -> Result<St
     }
 }
 
-/// L'échec vient-il d'un manque de mémoire GPU ?
+/// Did the generation stop because it never concluded?
 ///
-/// ggml remonte l'échec d'allocation Vulkan/CUDA sous plusieurs libellés selon
-/// l'étage qui abandonne (allocation directe, réservation de graphe, allocateur
-/// de tenseurs) : on les reconnaît tous plutôt que d'en privilégier un.
-/// La génération s'est-elle arrêtée faute d'avoir su conclure ?
-///
-/// Le modèle doit émettre une marque de fin de clip ; il lui arrive de ne
-/// jamais la produire et de buter sur son plafond de jetons. C'est aléatoire —
-/// deux tentatives de reproduction sur des textes de 143 et 399 caractères ont
-/// abouti normalement, la seconde produisant 19 s d'audio d'une traite. Rien ne
-/// distingue donc en amont un texte qui passera d'un texte qui bloquera : seule
-/// une nouvelle tentative répond.
+/// The model must emit an end-of-clip mark, and sometimes never does and hits
+/// its token limit. It is random: texts of 143 and 399 characters that failed
+/// once then worked. Nothing tells beforehand which text will get stuck; only
+/// another attempt answers.
 fn is_runaway(err: &str) -> bool {
     err.contains("before EOC") || err.contains("reached max_tokens")
 }
 
+/// Did the failure come from a lack of GPU memory? ggml reports the failed
+/// Vulkan/CUDA allocation under several labels, depending on the stage that
+/// gives up; all are recognised.
 fn is_gpu_oom(err: &str) -> bool {
     const MARKERS: [&str; 4] = [
         "ErrorOutOfDeviceMemory",
@@ -531,9 +507,8 @@ fn is_gpu_oom(err: &str) -> bool {
     MARKERS.iter().any(|m| err.contains(m))
 }
 
-/// Le backend est choisi ici plutôt que via `--backend best` : la sonde Vulkan
-/// est déjà celle des résumés, et un backend explicite rend les logs lisibles
-/// quand un utilisateur remonte un problème.
+/// Chosen here rather than with `--backend best`: the Vulkan probe is already
+/// the one used by summaries, and an explicit backend keeps the logs readable.
 fn backend() -> &'static str {
     if crate::summarize::host_has_vulkan() {
         "vulkan"
@@ -542,16 +517,11 @@ fn backend() -> &'static str {
     }
 }
 
-/// Génère un WAV depuis un extrait de référence et du texte.
+/// Generates a WAV from a reference excerpt and a text, on the blocking pool.
 ///
-/// `reference_text` n'est utilisé que par les familles qui l'exigent ; le
-/// fournir à Chatterbox serait au mieux ignoré. Inversement son absence sur
-/// Higgs/Qwen3 est une erreur explicite plutôt qu'une génération incohérente —
-/// un `--reference-text` faux fait dériver ces modèles silencieusement.
-/// Asynchrone, et le travail bloquant part sur le pool dédié.
-///
-/// Le chargement et la génération quittent le fil d'interface. Le même
-/// moteur peut être piloté directement par GPUI ou par l'adaptateur Tauri.
+/// `reference_text` is only used by the families that require it. Its absence
+/// for Higgs/Qwen3 is an explicit error: a wrong `--reference-text` makes those
+/// models drift silently.
 pub async fn tts_generate(
     app: Context,
     model: String,
@@ -631,8 +601,8 @@ fn generate(
             .unwrap_or(0)
     ));
 
-    // Fabrique la commande pour un backend donné : on peut avoir à la rejouer
-    // sur CPU si le GPU manque de mémoire.
+    // Builds the command for a backend: it may run again on the CPU when the
+    // GPU lacks memory.
     let build = |backend: &str| {
         let mut cmd = hidden_command(&engine);
         cmd.args(["--task", m.task, "--family", m.family]);
@@ -641,9 +611,8 @@ fn generate(
         cmd.arg("--text").arg(&text);
         cmd.arg("--voice-ref").arg(&voice_ref);
         cmd.arg("--out").arg(&out_file);
-        // Indispensable pour les familles safetensors (Chatterbox, Qwen3) : sans
-        // spec, audiocpp refuse de charger. Les GGUF l'embarquent, d'où le silence
-        // quand le dossier est absent.
+        // Required by the safetensors families (Chatterbox, Qwen3). GGUF files
+        // embed their spec, hence no error when the folder is missing.
         if let Some(specs) = model_specs_dir(std::path::Path::new(&engine)) {
             cmd.arg("--model-spec-override").arg(specs);
         }
@@ -653,9 +622,9 @@ fn generate(
         if m.needs_reference_text {
             cmd.arg("--reference-text").arg(&ref_text);
         }
-        // Nos builds lient ggml et onnxruntime statiquement, mais les archives
-        // amont (Windows) livrent des DLL à côté du binaire — et un utilisateur
-        // peut pointer sur une compilation dynamique. Coût nul si inutile.
+        // Our builds link ggml and onnxruntime statically, but the upstream
+        // archives (Windows) ship DLLs next to the binary, and a chosen binary
+        // may be a dynamic build.
         #[cfg(not(target_os = "windows"))]
         if let Some(parent) = std::path::Path::new(&engine).parent() {
             cmd.env("LD_LIBRARY_PATH", parent);
@@ -668,15 +637,14 @@ fn generate(
     let cmd = build(first);
     let mut stdout = run_bounded(cmd, job.cancelled());
 
-    // L'échec n'est PAS une question de mémoire libre. Ces modèles demandent
-    // ~1 Go d'un seul tenant dans le tas à la fois DEVICE_LOCAL et HOST_VISIBLE,
-    // c'est-à-dire la fenêtre BAR — plafonnée à 256 Mo tant que le Resizable BAR
-    // manque, ce qui est le cas de toute la génération Turing. Constaté sur une
-    // RTX 2080 Ti avec 7,3 Go libres : libérer davantage n'y changerait rien.
-    // On rejoue donc sur CPU, plus lent mais hors-ligne de toute façon.
-    // Non-terminaison : on rejoue à l'identique. L'échantillonnage étant
-    // stochastique, la tentative suivante a toutes les chances d'aboutir, et
-    // aucun réglage connu ne rend le phénomène évitable.
+    // A GPU failure is NOT about free memory. These models ask for ~1 GB in one
+    // piece in the heap that is both DEVICE_LOCAL and HOST_VISIBLE, the BAR
+    // window, limited to 256 MB without Resizable BAR, as on the whole Turing
+    // generation. Seen on an RTX 2080 Ti with 7.3 GB free. So it runs again on
+    // the CPU, slower but offline anyway.
+    //
+    // A generation that never concludes runs again unchanged: sampling is
+    // random, and no known setting avoids it.
     if let Err(err) = &stdout {
         if is_runaway(err) {
             log::warn!("[Sion][tts] génération sans marque de fin — nouvelle tentative");
@@ -689,8 +657,8 @@ fn generate(
         if let Err(err) = &stdout {
             if is_gpu_oom(err) {
                 log::warn!("[Sion][tts] VRAM insuffisante — nouvelle tentative sur CPU");
-                // Prévenir l'interface : la génération va prendre bien plus
-                // longtemps, et une attente inexpliquée passe pour un blocage.
+                // Tells the interface: the generation will take much longer,
+                // and an unexplained wait looks like a freeze.
                 let _ = app.emit("tts-cpu-fallback", ());
                 let cmd = build("cpu");
                 stdout = run_bounded(cmd, job.cancelled());
@@ -745,8 +713,6 @@ mod tests {
             .unwrap();
         assert!(info.installed);
         assert_eq!(info.path, Some(directory.to_string_lossy().into_owned()));
-        delete_tts_model(context.clone(), "qwen3_tts".into()).unwrap();
-        assert!(model_installed(&context, model));
         assert!(!native.path().join("tts-models").exists());
         assert_eq!(std::fs::read(missing).unwrap(), b"fixture");
     }
@@ -768,8 +734,8 @@ mod tests {
         assert!(find_model("inexistant").is_none());
     }
 
-    /// Chatterbox encode le timbre seul : lui demander une transcription serait
-    /// une friction inutile dans l'UI. Higgs et Qwen3 en dépendent au contraire.
+    /// Chatterbox only encodes the timbre: asking for a transcript would be
+    /// useless. Higgs and Qwen3 depend on it.
     #[test]
     fn capacites_par_famille() {
         let cb = find_model("chatterbox").unwrap();
@@ -779,8 +745,8 @@ mod tests {
         assert!(find_model("qwen3_tts").unwrap().needs_reference_text);
     }
 
-    /// Un modèle mono-fichier doit pointer `--model` sur le fichier, un modèle
-    /// multi-fichiers sur son dossier.
+    /// A single-file model points `--model` at the file, a multi-file model at
+    /// its folder.
     #[test]
     fn model_arg_coherent_avec_les_fichiers() {
         for m in MODELS {
@@ -800,10 +766,8 @@ mod tests {
         }
     }
 
-    /// Les deux dispositions rencontrées : compilation locale
-    /// (`build/bin/audiocpp_cli` + `model_specs/` à la racine) et archive de
-    /// release (côte à côte). Sans ce dossier, Chatterbox et Qwen3 échouent sur
-    /// « model spec not found ».
+    /// Local build (`build/bin/audiocpp_cli` + `model_specs/` at the root) and
+    /// release archive (side by side).
     #[test]
     fn model_specs_trouve_les_deux_dispositions() {
         let tmp = std::env::temp_dir().join(format!("sion-tts-spec-{}", std::process::id()));
@@ -831,9 +795,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&tmp);
     }
 
-    /// Chaînes relevées chez un utilisateur en RTX 2080 Ti. On teste le message
-    /// COMPLET tel que `run_bounded` le compose, pas un extrait choisi : c'est
-    /// lui que `tts_generate` inspecte pour décider du repli.
+    /// Messages collected on an RTX 2080 Ti, COMPLETE as `run_bounded` builds
+    /// them: `tts_generate` looks at them to decide.
     #[test]
     fn oom_gpu_reconnu_sur_les_erreurs_reelles() {
         let higgs = "audiocpp a échoué (1): ggml_vulkan: Found 1 Vulkan devices: \
@@ -851,8 +814,8 @@ mod tests {
         assert!(is_gpu_oom(qwen));
     }
 
-    /// Un échec ordinaire ne doit pas déclencher de seconde tentative : elle
-    /// coûterait une génération complète sur CPU pour rien.
+    /// An ordinary failure must not trigger a second attempt: it would cost a
+    /// whole CPU generation for nothing.
     #[test]
     fn oom_gpu_ne_confond_pas_les_autres_echecs() {
         assert!(!is_gpu_oom(
@@ -862,8 +825,8 @@ mod tests {
         assert!(!is_gpu_oom("génération interrompue (délai dépassé)"));
     }
 
-    /// Message relevé sur la machine de Grégory (deux Radeon), là où la même
-    /// génération aboutissait quelques minutes plus tôt.
+    /// Message collected on a machine with two Radeon cards, where the same
+    /// generation had worked a few minutes earlier.
     #[test]
     fn non_terminaison_reconnue() {
         assert!(is_runaway(
@@ -872,8 +835,8 @@ mod tests {
         ));
     }
 
-    /// Une VRAM insuffisante n'est PAS une non-terminaison : la rejouer à
-    /// l'identique échouerait pareil, c'est le repli CPU qui répond.
+    /// Running again unchanged would fail the same way when VRAM is short: the
+    /// CPU is the answer there.
     #[test]
     fn non_terminaison_ne_recouvre_pas_les_autres_echecs() {
         assert!(!is_runaway(

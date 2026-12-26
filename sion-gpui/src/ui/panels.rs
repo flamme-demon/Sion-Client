@@ -20,36 +20,33 @@ enum MemberPresentation {
 pub(super) struct DraggedPanel {
     pub key: String,
 }
-/// Titre d'un module, partagé par l'en-tête et la carte de glisser
-/// (`PANNEAU_TITRES` côté Tauri, `panneaux.ts`).
+/// Title of a module, shared by the header and the dragging card.
 pub(super) fn panel_title(key: &str) -> &'static str {
     t(match key {
         "members" => "members.title",
         "pins" => "chat.pinnedList",
         "soundboard" => "soundboard.title",
         "memeboard" => "memeboard.title",
-        "espaces" => "spaces.title",
+        "espaces" => "admin.actions.sectionSpaces",
         _ => "transcript.title",
     })
 }
-/// L'aperçu de glisser n'est pas peint ici : `render_workspace` dessine la
-/// carte de 230 px qui suit le pointeur (titre, destination, « Relâche pour
-/// placer »), comme `ModuleEnMain.tsx`. Cette entité ne porte que la charge
-/// du glisser et son type.
+/// The drag preview is not painted here: `render_workspace` draws the 230 px
+/// card that follows the pointer (title, destination, "Release to place"). This
+/// entity only carries the payload of the drag and its type.
 impl Render for DraggedPanel {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div().w(px(1.)).h(px(1.))
     }
 }
 
-/// Avance horizontale d'une bande pour une molette verticale.
+/// Horizontal move of a strip for a vertical wheel.
 ///
-/// `maximum` est la course *positive* rendue par `ScrollHandle::max_offset`
-/// (contenu − fenêtre, 0 quand tout tient, `vendor/gpui/src/elements/div.rs`
-/// calcule `scroll_max = (contenu − bornes).max(0)`), `current` est l'offset
-/// GPUI (négatif quand on descend) et `delta_y` le delta vertical de la
-/// molette (négatif vers le bas). Rend `None` quand la bande tient ou que le
-/// geste ne déplace rien : l'événement reste alors au parent.
+/// `maximum` is the *positive* travel returned by `ScrollHandle::max_offset`
+/// (content − window, 0 when everything fits), `current` is the GPUI offset
+/// (negative when going down) and `delta_y` the vertical delta of the wheel
+/// (negative downwards). Returns `None` when the strip fits or when the gesture
+/// moves nothing: the event then stays with the parent.
 pub(super) fn band_wheel_offset(current: f32, maximum: f32, delta_y: f32) -> Option<f32> {
     if maximum <= 0. || delta_y == 0. {
         return None;
@@ -58,10 +55,10 @@ pub(super) fn band_wheel_offset(current: f32, maximum: f32, delta_y: f32) -> Opt
     (next != current).then_some(next)
 }
 
-/// Listes de membres à relire après un signal de la synchro : celle du salon
-/// touché si elle est en cache ou en cours de lecture (une lecture partie
-/// avant la synchro rapporterait l'ancienne liste), toutes sur `None`. Un
-/// salon jamais affiché n'est pas lu pour rien.
+/// Member lists to read again after a signal of the synchronisation: that of
+/// the affected room when it is cached or being read (a reading that left
+/// before the synchronisation would bring the old list back), all of them on
+/// `None`. A room never displayed is not read for nothing.
 pub(super) fn member_details_to_refresh<'a>(
     room: Option<String>,
     cached: impl Iterator<Item = &'a String>,
@@ -91,14 +88,7 @@ impl SionApp {
         if !matches!(key, "soundboard" | "memeboard" | "transcription") {
             return true;
         }
-        #[cfg(feature = "native-voice")]
-        {
-            self.voice.room.is_some()
-        }
-        #[cfg(not(feature = "native-voice"))]
-        {
-            false
-        }
+        self.voice.room.is_some()
     }
 
     pub(super) fn has_zone(&self, zone: &str) -> bool {
@@ -141,8 +131,8 @@ impl SionApp {
         let width = f32::from(window.viewport_size().width);
         let both = self.has_zone("top") && self.has_zone("bottom");
         let size = if horizontal {
-            // Garder au moins une carte entière sous les commandes, même si
-            // la hauteur enregistrée vient d'un autre type de module.
+            // Keep at least a whole card under the controls, even when the
+            // saved height comes from another kind of module.
             let minimum = if zone == "top" {
                 let bounds = self.module_bounds.borrow();
                 panels
@@ -197,16 +187,13 @@ impl SionApp {
             .flex()
             .gap(px(12.))
             .when(horizontal, |d| d.overflow_x_scroll())
-            // La colonne défile, comme `.sion-zone-panneaux` de Tauri
-            // (`overflow-y:auto`, `src/index.css:589`) : cinq modules dans une
-            // zone de 800 px la débordent (5 × 180 + 4 × 12 = 948 px) et le
-            // cinquième était jusqu'ici inaccessible. Chaque carte garde sa
-            // hauteur minimale et son propre défilement interne.
+            // The column scrolls: five modules in an 800 px zone overflow it (5
+            // × 180 + 4 × 12 = 948 px). Each card keeps its minimum height and
+            // its own inner scroll.
             .when(!horizontal, |d| d.flex_col().min_h_0().overflow_y_scroll());
-        // Une colonne de zone défile **sans barre** : c'est une surface de
-        // disposition, pas une liste de contenu (le client Tauri n'en peint
-        // aucune sur les rails ni les colonnes). Seuls les modules gardent la
-        // leur, quand leur grille déborde vraiment.
+        // A zone column scrolls **without a bar**: it is a layout surface, not
+        // a list of content. Only the modules keep theirs, when their grid
+        // really overflows.
         let mut cards = cards.track_scroll(&self.scroll_handle(&format!("zone-cards-{zone}")));
         for panel in panels {
             let dragged = self.disposition.dragging.as_deref() == Some(panel.as_str());
@@ -225,8 +212,8 @@ impl SionApp {
                     .border_color(self.palette.border)
                     .bg(self.palette.surface)
                     .overflow_hidden()
-                    // Module saisi : la source s'atténue et prend le contour
-                    // d'accent (`.sion-module-saisi`, `src/index.css:609`).
+                    // Grabbed module: the source is dimmed and takes the accent
+                    // outline.
                     .when(dragged, |d| {
                         d.opacity(0.45).border_color(self.palette.accent)
                     })
@@ -327,9 +314,9 @@ impl SionApp {
                 },
         );
         let compact_members = key == "members" && horizontal && zone_height <= 160.;
-        // Ligne de sous-titre vocal des boards en colonne : le compteur y
-        // descend, ce qui rend au titre sa largeur naturelle. Ailleurs (pins,
-        // membres, disposition horizontale) il reste dans l'en-tête, à droite.
+        // Voice subtitle line of the boards in a column: the counter goes down
+        // there, which gives the title its natural width back. Elsewhere (pins,
+        // members, horizontal layout) it stays in the header, on the right.
         let voice_space = (!horizontal && matches!(key, "soundboard" | "memeboard"))
             .then(|| {
                 self.preferences
@@ -352,9 +339,8 @@ impl SionApp {
             .gap(px(6.))
             .child(self.record_bounds(&format!("panel-header-{key}")))
             .child(
-                // Comme `.sion-panneau-titre` de Tauri (`flex: 0 1 auto` et
-                // `min-width: 0`) : le titre garde sa largeur naturelle tant
-                // que la place le permet ; il ne cède qu'en dernier recours.
+                // The title keeps its natural width as long as there is room;
+                // it only gives way as a last resort.
                 div()
                     .id(SharedString::from(format!("drag-{key}")))
                     .relative()
@@ -387,14 +373,13 @@ impl SionApp {
                             .font_weight(FontWeight::BOLD)
                             .text_size(px(13.))
                             .child(self.record_bounds(&format!("panel-title-{key}")))
-                            // GPUI 0.2.2 ne sait pas ellipser un titre `nowrap` :
-                            // `text_ellipsis()` y réduit le texte à « … » ou le
-                            // laisse se replier sur une deuxième ligne cachée.
-                            // Le titre est donc peint tel quel, à sa largeur
-                            // naturelle ; aux largeurs minimales testées il
-                            // tient en entier (le harnais compare au fantôme
-                            // `panel-natural-*`). En dessous, il est rogné au
-                            // bord au lieu d'être ellipsé — dit et assumé.
+                            // GPUI cannot put an ellipsis on a `nowrap` title:
+                            // `text_ellipsis()` reduces the text to "…" or lets
+                            // it wrap on a hidden second line. The title is
+                            // therefore painted as it is, at its natural width;
+                            // at the smallest widths tested it fits entirely (the
+                            // harness compares with the ghost `panel-natural-*`).
+                            // Below that, it is cropped at the edge on purpose.
                             .child(title),
                     ),
             )
@@ -407,8 +392,8 @@ impl SionApp {
                         .child(self.render_member_search(true)),
                 )
             });
-        // L'espace libre va au ressort, pas au titre : la pastille de compteur
-        // se range à droite, juste avant le menu de disposition.
+        // The free space goes to the spring, not to the title: the counter
+        // badge sits on the right, right before the layout menu.
         header = header.child(div().flex_1());
         if zone == "top" && matches!(key, "soundboard" | "memeboard") {
             let meme = key == "memeboard";
@@ -432,7 +417,7 @@ impl SionApp {
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(self.palette.accent)
                     .when(active, |d| d.bg(self.palette.accent.opacity(0.12)))
-                    .child(t("gpui.boardLibrary.browse"))
+                    .child(t("gpui.access.browse"))
                     .child(self.record_bounds(&id)),
                 );
             }
@@ -454,10 +439,10 @@ impl SionApp {
                     .flex_shrink_0()
                     .child(self.record_bounds(&format!("panel-close-{key}")))
                     .child({
-                        // La croix prend le focus à l'ouverture et le rend à
-                        // l'ouvreur à la fermeture (`PanneauLateral.tsx:40-52`).
-                        // C'est aussi l'ancre d'Échap : `on_key_down` sur la
-                        // carte reçoit l'événement remonté depuis ce contrôle.
+                        // The cross takes the focus at the opening and gives it
+                        // back to the opener at the closing. It is also the
+                        // anchor of Escape: `on_key_down` on the card receives
+                        // the event that comes up from this control.
                         let focus = self.disposition_focus(&format!("close-{key}"), cx);
                         self.control(
                             SharedString::from(format!("close-{key}")),
@@ -471,16 +456,16 @@ impl SionApp {
                         .text_color(self.palette.accent)
                         .focus(|style| style.bg(self.palette.high))
                         .tooltip(|window, cx| {
-                            gpui_component::tooltip::Tooltip::new(t("chat.close")).build(window, cx)
+                            gpui_component::tooltip::Tooltip::new(t("common.close")).build(window, cx)
                         })
                         .child(Icon::new(IconName::X).size(px(16.)))
                     }),
             );
         #[cfg(debug_assertions)]
         if self.preview_mode {
-            // Largeur naturelle du titre hors du flux : le harnais compare le
-            // rectangle du titre visible à cette mesure pour prouver qu'aucune
-            // ellipse n'est appliquée.
+            // Natural width of the title outside the flow: the harness compares
+            // the rectangle of the visible title with this measure to prove
+            // that no ellipsis is applied.
             header = header.child(
                 div()
                     .absolute()
@@ -509,8 +494,8 @@ impl SionApp {
             .flex_col()
             .child(header);
         if let Some(space) = voice_space {
-            // Sous-titre à gauche (ellipse si la place manque), pastille à
-            // droite sur la même ligne, jamais comprimée.
+            // Subtitle on the left (ellipsis when there is no room), badge on
+            // the right on the same line, never squeezed.
             card = card.child(
                 div()
                     .id(SharedString::from(format!("panel-subtitle-{key}")))
@@ -541,9 +526,9 @@ impl SionApp {
         card.child(body).into_any_element()
     }
 
-    /// Pastille de compteur d'un module : dans l'en-tête à droite, ou sur la
-    /// ligne de sous-titre vocal. `flex_shrink_0` + `whitespace_nowrap` : elle
-    /// ne se comprime jamais, c'est le titre qui cède.
+    /// Counter badge of a module: in the header on the right, or on the voice
+    /// subtitle line. `flex_shrink_0` + `whitespace_nowrap`: it is never
+    /// squeezed, the title gives way.
     fn panel_count_pill(&self, key: &str, count: usize) -> AnyElement {
         div()
             .relative()
@@ -565,10 +550,10 @@ impl SionApp {
             .into_any_element()
     }
 
-    /// Sonde de vérification des listes virtualisées, qui n'exposent pas de
-    /// `ScrollHandle` : la taille du contenu et la course parcourue sont
-    /// encodées par la longueur du rectangle. Le harnais en déduit le pouce
-    /// avec la même formule que `gpui-component/src/scroll/scrollbar.rs`.
+    /// Check probe of the virtualised lists, which expose no `ScrollHandle`:
+    /// the size of the content and the travelled distance are encoded in the
+    /// length of the rectangle. The harness deduces the thumb with the same
+    /// formula as `gpui-component/src/scroll/scrollbar.rs`.
     fn member_scroll_probes(
         &self,
         key: &str,
@@ -598,11 +583,11 @@ impl SionApp {
             .into_any_element()
     }
 
-    /// Relit les listes de membres en cache qu'une synchro a touchées
-    /// (arrivée, départ, rôle) : sans cela, celle de l'Espace restait figée
-    /// jusqu'au changement d'Espace. L'ancienne liste reste affichée jusqu'à
-    /// la réponse, sans repasser par « Chargement des membres ». `None` :
-    /// des signaux ont été perdus, tout est relu.
+    /// Reads again the cached member lists that a synchronisation affected
+    /// (arrival, departure, role): otherwise that of the space would stay
+    /// frozen until another space is chosen. The old list stays displayed until
+    /// the answer, without going through "Loading the members" again. `None`:
+    /// signals were lost, everything is read again.
     pub(super) fn refresh_member_details(&mut self, room: Option<String>) {
         let rooms = member_details_to_refresh(
             room,
@@ -650,9 +635,9 @@ impl SionApp {
             .filter(|r| r.has_voice && space.is_none_or(|s| s.space_children.contains(&r.id)))
         {
             for person in self.voice_people(room) {
-                // Le module Membres reste une ligne par compte : les appareils
-                // d'un même user se regroupent sur son user id Matrix, et un
-                // appareil actif l'emporte sur un autre en AFK.
+                // The Members module keeps one line per account: the devices of
+                // a same user are grouped on their Matrix user id, and an
+                // active device wins over another one that is AFK.
                 let group = if person.deafened { 2 } else { 0 };
                 let entry = vocal
                     .entry(person.matrix_id)
@@ -710,9 +695,8 @@ impl SionApp {
             }
             self.members_fingerprint = fingerprint;
             self.members_list.reset(self.members_rows.len());
-            // Un nouveau filtre ou un nouveau salon repart du début, comme la
-            // clé React `${salonMembres}:${filtre}`. Les handles sont bornés
-            // (quatre bandes, quatre colonnes) : aucune clé ne fuit avec le
+            // A new filter or a new room starts from the beginning. The handles
+            // are bounded (four strips, four columns): no key leaks with the
             // fingerprint.
             for handle in &self.members_band {
                 handle.set_offset(point(px(0.), px(0.)));
@@ -753,9 +737,10 @@ impl SionApp {
                 let count = rows.len();
                 let data = details.clone();
                 let entity = cx.entity();
-                // Clé stable : reconstruire les rangées (filtre, présence) ne
-                // doit ni recréer le handle ni perdre l'offset au milieu d'un
-                // geste. Le reset du filtre est fait avec les handles bornés.
+                // Stable key: rebuilding the rows (filter, presence) must
+                // neither create the handle again nor lose the offset in the
+                // middle of a gesture. The reset of the filter is done with the
+                // bounded handles.
                 let id =
                     SharedString::from(format!("member-column-{scope}-{group}-{compact}"));
                 let list = if compact {
@@ -790,12 +775,11 @@ impl SionApp {
                     .track_scroll(&virtual_handle)
                     .w_full()
                     .h(px(34.));
-                    // Le composant h_virtual_list défile sur les deux axes :
-                    // une molette verticale ne produit alors aucun delta X
-                    // (`vendor/gpui/src/elements/div.rs`, le Y→X n'est fait
-                    // que si Y n'est pas aussi Scroll). On convertit donc
-                    // localement Y→X, uniquement quand la bande déborde et
-                    // qu'aucun geste horizontal n'arrive (trackpad préservé).
+                    // The h_virtual_list component scrolls on both axes: a
+                    // vertical wheel then produces no X delta (GPUI only turns
+                    // Y into X when Y is not Scroll too). Y is therefore turned
+                    // into X locally, only when the strip overflows and no
+                    // horizontal gesture arrives (touchpad preserved).
                     div()
                         .relative()
                         .w_full()
@@ -818,8 +802,8 @@ impl SionApp {
                                 return;
                             };
                             band_scroll.set_offset(point(px(x), current.y));
-                            // Ne pas laisser la colonne parente déplacer aussi
-                            // son contenu : un seul axe bouge par geste.
+                            // Do not let the parent column move its content
+                            // too: a single axis moves per gesture.
                             cx.stop_propagation();
                             window.refresh();
                         })
@@ -1259,21 +1243,13 @@ impl SionApp {
     }
 
     fn voice_speaking(&self, identity: &str) -> bool {
-        #[cfg(feature = "native-voice")]
-        {
-            if identity == self.user_id() {
-                self.voice.local_speaking && !self.voice.muted && !self.voice.deafened
-            } else {
-                self.voice
-                    .speakers
-                    .iter()
-                    .any(|id| id == identity || id.starts_with(&format!("{identity}:")))
-            }
-        }
-        #[cfg(not(feature = "native-voice"))]
-        {
-            let _ = identity;
-            false
+        if identity == self.user_id() {
+            self.voice.local_speaking && !self.voice.muted && !self.voice.deafened
+        } else {
+            self.voice
+                .speakers
+                .iter()
+                .any(|id| id == identity || id.starts_with(&format!("{identity}:")))
         }
     }
 
@@ -1285,20 +1261,20 @@ mod member_band_wheel_tests {
 
     #[test]
     fn wheel_uses_a_positive_maximum_and_never_consumes_without_travel() {
-        // Contenu qui tient : aucune consommation.
+        // Content that fits: nothing consumed.
         assert_eq!(band_wheel_offset(0., 0., -20.), None);
-        // Molette vers le bas : offset négatif, borné à −course.
+        // Wheel down: negative offset, limited to −travel.
         assert_eq!(band_wheel_offset(0., 100., -20.), Some(-20.));
         assert_eq!(band_wheel_offset(-4., 10., -20.), Some(-10.));
         assert_eq!(band_wheel_offset(-95., 100., -20.), Some(-100.));
         assert_eq!(band_wheel_offset(-100., 100., -20.), None);
-        // Molette vers le haut : remonte vers 0, jamais au-delà.
+        // Wheel up: goes back to 0, never beyond.
         assert_eq!(band_wheel_offset(-10., 100., 5.), Some(-5.));
         assert_eq!(band_wheel_offset(-10., 100., 20.), Some(0.));
         assert_eq!(band_wheel_offset(0., 100., 20.), None);
-        // Delta nul : le parent garde l'événement.
+        // Zero delta: the parent keeps the event.
         assert_eq!(band_wheel_offset(-10., 100., 0.), None);
-        // Une course négative (jamais produite par GPUI) ne consomme pas.
+        // A negative travel (never produced by GPUI) consumes nothing.
         assert_eq!(band_wheel_offset(-10., -5., -20.), None);
     }
 }
@@ -1310,19 +1286,21 @@ mod member_refresh_tests {
     #[test]
     fn only_cached_or_pending_member_lists_are_read_again() {
         let cached = ["!espace:hs".to_owned(), "!salon:hs".to_owned()];
-        // Un membre arrive dans l'Espace affiché : sa liste est relue.
+        // A member arrives in the displayed space: its list is read again.
         assert_eq!(
             member_details_to_refresh(Some("!espace:hs".into()), cached.iter(), None),
             vec!["!espace:hs".to_owned()]
         );
-        // Salon jamais affiché : rien à relire.
+        // Room never displayed: nothing to read again.
         assert!(member_details_to_refresh(Some("!autre:hs".into()), cached.iter(), None).is_empty());
-        // Lecture en cours partie avant la synchro : relue aussi.
+        // Reading in progress that left before the synchronisation: read again
+        // too.
         assert_eq!(
             member_details_to_refresh(Some("!autre:hs".into()), cached.iter(), Some("!autre:hs")),
             vec!["!autre:hs".to_owned()]
         );
-        // Signaux perdus : tout ce qui est en cache, plus la lecture en cours.
+        // Lost signals: everything that is cached, plus the reading in
+        // progress.
         assert_eq!(
             member_details_to_refresh(None, cached.iter(), Some("!autre:hs")),
             vec!["!autre:hs".to_owned(), "!espace:hs".to_owned(), "!salon:hs".to_owned()]

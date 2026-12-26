@@ -1,17 +1,72 @@
 //! Sion controls with the dimensions of the Tauri components. Native GPUI
 //! elements keep the same commands without imposing a library button theme.
 use super::*;
-use gpui_component::menu::{DropdownMenu, PopupMenuItem};
+use gpui_component::menu::{DropdownMenu, PopupMenu, PopupMenuItem};
+
+/// Content of a dropdown menu whose entries each run one action.
+pub(super) fn actions_menu(
+    items: Vec<(String, UiAction)>,
+    view: WeakEntity<SionApp>,
+) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu {
+    move |menu, _, _| {
+        items.iter().cloned().fold(menu, |menu, (label, action)| {
+            let view = view.clone();
+            menu.item(PopupMenuItem::new(label).on_click(move |_, window, cx| {
+                let _ = view.update(cx, |this, cx| this.act(action.clone(), window, cx));
+            }))
+        })
+    }
+}
+
+/// What is running, and how far it is, above its progress bar.
+pub(super) fn progress_label(label: impl IntoElement, percent: Option<u64>) -> Div {
+    div()
+        .flex()
+        .justify_between()
+        .text_size(px(12.))
+        .child(label)
+        .child(percent.map_or_else(|| "…".into(), |percent| format!("{percent}%")))
+}
+
+/// Rectangle `[x, y, width, height]` after the pointer moved from `origin` to
+/// `position`: moved, or resized by its lower right corner.
+pub(super) fn dragged_rect(
+    mut rect: [f32; 4],
+    origin: Point<Pixels>,
+    position: Point<Pixels>,
+    resize: bool,
+) -> [f32; 4] {
+    let first = if resize { 2 } else { 0 };
+    rect[first] += f32::from(position.x - origin.x);
+    rect[first + 1] += f32::from(position.y - origin.y);
+    rect
+}
+
+/// Tooltip of the badge counting the requests to join.
+pub(super) fn knock_tooltip(count: u32) -> impl Fn(&mut Window, &mut App) -> AnyView {
+    move |window, cx| {
+        let text = t_args("gpui.access.requestsBadge", &[("count", count.to_string())]);
+        gpui_component::tooltip::Tooltip::new(text).build(window, cx)
+    }
+}
+
+/// Entries that fill the category field of a sound or a meme.
+pub(super) fn category_choices(categories: impl IntoIterator<Item = String>) -> Vec<(String, UiAction)> {
+    categories
+        .into_iter()
+        .map(|category| (category.clone(), UiAction::BoardCategoryValue(category)))
+        .collect()
+}
 
 impl SionApp {
-    /// Décision de requête média, pure : jamais pour une image déjà chargée ou
-    /// en vol, et jamais avant l'expiration du cooldown d'échec — sinon une
-    /// image cassée relancerait une requête à chaque frame.
+    /// Pure decision of a media request: never for a picture already loaded or
+    /// in flight, and never before the failure cooldown has elapsed, otherwise
+    /// a broken picture would send a request at each frame.
     pub(super) fn should_request_image(loaded: bool, in_flight: bool, failure_ready: bool) -> bool {
         !loaded && !in_flight && failure_ready
     }
-    /// Rend, chaque minute, les images qui ne sont plus à l'écran depuis
-    /// longtemps (`IMAGE_IDLE`), avec leur place dans la mémoire graphique.
+    /// Gives back, every minute, the pictures that have been off screen for a
+    /// long time (`IMAGE_IDLE`), with their place in the graphics memory.
     pub(super) fn watch_idle_images(window: &mut Window, cx: &mut Context<Self>) {
         cx.spawn_in(window, async move |view, cx| {
             loop {
@@ -77,8 +132,8 @@ impl SionApp {
         self.bare_control(id, action, cx)
             .hover(|style| style.bg(self.palette.high))
     }
-    /// `control` sans style de survol : GPUI n'en accepte qu'un par
-    /// élément, l'appelant pose le sien.
+    /// `control` without a hover style: GPUI only accepts one per element, the
+    /// caller sets its own.
     pub(super) fn bare_control(
         &self,
         id: impl Into<ElementId>,
@@ -97,17 +152,17 @@ impl SionApp {
             .cursor_pointer()
             .on_click(cx.listener(move |this, _, window, cx| this.act(action.clone(), window, cx)))
     }
-    /// Teinte de survol d'un fond plein : on assombrit la couleur au lieu de
-    /// la remplacer par `p.high` (qui rendrait le libellé `on_accent`
-    /// illisible).
+    /// Hover tint of a filled background: the colour is darkened instead of
+    /// being replaced with `p.high` (which would make the `on_accent` label
+    /// unreadable).
     pub(super) fn hover_fill(&self, color: Hsla) -> Hsla {
         Hsla {
             l: (color.l - 0.08).max(0.),
             ..color
         }
     }
-    /// Base d'un bouton plein à l'accent : fond accent, libellé `on_accent`,
-    /// survol = même teinte un peu plus foncée.
+    /// Base of a filled accent button: accent background, `on_accent` label,
+    /// hover = same tint a little darker.
     pub(super) fn filled_control(
         &self,
         id: impl Into<ElementId>,
@@ -128,8 +183,8 @@ impl SionApp {
         action: UiAction,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        // Le survol fonce légèrement l'accent. `control()` poserait `p.high`
-        // sur un libellé `on_accent` : le bouton paraîtrait s'effacer.
+        // The hover slightly darkens the accent. `control()` would put `p.high`
+        // under an `on_accent` label: the button would seem to fade away.
         self.filled_control(id, action, cx)
             .px(px(14.))
             .py(px(8.))
@@ -138,10 +193,10 @@ impl SionApp {
             .text_size(px(13.))
             .child(label.into())
     }
-    /// Bouton du pied d'une fenêtre de dialogue, aux mesures des fenêtres
-    /// d'import : 36 px, coins de 10 px, libellé semi-gras de 13 px.
-    /// Secondaire (Annuler), principal (accent) ou destructif (erreur) ; un
-    /// bouton inactif garde sa place, atténué, sans action.
+    /// Button of the footer of a dialog, with the measures of the import
+    /// windows: 36 px, 10 px corners, semi-bold 13 px label. Secondary
+    /// (Cancel), primary (accent) or destructive (error); an inactive button
+    /// keeps its place, dimmed, without an action.
     pub(super) fn dialog_button(
         &self,
         id: &'static str,
@@ -173,8 +228,8 @@ impl SionApp {
             .child(label.into())
             .child(self.record_bounds(id))
     }
-    /// Base d'un bouton destructif : fond erreur, libellé `on_accent`,
-    /// survol = même teinte un peu plus foncée. Le libellé reste lisible.
+    /// Base of a destructive button: error background, `on_accent` label, hover
+    /// = same tint a little darker. The label stays readable.
     pub(super) fn danger_control(
         &self,
         id: impl Into<ElementId>,
@@ -188,19 +243,194 @@ impl SionApp {
             .bg(p.error)
             .hover(move |style| style.bg(hover))
     }
-    /// Champ de sélection d'un panneau (Paramètres, options de partage).
+    /// Tinted square behind the logo, or the initial, of a room or a space.
+    pub(super) fn logo_frame(&self, side: f32) -> Div {
+        div()
+            .flex_shrink_0()
+            .size(px(side))
+            .rounded(px(10.))
+            .overflow_hidden()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(self.palette.accent_container.alpha(0.15))
+            .text_color(self.palette.accent)
+    }
+    /// Name of a person above their Matrix identifier.
+    pub(super) fn name_and_id(&self, name: String, id: String) -> Div {
+        div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .child(div().text_size(px(12.)).text_ellipsis().child(name))
+            .child(
+                div()
+                    .text_size(px(10.))
+                    .text_color(self.palette.muted)
+                    .text_ellipsis()
+                    .child(id),
+            )
+    }
+    /// Tab of the settings of a space or a room; the caller adds its click.
+    pub(super) fn dialog_tab(
+        &self,
+        id: &str,
+        icon: IconName,
+        label: impl Into<SharedString>,
+        active: bool,
+    ) -> Stateful<Div> {
+        let p = self.palette;
+        div()
+            .id(SharedString::from(id.to_owned()))
+            .relative()
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .px(px(10.))
+            .py(px(9.))
+            .rounded(px(10.))
+            .text_size(px(13.))
+            .text_color(if active { p.accent } else { p.text })
+            .when(active, |d| d.bg(p.high))
+            .hover(|d| d.bg(p.high).cursor_pointer())
+            .child(self.record_bounds(id))
+            .child(
+                Icon::new(icon)
+                    .size(px(16.))
+                    .text_color(if active { p.accent } else { p.outline }),
+            )
+            .child(div().flex_1().min_w_0().text_ellipsis().child(label.into()))
+    }
+    /// Labelled text field of such a window.
+    pub(super) fn dialog_field<'a>(
+        &self,
+        id: &str,
+        label: &str,
+        input: impl Into<TextEntry<'a>>,
+        disabled: bool,
+    ) -> AnyElement {
+        let p = self.palette;
+        div()
+            .relative()
+            .flex()
+            .flex_col()
+            .gap(px(5.))
+            .child(div().text_size(px(11.)).text_color(p.muted).child(label.to_owned()))
+            .child(input.into().field(p.high, disabled))
+            .child(self.record_bounds(id))
+            .into_any_element()
+    }
+    /// Cross in the header of a card.
+    pub(super) fn card_close(
+        &self,
+        id: &'static str,
+        action: UiAction,
+        tip: &'static str,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let p = self.palette;
+        self.bare_control(id, action, cx)
+            .size(px(28.))
+            .rounded(px(7.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_color(p.muted)
+            .hover(|style| style.bg(p.highest))
+            .tooltip(move |window, cx| {
+                gpui_component::tooltip::Tooltip::new(tip).build(window, cx)
+            })
+            .child(Icon::new(IconName::X).size(px(15.)))
+            .child(self.record_bounds(id))
+    }
+    /// Muted, or away with the sound off, next to the name of someone in a call.
+    pub(super) fn voice_marks(
+        &self,
+        row: Stateful<Div>,
+        muted: bool,
+        deafened: bool,
+        id: &str,
+        area: &str,
+    ) -> Stateful<Div> {
+        let p = self.palette;
+        if deafened {
+            row.child(
+                div()
+                    .rounded(px(4.))
+                    .px(px(4.))
+                    .py(px(2.))
+                    .bg(p.error.opacity(0.12))
+                    .text_color(p.error)
+                    .text_size(px(9.))
+                    .child("AFK"),
+            )
+            .child(
+                div()
+                    .relative()
+                    .child(Icon::new(IconName::HeadphoneOff).size(px(12.)).text_color(p.error))
+                    .child(self.record_bounds(&format!("{area}-afk-{id}"))),
+            )
+        } else if muted {
+            row.child(
+                div()
+                    .relative()
+                    .child(Icon::new(IconName::MicOff).size(px(12.)).text_color(p.error))
+                    .child(self.record_bounds(&format!("{area}-muted-{id}"))),
+            )
+        } else {
+            row
+        }
+    }
+    /// Framed text field of the sound and meme cards.
+    pub(super) fn board_field(&self, input: &Entity<InputState>, id: &str, disabled: bool) -> Div {
+        let p = self.palette;
+        div()
+            .relative()
+            .min_w_0()
+            .px(px(10.))
+            .py(px(4.))
+            .rounded(px(10.))
+            .border_1()
+            .border_color(p.border)
+            .bg(p.card)
+            .child(
+                Input::new(input)
+                    .appearance(false)
+                    .bordered(false)
+                    .disabled(disabled)
+                    .text_size(px(13.)),
+            )
+            .child(self.record_bounds(id))
+    }
+    pub(super) fn progress_bar(&self, key: &str, percent: Option<u64>) -> Div {
+        let ratio = percent.unwrap_or(0) as f32 / 100.;
+        div()
+            .relative()
+            .h(px(8.))
+            .rounded_full()
+            .overflow_hidden()
+            .bg(self.palette.highest)
+            .child(
+                div()
+                    .h_full()
+                    .w(relative(ratio.clamp(0., 1.)))
+                    .rounded_full()
+                    .bg(self.palette.accent),
+            )
+            .child(self.record_bounds(key))
+    }
+    /// Selection field of a panel (Settings, share options).
     ///
-    /// `labeled_menu` (desktop.rs) pose son libellé dans un `flex_none` centré :
-    /// un texte plus large que le champ déborde des deux côtés au lieu d'être
-    /// coupé (constaté sur « Automatique — le meilleur pour tous » dans le
-    /// panneau de 280 px). Ici le libellé vit dans une boîte de largeur connue,
-    /// donc `text_ellipsis()` y coupe réellement avant le chevron et le champ
-    /// garde la largeur de sa carte. La liste déroulante s'élargit à son
-    /// contenu et montre les libellés entiers. `labeled_menu` reste inchangé
-    /// pour ses autres appelants.
+    /// `labeled_menu` (desktop.rs) puts its label in a centred `flex_none`: a
+    /// text wider than the field overflows on both sides instead of being cut.
+    /// Here the label lives in a box of known width, so `text_ellipsis()` really
+    /// cuts before the chevron and the field keeps the width of its card. The
+    /// drop-down list widens to its content and shows the whole labels.
+    /// `labeled_menu` is unchanged for its other callers.
     ///
-    /// `bounds_key` / `label_bounds_key` sont relevés pour le harnais, qui
-    /// vérifie que le libellé tient dans le champ.
+    /// `bounds_key` / `label_bounds_key` are recorded for the harness, which
+    /// checks that the label fits in the field.
     pub(super) fn panel_select(
         &self,
         id: &str,
@@ -236,19 +466,7 @@ impl SionApp {
                     .child(self.record_bounds(label_bounds_key)),
             )
             .dropdown_caret(true)
-            .dropdown_menu(move |mut menu, _, _| {
-                for (label, action) in &choices {
-                    let view = view.clone();
-                    let action = action.clone();
-                    menu = menu.item(PopupMenuItem::new(label.clone()).on_click(
-                        move |_, window, cx| {
-                            let _ =
-                                view.update(cx, |this, cx| this.act(action.clone(), window, cx));
-                        },
-                    ));
-                }
-                menu
-            });
+            .dropdown_menu(actions_menu(choices, view));
         div()
             .relative()
             .w_full()
@@ -257,17 +475,16 @@ impl SionApp {
             .child(self.record_bounds(bounds_key))
             .into_any_element()
     }
-    /// Voile commun à toutes les fenêtres modales.
+    /// Veil shared by all the modal windows.
     ///
-    /// Un simple `absolute().inset_0()` ne bloque rien : GPUI ne livre le
-    /// survol, les clics et la molette qu'aux hitboxes, et celles du contenu
-    /// peint dessous restaient actives (le fil du salon défilait sous les
-    /// Paramètres du salon). Le voile possède donc toute la fenêtre
-    /// (`occlude`) et absorbe la molette ; un clic sur le fond ferme la
-    /// modale quand `on_close` est fourni. Le panneau appelant doit stopper la
-    /// propagation de ses propres `on_mouse_down` pour ne pas se refermer, et
-    /// laisser ses zones défilantes traiter la molette avant ce voile (phase
-    /// bulle : le plus profond d'abord).
+    /// A simple `absolute().inset_0()` blocks nothing: GPUI only delivers the
+    /// hover, the clicks and the wheel to the hitboxes, and those of the
+    /// content painted below would stay active (the timeline would scroll under
+    /// the room settings). The veil therefore owns the whole window (`occlude`)
+    /// and absorbs the wheel; a click on the background closes the dialog when
+    /// `on_close` is given. The calling panel must stop the propagation of its
+    /// own `on_mouse_down` so as not to close, and let its scrolling areas
+    /// handle the wheel before this veil (bubble phase: the deepest first).
     pub(super) fn modal_backdrop(
         &self,
         id: impl Into<ElementId>,
@@ -331,8 +548,8 @@ impl SionApp {
     ) -> AnyElement {
         self.tile(url, name, dimension, round, true)
     }
-    /// Même tuile sans fond : une icône de salon ou d'espace ne doit pas
-    /// s'afficher sur un carré gris, contrairement aux avatars à initiales.
+    /// Same tile without a background: the icon of a room or a space must not
+    /// show on a grey square, unlike the avatars with initials.
     pub(super) fn bare_tile(
         &mut self,
         url: Option<&str>,
@@ -399,18 +616,18 @@ impl SionApp {
                 .text_color(self.palette.accent)
                 .into_any_element();
         }
-        // MP : rond à l'initiale colorée, ou l'avatar du correspondant quand
-        // le cœur l'a trouvé dans le profil local. Les dimensions restent
-        // celles des MP existantes (20 px en rail, 18 px en liste large).
+        // Direct message: round badge with a coloured initial, or the avatar of
+        // the other person when the core found it in the local profile. Same
+        // dimensions as the other direct messages (20 px in the rail, 18 px in
+        // the wide list).
         if room.is_dm {
             let taille = if compact { 20. } else { 18. };
             return self.dm_tile(room, taille, probe, compact);
         }
-        // Un salon vocal se repère à son haut-parleur : c'est le glyphe de la
-        // liste Tauri, et il remplace le `#` des salons textuels.
-        // Rail réduit, salon sans logo : le haut-parleur ou l'initiale seule
-        // ne distinguaient pas les salons entre eux. Pastille colorée à
-        // l'initiale, couleur stable tirée de l'identifiant (ajout GPUI).
+        // A voice room is recognised by its speaker, which replaces the `#` of
+        // the text rooms. Folded rail, room without a logo: the speaker or the
+        // initial alone would not tell the rooms apart. Coloured badge with the
+        // initial, stable colour drawn from the identifier.
         if compact && !room.is_dm && room.icon.is_none() {
             let taille = 22.;
             let tile = div()
@@ -450,9 +667,9 @@ impl SionApp {
                 )
                 .into_any_element();
         }
-        // Salon vocal qui a sa propre icône : on garde l'icône et on pose le
-        // haut-parleur en badge — l'emoji identifie le salon, le haut-parleur
-        // dit qu'il est vocal.
+        // Voice room that has its own icon: keep it and add the speaker as a
+        // badge. The emoji identifies the room, the speaker says that it is a
+        // voice one.
         if room.has_voice && !room.is_dm && room.icon.is_some() {
             let taille = if compact { 22. } else { 18. };
             return div()
@@ -471,8 +688,8 @@ impl SionApp {
                         .items_center()
                         .justify_center()
                         .child(
-                            // Même couleur que les autres glyphes de salon : un
-                            // badge en accent attirait l'œil plus que le salon.
+                            // Same colour as the other room glyphs: an accent
+                            // badge would draw the eye more than the room.
                             Icon::new(IconName::Volume2)
                                 .size(px(10.))
                                 .text_color(self.palette.outline),
@@ -500,18 +717,17 @@ impl SionApp {
                 .into_any_element()
         }
     }
-    /// Pastille ronde d'un MP. L'avatar du correspondant (ou le logo explicite
-    /// du salon) est peint sans fond dès qu'il est chargé ; tant qu'il ne
-    /// l'est pas — ou s'il n'existe pas — l'initiale blanche reste lisible sur
-    /// la teinte stable de la personne.
+    /// Round badge of a direct message. The avatar of the other person (or the
+    /// explicit logo of the room) is painted without a background as soon as it
+    /// is loaded; until then, or when there is none, the white initial stays
+    /// readable on the stable tint of the person.
     fn dm_tile(&mut self, room: &Salon, dimension: f32, probe: bool, compact: bool) -> AnyElement {
         let teinte = initial_color(dm_avatar_key(room));
-        // Sonde de géométrie du vérificateur : le rectangle réel de la tuile,
-        // pas un décalage supposé depuis la ligne. La clé porte la surface :
-        // la liste large et le rail compact peignent la même pastille, et
-        // l'en-tête du salon actif la repeint aussi ; une clé commune faisait
-        // gagner le dernier peint et le harnais lisait une géométrie d'une
-        // autre surface (18 px de la liste pendant le contrôle du rail).
+        // Geometry probe of the checker: the real rectangle of the tile, not an
+        // offset assumed from the line. The key carries the surface: the wide
+        // list and the compact rail paint the same badge, and so does the
+        // header of the active room; with a shared key the last one painted
+        // would win and the harness would read the geometry of another surface.
         let probe = (self.preview_mode && probe).then(|| {
             self.record_bounds(&format!(
                 "dm-tile-{}-{}",
@@ -532,8 +748,8 @@ impl SionApp {
             .text_size(px((dimension * 0.5).round()))
             .font_weight(FontWeight::BOLD);
         if let Some(url) = dm_avatar_url(room) {
-            // Même cache que les autres avatars : aucune requête de profil au
-            // rendu, l'image n'est demandée que si la tuile est visible.
+            // Same cache as the other avatars: no profile request at render,
+            // the picture is only requested when the tile is visible.
             tile = tile.child(self.watch_image(url, 128));
             if let Some(image) = self.images.get(url) {
                 return tile
@@ -554,20 +770,20 @@ impl SionApp {
     }
 }
 
-/// Avatar d'un MP : le logo explicite du salon d'abord, comme
-/// `ChannelIcon.tsx`, puis l'avatar du correspondant résolu par le cœur.
+/// Avatar of a direct message: the explicit logo of the room first, then the
+/// avatar of the other person resolved by the core.
 pub(super) fn dm_avatar_url(room: &Salon) -> Option<&str> {
     room.icon.as_deref().or(room.dm_avatar_url.as_deref())
 }
 
-/// Clé de teinte d'un MP : la personne elle-même, pour qu'un même
-/// correspondant garde sa couleur d'un salon à l'autre ; à défaut, le salon.
+/// Tint key of a direct message: the person themselves, so that they keep their
+/// colour from one room to another; failing that, the room.
 pub(super) fn dm_avatar_key(room: &Salon) -> &str {
     room.dm_user_id.as_deref().unwrap_or(&room.id)
 }
 
-/// Première lettre ou chiffre du nom (emoji et ponctuation ignorés), en
-/// majuscule ; « # » si le nom n'en a pas.
+/// First letter or digit of the name (emojis and punctuation ignored), in upper
+/// case; "#" when the name has none.
 pub(super) fn room_initial(name: &str) -> String {
     name.chars()
         .find(|c| c.is_alphanumeric())
@@ -575,8 +791,8 @@ pub(super) fn room_initial(name: &str) -> String {
         .unwrap_or_else(|| "#".into())
 }
 
-/// Couleur stable par salon : FNV-1a de l'identifiant vers une teinte
-/// d'une palette de huit, assez sombre pour une initiale blanche.
+/// Stable colour per room: FNV-1a of the identifier to a tint of a palette of
+/// eight, dark enough for a white initial.
 pub(super) fn initial_color(id: &str) -> Hsla {
     const HUES: [f32; 8] = [0.0, 0.08, 0.15, 0.33, 0.47, 0.58, 0.72, 0.85];
     let hash = id.bytes().fold(0x811c_9dc5u32, |h, b| {
@@ -618,30 +834,17 @@ mod initial_tests {
         Salon {
             id: id.into(),
             name: nom.into(),
-            topic: None,
             icon: logo.map(str::to_owned),
-            has_voice: false,
-            voice_users: vec![],
-            created_at: 0,
-            last_activity: 0,
             is_dm: true,
             dm_user_id: user.map(str::to_owned),
             dm_avatar_url: avatar.map(str::to_owned),
-            is_soundboard: false,
-            is_space: false,
-            space_children: vec![],
-            common_room_ids: vec![],
             membership: "join".into(),
-            board_room_id: None,
-            is_transcript: false,
-            transcript_parent: None,
-            knock_requests: 0,
-            invited_by: None,
+            ..Salon::default()
         }
     }
 
-    /// Comme `ChannelIcon.tsx` : le logo explicite du salon prime, puis
-    /// l'avatar du correspondant résolu par le cœur, sinon l'initiale.
+    /// The explicit logo of the room wins, then the avatar of the other person
+    /// resolved by the core, otherwise the initial.
     #[test]
     fn mp_logo_explicite_puis_avatar_puis_initiale() {
         let mut room = mp("!mp:hs", "Alice", Some("@alice:hs"), Some("mxc://logo"), Some("mxc://alice"));
@@ -652,8 +855,9 @@ mod initial_tests {
         assert_eq!(dm_avatar_url(&room), None, "sans logo ni profil : initiale");
     }
 
-    /// La teinte suit la personne : le même correspondant garde sa couleur
-    /// d'un MP à l'autre ; un MP sans correspondant connu retombe sur le salon.
+    /// The tint follows the person: they keep their colour from one direct
+    /// message to another; a direct message without a known person falls back
+    /// to the room.
     #[test]
     fn mp_couleur_stable_par_personne_entre_salons() {
         let a = mp("!a:hs", "Alice", Some("@alice:hs"), None, None);
@@ -680,25 +884,25 @@ mod initial_tests {
 }
 
 impl SionApp {
-    /// Handle de défilement d'une surface, créé une fois puis réutilisé : un
-    /// handle neuf à chaque rendu perdrait l'offset et ferait sauter le pouce.
+    /// Scroll handle of a surface, created once then reused: a new handle at
+    /// each render would lose the offset and make the thumb jump.
     pub(super) fn scroll_handle(&self, key: &str) -> ScrollHandle {
         let mut scrolls = self.scrolls.borrow_mut();
         scrolls.entry(key.to_owned()).or_default().clone()
     }
 
-    /// Pose la barre sur une zone déjà défilante. Le pouce est un overlay
-    /// absolu : il ne réserve aucune largeur, s'efface deux secondes après le
-    /// dernier défilement et revient au survol de la zone.
+    /// Lays the bar over an area that already scrolls. The thumb is an absolute
+    /// overlay: it reserves no width, fades two seconds after the last scroll
+    /// and comes back when the area is hovered.
     ///
-    /// Le pouce vit dans une boîte de taille nulle ancrée sur l'offset
-    /// courant. GPUI mesure la zone défilable sur les bornes de mise en page
-    /// des enfants *directs* (`vendor/gpui/src/elements/div.rs`, `content_size`
-    /// puis `scroll_max`) : une barre posée directement à `top(-offset)`
-    /// ajoutait au contenu tout ce qui avait déjà été défilé, donc le maximum
-    /// de défilement suivait l'offset — la molette descendait sans fin et la
-    /// barre apparaissait sur du contenu qui tenait. La boîte nulle ne compte
-    /// pas ; la barre qu'elle contient déborde sans rallonger le contenu.
+    /// The thumb lives in a box of zero size anchored to the current offset.
+    /// GPUI measures the scrollable area on the layout bounds of the *direct*
+    /// children (`elements/div.rs`, `content_size` then `scroll_max`): a bar
+    /// placed directly at `top(-offset)` would add to the content everything
+    /// already scrolled, so the largest scroll would follow the offset: the
+    /// wheel would go down endlessly and the bar would show on a content that
+    /// fits. The zero-size box does not count; the bar it contains overflows
+    /// without lengthening the content.
     pub(super) fn with_scrollbar(
         &self,
         key: &str,
@@ -706,14 +910,14 @@ impl SionApp {
         mut area: Stateful<Div>,
     ) -> Stateful<Div> {
         let handle = self.scroll_handle(key);
-        // GPUI mesure la zone défilable depuis l'enfant direct le plus haut,
-        // puis y rajoute la marge intérieure : une boîte posée au bord de la
-        // marge (`top_0`) la comptait deux fois et la zone défilait d'autant
-        // (menu utilisateur : 4 px). La boîte nulle se pose donc au début du
-        // contenu, et ses enfants remontent d'autant.
+        // GPUI measures the scrollable area from the highest direct child, then
+        // adds the inner margin: a box placed at the edge of the margin
+        // (`top_0`) would count it twice and the area would scroll by as much.
+        // The zero-size box is therefore placed at the start of the content,
+        // and its children go back up by as much.
         let marge = |longueur: Option<DefiniteLength>| match longueur {
             Some(DefiniteLength::Absolute(AbsoluteLength::Pixels(valeur))) => valeur,
-            // Rem par défaut de GPUI : l'application ne le change pas.
+            // Default rem of GPUI: the application does not change it.
             Some(DefiniteLength::Absolute(AbsoluteLength::Rems(rems))) => px(rems.0 * 16.),
             _ => px(0.),
         };
@@ -723,9 +927,9 @@ impl SionApp {
         } else {
             point(marge(padding.left), px(0.))
         };
-        // Un enfant absolu d'une zone défilante est translaté avec le contenu :
-        // on l'ancre d'avance sur l'offset courant pour qu'il reste collé au
-        // bord de la fenêtre de défilement au lieu de partir avec le texte.
+        // An absolute child of a scrolling area moves with the content: anchor
+        // it in advance to the current offset so that it stays at the edge of
+        // the scrolling window instead of leaving with the text.
         let bounds = handle.bounds();
         let vertical = axis.is_vertical();
         let offset = handle.offset();
@@ -734,8 +938,9 @@ impl SionApp {
         } else {
             f32::from(handle.max_offset().x)
         };
-        // L'offset est ramené à la course connue : au-delà, le prepaint le
-        // borne sans redessiner, et la barre resterait décalée d'un cran.
+        // The offset is brought back to the known travel: beyond it, the
+        // prepaint limits it without drawing again, and the bar would stay
+        // shifted by one notch.
         let avance = (if vertical {
             f32::from(offset.y)
         } else {
@@ -792,8 +997,8 @@ impl SionApp {
                     .size_full(),
                 )
         });
-        // La barre garde la taille de la fenêtre de défilement ; elle est
-        // seulement décalée pour compenser la translation du contenu.
+        // The bar keeps the size of the scrolling window; it is only shifted to
+        // compensate for the movement of the content.
         let barre = div()
             .absolute()
             .top(decalage.y - ancre.y)
@@ -807,8 +1012,8 @@ impl SionApp {
                     .mode(ScrollbarMode::Hover),
             );
         area.track_scroll(&handle).child(
-            // Boîte nulle : elle ne rallonge pas le contenu (voir ci-dessus),
-            // ses enfants absolus débordent librement vers le bas.
+            // Zero-size box: it does not lengthen the content (see above), its
+            // absolute children freely overflow downwards.
             div()
                 .absolute()
                 .top(ancre.y)
@@ -821,8 +1026,8 @@ impl SionApp {
         )
     }
 
-    /// Même barre, pour les zones qui défilent par une liste virtualisée
-    /// (`ListState`, `UniformListScrollHandle`) au lieu d'un `ScrollHandle`.
+    /// Same bar, for the areas that scroll through a virtualised list
+    /// (`ListState`, `UniformListScrollHandle`) instead of a `ScrollHandle`.
     pub(super) fn scrollbar_over<H>(&self, key: &str, axis: ScrollbarAxis, handle: &H) -> AnyElement
     where
         H: gpui_component::scroll::ScrollbarHandle + Clone + 'static,
@@ -834,11 +1039,11 @@ impl SionApp {
             .into_any_element()
     }
 
-    /// Sonde de vérification : rectangle du pouce tel qu'il est peint, plus la
-    /// hauteur de la fenêtre et celle du contenu, pour que les captures
-    /// mesurent une barre et la borne de défilement au lieu de les deviner.
-    /// Le pouce est absent quand le contenu tient dans la zone, ce qui est
-    /// aussi une assertion : `scroll-total-{key}` vaut alors la fenêtre.
+    /// Check probe: rectangle of the thumb as it is painted, plus the height of
+    /// the window and that of the content, so that the captures measure a bar
+    /// and the limit of the scroll instead of guessing them. The thumb is
+    /// missing when the content fits in the area, which is an assertion too:
+    /// `scroll-total-{key}` then equals the window.
     fn scroll_probe(
         &self,
         key: &str,
@@ -859,8 +1064,8 @@ impl SionApp {
             } else {
                 handle.max_offset().x
             });
-        // `offset` est négatif quand on descend : la course du pouce, elle,
-        // se compte en positif depuis le haut.
+        // `offset` is negative when going down: the travel of the thumb counts
+        // positively from the top.
         let offset = -f32::from(if vertical {
             handle.offset().y
         } else {
@@ -888,9 +1093,9 @@ impl SionApp {
                     .h(px(total))
                     .child(self.record_bounds(&format!("scroll-total-{key}"))),
             )
-            // Hauteurs pures, insensibles à la translation du contenu : la
-            // course disponible et l'offset courant, pour que le harnais
-            // vérifie la borne (offset maximal = contenu − fenêtre).
+            // Pure heights, not affected by the movement of the content: the
+            // available travel and the current offset, so that the harness
+            // checks the limit (largest offset = content − window).
             .child(
                 div()
                     .absolute()
@@ -944,14 +1149,14 @@ mod image_request_tests {
 
     #[test]
     fn un_echec_recent_bloque_la_requete_jusqu_au_cooldown() {
-        // `failure_ready` vient de `Failures::ready` : faux pendant tout le
-        // cooldown, donc au plus une requête par fenêtre et jamais par frame.
+        // `failure_ready` comes from `Failures::ready`: false during the whole
+        // cooldown, so at most one request per window and never per frame.
         assert!(!SionApp::should_request_image(false, false, false));
         assert!(SionApp::should_request_image(false, false, true));
     }
 }
 
-/// Rôle d'un bouton de pied de dialogue (`SionApp::dialog_button`).
+/// Role of a button of a dialog footer (`SionApp::dialog_button`).
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum DialogButton {
     Secondary,
@@ -959,8 +1164,8 @@ pub(super) enum DialogButton {
     Danger,
 }
 
-/// Champ de saisie d'une ligne ou multiligne : GPUI Kit les sépare en deux
-/// types, nos formulaires les présentent de la même façon.
+/// Single-line or multi-line input field: GPUI Kit splits them into two types,
+/// the forms present them the same way.
 pub(super) enum TextEntry<'a> {
     Line(&'a Entity<InputState>),
     Area(&'a Entity<TextareaState>),
@@ -979,8 +1184,8 @@ impl<'a> From<&'a Entity<TextareaState>> for TextEntry<'a> {
 }
 
 impl TextEntry<'_> {
-    /// Style commun des champs de formulaire : pleine largeur, coins de
-    /// 10 px, fond donné.
+    /// Style shared by the form fields: whole width, 10 px corners, given
+    /// background.
     pub(super) fn field(self, background: Hsla, disabled: bool) -> AnyElement {
         match self {
             Self::Line(state) => Input::new(state)
@@ -990,8 +1195,7 @@ impl TextEntry<'_> {
                 .py(px(5.))
                 .disabled(disabled)
                 .into_any_element(),
-            // Marges internes `xsmall` (4 px, 0) + 8 px ici : les 12 / 5 px
-            // d'avant GPUI Kit 0.12, qui n'additionnait pas les deux.
+            // `xsmall` inner margins (4 px, 0) + 8 px here: 12 / 5 px in all.
             Self::Area(state) => Textarea::new(state)
                 .xsmall()
                 .w_full()
@@ -1005,8 +1209,8 @@ impl TextEntry<'_> {
     }
 }
 
-/// Saisie d'un champ de formulaire générique : une ligne, ou plusieurs
-/// (sujet d'un salon, texte et référence d'une voix générée).
+/// Input of a generic form field: one line, or several (topic of a room, text
+/// and reference of a generated voice).
 #[derive(Clone)]
 pub(super) enum FieldInput {
     Line(Entity<InputState>),
@@ -1041,7 +1245,7 @@ impl FieldInput {
         }
     }
 
-    /// Champ d'une ligne : les formulaires d'import n'ont que celui-là.
+    /// Single-line field: the import forms only have that one.
     pub(super) fn line(&self) -> Option<&Entity<InputState>> {
         match self {
             Self::Line(state) => Some(state),
@@ -1049,8 +1253,8 @@ impl FieldInput {
         }
     }
 
-    /// Champ d'une ligne attendu (imports, compte, administration…) : un
-    /// champ multiligne ici serait une erreur de construction du formulaire.
+    /// Expected single-line field (imports, account, administration…): a
+    /// multi-line field here would be a construction error of the form.
     pub(super) fn line_state(&self) -> &Entity<InputState> {
         self.line()
             .expect("champ multiligne utilisé là où une seule ligne est prévue")

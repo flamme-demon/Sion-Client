@@ -17,7 +17,7 @@ use std::path::PathBuf;
 const CACHE_FILE: &str = "vaapi-encode-probe.txt";
 
 /// Parse the `--probe-vaapi-encode=WxH` child argument.
-#[cfg(any(test, all(target_os = "linux", feature = "native-voice")))]
+#[cfg(any(test, target_os = "linux"))]
 pub fn parse_probe_arg(arg: &str) -> Option<(u32, u32)> {
     let (width, height) = arg.split_once('x')?;
     let width = width.trim().parse::<u32>().ok()?;
@@ -27,7 +27,7 @@ pub fn parse_probe_arg(arg: &str) -> Option<(u32, u32)> {
 
 /// Body of the `--probe-vaapi-encode=WxH` child process. Returns the process
 /// exit code; a driver abort terminates it with a signal before the return.
-#[cfg(all(target_os = "linux", feature = "native-voice"))]
+#[cfg(target_os = "linux")]
 pub fn run_probe_child(spec: &str) -> i32 {
     let Some((width, height)) = parse_probe_arg(spec) else {
         eprintln!("[Sion][partage] sonde VAAPI: taille invalide {spec}");
@@ -110,9 +110,9 @@ fn run_probe_process(width: u32, height: u32) -> EncoderProbe {
                     log::info!("[Sion][partage] sonde VAAPI {width}x{height}: OK");
                     return EncoderProbe::Ok;
                 }
-                // 2 = taille refusée, 3 = pas d'encodeur VAAPI H264 (NVIDIA,
-                // Intel sans VAAPI, VM…). Dans ce cas le matériel peut être
-                // NVENC ou autre : ne pas le désactiver, laisser WebRTC choisir.
+                // 2 = refused size, 3 = no VAAPI H264 encoder (NVIDIA, Intel
+                // without VAAPI, VM…). In this case the hardware may be NVENC or
+                // something else: do not disable it, let WebRTC choose.
                 if matches!(status.code(), Some(2) | Some(3)) {
                     log::info!(
                         "[Sion][partage] sonde VAAPI indisponible ({}), choix matériel laissé à WebRTC",
@@ -200,11 +200,10 @@ fn mesa_version() -> String {
         let Some(name) = target.file_name().and_then(|name| name.to_str()) else {
             continue;
         };
-        if let Some(rest) = name.strip_prefix("libgallium-") {
-            if let Some(version) = rest.strip_suffix(".so") {
+        if let Some(rest) = name.strip_prefix("libgallium-")
+            && let Some(version) = rest.strip_suffix(".so") {
                 return version.to_string();
             }
-        }
         return name.to_string();
     }
     "inconnu".to_string()

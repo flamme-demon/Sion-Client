@@ -1,10 +1,10 @@
-"""Tests de sion-maj-binaires, sans réseau ni root.
+"""Tests of sion-maj-binaires, without network or root.
 
-Un faux GitHub local sert la liste des versions et les fichiers publiés ;
-un faux systemctl note les redémarrages et dit le service arrêté quand le
-binaire installé contient « casse ».
+A fake local GitHub serves the list of versions and the published files; a fake
+systemctl records the restarts and reports the service as stopped when the
+installed binary contains "casse".
 
-    python3 -m unittest discover -s server/maj-binaires -p 'test_*.py'
+python3 -m unittest discover -s server/maj-binaires -p 'test_*.py'
 """
 
 import hashlib
@@ -187,7 +187,8 @@ class Tests(unittest.TestCase):
         self.assertEqual(self.binaire.read_bytes(), ELF + b"1.13.11")
         self.assertEqual(self.redemarrages(), 1)
 
-        # Même binaire déjà en place sans version notée : rien à redémarrer.
+        # Same binary already in place without a recorded version: nothing to
+        # restart.
         (self.etat / "outil.version").unlink()
         resultat = self.lancer()
         self.assertEqual(resultat.returncode, 0, resultat.stdout)

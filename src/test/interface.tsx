@@ -2,7 +2,7 @@ import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, vi } from "vitest";
 
-// jsdom ne fournit pas localStorage dans cette configuration de Vitest.
+// jsdom provides no localStorage in this Vitest configuration.
 const valeurs = new Map<string, string>();
 Object.defineProperty(globalThis, "localStorage", {
   configurable: true,

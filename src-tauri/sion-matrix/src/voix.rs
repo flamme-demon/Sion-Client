@@ -1,11 +1,10 @@
-//! La voix côté Matrix (étape 3) : ce que `MatrixRTCSession` faisait pour le
-//! moteur JS. Rejoindre l'appel d'un salon — jeton du serveur média,
-//! appartenance —, la tenir à jour (renouvellement, mute et sourdine), et
-//! échanger les clés des médias (`rtc.rs`).
+//! The Matrix side of the voice. Joins the call of a room (token of the media
+//! server, membership), keeps it up to date (renewal, mute and deafen), and
+//! exchanges the media keys (`rtc.rs`).
 //!
-//! Le média reste au moteur LiveKit natif de l'appli : il reçoit d'ici
-//! l'adresse et le jeton, puis les clés directement, sans passer par
-//! l'interface.
+//! The media stays with the native LiveKit engine of the application: it
+//! receives the address and the token from here, then the keys directly,
+//! without going through the interface.
 use std::sync::{Arc, Mutex as MutexSync};
 use std::time::Duration;
 
@@ -26,41 +25,40 @@ use crate::rtc::{self, Annonce, Appartenance, CleMedia, Distribution, Foyer, Ges
 use crate::synchro::evenements_appel;
 use crate::{Erreur, Resultat};
 
-/// Ce que la synchro transmet à la session vocale.
+/// What the sync passes to the voice session.
 #[derive(Clone, Debug)]
 pub(crate) enum EvenementRtc {
-    /// Une réponse de synchro est arrivée : l'état des salons a pu changer.
+    /// A sync answer has arrived: the state of the rooms may have changed.
     Synchro,
-    /// Envoi de clé déchiffré (`io.element.call.encryption_keys`) ;
-    /// l'expéditeur est celui que garantit le chiffrement.
+    /// Decrypted key message (`io.element.call.encryption_keys`); the sender is
+    /// the one the encryption guarantees.
     Cle { expediteur: String, appareil: Option<String>, contenu: Value },
 }
 
-/// Pour rejoindre le média : où, avec quel jeton, et sous quelle identité.
+/// To join the media: where, with which token, and under which identity.
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ConnexionVoix {
     pub salon: String,
-    /// `wss://…` du serveur média.
+    /// `wss://…` of the media server.
     pub url: String,
     pub jeton: String,
-    /// Salon chiffré : les médias le sont aussi, avec les clés d'ici.
+    /// Encrypted room: so are the media, with the keys from here.
     pub chiffre: bool,
-    /// Notre identité sur le serveur média (`@moi:serveur:APPAREIL`).
+    /// Our identity on the media server (`@moi:serveur:APPAREIL`).
     pub identite: String,
 }
 
 enum Commande {
     Etat { muet: bool, sourd: bool },
-    /// Réécrit notre appartenance sans toucher aux clés (auto-réparation
-    /// quand un témoin de départ a été publié contre nous).
+    /// Rewrites our membership without touching the keys (self-repair when a
+    /// departure witness was published against us).
     Annoncer,
     Republier,
     Quitter(oneshot::Sender<()>),
 }
 
 struct Session {
-    salon: String,
     commandes: mpsc::UnboundedSender<Commande>,
     gestion: Arc<MutexSync<GestionCles>>,
     tache: tokio::task::JoinHandle<()>,
@@ -69,12 +67,12 @@ struct Session {
 pub(crate) struct Voix {
     evenements: broadcast::Sender<EvenementRtc>,
     cles: broadcast::Sender<CleMedia>,
-    /// Une réponse de synchro est arrivée : de quoi relire l'état du salon
-    /// (témoin de départ visant notre déclaration) sans attendre la
-    /// prochaine écriture.
+    /// A sync answer has arrived: time to read the state of the room again
+    /// (departure witness aimed at our declaration) without waiting for the
+    /// next write.
     synchronisations: broadcast::Sender<()>,
-    /// MSC4140 annoncé par le serveur, relu à l'ouverture de session.
-    /// `None` tant que `/versions` n'a pas répondu.
+    /// MSC4140 announced by the server, read when the session opens. `None`
+    /// until `/versions` has answered.
     differe: tokio::sync::RwLock<Option<bool>>,
     session: Mutex<Option<Session>>,
 }
@@ -90,21 +88,21 @@ impl Voix {
         })
     }
 
-    /// Relit `/versions` : le serveur annonce-t-il MSC4140 (départ différé) ?
-    /// Le résultat est journalisé et mémorisé jusqu'à la session suivante.
+    /// Reads `/versions`: does the server announce MSC4140 (delayed departure)?
+    /// The result is logged and remembered until the next session.
     pub(crate) async fn detecter_differe(&self, client: &Client) {
         let disponible = sonder_versions(client).await;
         log::info!("[Sion][vocal] MSC4140 disponible={disponible}");
         *self.differe.write().await = Some(disponible);
     }
 
-    /// Oublie la détection : nouvelle session, peut-être un autre serveur.
+    /// Forgets the detection: new session, perhaps another server.
     pub(crate) async fn oublier_differe(&self) {
         *self.differe.write().await = None;
     }
 
-    /// MSC4140 pour cette session : détecté à l'ouverture, ou maintenant si
-    /// la sonde n'a pas encore répondu.
+    /// MSC4140 for this session: detected when it opened, or now when the probe
+    /// has not answered yet.
     async fn differe_disponible(&self, client: &Client) -> bool {
         if let Some(disponible) = *self.differe.read().await {
             return disponible;
@@ -113,32 +111,32 @@ impl Voix {
         self.differe.read().await.unwrap_or(false)
     }
 
-    /// Canal que la synchro alimente.
+    /// Channel fed by the sync.
     pub fn evenements(&self) -> broadcast::Sender<EvenementRtc> {
         self.evenements.clone()
     }
 
-    /// Signal « la synchro a répondu », pour l'auto-réparation côté appli.
+    /// "The sync has answered" signal, for the self-repair in the application.
     pub fn synchronisations(&self) -> broadcast::Sender<()> {
         self.synchronisations.clone()
     }
 
-    /// Termine la session en cours : départ publié, tâche arrêtée.
+    /// Ends the current session: departure published, task stopped.
     async fn terminer(&self) {
         let Some(session) = self.session.lock().await.take() else { return };
         let (fait, attente) = oneshot::channel();
         if session.commandes.send(Commande::Quitter(fait)).is_ok() {
-            // Le départ ne doit pas bloquer une fermeture : 3 s au plus.
+            // Leaving must not block a closing: 3 s at most.
             let _ = tokio::time::timeout(Duration::from_secs(3), attente).await;
         }
         session.tache.abort();
     }
 }
 
-/// Le service LiveKit du salon (`getMatrixRTCToken`) : celui qu'annoncent
-/// les participants du salon, sinon celui du
-/// serveur (`.well-known`, `org.matrix.msc4143.rtc_foci`). La salle porte
-/// le nom annoncé dans le salon, sinon l'identifiant du salon.
+/// The LiveKit service of the room: the one announced by its participants, else
+/// that of the server (`.well-known`, `org.matrix.msc4143.rtc_foci`). The
+/// LiveKit room bears the name announced in the Matrix room, else its
+/// identifier.
 async fn trouver_foyer(client: &Client, salon: &Room) -> Resultat<Foyer> {
     let id = salon.room_id().to_string();
     for ev in evenements_appel(salon).await? {
@@ -159,8 +157,8 @@ async fn trouver_foyer(client: &Client, salon: &Room) -> Resultat<Foyer> {
     Ok(Foyer { service: rtc::service_nu(service).to_owned(), alias: id })
 }
 
-/// Jeton du serveur média, contre un jeton OpenID du compte (`/sfu/get`,
-/// sinon `/get_token`, comme le moteur JS).
+/// Token of the media server, against an OpenID token of the account
+/// (`/sfu/get`, else `/get_token`).
 async fn jeton_media(client: &Client, foyer: &Foyer) -> Resultat<(String, String)> {
     let openid = client.account().request_openid_token().await?;
     let jeton_openid = json!({
@@ -173,10 +171,9 @@ async fn jeton_media(client: &Client, foyer: &Foyer) -> Resultat<(String, String
     let service = foyer.service.trim_end_matches('/');
     let corps = json!({ "room": foyer.alias, "openid_token": jeton_openid, "device_id": appareil });
     for chemin in ["/sfu/get", "/get_token"] {
-        // Un raté réseau passager (constaté le 27/09 : « error sending
-        // request ») privait de voix : trois essais, espacés, avant de passer
-        // à la route suivante. Une réponse du service, même en erreur, est
-        // définitive.
+        // A passing network failure would deprive someone of voice: three
+        // spaced attempts before the next route. An answer of the service, even
+        // an error, is final.
         for essai in 1..=3u64 {
             match http("POST", &format!("{service}{chemin}"), None, Some(&corps)).await {
                 Ok(r) if (200..300).contains(&r.status) => {
@@ -203,16 +200,14 @@ async fn jeton_media(client: &Client, foyer: &Foyer) -> Resultat<(String, String
     Err(Erreur::Autre("le service LiveKit n'a délivré aucun jeton".into()))
 }
 
-/// Au démarrage de la synchro : retire les appartenances que CET appareil a
-/// laissées en partant sans le dire (plantage, processus tué). Le serveur n'a
-/// pas les événements différés qui s'en chargent d'habitude : sans cela, on
-/// reste affiché dans l'appel jusqu'à l'expiration (1 h).
+/// When the sync starts: removes the memberships THIS device left by going away
+/// without a word (crash, killed process). Without delayed events on the
+/// server, one stays displayed in the call until the expiry (1 h).
 ///
-/// Seules celles publiées AVANT `avant` (heure du serveur, démarrage de ce
-/// processus) sont orphelines. La liste des salons est publiée dès le
-/// démarrage et ce ménage ne passe qu'après les invitations (jusqu'à 90 s) :
-/// il effaçait l'appartenance d'un appel rejoint entre-temps — entendu, mais
-/// absent de la liste pendant une heure (picsou, 30/09).
+/// Only those published BEFORE `avant` (server time, start of this process) are
+/// orphans. The room list is published right at startup and this cleaning only
+/// comes after the invitations (up to 90 s): it must not erase the membership
+/// of a call joined in the meantime.
 pub(crate) async fn liberer_appartenances_orphelines(client: &Client, salons: &[Room], avant: i64) {
     let (Some(moi), Some(appareil)) = (client.user_id(), client.device_id()) else { return };
     let (moi, appareil) = (moi.as_str(), appareil.as_str());
@@ -237,8 +232,8 @@ fn aleatoire() -> [u8; 16] {
     cle
 }
 
-/// `GET /_matrix/client/versions` : le serveur annonce-t-il MSC4140 ? Une
-/// erreur (réseau, serveur ancien) vaut « non » : on garde le modèle actuel.
+/// `GET /_matrix/client/versions`: does the server announce MSC4140? An error
+/// (network, old server) means no: the model without it is kept.
 async fn sonder_versions(client: &Client) -> bool {
     let url = format!("{}/_matrix/client/versions", client.homeserver().as_str().trim_end_matches('/'));
     match http("GET", &url, None, None).await {
@@ -254,7 +249,7 @@ async fn sonder_versions(client: &Client) -> bool {
     }
 }
 
-/// Ce que la session sait d'elle-même.
+/// What the session knows about itself.
 struct Etat {
     client: Client,
     salon: Room,
@@ -265,40 +260,40 @@ struct Etat {
     chiffre: bool,
     muet: bool,
     sourd: bool,
-    /// `expires` de notre dernière annonce (ms depuis `cree`).
+    /// `expires` of our last announcement (ms since `cree`).
     expires: i64,
-    /// Date de notre jonction, lue dans l'état une fois l'événement revenu.
+    /// Date we joined, read from the state once the event has come back.
     cree: Option<i64>,
     membres: Vec<Appartenance>,
     gestion: Arc<MutexSync<GestionCles>>,
     cles: broadcast::Sender<CleMedia>,
     horloge: Arc<Horloge>,
-    /// Dernière publication de notre appartenance.
+    /// Last publication of our membership.
     annonce_a: tokio::time::Instant,
-    /// MSC4140 annoncé par le serveur (relu à l'ouverture de session).
+    /// MSC4140 announced by the server (read when the session opens).
     msc4140: bool,
-    /// Départ différé : dépôt, relance toutes les 10 s, annulation au départ.
+    /// Delayed departure: left, renewed every 10 s, cancelled when leaving.
     differe: Depot,
 }
 
-/// Notre appartenance absente de l'état du salon plus longtemps que cela
-/// après l'avoir publiée : elle a été effacée (ou jamais reçue) — republiée,
-/// comme le fait MatrixRTC. En deçà, elle peut simplement ne pas être encore
-/// revenue par la synchro.
+/// Our membership missing from the state of the room for longer than this after
+/// publishing it: it was erased (or never received), so it is published again,
+/// as MatrixRTC does. Below this, it may simply not have come back through the
+/// sync yet.
 const REPUBLIER_APRES: Duration = Duration::from_secs(20);
 
-/// Au-delà, une requête MSC4140 est abandonnée (nouvel essai plus tard) : elle
-/// ne doit ni geler la boucle de session ni retarder l'appartenance.
+/// Beyond this, an MSC4140 request is dropped (and tried again later): it must
+/// neither freeze the session loop nor delay the membership.
 const DELAI_REQUETE_DIFFEREE: Duration = Duration::from_secs(4);
 
 impl Etat {
     async fn annoncer(&mut self) {
         self.annonce_a = tokio::time::Instant::now();
-        // Recalculée à chaque annonce, republication comprise : c'est elle
-        // qui remet d'aplomb une appartenance périmée par une veille.
+        // Computed again at each announcement, republication included: this is
+        // what repairs a membership that expired during a sleep.
         self.expires = rtc::expires_couvrant(self.cree, self.horloge.maintenant_serveur());
-        // Comme Element Call : le départ différé est déposé AVANT l'écriture
-        // de la déclaration, qui porte alors le marqueur.
+        // Like Element Call: the delayed departure is left BEFORE writing the
+        // declaration, which then carries the marker.
         if self.msc4140 {
             self.assurer_differe().await;
         }
@@ -317,9 +312,9 @@ impl Etat {
         }
     }
 
-    /// Envoie une requête MSC4140 au serveur (chemin relatif à l'homeserver).
-    /// Bornée : une requête qui traîne ne doit pas geler la boucle de session
-    /// (ni retarder la publication de l'appartenance).
+    /// Sends an MSC4140 request to the server (path relative to the
+    /// homeserver). Bounded: a slow request must not freeze the session loop or
+    /// delay the membership.
     async fn envoyer_differe(&self, requete: &differe::Requete) -> Resultat<ReponseServeur> {
         let url = format!(
             "{}{}",
@@ -337,9 +332,9 @@ impl Etat {
         }
     }
 
-    /// Dépose le départ différé s'il n'y en a pas (ou plus) : état de contenu
-    /// vide, même type et même clé que notre déclaration, 30 s de délai.
-    /// Toute erreur est journalisée et laisse le modèle actuel intact.
+    /// Leaves the delayed departure when there is none (any more): state with
+    /// an empty content, same type and same key as our declaration, 30 s delay.
+    /// Any error is logged and leaves the model without it intact.
     async fn assurer_differe(&mut self) {
         let maintenant = maintenant_local();
         if self.differe.besoin(maintenant) != differe::Besoin::Deposer {
@@ -395,8 +390,9 @@ impl Etat {
         }
     }
 
-    /// Repousse l'échéance du départ différé. `false` quand il n'existe plus
-    /// (404/409) : l'appelant réécrit alors sa déclaration et en redépose un.
+    /// Pushes back the deadline of the delayed departure. `false` when it is
+    /// gone (404/409): the caller then rewrites its declaration and leaves a
+    /// new one.
     async fn relancer_differe(&mut self) -> bool {
         let Some(delay_id) = self.differe.delay_id().map(str::to_owned) else { return false };
         let maintenant = maintenant_local();
@@ -414,8 +410,8 @@ impl Etat {
                 true
             }
             Issue::Perdu | Issue::FormatInconnu => {
-                // Le serveur l'a envoyé (nous étions coupés), l'a perdu, ou ne
-                // connaît pas cette forme : redéposer.
+                // The server sent it (we were cut off), lost it, or does not
+                // know this form: leave it again.
                 log::info!("[Sion][vocal] MSC4140 : différé perdu ou inconnu — redéposé");
                 self.differe.perdu(maintenant);
                 false
@@ -428,15 +424,15 @@ impl Etat {
             }
             Issue::Temporaire => {
                 self.differe.relance_rate(maintenant);
-                // Le différé court toujours (30 s) : rien à réécrire, on
-                // réessaiera dans 10 s.
+                // The delayed event still runs (30 s): nothing to rewrite,
+                // retried in 10 s.
                 true
             }
         }
     }
 
-    /// Départ propre : annule le différé (le serveur n'écrira pas `{}` tout
-    /// seul) avant que nous écrivions nous-mêmes le contenu vide.
+    /// Proper departure: cancels the delayed event (the server will not write
+    /// `{}` by itself) before we write the empty content ourselves.
     async fn annuler_differe(&mut self) {
         let Some(delay_id) = self.differe.annuler() else { return };
         let mut format = self.differe.format();
@@ -456,7 +452,7 @@ impl Etat {
                     }
                     return;
                 }
-                // Forme de requêtes inconnue : une seule tentative avec l'autre.
+                // Unknown form of requests: a single attempt with the other one.
                 Issue::FormatInconnu if essai == 0 => format = format.autre(),
                 _ => {
                     log::warn!("[Sion][vocal] MSC4140 : annulation refusée — le serveur enverra le départ");
@@ -466,8 +462,8 @@ impl Etat {
         }
     }
 
-    /// Relance le départ différé ; s'il a disparu (le serveur l'a envoyé
-    /// pendant une coupure), réécrit la déclaration et en dépose un neuf.
+    /// Renews the delayed departure; when it is gone (the server sent it during
+    /// a cut), rewrites the declaration and leaves a new one.
     async fn entretenir_differe(&mut self) {
         if !self.msc4140 {
             return;
@@ -485,8 +481,8 @@ impl Etat {
 
     async fn partir(&mut self) {
         if self.msc4140 {
-            // Le départ ne doit pas retarder la fermeture (3 s au plus dans
-            // `Voix::terminer`) : 1,5 s pour annuler, puis le contenu vide.
+            // Leaving must not delay the closing (3 s at most in
+            // `Voix::terminer`): 1.5 s to cancel, then the empty content.
             let _ = tokio::time::timeout(Duration::from_millis(1_500), self.annuler_differe()).await;
         }
         if let Err(e) = self.salon.send_state_event_raw("org.matrix.msc3401.call.member", &self.cle_etat, json!({})).await {
@@ -507,7 +503,7 @@ impl Etat {
         let _ = self.cles.send(m);
     }
 
-    /// Envoie une clé à ses destinataires ; renvoie ceux qui l'ont eue.
+    /// Sends a key to its recipients; returns those who got it.
     async fn envoyer(&self, d: &Distribution) -> Distribution {
         let chiffrement = self.client.encryption();
         let mut appareils = Vec::new();
@@ -516,7 +512,7 @@ impl Etat {
             let a = OwnedDeviceId::from(cible.appareil.as_str());
             let mut appareil = chiffrement.get_device(&u, &a).await.ok().flatten();
             if appareil.is_none() {
-                // Appareil tout neuf : ses clés ne sont pas encore connues.
+                // Brand new device: its keys are not known yet.
                 let _ = chiffrement.request_user_identity(&u).await;
                 appareil = chiffrement.get_device(&u, &a).await.ok().flatten();
             }
@@ -551,7 +547,7 @@ impl Etat {
         Distribution { cibles: recues, ..d.clone() }
     }
 
-    /// Les participants ont (peut-être) changé.
+    /// The participants (may) have changed.
     async fn suivre_membres(&mut self, force: bool) {
         let membres = self.lire_membres().await;
         let present = membres.iter().any(|m| m.utilisateur == self.moi && m.appareil == self.appareil);
@@ -585,7 +581,7 @@ impl Etat {
             let recue = if d.cibles.is_empty() { d.clone() } else { self.envoyer(&d).await };
             self.gestion.lock().unwrap().distribuee(&recue);
             if d.nouvelle {
-                // Laisser à la clé le temps d'arriver avant de chiffrer avec.
+                // Give the key time to arrive before encrypting with it.
                 let (gestion, cles) = (self.gestion.clone(), self.cles.clone());
                 tokio::spawn(async move {
                     tokio::time::sleep(Duration::from_millis(rtc::DELAI_CLE_MS)).await;
@@ -594,7 +590,7 @@ impl Etat {
                 });
             }
         }
-        // Comme `reemitEncryptionKeys` à chaque changement de participants.
+        // Keys given again at each change of participants.
         let toutes = self.gestion.lock().unwrap().toutes();
         for m in toutes {
             self.remettre(m);
@@ -622,8 +618,8 @@ impl Etat {
     }
 }
 
-/// Attend la durée donnée ; sans échéance, ne rend jamais la main (un
-/// `select!` sans échéance ne doit pas tourner en boucle).
+/// Waits for the given duration; without a deadline, never returns (a `select!`
+/// without a deadline must not spin).
 async fn attendre(delai: Option<Duration>) {
     match delai {
         Some(delai) => tokio::time::sleep(delai).await,
@@ -635,14 +631,13 @@ async fn session(mut etat: Etat, mut commandes: mpsc::UnboundedReceiver<Commande
     etat.annoncer().await;
     etat.suivre_membres(true).await;
     loop {
-        // Échéance en temps réel, vérifiée au moins toutes les 5 minutes :
-        // une minuterie monotone seule ne court pas pendant une veille.
+        // Deadline in real time, checked at least every 5 minutes: a monotonic
+        // timer alone does not run during a sleep.
         let reste = rtc::validite_restante(etat.cree, etat.expires, etat.horloge.maintenant_serveur());
         let attente = (reste - rtc::MARGE_RENOUVELLEMENT_MS).clamp(0, rtc::VERIFICATION_VALIDITE_MS);
-        // Départ différé MSC4140 : relance toutes les 10 s tant qu'on est
-        // dans l'appel (le différé, lui, court 30 s). Réveil au plus toutes
-        // les 10 s : l'échéance est réévaluée à chaque tour, même si
-        // l'horloge murale a sauté.
+        // Delayed departure (MSC4140): renewed every 10 s while in the call
+        // (the event itself runs 30 s). Wakes at least every 10 s: the deadline
+        // is evaluated at each turn, even when the wall clock jumped.
         let relance = if etat.msc4140 {
             etat.differe
                 .attente(maintenant_local())
@@ -654,8 +649,7 @@ async fn session(mut etat: Etat, mut commandes: mpsc::UnboundedReceiver<Commande
             _ = tokio::time::sleep(Duration::from_millis(attente as u64)) => {
                 let reste = rtc::validite_restante(etat.cree, etat.expires, etat.horloge.maintenant_serveur());
                 if reste <= rtc::MARGE_RENOUVELLEMENT_MS {
-                    // Comme `updateExpiryOnJoinedEvent` : même date de
-                    // jonction, validité jusqu'à une heure après maintenant.
+                    // Same joining date, validity up to one hour from now.
                     etat.annoncer().await;
                 }
             }
@@ -691,15 +685,15 @@ async fn session(mut etat: Etat, mut commandes: mpsc::UnboundedReceiver<Commande
 }
 
 impl CoeurMatrix {
-    /// Rejoint l'appel d'un salon : jeton du serveur média, appartenance
-    /// publiée, clés échangées. La session précédente est quittée.
+    /// Joins the call of a room: token of the media server, membership
+    /// published, keys exchanged. The previous session is left.
     pub async fn rejoindre_voix(&self, salon: &str) -> Resultat<ConnexionVoix> {
         Box::pin(self.rejoindre_voix_(salon, None)).await
     }
 
-    /// Comme `rejoindre_voix`, sans jeton du serveur média (`url` et `jeton`
-    /// vides) et avec le service donné : pour éprouver l'appartenance et les
-    /// clés sans LiveKit.
+    /// Like `rejoindre_voix`, without a token of the media server (empty `url`
+    /// and `jeton`) and with the given service: to test the membership and the
+    /// keys without LiveKit.
     pub async fn rejoindre_appel_seul(&self, salon: &str, service: &str) -> Resultat<ConnexionVoix> {
         Box::pin(self.rejoindre_voix_(salon, Some(service))).await
     }
@@ -722,7 +716,8 @@ impl CoeurMatrix {
         let version = room.version().map(|v| v.to_string()).unwrap_or_default();
         let gestion = Arc::new(MutexSync::new(GestionCles::nouveau(&moi, &appareil)));
         let identite = rtc::identite(&moi, &appareil);
-        // MSC4140 : annoncé par le serveur ? Sinon, modèle actuel (témoin).
+        // MSC4140: announced by the server? Otherwise the witness does the
+        // work.
         let msc4140 = self.voix.differe_disponible(&client).await;
         log::info!(
             "[Sion][voix] appel de {salon} rejoint ({} ; {}{})",
@@ -752,41 +747,36 @@ impl CoeurMatrix {
         };
         let (commandes, reception) = mpsc::unbounded_channel();
         let tache = tokio::spawn(session(etat, reception, self.voix.evenements.subscribe()));
-        *self.voix.session.lock().await = Some(Session { salon: salon.to_owned(), commandes, gestion, tache });
+        *self.voix.session.lock().await = Some(Session { commandes, gestion, tache });
         Ok(ConnexionVoix { salon: salon.to_owned(), url, jeton, chiffre, identite })
     }
 
-    /// Quitte l'appel en cours (départ publié dans l'état du salon).
+    /// Leaves the current call (departure published in the state of the room).
     pub async fn quitter_voix(&self) {
         self.voix.terminer().await;
     }
 
-    /// Salon de l'appel en cours.
-    pub async fn salon_voix(&self) -> Option<String> {
-        self.voix.session.lock().await.as_ref().map(|s| s.salon.clone())
-    }
-
-    /// Mute et sourdine, annoncés dans l'appartenance (visibles depuis les
-    /// autres salons, voir `buildCallMemberContent`).
+    /// Mute and deafen, announced in the membership (visible from the other
+    /// rooms).
     pub async fn etat_voix(&self, muet: bool, sourd: bool) -> bool {
         self.commande_voix(Commande::Etat { muet, sourd }).await
     }
 
-    /// « On ne m'entend pas » : appartenance republiée, clé renouvelée et
-    /// renvoyée à tous. `false` hors appel.
+    /// "Nobody hears me": membership published again, key renewed and sent
+    /// again to everyone. `false` outside a call.
     pub async fn republier_voix(&self) -> bool {
         self.commande_voix(Commande::Republier).await
     }
 
-    /// Réécrit notre appartenance sans toucher aux clés : le même chemin que
-    /// le renouvellement périodique (`Etat::annoncer`), pour reprendre le
-    /// dessus après un témoin de départ. `false` hors appel.
+    /// Rewrites our membership without touching the keys: the same way as the
+    /// periodic renewal (`Etat::annoncer`), to prevail over a departure
+    /// witness. `false` outside a call.
     pub async fn annoncer_voix(&self) -> bool {
         self.commande_voix(Commande::Annoncer).await
     }
 
-    /// Signal « une réponse de synchro est arrivée » : l'appli y relit l'état
-    /// du salon (témoin visant sa propre déclaration).
+    /// "A sync answer has arrived" signal: the application then reads the state
+    /// of the room again (witness aimed at its own declaration).
     pub fn synchronisations_voix(&self) -> tokio::sync::broadcast::Receiver<()> {
         self.voix.synchronisations.subscribe()
     }
@@ -795,13 +785,13 @@ impl CoeurMatrix {
         self.voix.session.lock().await.as_ref().is_some_and(|s| s.commandes.send(c).is_ok())
     }
 
-    /// Les clés des médias, à remettre au moteur LiveKit à mesure.
+    /// The media keys, for the LiveKit engine as they come.
     pub fn cles_voix(&self) -> broadcast::Receiver<CleMedia> {
         self.voix.cles.subscribe()
     }
 
-    /// Toutes les clés connues de l'appel en cours, pour un moteur média
-    /// qui vient de démarrer.
+    /// All the known keys of the current call, for a media engine that has just
+    /// started.
     pub async fn cles_voix_connues(&self) -> Vec<CleMedia> {
         match self.voix.session.lock().await.as_ref() {
             Some(s) => s.gestion.lock().unwrap().toutes(),

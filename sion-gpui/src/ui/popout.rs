@@ -1,83 +1,81 @@
 use super::*;
 
-/// Taille de l'incrustation agrandie (double-clic), comme le PiP Tauri.
+/// Size of the enlarged overlay (double click).
 pub(super) const PIP_LARGE: (f32, f32) = (768., 432.);
-/// Taille normale d'une incrustation à une seule tuile.
+/// Normal size of an overlay with a single tile.
 pub(super) const PIP_NORMAL: (f32, f32) = (480., 270.);
-/// Cadence maximale d'envoi du pointeur depuis l'incrustation (30 par
-/// seconde, comme le PiP Tauri).
+/// Highest sending rate of the pointer from the overlay (30 per second).
 const CURSOR_TX_INTERVAL: Duration = Duration::from_millis(33);
-/// Sans mouvement pendant cinq secondes, le pointeur distant est masqué.
+/// Without a move for five seconds, the remote pointer is hidden.
 const CURSOR_IDLE: Duration = Duration::from_secs(5);
 
-/// Une fenêtre secondaire sert deux usages : l'incrustation système (PiP,
-/// avec boutons et souris partagée) ou la fenêtre détachée, qui ne garde que
-/// le plein écran.
+/// A secondary window serves two uses: the system overlay (PiP, with buttons
+/// and shared mouse) or the detached window, which only keeps the full screen.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum PopoutKind {
     Pip,
-    #[cfg(all(debug_assertions, feature = "native-voice"))]
+    #[cfg(debug_assertions)]
     Detached,
 }
 
-/// Un flux affiché dans une fenêtre secondaire.
+/// A stream displayed in a secondary window.
 #[derive(Clone)]
 pub(super) struct PopoutTile {
     pub key: String,
     pub name: String,
     pub frame: Option<Arc<RenderImage>>,
-    /// Flux suspendu par le budget : la tuile reste, sans pixels.
+    /// Stream suspended by the budget: the tile stays, without pixels.
     pub suspended: bool,
-    /// Rectangle de la tuile dans la fenêtre, rempli par un `canvas` au
-    /// rendu : un canvas non absolu mesure 0×0 et le pointeur ne partirait
-    /// jamais. Une cellule par tuile, partagée entre rendu et souris.
+    /// Rectangle of the tile in the window, filled by a `canvas` at render: a
+    /// non-absolute canvas measures 0×0 and the pointer would never leave. One
+    /// cell per tile, shared between render and mouse.
     pub bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
 }
 
-/// Accès au moteur voix depuis une fenêtre secondaire. Des closures plutôt
-/// qu'un `Arc<VoiceService>` : `popout` reste compilable sans la feature
-/// `native-voice`, même si l'incrustation n'existe alors pas.
+/// Access to the voice engine from a secondary window. Closures rather than an
+/// `Arc<VoiceService>`: `popout` still compiles without the `native-voice`
+/// feature, even if the overlay does not exist then.
 #[derive(Clone)]
 pub(super) struct PipCursor {
     pub publish: Arc<dyn Fn(String, String, f32, f32) + Send + Sync>,
     pub hide: Arc<dyn Fn(String) + Send + Sync>,
 }
 
-/// Fenêtre détachée ou incrustation système. Une seule tuile en vue simple ;
-/// en mosaïque, l'incrustation reprend tous les partages de la grille.
+/// Detached window or system overlay. A single tile in simple view; in mosaic,
+/// the overlay takes all the shares of the grid.
 pub(super) struct VideoPopout {
     tiles: Vec<PopoutTile>,
     kind: PopoutKind,
-    /// Application propriétaire, pour lire le son et retirer les clés de
-    /// `pips` au retour.
+    /// Owning application, to read the sound and remove the keys from `pips` on
+    /// return.
     app: Option<WeakEntity<SionApp>>,
-    /// Fenêtre principale, remise au premier plan par le bouton maison.
+    /// Main window, brought back to the front by the home button.
     main_window: Option<AnyWindowHandle>,
     cursor: Option<PipCursor>,
-    /// Nom publié avec le pointeur : pseudo, sinon identifiant.
+    /// Name published with the pointer: displayed name, otherwise identifier.
     cursor_name: String,
-    /// Flux focalisé : porte le son et la souris de l'incrustation.
+    /// Focused stream: carries the sound and the mouse of the overlay.
     focus: Option<String>,
-    /// Son du flux focalisé, recopié depuis l'application : un rendu ne peut
-    /// pas lire `SionApp` (la fenêtre s'ouvre pendant que l'application est
-    /// encore empruntée). Rafraîchi à l'ouverture, à la bascule, au changement
-    /// de focus et à chaque trame reçue.
+    /// Sound of the focused stream, copied from the application: a render
+    /// cannot read `SionApp` (the window opens while the application is still
+    /// borrowed). Refreshed at the opening, at the toggle, when the focus
+    /// changes and at each received frame.
     muted: bool,
     cursor_enabled: bool,
     last_cursor_tx: Option<Instant>,
     cursor_shown: bool,
-    /// Dernier point publié, ou « hide » : diagnostic du harnais.
+    /// Last published point, or "hide": diagnostic of the harness.
     last_cursor: Option<String>,
     cursor_generation: u64,
     cursor_timeout_armed: bool,
-    /// Double-clic : taille agrandie et taille normale à restaurer.
+    /// Double click: enlarged size, and normal size to restore.
     large: bool,
     normal_size: Size<Pixels>,
 }
 
 impl VideoPopout {
-    /// Fenêtre détachée : le seul bouton plein écran, comportement inchangé.
-    #[cfg(all(debug_assertions, feature = "native-voice"))]
+    /// Detached window: only the full screen button.
+    #[cfg(debug_assertions)]
     pub(super) fn new(tiles: Vec<PopoutTile>) -> Self {
         let focus = default_focus(tiles.iter().map(|tile| &tile.key));
         Self {
@@ -100,7 +98,7 @@ impl VideoPopout {
         }
     }
 
-    /// Incrustation système : mêmes commandes que le PiP natif de Tauri.
+    /// System overlay, with its controls.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn new_pip(
         tiles: Vec<PopoutTile>,
@@ -136,8 +134,8 @@ impl VideoPopout {
         }
     }
 
-    /// Première image, pour les diagnostics.
-    #[cfg(all(debug_assertions, feature = "native-voice"))]
+    /// First picture, for the diagnostics.
+    #[cfg(debug_assertions)]
     pub(super) fn frame(&self) -> Option<&Arc<RenderImage>> {
         self.tiles.iter().find_map(|tile| tile.frame.as_ref())
     }
@@ -161,10 +159,10 @@ impl VideoPopout {
         cx.notify();
     }
 
-    /// Resynchronise la même fenêtre avec une nouvelle liste de flux : un
-    /// flux ajouté apparaît, un flux retiré est oublié et son image libérée,
-    /// le focus explicite est conservé s'il existe encore. Aucune seconde
-    /// fenêtre n'est ouverte pour un changement de focus ou une arrivée.
+    /// Synchronises the same window again with a new list of streams: an added
+    /// stream appears, a removed one is forgotten and its picture freed, the
+    /// explicit focus is kept when it still exists. No second window opens for
+    /// a change of focus or an arrival.
     pub(super) fn sync_tiles(
         &mut self,
         tiles: Vec<PopoutTile>,
@@ -180,9 +178,9 @@ impl VideoPopout {
         let mut next = Vec::with_capacity(tiles.len());
         for mut tile in tiles {
             if let Some(old) = previous.iter().find(|old| old.key == tile.key) {
-                // L'image réellement peinte dans cette fenêtre reste la
-                // référence : `set_frame` la remplace à la prochaine trame.
-                // Un flux désormais suspendu perd son image dans cet atlas.
+                // The picture really painted in this window stays the
+                // reference: `set_frame` replaces it at the next frame. A
+                // stream now suspended loses its picture in this atlas.
                 if tile.suspended {
                     if let Some(frame) = old.frame.clone() {
                         let _ = window.drop_image(frame);
@@ -196,11 +194,10 @@ impl VideoPopout {
             next.push(tile);
         }
         for old in previous {
-            if !keys.iter().any(|key| key == &old.key) {
-                if let Some(frame) = old.frame {
+            if !keys.iter().any(|key| key == &old.key)
+                && let Some(frame) = old.frame {
                     let _ = window.drop_image(frame);
                 }
-            }
         }
         self.tiles = next;
         let wanted = focus.filter(|key| keys.iter().any(|wanted| wanted == key));
@@ -217,8 +214,8 @@ impl VideoPopout {
         cx.notify();
     }
 
-    /// Retire un flux terminé ; vrai quand la fenêtre n'a plus rien à
-    /// montrer et doit se fermer.
+    /// Removes an ended stream; true when the window has nothing left to show
+    /// and must close.
     pub(super) fn remove(
         &mut self,
         key: &str,
@@ -236,15 +233,15 @@ impl VideoPopout {
         });
         self.pip_stream_removed(key, cx);
         if self.tiles.is_empty() {
-            // Dernier flux : la fenêtre va se fermer, garder sa géométrie.
+            // Last stream: the window is about to close, keep its geometry.
             self.save_geometry(window, cx);
         }
         cx.notify();
         self.tiles.is_empty()
     }
 
-    /// Le flux focalisé disparaît : revenir au premier partage d'écran et
-    /// couper la souris, comme `configure` côté Tauri.
+    /// The focused stream disappears: go back to the first screen share and
+    /// turn the mouse off.
     fn pip_stream_removed(&mut self, key: &str, cx: &mut Context<Self>) {
         if self.kind != PopoutKind::Pip || self.focus.as_deref() != Some(key) {
             return;
@@ -255,10 +252,10 @@ impl VideoPopout {
         cx.notify();
     }
 
-    // ── Commandes de l'incrustation ────────────────────────────────────────
+    // --- Controls of the overlay ---
 
-    /// Recopie l'état du son pour le flux focalisé (une trame vient
-    /// d'arriver, ou le focus change).
+    /// Copies the state of the sound for the focused stream (a frame has just
+    /// arrived, or the focus changes).
     pub(super) fn set_share_muted(&mut self, key: &str, muted: bool, cx: &mut Context<Self>) {
         if self.focus.as_deref() == Some(key) && self.muted != muted {
             self.muted = muted;
@@ -266,8 +263,9 @@ impl VideoPopout {
         }
     }
 
-    /// Après un changement de focus, relit le son du nouveau flux une fois
-    /// l'application libre (le clic peut venir du harnais qui la tient).
+    /// After a change of focus, reads the sound of the new stream again once
+    /// the application is free (the click may come from the harness that holds
+    /// it).
     fn refresh_muted_later(&self, key: &str, cx: &mut Context<Self>) {
         let (Some(app), view) = (self.app.clone(), cx.weak_entity()) else {
             return;
@@ -280,10 +278,10 @@ impl VideoPopout {
         });
     }
 
-    /// Même bascule que le bouton de la tuile du panneau. L'état local est
-    /// mis à jour tout de suite ; l'écriture dans l'application est différée
-    /// pour ne jamais l'emprunter pendant qu'elle est déjà mise à jour (cas
-    /// du harnais, qui tient `SionApp` pendant toute la commande).
+    /// Same toggle as the button of the tile of the panel. The local state is
+    /// updated at once; writing to the application is deferred so as never to
+    /// borrow it while it is already being updated (case of the harness, which
+    /// holds `SionApp` during the whole command).
     pub(super) fn toggle_share_mute(&mut self, cx: &mut Context<Self>) {
         let (Some(key), Some(app)) = (self.focus.clone(), self.app.clone()) else {
             return;
@@ -296,8 +294,8 @@ impl VideoPopout {
         cx.notify();
     }
 
-    /// Bascule « ma souris est partagée ». Toujours coupée au départ et à
-    /// chaque changement de flux, comme le PiP Tauri.
+    /// Toggles "my mouse is shared". Always off at the start and at each change
+    /// of stream.
     pub(super) fn toggle_cursor(&mut self, cx: &mut Context<Self>) {
         if self.cursor_enabled {
             self.cursor_enabled = false;
@@ -311,8 +309,8 @@ impl VideoPopout {
         cx.notify();
     }
 
-    /// Mouvement de souris dans la fenêtre : convertit la position de la
-    /// tuile en coordonnées normalisées sur la zone image.
+    /// Mouse move in the window: converts the position in the tile into
+    /// coordinates normalised on the picture area.
     fn cursor_over_tile(&mut self, key: &str, position: Point<Pixels>, cx: &mut Context<Self>) {
         if !self.cursor_enabled || self.kind != PopoutKind::Pip {
             return;
@@ -330,7 +328,7 @@ impl VideoPopout {
         self.publish_tile_cursor(key, local, cx);
     }
 
-    /// Cœur partagé entre le vrai mouvement et le harnais (`pip-move`).
+    /// Heart shared between the real move and the harness (`pip-move`).
     fn publish_tile_cursor(&mut self, key: &str, local: (f32, f32), cx: &mut Context<Self>) {
         let Some(focus) = self.focus.clone() else {
             return;
@@ -342,8 +340,8 @@ impl VideoPopout {
         {
             return;
         }
-        // Lire la géométrie de la tuile avant toute mutation : l'emprunt de
-        // `self.tiles` doit se terminer avant d'armer le minuteur.
+        // Read the geometry of the tile before any mutation: the borrow of
+        // `self.tiles` must end before the timer is armed.
         let (size, frame) = {
             let Some(tile) = self.tiles.iter().find(|tile| tile.key == key) else {
                 return;
@@ -363,17 +361,16 @@ impl VideoPopout {
             (size, frame)
         };
         let now = Instant::now();
-        if let Some(last) = self.last_cursor_tx {
-            if now.duration_since(last) < CURSOR_TX_INTERVAL {
+        if let Some(last) = self.last_cursor_tx
+            && now.duration_since(last) < CURSOR_TX_INTERVAL {
                 return;
             }
-        }
         self.last_cursor_tx = Some(now);
         self.cursor_generation = self.cursor_generation.wrapping_add(1);
         self.arm_cursor_timeout(cx);
         let Some((x, y)) = normalise_content_point(local, size, frame) else {
-            // Barres noires : pas de pointeur distant, mais un `hide` une
-            // seule fois pour ne pas laisser de flèche fantôme.
+            // Black bars: no remote pointer, but a single `hide` so as not to
+            // leave a ghost arrow.
             self.hide_cursor();
             return;
         };
@@ -384,7 +381,7 @@ impl VideoPopout {
         self.last_cursor = Some(format!("{x:.3},{y:.3}"));
     }
 
-    /// Masque le pointeur distant une seule fois tant qu'il est visible.
+    /// Hides the remote pointer only once as long as it is visible.
     fn hide_cursor(&mut self) {
         if !self.cursor_shown {
             return;
@@ -403,8 +400,8 @@ impl VideoPopout {
         }
     }
 
-    /// Arme le masquage après cinq secondes sans mouvement. Un compteur de
-    /// génération évite qu'un ancien réveil masque un pointeur récent.
+    /// Arms the hiding after five seconds without a move. A generation counter
+    /// keeps an old wake-up from hiding a recent pointer.
     fn arm_cursor_timeout(&mut self, cx: &mut Context<Self>) {
         if self.cursor_timeout_armed || !self.cursor_enabled {
             return;
@@ -430,8 +427,8 @@ impl VideoPopout {
         }
     }
 
-    /// Double-clic sur une tuile : en mosaïque, focalise la tuile visée ;
-    /// sinon agrandit ou rétablit l'incrustation.
+    /// Double click on a tile: in mosaic, focuses the target tile; otherwise
+    /// enlarges or restores the overlay.
     pub(super) fn tile_double_click(
         &mut self,
         key: &str,
@@ -447,9 +444,9 @@ impl VideoPopout {
             self.cursor_enabled = false;
             self.cursor_generation = self.cursor_generation.wrapping_add(1);
             self.refresh_muted_later(key, cx);
-            // Le budget doit connaître ce choix : un flux suspendu sélectionné
-            // dans le PiP est réadmis par le plan, sans boucle de rendu (la
-            // demande n'est poussée qu'ici, sur un vrai changement de focus).
+            // The budget must know this choice: a suspended stream selected in
+            // the PiP is admitted again by the plan, without a render loop (the
+            // demand is only pushed here, on a real change of focus).
             if let Some(app) = self.app.clone() {
                 let key = key.to_owned();
                 cx.defer(move |cx| {
@@ -483,10 +480,10 @@ impl VideoPopout {
         cx.notify();
     }
 
-    /// Bouton maison : la fenêtre principale reprend le premier plan, le PiP
-    /// se ferme et ses clés quittent `pips` pour que les tuiles reviennent.
-    /// Tout ce qui touche l'application est différé : le harnais exécute
-    /// cette méthode pendant qu'il tient déjà `SionApp`.
+    /// Home button: the main window comes back to the front, the PiP closes and
+    /// its keys leave `pips` so that the tiles come back. Everything that
+    /// touches the application is deferred: the harness runs this method while
+    /// it already holds `SionApp`.
     pub(super) fn back_to_sion(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.hide_cursor();
         self.save_geometry(window, cx);
@@ -522,8 +519,8 @@ impl VideoPopout {
         };
         let normal = [f32::from(normal.width), f32::from(normal.height)];
         let large = self.large;
-        // Différé : appelé aussi depuis le routage des trames, où
-        // l'application est déjà empruntée par `receive_voice`.
+        // Deferred: also called from the routing of the frames, where
+        // `receive_voice` already borrows the application.
         cx.defer(move |cx| {
             let _ = app.update(cx, |app, _| {
                 app.remember_pip_geometry(origin, normal, large)
@@ -531,10 +528,10 @@ impl VideoPopout {
         });
     }
 
-    /// Diagnostic pour le harnais : état des commandes et dernier pointeur.
-    /// N'utilise que l'état recopié : le rapport est produit pendant que
-    /// l'application hôte est empruntée par le gestionnaire de commande.
-    #[cfg(all(debug_assertions, feature = "native-voice"))]
+    /// Diagnostic for the harness: state of the controls and last pointer. Only
+    /// uses the copied state: the report is produced while the command handler
+    /// borrows the host application.
+    #[cfg(debug_assertions)]
     pub(super) fn pip_status(&self, window: &Window, _cx: &mut Context<Self>) -> Value {
         let size = window.viewport_size();
         let tiles: Vec<Value> = self
@@ -560,20 +557,20 @@ impl VideoPopout {
         })
     }
 
-    // ── Entrées du harnais (mêmes méthodes que les clics) ─────────────────
+    // --- Entries of the harness (same methods as the clicks) ---
 
-    #[cfg(all(debug_assertions, feature = "native-voice"))]
+    #[cfg(debug_assertions)]
     pub(super) fn preview_toggle_mute(&mut self, cx: &mut Context<Self>) {
         self.toggle_share_mute(cx);
     }
 
-    #[cfg(all(debug_assertions, feature = "native-voice"))]
+    #[cfg(debug_assertions)]
     pub(super) fn preview_toggle_cursor(&mut self, cx: &mut Context<Self>) {
         self.toggle_cursor(cx);
     }
 
-    /// `x`/`y` normalisés dans la tuile, comme un mouvement réel.
-    #[cfg(all(debug_assertions, feature = "native-voice"))]
+    /// `x`/`y` normalised in the tile, like a real move.
+    #[cfg(debug_assertions)]
     pub(super) fn preview_move(
         &mut self,
         key: &str,
@@ -589,8 +586,8 @@ impl VideoPopout {
             .and_then(|tile| *tile.bounds.borrow());
         let (w, h) = match bounds {
             Some(bounds) => (f32::from(bounds.size.width), f32::from(bounds.size.height)),
-            // Premier rendu pas encore passé : la fenêtre fait foi pour une
-            // incrustation à une tuile.
+            // First render not done yet: the window is authoritative for an
+            // overlay with one tile.
             None => {
                 let viewport = window.viewport_size();
                 (f32::from(viewport.width), f32::from(viewport.height))
@@ -599,7 +596,7 @@ impl VideoPopout {
         self.publish_tile_cursor(key, (x.clamp(0., 1.) * w, y.clamp(0., 1.) * h), cx);
     }
 
-    #[cfg(all(debug_assertions, feature = "native-voice"))]
+    #[cfg(debug_assertions)]
     pub(super) fn preview_double_click(
         &mut self,
         key: &str,
@@ -609,14 +606,14 @@ impl VideoPopout {
         self.tile_double_click(key, window, cx);
     }
 
-    #[cfg(all(debug_assertions, feature = "native-voice"))]
+    #[cfg(debug_assertions)]
     pub(super) fn preview_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.back_to_sion(window, cx);
     }
 
-    /// Le budget a suspendu ce flux : on détruit l'image de CET atlas, mais
-    /// la tuile, le focus et la sélection restent. Le placeholder prend la
-    /// place de la dernière image au rendu suivant.
+    /// The budget suspended this stream: the picture of THIS atlas is
+    /// destroyed, but the tile, the focus and the selection stay. The
+    /// placeholder takes the place of the last picture at the next render.
     pub(super) fn clear_frame(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(tile) = self.tiles.iter_mut().find(|tile| tile.key == key) else {
             return;
@@ -634,13 +631,14 @@ impl VideoPopout {
 
     // ── Rendu ─────────────────────────────────────────────────────────────
 
-    /// Tuiles en grille : deux par rangée, comme la mosaïque du panneau.
+    /// Tiles in a grid: two per row, like the mosaic of the panel.
     fn tiles_grid(&mut self, cx: &mut Context<Self>) -> Div {
         let multiple = self.tiles.len() > 1;
         let tile = |tile: &PopoutTile, cx: &mut Context<Self>| {
             let key = tile.key.clone();
             let cell = tile.bounds.clone();
-            let element = div()
+
+            div()
                 .relative()
                 .flex_1()
                 .min_w_0()
@@ -652,8 +650,8 @@ impl VideoPopout {
                 .flex()
                 .items_center()
                 .justify_center()
-                // Le canvas doit être absolu : sinon il mesure 0×0 et le
-                // pointeur ne peut pas être normalisé sur la zone image.
+                // The canvas must be absolute: otherwise it measures 0×0 and
+                // the pointer cannot be normalised on the picture area.
                 .child(
                     canvas(
                         move |bounds, _, _| {
@@ -669,8 +667,8 @@ impl VideoPopout {
                         .size_full()
                         .object_fit(ObjectFit::ScaleDown)
                 }))
-                // Flux sans pixels (première image attendue ou suspension de
-                // budget) : la tuile reste, avec un texte localisé.
+                // Stream without pixels (first picture expected or budget
+                // suspension): the tile stays, with a localised text.
                 .when(tile.frame.is_none(), |d| {
                     d.child(
                         div()
@@ -688,7 +686,7 @@ impl VideoPopout {
                             }),
                     )
                 })
-                // En grille, le nom distingue les partages.
+                // In a grid, the name tells the shares apart.
                 .when(multiple, |d| {
                     d.child(
                         div()
@@ -719,13 +717,12 @@ impl VideoPopout {
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                        // Double-clic : agrandir, ou focaliser une tuile.
+                        // Double click: enlarge, or focus a tile.
                         if event.click_count == 2 {
                             this.tile_double_click(&key, window, cx);
                         }
                     }),
-                );
-            element
+                )
         };
         let mut grid = div()
             .size_full()
@@ -742,18 +739,18 @@ impl VideoPopout {
         grid
     }
 
-    /// Fenêtre détachée : image et bouton plein écran, rien d'autre.
+    /// Detached window: picture and full screen button, nothing else.
     fn render_window(&mut self, window: &Window, cx: &mut Context<Self>) -> Div {
         div()
             .size_full()
             .relative()
             .bg(rgb(0x08090d))
             .child(self.tiles_grid(cx))
-            // Depuis la fenêtre aussi : même bascule plein écran qu'en
-            // tuile, mais appliquée à cette fenêtre.
+            // From the window too: same full screen toggle as in a tile, but
+            // applied to this window.
             .child(
-                // Sur fond noir, une icône noire ne se voit pas : la pastille
-                // et la couleur blanche sont ce qui rend le bouton lisible.
+                // On a black background, a black icon cannot be seen: the badge
+                // and the white colour make the button readable.
                 div()
                     .id("popout-fullscreen")
                     .absolute()
@@ -783,8 +780,8 @@ impl VideoPopout {
             })
     }
 
-    /// Incrustation système : pastille de commandes en haut à droite, une
-    /// seule rangée, et la souris publiée sur la tuile focalisée.
+    /// System overlay: badge of controls at the top right, a single row, and
+    /// the mouse published on the focused tile.
     fn render_pip(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let controls = self.pip_controls(window, cx);
         div()
@@ -811,8 +808,8 @@ impl VideoPopout {
         let cursor_enabled = self.cursor_enabled;
         let share_controls = self.focus.is_some() && supports_share_controls(self.focus.as_deref());
         let fullscreen = window.is_fullscreen();
-        // Style de la pastille de tuile : fond noir translucide, coins
-        // arrondis, icônes blanches de 16 px dans des cibles de 24 px.
+        // Style of the tile badge: translucent black background, rounded
+        // corners, white 16 px icons in 24 px targets.
         let bouton = |id: &'static str, icon: IconName, actif: bool, tip: &'static str| {
             div()
                 .id(id)
@@ -916,9 +913,9 @@ impl Render for VideoPopout {
     }
 }
 
-/// Aucun flux focalisé au départ : le premier partage d'écran, sinon la
-/// première tuile. Une caméra ne peut pas porter le son ni la souris du
-/// partage, d'où sa priorité basse.
+/// No focused stream at first: the first screen share, otherwise the first
+/// tile. A camera can carry neither the sound nor the mouse of the share, hence
+/// its low priority.
 pub(super) fn default_focus<'a>(keys: impl Iterator<Item = &'a String>) -> Option<String> {
     let mut first = None;
     for key in keys {
@@ -932,14 +929,14 @@ pub(super) fn default_focus<'a>(keys: impl Iterator<Item = &'a String>) -> Optio
     first
 }
 
-/// Une caméra n'a ni son de partage ni pointeur publié.
+/// A camera has neither a share sound nor a published pointer.
 fn supports_share_controls(key: Option<&str>) -> bool {
     !key.is_some_and(|key| key.starts_with("camera:"))
 }
 
-/// Convertit un point de la tuile (pixels) en coordonnées normalisées sur la
-/// zone image visible. `ScaleDown` n'agrandit pas : l'échelle est plafonnée à
-/// 1, et les bandes noires (letterbox) ne produisent aucun pointeur.
+/// Converts a point of the tile (pixels) into coordinates normalised on the
+/// visible picture area. `ScaleDown` does not enlarge: the scale is limited to
+/// 1, and the black bars (letterbox) produce no pointer.
 fn normalise_content_point(
     point_in_tile: (f32, f32),
     tile: (f32, f32),
@@ -968,9 +965,9 @@ fn normalise_content_point(
     ))
 }
 
-/// Ramène une position restaurée au coin d'écran le plus proche (seuil de
-/// 48 px, comme `snap_pos_to_corner` du PiP Tauri). Le compositeur reste
-/// maître du placement : sous Wayland la position peut être ignorée.
+/// Brings a restored position back to the closest corner of the screen (48 px
+/// threshold). The compositor decides the placement: under Wayland the position
+/// may be ignored.
 pub(super) fn snap_to_corner(
     origin: Point<Pixels>,
     size: Size<Pixels>,
@@ -1012,11 +1009,11 @@ mod tests {
 
     #[test]
     fn pointeur_centre_et_letterbox_ignores() {
-        // 16:9 dans 16:9 : le centre tombe au centre.
+        // 16:9 in 16:9: the centre falls at the centre.
         let (x, y) = normalise_content_point((240., 135.), (480., 270.), (1920., 1080.)).unwrap();
         assert!((x - 0.5).abs() < 1e-4 && (y - 0.5).abs() < 1e-4);
 
-        // Source 4:1 dans une tuile carrée : bandes noires en haut et en bas.
+        // 4:1 source in a square tile: black bars at the top and at the bottom.
         assert_eq!(
             normalise_content_point((200., 200.), (400., 400.), (800., 200.)),
             Some((0.5, 0.5))
@@ -1026,7 +1023,7 @@ mod tests {
             None
         );
 
-        // Source haute dans une tuile large : bandes noires à gauche et à droite.
+        // High source in a wide tile: black bars on the left and on the right.
         assert_eq!(
             normalise_content_point((200., 100.), (400., 200.), (200., 400.)),
             Some((0.5, 0.5))
@@ -1036,7 +1033,7 @@ mod tests {
             None
         );
 
-        // Aucune coordonnée hors [0, 1] : un point sur le bord reste borné.
+        // No coordinate outside [0, 1]: a point on the edge stays bounded.
         assert_eq!(
             normalise_content_point((0., 0.), (480., 270.), (1920., 1080.)),
             Some((0., 0.))
@@ -1045,8 +1042,8 @@ mod tests {
 
     #[test]
     fn pointeur_ne_grandit_jamais_une_petite_source() {
-        // Source 100×100 dans une tuile 1000×1000 : `ScaleDown` la centre sans
-        // l'agrandir, donc les coins de la tuile sont hors image.
+        // 100×100 source in a 1000×1000 tile: `ScaleDown` centres it without
+        // enlarging it, so the corners of the tile are outside the picture.
         assert_eq!(
             normalise_content_point((0., 0.), (1000., 1000.), (100., 100.)),
             None
@@ -1064,7 +1061,7 @@ mod tests {
         let ecran = Bounds::new(point(px(0.), px(0.)), size(px(1920.), px(1080.)));
         let taille = size(px(480.), px(270.));
         let coin = point(px(1920. - 480.), px(1080. - 270.));
-        // Près de chaque coin : la position colle au coin.
+        // Close to each corner: the position sticks to the corner.
         assert!(proche(
             snap_to_corner(point(px(10.), px(20.)), taille, ecran),
             point(px(0.), px(0.))
@@ -1081,12 +1078,12 @@ mod tests {
             snap_to_corner(point(px(1435.), px(805.)), taille, ecran),
             coin
         ));
-        // Loin des coins : position conservée.
+        // Far from the corners: position kept.
         assert!(proche(
             snap_to_corner(point(px(500.), px(300.)), taille, ecran),
             point(px(500.), px(300.))
         ));
-        // Écran à origine négative (moniteur à gauche du principal).
+        // Screen with a negative origin (monitor on the left of the main one).
         let gauche = Bounds::new(point(px(-1920.), px(0.)), size(px(1920.), px(1080.)));
         assert!(proche(
             snap_to_corner(point(px(-1910.), px(800.)), taille, gauche),

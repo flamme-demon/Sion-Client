@@ -1,41 +1,39 @@
-//! Éditeur de recadrage d'image — port de `src/components/chat/ImageCropper.tsx`.
+//! Picture cropping editor.
 //!
-//! Ouvert depuis le panneau Compte (avatar, bannière en 3:1), la fenêtre
-//! « Gérer l'Espace » (logo) et les paramètres d'un salon (logo). La modale est peinte à la racine
-//! de la fenêtre, par-dessus la surface qui l'a ouverte — dans Tauri le
-//! recadreur s'ouvre depuis une boîte modale et doit passer devant elle.
+//! Opened from the Account panel (avatar, 3:1 banner), the "Manage the space" window (logo) and
+//! the settings of a room (logo). The dialog is painted at the root of the window, over the
+//! surface that opened it.
 //!
-//! Le cadrage, le zoom et le déplacement sont calculés par `crate::image_crop`
-//! (fonctions pures, testées) ; ce module ne peint que l'aperçu et déclenche
-//! l'envoi du JPEG recadré.
+//! The framing, the zoom and the move are computed by `crate::image_crop` (pure, tested
+//! functions); this module only paints the preview and triggers the sending of the cropped JPEG.
 use super::*;
 use crate::image_crop::{self, Target};
 
-/// Zoom à partir duquel l'aperçu utilise l'image de travail pleine résolution :
-/// en dessous, la texture réduite à `PREVIEW_TEX` suffit et reste nette.
+/// Zoom from which the preview uses the full resolution working picture: below
+/// it, the texture reduced to `PREVIEW_TEX` is enough and stays sharp.
 const DETAIL_ZOOM: f32 = 2.;
 
 pub(super) struct CropSession {
     pub(super) target: Target,
-    /// Image d'origine : c'est elle qui produit le JPEG final.
+    /// Original picture: it is the one that produces the final JPEG.
     pub(super) source: image::RgbaImage,
-    /// Taille logique de l'image de travail : les deux textures la partagent,
-    /// donc la géométrie ne saute pas quand l'aperçu change de résolution.
+    /// Logical size of the working picture: both textures share it, so the
+    /// geometry does not jump when the preview changes its resolution.
     size: (u32, u32),
-    /// Image de travail (≤ 1560 px) : texture affichée à partir du zoom 2.
+    /// Working picture (≤ 1560 px): texture displayed from zoom 2.
     detail: Arc<RenderImage>,
-    /// Même image réduite à `PREVIEW_TEX` : texture du zoom 1.
+    /// Same picture reduced to `PREVIEW_TEX`: texture of zoom 1.
     light: Arc<RenderImage>,
     pub(super) zoom: f32,
     pub(super) offset: (f32, f32),
-    /// Fond du cadre quand on dézoome : la couleur des bords que
-    /// `image_crop::cropped` met dans les bandes du JPEG, ou `None` pour une
-    /// image transparente (le rendu PNG garde des bandes transparentes, le
-    /// cadre montre alors le fond du panneau).
+    /// Background of the frame when zoomed out: the colour of the edges that
+    /// `image_crop::cropped` puts in the strips of the JPEG, or `None` for a
+    /// transparent picture (the PNG output keeps transparent strips, the frame
+    /// then shows the background of the panel).
     fill: Option<Hsla>,
     drag: Option<CropDrag>,
-    /// Découpes CPU déjà exécutées à l'ouverture : le harnais vérifie qu'un
-    /// glisser n'en ajoute aucune (aucun recadrage n'est refait en direct).
+    /// CPU crops already run at the opening: the harness checks that a drag
+    /// adds none (nothing is cropped again live).
     #[cfg(debug_assertions)]
     pub(super) crops_at_open: u32,
 }
@@ -45,15 +43,15 @@ struct CropDrag {
     offset: (f32, f32),
 }
 
-/// Une texture GPU à partir d'une image RGBA décodée.
+/// A GPU texture from a decoded RGBA picture.
 ///
-/// `RenderImage` attend du BGRA (cf. `media::decode_image` et `vendor/gpui`),
-/// donc les canaux rouge et bleu sont échangés ici, une seule fois, sur la
-/// copie de travail. La source RGBA qui produit le JPEG final n'est jamais
-/// touchée, et aucun échange ne se refait pendant un glisser ou un zoom.
+/// `RenderImage` expects BGRA (see `media::decode_image` and `vendor/gpui`), so
+/// the red and blue channels are swapped here, only once, on the working copy.
+/// The RGBA source that produces the final JPEG is never touched, and no swap
+/// is done again during a drag or a zoom.
 ///
-/// `pub(super)` : le logo brouillon de `add_space.rs` réutilise exactement la
-/// même conversion pour son aperçu, au lieu de passer du RGBA à `RenderImage`.
+/// `pub(super)`: the draft logo of `add_space.rs` reuses exactly the same
+/// conversion for its preview, instead of giving RGBA to `RenderImage`.
 pub(super) fn texture(mut image: image::RgbaImage) -> Arc<RenderImage> {
     for pixel in image.pixels_mut() {
         pixel.0.swap(0, 2);
@@ -63,9 +61,10 @@ pub(super) fn texture(mut image: image::RgbaImage) -> Arc<RenderImage> {
 
 impl CropSession {
     fn new(target: Target, source: image::RgbaImage) -> Self {
-        // Deux réductions, une seule fois : l'image de travail (finesse au
-        // zoom maximal) et sa version `PREVIEW_TEX` (netteté à zoom 1 sans
-        // réduire six pixels en un, ce que le rendu sans mipmaps scintille).
+        // Two reductions, only once: the working picture (fineness at the
+        // largest zoom) and its `PREVIEW_TEX` version (sharpness at zoom 1
+        // without reducing six pixels to one, which makes a render without
+        // mipmaps shimmer).
         let working = image_crop::working_copy(&source);
         let size = working.dimensions();
         let light = image_crop::reduce(&working, image_crop::PREVIEW_TEX);
@@ -100,8 +99,8 @@ impl CropSession {
         }
     }
 
-    /// Texture de l'aperçu pour le zoom courant : aucune reconstruction, on
-    /// choisit seulement la résolution déjà chargée.
+    /// Texture of the preview for the current zoom: nothing is rebuilt, only
+    /// the resolution already loaded is chosen.
     fn texture(&self) -> Arc<RenderImage> {
         if self.zoom >= DETAIL_ZOOM {
             self.detail.clone()
@@ -110,7 +109,7 @@ impl CropSession {
         }
     }
 
-    /// Rectangle du cadrage final, en pixels de l'image d'origine.
+    /// Rectangle of the final framing, in pixels of the original picture.
     pub(super) fn rect(&self) -> image_crop::CropRect {
         image_crop::crop_rect(
             self.source.width(),
@@ -121,14 +120,14 @@ impl CropSession {
         )
     }
 
-    /// Zoom le plus faible : l'image entière dans le cadre.
+    /// Smallest zoom: the whole picture in the frame.
     pub(super) fn min_zoom(&self) -> f32 {
         image_crop::min_zoom(self.source.width(), self.source.height(), self.target.frame())
     }
 
-    /// Zoom et déplacement ne touchent plus l'image : la texture est déjà
-    /// chargée et la mise en page la positionne. Le cadrage réel n'est
-    /// calculé qu'à la validation.
+    /// Zoom and move do not touch the picture: the texture is already loaded
+    /// and the layout positions it. The real framing is only computed at the
+    /// confirmation.
     pub(super) fn set_zoom(&mut self, zoom: f32) {
         self.zoom = zoom.clamp(self.min_zoom(), image_crop::MAX_ZOOM);
         self.offset = image_crop::clamp_offset(
@@ -151,18 +150,19 @@ impl CropSession {
     }
 }
 
-/// Quatre polygones de coin, en coordonnées locales à la boîte, chacun borné
-/// par l'arc de **son propre coin** (centre à `coin ± rayon`). L'ancienne
-/// version traçait les arcs autour du centre du cadre même pour 12 px, ce qui
-/// reliait les quatre coins au centre : une grande croix sombre sur l'image.
-/// Le rayon est borné à la demi-boîte : pour le médaillon rond (`r = w/2`),
-/// les quatre polygones couvrent exactement le carré moins le disque.
+/// Four corner polygons, in coordinates local to the box, each bounded by the
+/// arc of **its own corner** (centre at `corner ± radius`). Arcs drawn around
+/// the centre of the frame would link the four corners to the centre: a large
+/// dark cross over the picture. The radius is limited to half of the box: for
+/// the round medallion (`r = w/2`), the four polygons cover exactly the square
+/// minus the disc.
 fn corner_mask_polygons(width: f32, height: f32, radius: f32) -> Vec<Vec<(f32, f32)>> {
-    /// Segments par quart de cercle : à 260 px, l'écart au cercle est < 0,2 px.
+    /// Segments per quarter circle: at 260 px, the gap to the circle is < 0.2
+    /// px.
     const SEGMENTS: usize = 24;
     let r = radius.max(0.).min(width.min(height) / 2.);
     [
-        // (coin, centre de l'arc, angle de départ, angle d'arrivée)
+        // (corner, centre of the arc, start angle, end angle)
         (
             (0., 0.),
             (r, r),
@@ -200,11 +200,11 @@ fn corner_mask_polygons(width: f32, height: f32, radius: f32) -> Vec<Vec<(f32, f
     .collect()
 }
 
-/// Masque des quatre coins hors du galbe : GPUI rogne au rectangle, pas au
-/// rayon, donc un aperçu rond montrerait les coins de l'image. Les polygones
-/// concaves sont remplis par Lyon (`PathBuilder::fill`), pas tessellés à la
-/// main : la géométrie ne touche que les quatre coins et suit le glisser sans
-/// reconstruire l'image.
+/// Mask of the four corners outside the curve: GPUI crops to the rectangle, not
+/// to the radius, so a round preview would show the corners of the picture. The
+/// concave polygons are filled by Lyon (`PathBuilder::fill`), not tessellated
+/// by hand: the geometry only touches the four corners and follows the drag
+/// without rebuilding the picture.
 fn corner_mask(radius: f32, color: Hsla) -> AnyElement {
     canvas(
         |_, _, _| (),
@@ -240,7 +240,7 @@ fn corner_mask(radius: f32, color: Hsla) -> AnyElement {
 }
 
 impl SionApp {
-    /// Ouvre l'éditeur sur une image déjà décodée.
+    /// Opens the editor on a picture already decoded.
     pub(super) fn open_crop(
         &mut self,
         target: Target,
@@ -252,8 +252,9 @@ impl SionApp {
         let session = CropSession::new(target, source);
         let min = session.min_zoom();
         self.crop = Some(session);
-        // Le curseur descend jusqu'au zoom où l'image tient entière : sa
-        // borne change à chaque image (100 % reste l'image qui couvre juste).
+        // The slider goes down to the zoom where the whole picture fits: its
+        // limit changes with each picture (100 % stays the picture that just
+        // covers).
         self.crop_zoom.update(cx, |slider, cx| {
             let state = std::mem::replace(slider, SliderState::new());
             *slider = state.min(min);
@@ -263,7 +264,8 @@ impl SionApp {
         cx.notify();
     }
 
-    /// Décode puis ouvre l'éditeur ; l'erreur remonte à la surface ouvrante.
+    /// Decodes then opens the editor; the error goes up to the surface that
+    /// opens it.
     pub(super) fn open_crop_bytes(
         &mut self,
         target: Target,
@@ -280,8 +282,8 @@ impl SionApp {
         }
     }
 
-    /// Retire la session et libère ses deux textures de l'atlas : une session
-    /// par ouverture, jamais une texture par mouvement de souris.
+    /// Removes the session and frees its two textures from the atlas: one
+    /// session per opening, never a texture per mouse move.
     fn release_crop(&mut self, window: &mut Window) -> Option<CropSession> {
         let session = self.crop.take()?;
         for texture in [session.light.clone(), session.detail.clone()] {
@@ -292,14 +294,15 @@ impl SionApp {
 
     pub(super) fn crop_cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.release_crop(window).is_some() {
-            // Le focus revient à l'application, sinon Échap ne la ferme plus.
+            // The focus goes back to the application, otherwise Escape no
+            // longer closes it.
             self.focus.focus(window, cx);
             cx.notify();
         }
     }
 
-    /// Zoom par pas multiplicatifs (molette, curseur) : ×1,1 comme le canvas
-    /// Tauri, de l'image entière à `MAX_ZOOM`.
+    /// Zoom in multiplicative steps (wheel, slider): ×1.1, from the whole
+    /// picture to `MAX_ZOOM`.
     pub(super) fn crop_zoom_by(
         &mut self,
         factor: f32,
@@ -316,8 +319,8 @@ impl SionApp {
         cx.notify();
     }
 
-    /// Valide : recadre l'image d'origine (256 px, ou bandeau 3:1) et envoie le
-    /// JPEG au niveau qui a ouvert l'éditeur.
+    /// Confirms: crops the original picture (256 px, or 3:1 banner) and sends
+    /// the JPEG to the level that opened the editor.
     pub(super) fn crop_confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(session) = self.crop.as_ref() else {
             return;
@@ -325,9 +328,9 @@ impl SionApp {
         let target = session.target.clone();
         let rect = session.rect();
         let source = session.source.clone();
-        // Compté **avant** le recadrage final : c'est le nombre de découpes
-        // faites pendant la session ouverte (glisser, molette). Le lire après
-        // `final_image` y ajoutait la validation elle-même (1 au lieu de 0).
+        // Counted **before** the final crop: it is the number of crops done
+        // during the open session (drag, wheel). Reading it after `final_image`
+        // would add the confirmation itself (1 instead of 0).
         #[cfg(debug_assertions)]
         let crops = self
             .preview_mode
@@ -359,8 +362,8 @@ impl SionApp {
                 "frame": [target.frame().0, target.frame().1],
                 "zoom": session.zoom,
                 "min_zoom": session.min_zoom(),
-                // Pixel du bord gauche, à mi-hauteur, du JPEG réellement
-                // envoyé : la bande d'un dézoom, ou l'image sinon.
+                // Pixel of the left edge, at mid-height, of the JPEG really
+                // sent: the strip of a zoom out, or the picture otherwise.
                 "left_pixel": image::load_from_memory(&jpeg)
                     .ok()
                     .map(|image| {
@@ -371,7 +374,7 @@ impl SionApp {
                 "out": [out.0, out.1],
                 "bytes": jpeg.len(),
                 "mime": image_crop::mime(&jpeg),
-                // Découpes CPU exécutées depuis l'ouverture de l'éditeur.
+                // CPU crops run since the editor was opened.
                 "crops": crops.unwrap_or(0),
             });
             let _ = std::fs::write(
@@ -397,8 +400,8 @@ impl SionApp {
                 }
             }
             Target::SpaceDraft(name) => {
-                // Création d'Espace : le JPEG reste en brouillon dans la
-                // modale ; aucun téléversement tant que l'Espace n'existe pas.
+                // Creation of a space: the JPEG stays as a draft in the dialog;
+                // no upload as long as the space does not exist.
                 self.add_space_set_logo(name, jpeg, window);
             }
             Target::Room(room) => {
@@ -435,12 +438,11 @@ impl SionApp {
         let (image_width, image_height) = session.size;
         let dragging = session.drag.is_some();
         let cadre = session.target.frame();
-        // Le cadre peint une bordure de 2 px : c'est sa boîte de contenu qui
-        // porte l'image, aux proportions exactes du cadre (largeur − 4, et la
-        // hauteur du même rapport). L'échelle et le déplacement y sont ajustés
-        // de ce rapport, pour que la zone visible soit exactement le
-        // rectangle envoyé à la validation. Carré : 260 de boîte, 256 de
-        // contenu, comme avant.
+        // The frame paints a 2 px border: its content box carries the picture,
+        // with the exact proportions of the frame (width − 4, and the height
+        // with the same ratio). The scale and the move are adjusted by this
+        // ratio, so that the visible area is exactly the rectangle sent at the
+        // confirmation. Square: 260 for the box, 256 for the content.
         let ratio = (cadre.0 - 4.) / cadre.0;
         let contenu = (cadre.0 - 4., cadre.1 * ratio);
         let boite = (cadre.0, contenu.1 + 4.);
@@ -490,7 +492,8 @@ impl SionApp {
                 let dy = f32::from(event.position.y - drag.start.y);
                 let before = session.offset;
                 session.set_offset((drag.offset.0 + dx, drag.offset.1 + dy));
-                // Une image par frame, et rien du tout quand le bord est atteint.
+                // One picture per frame, and nothing at all when the edge is
+                // reached.
                 if session.offset != before {
                     cx.notify();
                 }
@@ -498,21 +501,19 @@ impl SionApp {
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| {
-                    if let Some(session) = this.crop.as_mut() {
-                        if session.drag.take().is_some() {
+                    if let Some(session) = this.crop.as_mut()
+                        && session.drag.take().is_some() {
                             cx.notify();
                         }
-                    }
                 }),
             )
             .on_mouse_up_out(
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| {
-                    if let Some(session) = this.crop.as_mut() {
-                        if session.drag.take().is_some() {
+                    if let Some(session) = this.crop.as_mut()
+                        && session.drag.take().is_some() {
                             cx.notify();
                         }
-                    }
                 }),
             )
             .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
@@ -520,15 +521,14 @@ impl SionApp {
                 if delta.y == px(0.) {
                     return;
                 }
-                // GPUI compte la molette vers le haut en positif
-                // (`Lines { y: 3 }`), quand le navigateur de Tauri donne
-                // `deltaY < 0` : le sens s'inverse ici.
+                // GPUI counts the upward wheel as positive (`Lines { y: 3 }`),
+                // unlike `deltaY` in a browser.
                 this.crop_zoom_by(if delta.y > px(0.) { 1.1 } else { 1. / 1.1 }, window, cx);
                 cx.stop_propagation();
             }))
-            // L'image est une texture déjà chargée : le glisser et la molette
-            // ne déplacent que cette boîte, aucun pixel n'est recalculé. Le
-            // recadrage réel n'a lieu qu'à « Utiliser ».
+            // The picture is a texture already loaded: the drag and the wheel
+            // only move this box, no pixel is computed again. The real crop
+            // only happens at "Use".
             .child(
                 div()
                     .absolute()
@@ -540,8 +540,9 @@ impl SionApp {
                     .child(self.record_bounds("image-cropper-image")),
             )
             .child(self.record_bounds("image-cropper-frame"));
-        // GPUI rogne au rectangle, pas au rayon : le masque des coins est peint
-        // par un canvas, au-dessus de l'image et sous la bordure intacte.
+        // GPUI crops to the rectangle, not to the radius: the mask of the
+        // corners is painted by a canvas, above the picture and under the
+        // intact border.
         let cadrage = div()
             .relative()
             .flex_shrink_0()
@@ -566,9 +567,9 @@ impl SionApp {
             .flex_col()
             .items_center()
             .gap(px(14.))
-            // `occlude` : les hitboxes derrière (le voile qui ferme au clic
-            // dehors) ne voient pas les clics dans la fenêtre. `stop_propagation`
-            // seul laissait le voile se refermer sur un clic dans le panneau.
+            // `occlude`: the hitboxes behind (the veil that closes on an outside
+            // click) do not see the clicks in the window. `stop_propagation`
+            // alone would let the veil close on a click in the panel.
             .occlude()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_scroll(|_, _, cx| cx.stop_propagation())
@@ -635,7 +636,7 @@ impl SionApp {
                             .bg(p.highest)
                             .text_size(px(13.))
                             .text_color(p.text)
-                            .child(t("auth.cancel"))
+                            .child(t("common.cancel"))
                             .child(self.record_bounds("crop-cancel")),
                     )
                     .child(
@@ -652,7 +653,7 @@ impl SionApp {
                     ),
             );
 
-        // La fenêtre reste dans la surface utile même sur une petite fenêtre.
+        // The window stays within the useful surface even on a small window.
         let width = (boite.0 + 40.).min(f32::from(viewport.width) - 24.);
         self.modal_backdrop(
             "image-cropper",
@@ -680,9 +681,9 @@ mod tests {
         let intact = source.clone();
         let texture = texture(source);
         let bgra = texture.as_bytes(0).expect("une image");
-        // RenderImage attend du BGRA : B=74, G=88, R=214.
+        // RenderImage expects BGRA: B=74, G=88, R=214.
         assert_eq!(&bgra[..4], &[74, 88, 214, 255]);
-        // La source RGBA qui produit le JPEG final n'est pas teintée.
+        // The RGBA source that produces the final JPEG is not tinted.
         assert_eq!(intact.get_pixel(0, 0).0, [214, 88, 74, 255]);
     }
 

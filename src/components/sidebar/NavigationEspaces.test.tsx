@@ -12,13 +12,12 @@ import type { Channel, ChatMessage } from "../../types/matrix";
 
 const contexte = vi.hoisted(() => ({ mobile: false, partager: vi.fn().mockResolvedValue("copie") }));
 vi.mock("../../services/partageInvitation", () => ({ partagerInvitation: contexte.partager }));
-vi.mock("../../i18n", () => ({ default: { t: (key: string) => key, changeLanguage: vi.fn() } }));
 vi.mock("react-i18next", () => ({ useTranslation: () => ({
   t: (key: string, options?: { count?: number }) => key === "chat.unreadCount" ? `${options?.count} non lus` : key,
 }) }));
 vi.mock("../../hooks/useIsMobile", () => ({ useIsMobile: () => contexte.mobile }));
 vi.mock("../../services/adminCommandService", () => ({ findAdminRoom: () => "!admin" }));
-vi.mock("../../services/matrixService", () => ({ getMatrixClient: () => null, leaveRoom: vi.fn() }));
+vi.mock("../../services/matrixService", () => ({ leaveRoom: vi.fn() }));
 vi.mock("./ChannelItem", () => ({ ChannelItem: ({ channel }: { channel: Channel }) => <div data-room={channel.id}>{channel.name}</div> }));
 vi.mock("./MatrixRain", () => ({ MatrixRain: () => null }));
 

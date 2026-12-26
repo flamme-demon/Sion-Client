@@ -1,16 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const { matrice, reglages, plateforme } = await vi.hoisted(async () => {
+const { matrice, reglages } = await vi.hoisted(async () => {
   const { createStore } = await import("zustand/vanilla");
   return {
     matrice: createStore<{ channels: { id: string; name: string; isDM?: boolean }[] }>(() => ({ channels: [] })),
     reglages: createStore(() => ({ notificationMode: "mentions" })),
-    plateforme: { SUR_ANDROID: true },
   };
 });
 vi.mock("../stores/useMatrixStore", () => ({ useMatrixStore: matrice }));
 vi.mock("../stores/useSettingsStore", () => ({ useSettingsStore: reglages }));
-vi.mock("../utils/plateforme", () => plateforme);
 
 import { synchroniserNotificationsAndroid } from "./notificationsAndroid";
 
@@ -21,7 +19,6 @@ beforeEach(() => {
   matrice.setState({ channels: [] });
   reglages.setState({ notificationMode: "mentions" });
   vi.clearAllMocks();
-  plateforme.SUR_ANDROID = true;
   vi.stubGlobal("window", { __SION__: pont });
 });
 afterEach(() => {
@@ -63,13 +60,5 @@ describe("métadonnées des notifications Android", () => {
     reglages.setState({ notificationMode: "all" });
     expect(pont.saveRoomInfo).not.toHaveBeenCalled();
     expect(pont.setNotificationMode).toHaveBeenCalledTimes(1);
-  });
-
-  it("ne s'abonne pas hors Android", () => {
-    plateforme.SUR_ANDROID = false;
-    arreter = synchroniserNotificationsAndroid();
-    matrice.setState({ channels: [{ id: "!salon:x", name: "Salon" }] });
-    expect(pont.saveRoomInfo).not.toHaveBeenCalled();
-    expect(pont.setNotificationMode).not.toHaveBeenCalled();
   });
 });

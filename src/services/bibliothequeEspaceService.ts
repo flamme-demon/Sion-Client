@@ -1,7 +1,6 @@
 import * as core from "./matrixCore";
-import { moteurRust } from "./moteur";
 import { administrateurEspace, espaceSelectionne, lireEtat } from "./espacesService";
-import { banUser, getMatrixClient, inviteUser, kickUser, unbanUser } from "./matrixService";
+import { banUser, inviteUser, kickUser, unbanUser } from "./matrixService";
 import { useMatrixStore } from "../stores/useMatrixStore";
 
 export interface MembreBibliotheque {
@@ -40,31 +39,14 @@ async function salonBibliotheque(espace: string): Promise<string | null> {
 }
 
 async function membresComplets(salon: string) {
-  if (moteurRust()) {
-    // Include lazy-loaded members and changes acknowledged before /sync.
-    const details = await core.detailsSalon(salon, true);
-    return { moi: details.moi, adhesions: details.adhesions, membres: details.membres.map((m) => ({ userId: m.userId,
-      displayName: m.displayName || m.userId, powerLevel: m.powerLevel })) };
-  }
-  const client = getMatrixClient();
-  const room = client?.getRoom(salon);
-  if (!client || !room) throw new Error("spaces.libraryUnavailable");
-  await room.loadMembersIfNeeded();
-  const reponse = await client.members(salon);
-  const adhesions: EtatMembre[] = reponse.chunk.map((e) => ({ stateKey: e.state_key, content: e.content, sender: e.sender }));
-  return { moi: room.getMember(client.getUserId() ?? "")?.powerLevel ?? 0,
-    adhesions, membres: adhesions.filter((e) => e.content.membership === "join").map((e) => ({ userId: e.stateKey,
-      displayName: typeof e.content.displayname === "string" && e.content.displayname.trim() ? e.content.displayname : e.stateKey,
-      powerLevel: room.getMember(e.stateKey)?.powerLevel ?? 0 })) };
+  // Include lazy-loaded members and changes acknowledged before /sync.
+  const details = await core.detailsSalon(salon, true);
+  return { moi: details.moi, adhesions: details.adhesions, membres: details.membres.map((m) => ({ userId: m.userId,
+    displayName: m.displayName || m.userId, powerLevel: m.powerLevel })) };
 }
 
 async function etatsMembres(salon: string): Promise<EtatMembre[]> {
-  if (moteurRust()) return core.etats(salon, "m.room.member");
-  const room = getMatrixClient()?.getRoom(salon);
-  if (!room) throw new Error("spaces.libraryUnavailable");
-  return room.currentState.getStateEvents("m.room.member").map((e) => ({
-    stateKey: e.getStateKey() ?? "", content: e.getContent(), sender: e.getSender(),
-  }));
+  return core.etats(salon, "m.room.member");
 }
 
 export async function chargerBibliothequeEspace(espace: string): Promise<AccesBibliotheque> {

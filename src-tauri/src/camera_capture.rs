@@ -1,5 +1,6 @@
-//! Capture caméra locale : I420 natif → source WebRTC, jamais par la webview.
-//! L'aperçu ne publie rien ; le moteur décide séparément de la publication.
+//! Local camera capture: native I420 → WebRTC source, never through the
+//! webview. The preview publishes nothing; the engine decides separately to
+//! publish.
 use livekit::webrtc::video_frame::{I420Buffer, VideoFrame, VideoRotation};
 use livekit::webrtc::video_frame::{VideoBuffer, native::VideoFrameBufferExt};
 use livekit::webrtc::video_source::native::NativeVideoSource;
@@ -36,13 +37,14 @@ impl Drop for CameraCapture {
 impl CameraCapture { pub fn matches_token(&self, token: u64) -> bool { self.token == token } }
 
 pub fn deliver_i420(source: &NativeVideoSource, bytes: &[u8], width: u32, height: u32, rotation: i32, effects: &mut sion_camera_effects::Processor) {
-    if width < 2 || height < 2 || width > 1920 || height > 1920 || width % 2 != 0 || height % 2 != 0 { return }
+    if width < 2 || height < 2 || width > 1920 || height > 1920 || !width.is_multiple_of(2) || !height.is_multiple_of(2) { return }
     let y = (width * height) as usize;
     if bytes.len() != y * 3 / 2 { return }
     let mut buffer = I420Buffer::with_strides(width, height, width, width / 2, width / 2);
     let (dy, du, dv) = buffer.data_mut();
     dy.copy_from_slice(&bytes[..y]); du.copy_from_slice(&bytes[y..y + y / 4]); dv.copy_from_slice(&bytes[y + y / 4..]);
-    // Appliquer la rotation aux pixels : le rendu natif lit les plans I420.
+    // Apply the rotation to the pixels: the native rendering reads the I420
+    // planes.
     if rotation == 90 || rotation == 180 || rotation == 270 {
         let (rw, rh) = if rotation == 180 { (width, height) } else { (height, width) };
         let mut rotated = I420Buffer::with_strides(rw, rh, rw, rw / 2, rw / 2);
@@ -58,8 +60,8 @@ pub fn deliver_i420(source: &NativeVideoSource, bytes: &[u8], width: u32, height
     }
     if effects.enabled() {
         use livekit::webrtc::video_frame::VideoFormatType;
-        // Réduire les plans YUV en SIMD avant la conversion RGBA ; le
-        // détourage ne travaille déjà que sur un côté de 640 pixels.
+        // Shrink the YUV planes in SIMD before converting to RGBA; the
+        // background removal only works on a side of 640 pixels.
         let scale=(640.0/buffer.width().max(buffer.height()) as f32).min(1.0);
         let (w,h)=(((buffer.width() as f32*scale) as u32/2*2).max(2),((buffer.height() as f32*scale) as u32/2*2).max(2));
         if (w,h)!=(buffer.width(),buffer.height()) { buffer=buffer.scale(w as i32,h as i32); }
@@ -85,7 +87,7 @@ pub use android::init as initialiser_android;
 #[cfg(target_os = "android")]
 pub use android::normaliser_video;
 
-/// Hôte (tests unitaires) : la caméra passe par CameraX, Android seulement.
+/// Host (unit tests): the camera goes through CameraX, on Android only.
 #[cfg(not(target_os = "android"))]
 pub fn devices() -> Result<Vec<CameraDevice>, String> {
     Err("caméra Android seulement".into())

@@ -72,8 +72,8 @@ def exercise(window, process, log, destination):
         assert 3 < len(rows) < 40, f"Les 1500 membres sont construits à la fois : {len(rows)}"
         readers = [rect for key, rect in bounds.items() if key.startswith("readers-")]
         assert readers and all(rect[3] < 45 for rect in readers), "La liste des 1500 lecteurs envahit le chat"
-        # « +N » doit être couvert par l'infobulle du groupe : survoler le
-        # compteur suffit à déclencher le constructeur (sonde préview).
+        # "+N" must be covered by the tooltip of the group: hovering the counter
+        # is enough to start the builder (preview probe).
         more = next((key for key in bounds if key.startswith("readers-more-")), None)
         assert more, "Compteur +N des lecteurs absent"
         rect = bounds[more]
@@ -117,10 +117,10 @@ def exercise(window, process, log, destination):
     checks = []
 
     def verify(label):
-        # `preview-layout.json` est réécrit pendant la peinture : un instantané
-        # pris entre la purge des clés volatiles et leur `record_bounds` peut
-        # être complet en JSON mais sans aucune ligne. Attendre une frame qui
-        # porte les deux messages au lieu d'échouer sur cet instantané.
+        # `preview-layout.json` is rewritten during the paint: a snapshot taken
+        # between the purge of the volatile keys and their `record_bounds` may
+        # be complete JSON without any line. Wait for a frame that holds both
+        # messages.
         deadline = time.monotonic() + 6
         while True:
             time.sleep(0.4)

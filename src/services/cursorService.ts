@@ -1,11 +1,9 @@
 /**
- * Curseurs de partage d'écran — session LiveKit native uniquement.
+ * Screen share cursors, for the native LiveKit session.
  *
- * Ce module est l'extraction de l'ancien chemin `livekitService` (moteur JS)
- * après passage au moteur Rust : plus de `Room` ni de `publishData` dans la
- * webview. Les positions partent et arrivent par le data-channel du moteur
- * natif (`voice_native_publish_data` / `voice-native-data`), tandis que la
- * peinture sur l'overlay du partageur est faite directement par Rust.
+ * The positions leave and arrive through the data channel of the native engine
+ * (`voice_native_publish_data` / `voice-native-data`), while Rust paints the
+ * overlay of the sharer directly.
  */
 
 import { voiceNativePublishData, bytesToB64 } from "./voiceNativeService";
@@ -13,11 +11,13 @@ import { voiceNativePublishData, bytesToB64 } from "./voiceNativeService";
 export const CURSOR_TOPIC = "sion-cursor";
 export const CURSOR_CLICK_TOPIC = "sion-cursor-click";
 
-/** Durée de vie d'un curseur distant sans nouvelles : 5 s. Passé ce délai,
- *  un pointeur immobile — ou dont le viewer a changé de fenêtre sans
- *  déclencher de `leave` — disparaît au lieu de rester figé (le viewer
- *  envoie aussi un masquage explicite après 5 s d'immobilité ; ce TTL est le
- *  filet de sécurité). Un flux vivant ré-arme le TTL à chaque position. */
+/**
+ * Lifetime of a remote cursor without news: 5 s. After this delay, a still
+ * pointer (or one whose viewer changed window without a `leave`) disappears
+ * instead of staying frozen (the viewer also sends an explicit hide after 5 s
+ * without movement; this TTL is the safety net). A live stream arms the TTL
+ * again at each position.
+ */
 const CURSOR_TTL_MS = 5000;
 
 /** Expiry for click ripples — the effect itself animates for ~600 ms, so
@@ -54,26 +54,27 @@ let cursorSweepTimer: ReturnType<typeof setInterval> | null = null;
 
 const decoder = new TextDecoder();
 
-// Posé au join natif avec le pseudo déjà résolu par Matrix. Le payload le
-// transporte jusqu'au viewer ET à l'overlay Rust du sharer ; ce dernier ne
-// dépend ainsi plus du `participant.name()` LiveKit, parfois égal au MXID.
+// Set at the native join with the name already resolved by Matrix. The payload
+// carries it to the viewer AND to the Rust overlay of the sharer, which no
+// longer depends on the LiveKit `participant.name()`, sometimes equal to the
+// MXID.
 let nativeCursorDisplayName = "";
 
 export function setNativeCursorDisplayName(name: string | null): void {
   nativeCursorDisplayName = name?.trim() ?? "";
 }
 
-// Envoi curseur via la session native. Best-effort : silencieux si le moteur
-// natif n'est pas actif.
+// Cursor sent through the native session. Best effort: silent when the native
+// engine is not active.
 let cursorPublishInflight = false;
 let cursorTxCount = 0;
 let cursorTxWindowStart = 0;
 
 function publishNativeCursor(topic: string, body: unknown, reliable: boolean) {
-  // Latest-wins : à 60 Hz, si le publish précédent n'a pas fini, on jette
-  // cette position (la suivante arrive dans 16 ms). Sans ça les promises
-  // s'empilent et la latence croît sans borne → curseur lent + saccadé.
-  // Jamais sur du reliable (clic/expire/masquage doivent arriver).
+  // Latest wins: at 60 Hz, when the previous publication has not finished, this
+  // position is dropped (the next one arrives in 16 ms). Otherwise the promises
+  // pile up and the latency grows without a limit. Never for a reliable packet
+  // (click/expire/hide must arrive).
   if (!reliable && cursorPublishInflight) return;
   const payload = new TextEncoder().encode(
     JSON.stringify({
@@ -92,7 +93,7 @@ function publishNativeCursor(topic: string, body: unknown, reliable: boolean) {
     cursorTxWindowStart = now;
   }
   if (!reliable) cursorPublishInflight = true;
-  // Best-effort : hors session, Rust refuse la commande, on l'ignore.
+  // Best effort: outside a session, Rust refuses the command, which is ignored.
   voiceNativePublishData(topic, bytesToB64(payload), reliable)
     .catch(() => { /* best-effort */ })
     .finally(() => { if (!reliable) cursorPublishInflight = false; });
@@ -170,16 +171,16 @@ export function onCursorClick(callback: (click: RemoteCursorClick) => void): () 
   };
 }
 
-// Dernier callback curseur émis (throttle ~30 Hz : la map garde toujours la
-// position la plus fraîche, seule la notification React est ralentie — à
-// 60 Hz le re-render ne suit plus et saccade).
+// Last cursor callback emitted (throttled to ~30 Hz: the map always keeps the
+// freshest position, only the React notification slows down; at 60 Hz the
+// re-render cannot keep up).
 let lastNativeCursorEmit = 0;
 let cursorRxCount = 0;
 let cursorRxWindowStart = 0;
 
-// Stats d'arrivée PAR EXPÉDITEUR (diagnostic) : moyenne + trou-max sur des
-// fenêtres de 10 s. Permet d'attribuer un flux en rafales à son émetteur
-// (machine/liaison du pair) plutôt qu'au transport ou à l'affichage.
+// Arrival statistics PER SENDER (diagnostics): average + largest gap over 10 s
+// windows. Attributes a stream that comes in bursts to its sender (machine/link
+// of the peer) rather than to the transport or the display.
 const cursorRxBySender = new Map<string, { count: number; last: number; maxGap: number; windowStart: number }>();
 function noteCursorArrival(senderIdentity: string) {
   const now = Date.now();
@@ -233,11 +234,13 @@ function noteCursorDelay(sentTs: number | undefined) {
   }
 }
 
-/** Ingère un paquet curseur reçu sur la session native (`voice-native-data`).
- *  Le renvoi vers l'overlay Tauri (quand ON partage) est fait par Rust, qui
- *  reçoit les mêmes paquets et connaît notre identité.
- *  `senderName` vient de la liste des participants natifs (repli identité).
- *  Les curseurs orphelins (leave) expirent via le TTL. */
+/**
+ * Takes in a cursor packet received on the native session
+ * (`voice-native-data`). Rust, which receives the same packets and knows the
+ * user's identity, sends them to the overlay when the USER shares. `senderName`
+ * comes from the list of the native participants (identity as a fallback).
+ * Orphan cursors (leave) expire through the TTL.
+ */
 export function handleNativeCursorData(
   topic: string,
   senderIdentity: string,
@@ -280,9 +283,8 @@ export function handleNativeCursorData(
           target: parsed.t ?? "",
           expiresAt: Date.now() + CURSOR_TTL_MS,
         });
-        // La map garde toujours la position la plus fraîche ; seule la
-        // notification React est ralentie (~30 Hz) — à 60 Hz le re-render
-        // ne suit plus et saccade. Compteur diagnostique (stutter prod).
+        // The map always keeps the freshest position; only the React
+        // notification slows down (~30 Hz). Diagnostic counter.
         cursorRxCount++;
         const nowRx = Date.now();
         if (nowRx - cursorRxWindowStart > 5000) {

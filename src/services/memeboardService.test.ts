@@ -7,13 +7,10 @@ const reglages = { memeboardEnabled: true, memeboardVolume: 0.5 };
 const app = { isDeafened: false, connectedVoiceChannel: "!vocal:exemple" as string | null };
 vi.mock("../stores/useSettingsStore", () => ({ useSettingsStore: { getState: () => reglages } }));
 vi.mock("../stores/useAppStore", () => ({ useAppStore: { getState: () => app } }));
-vi.mock("./matrixService", () => ({
-  findSoundboardRoom: async () => "!sb:exemple",
-  getMatrixClient: () => null,
-  mxcToHttp: (mxc: string) => `https://exemple/media/${mxc.slice(6)}`,
-  uploadFile: async () => "mxc://exemple/x",
-}));
-vi.mock("./soundboardService", () => ({ fetchSoundboardMessages: async () => [] }));
+vi.mock("./matrixService", () => ({ findSoundboardRoom: async () => "!sb:exemple" }));
+vi.mock("./memeCache", () => ({ urlMeme: async (mxc: string) => `https://exemple/media/${mxc.slice(6)}` }));
+vi.mock("../stores/useAuthStore", () => ({ useAuthStore: { getState: () => ({ credentials: null }) } }));
+vi.mock("../stores/useMatrixStore", () => ({ useMatrixStore: { getState: () => ({ currentUserId: null }) } }));
 vi.mock("./voiceNativeService", () => ({
   bytesToB64: () => "",
   extendVoiceNativeSoundboardBadge: async () => undefined,
@@ -48,7 +45,7 @@ describe("réception d'un meme", () => {
     expect(montrer).not.toHaveBeenCalled();
   });
 
-  // Choix du 23/09 : en sourdine, ni image ni son.
+  // By design: deafened, neither picture nor sound.
   it("ne fait rien en sourdine", async () => {
     app.isDeafened = true;
     await recevoirMeme(meme, "@picsou:exemple", "Picsou");

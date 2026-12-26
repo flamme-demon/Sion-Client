@@ -1,20 +1,19 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import { chargerBibliothequeEspace, inviterBibliothequeEspace, modererBibliothequeEspace } from "./bibliothequeEspaceService";
 
-const mock = vi.hoisted(() => ({ rust: true, compte: "@moi:hs", admin: true, salon: "!board" as string | null,
-  pouvoir: 100, details: vi.fn(), etats: vi.fn(), lireEtat: vi.fn(), inviter: vi.fn(), expulser: vi.fn(), bannir: vi.fn(), debannir: vi.fn(), client: null as unknown }));
-vi.mock("./moteur", () => ({ moteurRust: () => mock.rust }));
+const mock = vi.hoisted(() => ({ compte: "@moi:hs", admin: true, salon: "!board" as string | null,
+  pouvoir: 100, details: vi.fn(), etats: vi.fn(), lireEtat: vi.fn(), inviter: vi.fn(), expulser: vi.fn(), bannir: vi.fn(), debannir: vi.fn() }));
 vi.mock("../stores/useMatrixStore", () => ({ useMatrixStore: { getState: () => ({ currentUserId: mock.compte }) } }));
 vi.mock("./espacesService", () => ({ administrateurEspace: async () => mock.admin, espaceSelectionne: () => ({ boardRoomId: mock.salon }), lireEtat: mock.lireEtat }));
 vi.mock("./matrixCore", () => ({ detailsSalon: mock.details, etats: mock.etats }));
-vi.mock("./matrixService", () => ({ getMatrixClient: () => mock.client, inviteUser: mock.inviter, kickUser: mock.expulser, banUser: mock.bannir, unbanUser: mock.debannir }));
+vi.mock("./matrixService", () => ({ inviteUser: mock.inviter, kickUser: mock.expulser, banUser: mock.bannir, unbanUser: mock.debannir }));
 const profil = (userId: string, powerLevel = 0) => ({ userId, displayName: userId.slice(1).split(":")[0], powerLevel });
 const equipe = ["@moi:hs", "@present:hs", "@attente:hs", "@absent:hs", "@parti:hs", "@expulse:hs", "@banni:hs"].map((id) => profil(id, id === "@moi:hs" ? 100 : 0));
 const presents = [profil("@moi:hs", 100), profil("@present:hs"), profil("@pair:hs", 100), profil("@createur:hs", Infinity)];
 let etats: { stateKey: string; content: Record<string, unknown>; sender: string }[];
 const evenement = (id: string, membership: string, sender = id) => ({ stateKey: id, sender, content: { membership, displayname: id.slice(1).split(":")[0] } });
 beforeEach(() => {
-  vi.resetAllMocks(); mock.rust = true; mock.compte = "@moi:hs"; mock.admin = true; mock.salon = "!board"; mock.pouvoir = 100;
+  vi.resetAllMocks(); mock.compte = "@moi:hs"; mock.admin = true; mock.salon = "!board"; mock.pouvoir = 100;
   etats = [...presents.map((m) => evenement(m.userId, "join")), evenement("@attente:hs", "invite", "@moi:hs"),
     evenement("@parti:hs", "leave"), evenement("@expulse:hs", "leave", "@moi:hs"), evenement("@banni:hs", "ban", "@moi:hs")];
   mock.details.mockImplementation(async (id: string) => ({ moi: mock.pouvoir,
@@ -22,13 +21,8 @@ beforeEach(() => {
   mock.lireEtat.mockImplementation(async (_id: string, type: string) => type === "com.sion.space" ? { board_room_id: mock.salon }
     : { invite: 50, kick: 50, ban: 75, users: { "@moi:hs": mock.pouvoir, "@pair:hs": 100 } });
   mock.inviter.mockResolvedValue(undefined); mock.expulser.mockResolvedValue(undefined); mock.bannir.mockResolvedValue(undefined); mock.debannir.mockResolvedValue(undefined);
-  mock.client = { getUserId: () => "@moi:hs", members: vi.fn(async (id: string) => ({ chunk: (id === "!equipe" ? equipe.map((m) => evenement(m.userId, "join")) : etats)
-    .map((e) => ({ state_key: e.stateKey, sender: e.sender, content: e.content })) })),
-    getRoom: () => ({ loadMembersIfNeeded: vi.fn().mockResolvedValue(undefined),
-      getMember: (id: string) => ({ powerLevel: id === "@moi:hs" ? mock.pouvoir : presents.find((m) => m.userId === id)?.powerLevel ?? 0 }) }) };
 });
-it.each([true, false])("sépare présents, invités, absents et exclus depuis des listes complètes (Rust : %s)", async (rust) => {
-  mock.rust = rust;
+it("sépare présents, invités, absents et exclus depuis des listes complètes", async () => {
   const acces = await chargerBibliothequeEspace("!equipe");
   expect(acces.membres.map((m) => m.userId)).toEqual(["@createur:hs", "@moi:hs", "@pair:hs", "@present:hs"]);
   expect(acces.invitations.map((m) => m.userId)).toEqual(["@attente:hs"]);
@@ -37,7 +31,7 @@ it.each([true, false])("sépare présents, invités, absents et exclus depuis de
   expect(acces.peutInviter).toBe(true);
   for (const id of ["@moi:hs", "@pair:hs", "@createur:hs"]) expect(acces.membres.find((m) => m.userId === id)?.peutExpulser).toBe(false);
   expect(acces.membres.find((m) => m.userId === "@present:hs")).toMatchObject({ peutExpulser: true, peutBannir: true });
-  if (rust) { expect(mock.details).toHaveBeenCalledWith("!equipe", true); expect(mock.details).toHaveBeenCalledWith("!board", true); expect(mock.etats).not.toHaveBeenCalled(); }
+  expect(mock.details).toHaveBeenCalledWith("!equipe", true); expect(mock.details).toHaveBeenCalledWith("!board", true); expect(mock.etats).not.toHaveBeenCalled();
 });
 it("ne déclare pas le salon absent si la lecture échoue et refuse de désigner l'espace lui-même", async () => {
   mock.lireEtat.mockRejectedValueOnce(new Error("M_FORBIDDEN"));

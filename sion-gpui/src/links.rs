@@ -1,7 +1,6 @@
-//! Aperçus de liens : le serveur d'abord (`/_matrix/client/v1/media/preview_url`),
-//! le téléchargement local en secours. Le client Tauri ne fait que le second ;
-//! l'ordre serveur → client est un ajout volontaire du port GPUI (le serveur
-//! voit le lien, l'appareil révèle l'IP de l'utilisateur au site).
+//! Link previews: the server first (`/_matrix/client/v1/media/preview_url`), the
+//! local download as a fallback. The server sees the link, whereas the device
+//! would reveal the IP address of the user to the site.
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -14,23 +13,20 @@ pub struct Preview {
     pub image: Option<String>,
 }
 
-/// Réglage « Source des aperçus », persisté en snake_case.
+/// "Source of the previews" setting, persisted in snake_case.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[derive(Default)]
 pub enum PreviewSourceSetting {
-    /// Serveur puis appareil (défaut).
+    /// Server then device (default).
+    #[default]
     ServerThenClient,
-    /// Serveur uniquement : aucun téléchargement local.
+    /// Server only: no local download.
     Server,
-    /// Appareil uniquement, comme Tauri.
+    /// Device only.
     Client,
 }
 
-impl Default for PreviewSourceSetting {
-    fn default() -> Self {
-        Self::ServerThenClient
-    }
-}
 
 impl PreviewSourceSetting {
     pub fn parse(value: &str) -> Option<Self> {
@@ -43,7 +39,7 @@ impl PreviewSourceSetting {
     }
 }
 
-/// Plan effectif pour une URL : rien, ou l'ordre des sources à interroger.
+/// Effective plan for a URL: nothing, or the order of the sources to ask.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PreviewPlan {
     None,
@@ -52,9 +48,9 @@ pub enum PreviewPlan {
     ServerThenClient,
 }
 
-/// Décision pure : réglage principal, confidentialité des salons chiffrés,
-/// puis source choisie. Un salon chiffré dont les aperçus sont interdits ne
-/// produit **aucune** requête, ni serveur ni locale.
+/// Pure decision: main setting, privacy of the encrypted rooms, then chosen
+/// source. An encrypted room whose previews are forbidden gives **no** request,
+/// neither to the server nor locally.
 pub fn preview_source(prefs: &crate::config::Preferences, room_encrypted: bool) -> PreviewPlan {
     if !prefs.link_previews {
         return PreviewPlan::None;
@@ -62,8 +58,8 @@ pub fn preview_source(prefs: &crate::config::Preferences, room_encrypted: bool) 
     if room_encrypted && !prefs.previews_in_encrypted_rooms {
         return PreviewPlan::None;
     }
-    // Salon chiffré : l'URL ne part jamais au serveur Matrix (comme Element),
-    // quelle que soit la source choisie ; seul ce poste visite le lien.
+    // Encrypted room: the URL never goes to the Matrix server (like Element),
+    // whatever the chosen source; only this computer visits the link.
     if room_encrypted {
         return PreviewPlan::Client;
     }
@@ -74,18 +70,18 @@ pub fn preview_source(prefs: &crate::config::Preferences, room_encrypted: bool) 
     }
 }
 
-/// Une réponse serveur jugée « pas d'aperçu » (vide, sans champ exploitable)
-/// ne condamne pas le serveur : seul un refus explicite le désactive pour la
-/// session. 403/404 et `M_FORBIDDEN`/`M_UNRECOGNIZED` sont ceux de
-/// Continuwuity quand `preview_url` est coupé.
+/// A server answer judged "no preview" (empty, without a usable field) does not
+/// condemn the server: only an explicit refusal turns it off for the session.
+/// 403/404 and `M_FORBIDDEN`/`M_UNRECOGNIZED` are those of Continuwuity when
+/// `preview_url` is turned off.
 pub fn server_failure_disables(status: Option<u16>, message: &str) -> bool {
     matches!(status, Some(403 | 404))
         || message.contains("M_FORBIDDEN")
         || message.contains("M_UNRECOGNIZED")
 }
 
-/// Mémoire de session : le serveur a refusé les aperçus. Réarmée à la
-/// connexion/reprise (voir `Action::Login`/`Action::Restore`).
+/// Session memory: the server refused the previews. Reset at sign-in/resumption
+/// (see `Action::Login`/`Action::Restore`).
 #[derive(Debug, Default)]
 pub struct ServerPreviewStatus {
     unavailable: AtomicBool,
@@ -96,7 +92,7 @@ impl ServerPreviewStatus {
     pub fn unavailable(&self) -> bool {
         self.unavailable.load(Ordering::SeqCst)
     }
-    /// Journalise une seule fois par session la disponibilité constatée.
+    /// Logs the observed availability only once per session.
     fn log_once(&self, available: bool) {
         if !self.logged.swap(true, Ordering::SeqCst) {
             log::info!("[Sion][liens] aperçus serveur disponibles={available}");
@@ -126,10 +122,9 @@ impl From<crate::link_preview_fetch::LinkPreview> for Preview {
     }
 }
 
-/// Une carte d'aperçu n'existe que si un titre ou une description a été lu.
-/// C'est la règle du client Tauri (`LinkPreview.tsx` : `data.title ||
-/// data.description`) ; une page sans OpenGraph renvoie un aperçu aux champs
-/// vides, et le port dessinait alors une capsule vide pleine largeur.
+/// A preview card only exists when a title or a description was read. A page
+/// without OpenGraph returns a preview with empty fields, which would draw an
+/// empty capsule over the whole width.
 pub fn preview_has_card(preview: &Preview) -> bool {
     !preview.title.trim().is_empty() || !preview.description.trim().is_empty()
 }
@@ -162,8 +157,9 @@ pub fn first_url(text: &str) -> Option<String> {
     None
 }
 
-/// Lit la réponse OpenGraph du serveur (`og:title`…). Une image seule suffit :
-/// le repli client ne doit pas remplacer un aperçu serveur partiel utilisable.
+/// Reads the OpenGraph answer of the server (`og:title`…). A picture alone is
+/// enough: the client fallback must not replace a partial but usable server
+/// preview.
 pub fn parse(value: &Value) -> Option<Preview> {
     let field = |key: &str, limit: usize| {
         value[key]
@@ -241,9 +237,8 @@ mod tests {
             site: "exemple.org".into(),
             image: Some("mxc://exemple.org/image".into()),
         };
-        // Une page sans OpenGraph : champs vides, même avec un domaine ou une
-        // image — Tauri ne peint pas de carte, le port ne doit pas laisser de
-        // capsule vide.
+        // A page without OpenGraph: empty fields, even with a domain or a
+        // picture, so no card and no empty capsule.
         assert!(!preview_has_card(&preview("", "")));
         assert!(!preview_has_card(&preview("  ", "\n")));
         assert!(preview_has_card(&preview("Titre", "")));
@@ -261,7 +256,7 @@ mod tests {
         );
         assert_eq!(preview_source(&prefs, true), PreviewPlan::None);
 
-        // Salon chiffré autorisé : toujours le client, jamais le serveur.
+        // Allowed encrypted room: always the client, never the server.
         prefs.previews_in_encrypted_rooms = true;
         assert_eq!(preview_source(&prefs, true), PreviewPlan::Client);
         prefs.preview_source = PreviewSourceSetting::Server;

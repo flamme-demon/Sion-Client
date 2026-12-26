@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
-"""Contrôle la fenêtre d'options de partage d'écran (modal Tauri) en GPUI.
+"""Checks the screen share options window in GPUI.
 
-Reproduit `ScreenShareOptionsModal.tsx` : ouverture par le bouton partage sans
-démarrer, Annuler qui ne démarre rien (les réglages restent écrits, comme le
-store Zustand de Tauri), réglages avancés repliés puis dépliés, « Démarrer le
-partage », badge « Sans son », ⚙ d'édition puis « Appliquer », et l'entrée du
-menu ⋯ pendant le partage. Deux scénarios, FR et EN.
+Opening with the share button without starting, Cancel that starts nothing (the
+settings stay written), advanced settings folded then unfolded, "Start sharing",
+"No sound" badge, editing gear then "Apply", and the entry of the ⋯ menu during
+the share. Two scenarios, FR and EN.
 """
 import importlib.util
 import json
@@ -27,8 +26,9 @@ DIALOG_KEYS = (
     "share-options-title",
     "share-options-auto-quality",
     "share-options-codec",
-    # Le libellé du codec est relevé à part : c'est lui qui débordait du champ
-    # quand il vivait dans un `flex_none` (bouton `Label`, sans largeur connue).
+    # The label of the codec is recorded apart: it is the one that overflowed
+    # its field when it lived in a `flex_none` (`Label` button, without a known
+    # width).
     "share-options-codec-label",
     "share-options-advanced",
     "share-options-hint",
@@ -61,8 +61,9 @@ def exercise(window, process, log, destination):
                 and inner[1] + inner[3] <= outer[1] + outer[3] + 1)
 
     def snapshot(*names, timeout=8.0):
-        """Image cohérente de la trace : la purge des clés `share-` passe avant
-        leur réécriture, une lecture isolée peut tomber entre les deux."""
+        """Consistent image of the trace: the purge of the `share-` keys comes
+        before they are rewritten, a lone reading may fall between the two.
+        """
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             try:
@@ -88,11 +89,11 @@ def exercise(window, process, log, destination):
         return f.capture(f"share-options-{name}")
 
     f.xdo("windowactivate", "--sync", window)
-    # Le salon de la fixture est en appel : le bouton partage est dans l'en-tête.
+    # The room of the fixture is in a call: the share button is in the header.
     f.wait(lambda: "share-screen" in layout(), "Bouton partage absent de l'en-tête")
     assert not share()["sharing"], "Le partage tourne déjà avant la fenêtre d'options"
 
-    # ── Ouverture : le partage n'a pas démarré ─────────────────────────────
+    # --- Opening: the share has not started ---
     f.click("share-screen")
     data = snapshot("share-options-dialog", *DIALOG_KEYS)
     dialog = data["share-options-dialog"]
@@ -103,16 +104,15 @@ def exercise(window, process, log, destination):
     assert not state["sharing"] and not state["starting"], "Le partage démarre à l'ouverture"
     assert state["confirmed"] == 0, "Démarrer a été compté sans clic"
     assert_absent(ADVANCED_KEYS, "Les plafonds sont visibles sans déplier")
-    # La fenêtre est centrée et plus étroite que le chat, comme la modale Tauri
-    # (360 px, max 92 %).
+    # The window is centred and narrower than the chat (360 px, at most 92 %).
     assert 320 <= dialog[2] <= 380, f"Largeur inattendue : {dialog}"
 
-    # ── Le libellé du codec est coupé dans son champ, pas débordé ──────────
-    # Même défaut que l'ancien select des Paramètres : un libellé posé en
-    # `flex_none` (« Automatique — le meilleur pour tous (matériel d'abord) »)
-    # sortait des deux côtés du champ. Ici le libellé a une largeur connue,
-    # une vraie ellipse avant le chevron, et rien ne doit être peint hors du
-    # champ.
+    # --- The label of the codec is cut in its field, it does not overflow ---
+    #
+    # Same defect as the former select of the Settings: a label set in
+    # `flex_none` came out on both sides of the field. Here the label has a
+    # known width, a real ellipsis before the chevron, and nothing may be
+    # painted outside the field.
     field = data["share-options-codec"]
     label = data["share-options-codec-label"]
     assert contains(field, label), f"Libellé du codec hors du champ : {label} dans {field}"
@@ -122,9 +122,9 @@ def exercise(window, process, log, destination):
     shot = Image.open(capture("codec")).convert("L")
     data = snapshot("share-options-codec", "share-options-codec-label")
     field = data["share-options-codec"]
-    # Les marges de la carte, de part et d'autre du champ, restent unies :
-    # aucun glyphe du libellé n'y est peint. C'est exactement là que le
-    # débordement d'origine se voyait.
+    # The margins of the card, on both sides of the field, stay plain: no glyph
+    # of the label is painted there. That is exactly where the original overflow
+    # showed.
     top, bottom = round(field[1] + 3), round(field[1] + field[3] - 3)
     for x0, x1, side in ((field[0] - 9, field[0] - 2, "gauche"),
                          (field[0] + field[2] + 2, field[0] + field[2] + 9, "droite")):
@@ -135,7 +135,7 @@ def exercise(window, process, log, destination):
             f"({used[-1] - used[0]} niveaux d'écart)")
     capture("auto")
 
-    # ── Qualité automatique -> personnalisée : les plafonds se déplient ────
+    # --- Automatic quality -> custom: the limits unfold ---
     f.click("setting-share-auto-quality")
     f.wait(lambda: prefs()["share_quality_mode"] == "custom",
            "Le passage en qualité personnalisée n'est pas mémorisé")
@@ -148,8 +148,8 @@ def exercise(window, process, log, destination):
     f.click("share-options-framerate-30")
     f.wait(lambda: prefs()["share_framerate"] == 30, "Cadence 30 i/s non mémorisée")
     f.click("share-options-codec")
-    # La liste s'ouvre à la frame suivante : la capture montre les cinq
-    # libellés entiers (le champ, lui, n'en montre qu'un, ellipsé).
+    # The list opens on the next frame: the capture shows the five whole labels
+    # (the field itself only shows one, with an ellipsis).
     time.sleep(.5)
     capture("codec-menu")
     for _ in range(3):
@@ -159,13 +159,13 @@ def exercise(window, process, log, destination):
     time.sleep(.2)
     capture("advanced")
 
-    # ── Fenêtre basse : la molette défile le corps, le pied ne bouge pas ───
+    # --- Low window: the wheel scrolls the body, the footer does not move ---
     geometry = f.xdo("getwindowgeometry", "--shell", window)
     sizes = dict(line.split("=", 1) for line in geometry.splitlines() if "=" in line)
     restore = (int(sizes["WIDTH"]), int(sizes["HEIGHT"]))
 
     def stable(*names, timeout=8.0):
-        """Deux lectures identiques : une frame de défilement bouge encore."""
+        """Two identical readings: a scrolling frame still moves."""
         previous = None
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
@@ -225,7 +225,7 @@ def exercise(window, process, log, destination):
           f"{after['share-options-title'][1]:.0f}, indice {after['share-options-hint']}, "
           f"pied {after['share-options-cancel']} dans {after['share-options-dialog']}",
           flush=True)
-    # Retour en haut : les étapes suivantes retrouvent la fenêtre d'origine.
+    # Back to the top: the next steps find the original window again.
     for _ in range(30):
         f.xdo("click", 4)
         time.sleep(.06)
@@ -235,19 +235,19 @@ def exercise(window, process, log, destination):
     f.xdo("windowsize", "--sync", window, *restore)
     time.sleep(.6)
 
-    # ── Annuler ne démarre rien et ne revient sur rien (parité Tauri) ──────
+    # --- Cancel starts nothing and reverts nothing ---
     f.click("share-options-cancel")
     f.wait(lambda: not share()["open"], "Annuler ne ferme pas la fenêtre")
     assert_absent(("share-options-dialog",), "La fenêtre reste dessinée après Annuler")
     state = share()
     assert state["confirmed"] == 0 and not state["sharing"], "Annuler démarre le partage"
-    # Tauri écrit chaque contrôle dans le store (setters Zustand persistés) :
-    # Annuler ne les annule pas. On reproduit ce comportement.
+    # Each control is written to the preferences at once: Cancel does not undo
+    # them.
     assert prefs()["share_quality_mode"] == "custom", "Annuler défait la qualité choisie"
     assert prefs()["share_resolution"] == 720, "Annuler défait la résolution choisie"
     assert prefs()["share_codec"] == "h264", "Annuler défait le codec choisi"
 
-    # ── Démarrer : le partage part, badge « Sans son » si le son échoue ────
+    # --- Start: the share begins, "No sound" badge if the sound fails ---
     f.click("share-screen")
     f.wait(lambda: share()["open"] and not share()["editing"],
            "La fenêtre ne se rouvre pas par le bouton partage")
@@ -265,7 +265,7 @@ def exercise(window, process, log, destination):
     assert contains(data["header"], data["share-options-gear"]), "⚙ hors de l'en-tête"
     capture("badge")
 
-    # ── ⚙ : la fenêtre se rouvre en édition, avec « Appliquer » ────────────
+    # --- Gear: the window opens again for editing, with "Apply" ---
     f.click("share-options-gear")
     f.wait(lambda: share()["open"] and share()["editing"],
            "⚙ n'ouvre pas la fenêtre en mode Appliquer")
@@ -276,7 +276,7 @@ def exercise(window, process, log, destination):
         "Bouton Appliquer hors de la fenêtre"
     capture("editing")
 
-    # ── Appliquer : le son revient sans relancer le partage ────────────────
+    # --- Apply: the sound comes back without restarting the share ---
     f.click("setting-share-audio")
     f.wait(lambda: prefs()["share_system_audio"] is True, "Le son du partage ne revient pas")
     f.click("share-options-confirm")
@@ -286,14 +286,14 @@ def exercise(window, process, log, destination):
     assert_absent(("share-audio-warning",), "Le badge « Sans son » reste après le retour du son")
     assert share()["confirmed"] == 1, "Appliquer a relancé un démarrage"
 
-    # ── Menu ⋯ : entrée « Options de partage d'écran » pendant le partage ──
+    # --- ⋯ menu: "Screen share options" entry during the share ---
     f.click("room-settings")
     time.sleep(.2)
     f.key("Down")
     f.key("Return")
     f.wait(lambda: share()["open"] and share()["editing"],
            "L'entrée du menu ⋯ n'ouvre pas la fenêtre d'options")
-    # Échap ferme la fenêtre sans rien appliquer.
+    # Escape closes the window without applying anything.
     f.key("Escape")
     f.wait(lambda: not share()["open"], "Échap ne ferme pas la fenêtre d'options")
     assert share()["applied"] == 1, "Échap a appliqué les réglages"

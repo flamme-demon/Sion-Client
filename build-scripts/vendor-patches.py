@@ -1,34 +1,31 @@
 #!/usr/bin/env python3
-"""Dépendances corrigées par Sion : version d'origine + patchs.
+"""Dependencies patched by Sion: original version + patches.
 
-Chaque dossier `vendor/` listé dans `vendor-patches/vendor.toml` est le résultat
-reproductible de la version publiée sur crates.io (empreinte SHA-256 vérifiée)
-et des patchs `vendor-patches/<consommateur>/<crate>/*.patch`, appliqués dans l'ordre. Les
-dossiers `vendor/` ne sont pas suivis par git : les scripts de build (Linux,
-Windows, Android, CI) les génèrent avec `ensure` avant d'appeler cargo. Pour
-corriger une dépendance, on modifie le dossier, on teste, puis `diff` en fait un
-patch.
+Each `vendor/` folder listed in `vendor-patches/vendor.toml` is the reproducible result of the
+version published on crates.io (SHA-256 checked) and of the patches
+`vendor-patches/<consumer>/<crate>/*.patch`, applied in order. The `vendor/` folders are not
+tracked by git: the build scripts (Linux, Windows, Android, CI) generate them with `ensure` before
+calling cargo. To fix a dependency, change the folder, test, then `diff` makes a patch of it.
 
-    python3 build-scripts/vendor-patches.py ensure         # pour les builds : génère ce qui manque
-    python3 build-scripts/vendor-patches.py check          # dossiers == origine + patchs
-    python3 build-scripts/vendor-patches.py apply [CHEMIN] # régénère (fichiers modifiés seuls)
-    python3 build-scripts/vendor-patches.py diff CHEMIN    # écart actuel → nouveau patch
-    python3 build-scripts/vendor-patches.py outdated       # versions plus récentes publiées
-    python3 build-scripts/vendor-patches.py update [CHEMIN] [--version X]
+  python3 build-scripts/vendor-patches.py ensure         # for the builds: generates what is missing
+  python3 build-scripts/vendor-patches.py check          # folders == original + patches
+  python3 build-scripts/vendor-patches.py apply [PATH]   # generates again (changed files only)
+  python3 build-scripts/vendor-patches.py diff PATH      # current difference → new patch
+  python3 build-scripts/vendor-patches.py outdated       # newer published versions
+  python3 build-scripts/vendor-patches.py update [PATH] [--version X]
 
-`update` passe à la dernière version publiée et réapplique les patchs. Si l'un
-d'eux ne s'applique plus, rien n'est modifié : les sources de la nouvelle
-version, avec les morceaux applicables et les `.rej`, sont posées dans
-target/vendor-port/ pour porter le patch, ou le retirer si l'amont a corrigé.
+`update` moves to the last published version and applies the patches again. If one of them no
+longer applies, nothing is changed: the sources of the new version, with the hunks that apply and
+the `.rej` files, are placed in target/vendor-port/ to port the patch, or to remove it if upstream
+fixed the problem.
 
-`apply` n'écrit que les fichiers dont le contenu change : les dates des autres
-sont conservées, cargo ne recompile donc pas ce qui n'a pas bougé.
+`apply` only writes the files whose content changes: the dates of the others are kept, so cargo
+does not compile again what has not moved.
 
-`ensure` lit seulement le tampon `.sion-vendor.json` de chaque dossier : si
-l'entrée du manifeste et les patchs n'ont pas changé depuis la génération, il ne
-touche à rien, même aux fichiers modifiés à la main pendant la mise au point
-d'un patch. Sinon il régénère comme `apply`, après avoir copié dans
-target/vendor-backup/ les fichiers modifiés à la main depuis la génération.
+`ensure` only reads the `.sion-vendor.json` stamp of each folder: if the manifest entry and the
+patches have not changed since the generation, it touches nothing, not even the files changed by
+hand while a patch is being worked out. Otherwise it generates again like `apply`, after copying
+into target/vendor-backup/ the files changed by hand since the generation.
 """
 
 import argparse
@@ -50,8 +47,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 MANIFEST = ROOT / "vendor-patches" / "vendor.toml"
 CACHE = Path(os.environ.get("SION_VENDOR_CACHE", Path.home() / ".cache" / "sion-vendor"))
-# Tampon de génération, dans chaque dossier : empreinte des entrées et SHA-256
-# des fichiers générés. Ignoré par check, apply et diff.
+# Generation stamp, in each folder: fingerprint of the inputs and SHA-256 of the
+# generated files. Ignored by check, apply and diff.
 STAMP = ".sion-vendor.json"
 
 
@@ -61,7 +58,7 @@ def load():
 
 
 def crate_bytes(entry):
-    """Archive .crate d'origine : cache cargo, cache local, sinon crates.io."""
+    """Original .crate archive: cargo cache, local cache, otherwise crates.io."""
     name = f"{entry['name']}-{entry['version']}.crate"
     candidates = list((Path.home() / ".cargo" / "registry" / "cache").glob(f"*/{name}"))
     candidates.append(CACHE / name)
@@ -115,7 +112,7 @@ def patches(entry):
 
 
 def build(entry, destination):
-    """Origine + patchs dans `destination` (vide)."""
+    """Original + patches in `destination` (empty)."""
     extract(entry, destination)
     for patch in patches(entry):
         result = subprocess.run(
@@ -137,8 +134,9 @@ def files(directory):
 
 
 def fingerprint(entry):
-    """Empreinte de ce qui détermine le contenu généré : l'entrée du manifeste
-    et les patchs (fins de ligne normalisées, identique sous Windows)."""
+    """Fingerprint of what determines the generated content: the manifest entry and
+    the patches (normalised line endings, identical on Windows).
+    """
     digest = hashlib.sha256(json.dumps(entry, sort_keys=True).encode())
     for patch in patches(entry):
         digest.update(b"\0" + patch.name.encode() + b"\0")
@@ -205,10 +203,11 @@ def check(entries):
 
 
 def synchronize(entry, keep_hand_edits=False):
-    """Amène le dossier à origine + patchs (fichiers modifiés seuls) et pose le
-    tampon. Avec `keep_hand_edits`, les fichiers qui diffèrent de la dernière
-    génération (ou tous ceux qui diffèrent, sans tampon) sont d'abord copiés
-    dans target/vendor-backup/."""
+    """Brings the folder to original + patches (changed files only) and sets the
+    stamp. With `keep_hand_edits`, the files that differ from the last
+    generation (or all those that differ, without a stamp) are first copied into
+    target/vendor-backup/.
+    """
     target = ROOT / entry["path"]
     stamp = read_stamp(target)
     saved = None
@@ -243,7 +242,7 @@ def apply(entries):
 
 
 def ensure(entries):
-    """Pour les scripts de build : ne lit que les tampons quand rien n'a changé."""
+    """For the build scripts: only reads the stamps when nothing has changed."""
     for entry in entries:
         target = ROOT / entry["path"]
         stamp = read_stamp(target) if target.is_dir() else None
@@ -266,8 +265,8 @@ def diff(entries):
             build(entry, base)
             shutil.copytree(ROOT / entry["path"], Path(temporary) / "b",
                             ignore=shutil.ignore_patterns("target", STAMP))
-            # Préfixes vides : les dossiers `a` et `b` servent de préfixes,
-            # les chemins sont donc ceux attendus par `git apply -p1`.
+            # Empty prefixes: the folders `a` and `b` serve as prefixes, so the
+            # paths are those expected by `git apply -p1`.
             result = subprocess.run(
                 ["git", "diff", "--no-index", "--binary", "--src-prefix=", "--dst-prefix=", "a", "b"],
                 cwd=temporary, capture_output=True, text=True,
@@ -277,7 +276,7 @@ def diff(entries):
 
 
 def index_versions(name):
-    """Versions publiées (non retirées) et leur SHA-256, depuis l'index sparse."""
+    """Published versions (not yanked) and their SHA-256, from the sparse index."""
     lower = name.lower()
     prefix = {1: "1", 2: "2", 3: f"3/{lower[0]}"}.get(len(lower), f"{lower[:2]}/{lower[2:4]}")
     request = urllib.request.Request(f"https://index.crates.io/{prefix}/{lower}",
@@ -313,7 +312,7 @@ def outdated(entries):
 
 
 def set_manifest_version(entry, version, sha256):
-    """Réécrit `version` et `sha256` du seul bloc de cette entrée."""
+    """Rewrites `version` and `sha256` in the block of this entry only."""
     text = MANIFEST.read_text()
     marker = f'path = "{entry["path"]}"'
     start = text.index(marker)
@@ -326,7 +325,7 @@ def set_manifest_version(entry, version, sha256):
 
 
 def port_directory(entry, version):
-    """Patchs appliqués avec `--reject` dans target/vendor-port/ pour aider au portage."""
+    """Patches applied with `--reject` in target/vendor-port/ to help with the port."""
     port = ROOT / "target" / "vendor-port" / f"{entry['name']}-{version}"
     if port.exists():
         shutil.rmtree(port)
@@ -342,8 +341,9 @@ def port_directory(entry, version):
 
 
 def update(entries, version=None, dry_run=False):
-    """Passe chaque dépendance à sa dernière version (ou `version`) et réapplique
-    les patchs. Rien n'est modifié tant qu'un patch ne s'applique pas."""
+    """Moves each dependency to its last version (or `version`) and applies the
+    patches again. Nothing is changed as long as a patch does not apply.
+    """
     status = 0
     for entry in entries:
         if version:

@@ -1,9 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { invalidateSoundCache, resolveBlobUrl } from "./soundboardService";
-
-vi.mock("./moteur", () => ({ moteurRust: () => true }));
 vi.mock("./matrixCore", () => ({ urlMedia: async (mxc: string) => `https://media.test/${mxc}` }));
-vi.mock("./matrixService", () => ({ getMatrixClient: () => null }));
 vi.mock("../stores/useAppStore", () => ({ useAppStore: { getState: () => ({}) } }));
 const creer = vi.fn(), revoquer = vi.fn(), telecharger = vi.fn();
 const ids = new Set<string>();

@@ -1,50 +1,49 @@
-//! Compte-rendu local d'une session de transcription.
+//! Local summary of a transcription session.
 //!
-//! La génération est un effet explicite : elle part au clic, jamais au rendu,
-//! et jamais deux fois pour la même cible. L'id est réservé (`next_request`)
-//! **avant** l'envoi et conservé avec le salon, la session et le compte ; une
-//! réponse qui ne porte pas cet id est ignorée (ou consommée si l'id a été
-//! retiré) pour qu'un résultat, une erreur ou une progression tardive ne se
-//! peigne pas dans une autre session.
+//! The generation is an explicit effect: it leaves at the click, never at the
+//! render, and never twice for the same target. The id is reserved
+//! (`next_request`) **before** the sending and kept with the room, the session
+//! and the account; an answer that does not carry this id is ignored (or
+//! consumed when the id was removed) so that a late result, error or progress
+//! is not painted in another session.
 //!
-//! Chaque session garde son compte-rendu dans un cache mémoire borné, scopé
-//! compte + salon + session : rouvrir le volet ou recliquer « Voir le résumé »
-//! relit le résultat sans nouvelle requête. Seuls une déconnexion, un
-//! changement de compte ou un changement effectif de salon vocal vident ce
-//! cache ; la fermeture du volet n'efface que la requête en vol.
+//! Each session keeps its summary in a bounded memory cache, scoped by account
+//! + room + session: opening the panel or clicking "See the summary" again
+//! reads the result without a new request. Only a sign-out, a change of account
+//! or a real change of voice room empties this cache; closing the panel only
+//! erases the request in flight.
 //!
-//! Le résultat s'ouvre dans un lecteur Markdown dédié, ancré au module,
-//! large (≈ 680 px) et haut (≈ 70 % de la fenêtre), avec son propre
-//! défilement, un titre, Copier, Fermer/Échap et un voile qui bloque les clics
-//! derrière. Seul le vrai texte de `summary_text` est copiable ; le statut de
-//! génération ne l'est jamais.
+//! The result opens in a dedicated Markdown reader, anchored to the module,
+//! wide and high, with its own scroll, a title, Copy, Close/Escape and a veil
+//! that blocks the clicks behind. Only the real text of `summary_text` can be
+//! copied; the generation status never can.
 
 use super::*;
 use crate::ui::transcripts::{legacy_key, localpart, transcript_clock, transcript_date};
 use std::collections::VecDeque;
 
-/// Largeur repère de la modale : le Markdown d'une réunion y tient sans être
-/// comprimé, et la fenêtre la borne.
+/// Reference width of the dialog: the Markdown of a meeting fits in it without
+/// being squeezed, and the window limits it.
 const READER_WIDTH: f32 = 760.;
-/// En dessous, le lecteur reste utilisable mais ne descend pas sous la largeur
-/// d'un volet latéral.
+/// Below it, the reader stays usable but does not go under the width of a side
+/// panel.
 const READER_MIN_WIDTH: f32 = 320.;
-/// Hauteur selon le viewport : une vraie surface de lecture, réellement
-/// allouée (pas un `max_h`), donc son défilement fonctionne.
+/// Height following the viewport: a real reading surface, really allocated (not
+/// a `max_h`), so its scroll works.
 const READER_HEIGHT_RATIO: f32 = 0.80;
-/// Plancher de hauteur du lecteur.
+/// Height floor of the reader.
 const READER_MIN_HEIGHT: f32 = 320.;
-/// Un compte-rendu par session, six sessions récentes au plus pour ce compte.
+/// One summary per session, at most six recent sessions for this account.
 const CACHE_LIMIT: usize = 6;
-/// Un id terminé ou annulé reste consommé un moment : le moteur peut rendre un
-/// `Failed`/`Completed` après coup et il ne doit pas tomber dans le routage
-/// générique (erreur globale, progression d'un overlay).
+/// A finished or cancelled id stays consumed for a while: the engine may return
+/// a `Failed`/`Completed` afterwards and it must not fall into the generic
+/// routing (global error, progress of an overlay).
 const RETIRED_LIMIT: usize = 16;
 
-/// Cible d'une génération : le compte, le salon **de session** (vocal pour le
-/// legacy) et l'identifiant du corpus affiché au moment du clic. `Some("")`
-/// désigne les anciennes lignes sans session ; `None` le Direct sans session
-/// courante. Le salon texte actif n'entre jamais ici.
+/// Target of a generation: the account, the **session** room (voice room for
+/// the legacy) and the identifier of the corpus displayed at the time of the
+/// click. `Some("")` designates the older lines without a session; `None` the
+/// Live view without a current session. The active text room never enters here.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct SummaryTarget {
     pub account: String,
@@ -72,8 +71,8 @@ pub(super) struct SummaryResult {
     pub target: SummaryTarget,
 }
 
-/// Contexte figé au clic, nécessaire à la publication : session legacy ou
-/// non, début de session, bornes du corpus et langue.
+/// Context frozen at the click, needed for the publication: legacy session or
+/// not, start of the session, bounds of the corpus and language.
 #[derive(Clone, Debug)]
 struct SummaryContext {
     target: SummaryTarget,
@@ -91,27 +90,27 @@ struct PublishRequest {
     payload: Value,
 }
 
-/// État du compte-rendu, indépendant de l'onglet et du corpus : une réponse
-/// tardive ne modifie que ce bloc et le rendu décide s'il concerne la session
-/// regardée.
+/// State of the summary, independent of the tab and of the corpus: a late
+/// answer only changes this block and the render decides whether it concerns
+/// the session being looked at.
 #[derive(Default)]
 pub(super) struct TranscriptSummary {
     request: Option<u64>,
     target: Option<SummaryTarget>,
     phase: SummaryPhase,
     percent: u64,
-    /// Étape courante d'un résumé par parties (`summary-stage:2/4`).
+    /// Current step of a summary in parts (`summary-stage:2/4`).
     stage: Option<(u64, u64)>,
     error: Option<(String, SummaryTarget)>,
-    /// Un résultat par cible (compte + salon + session), du plus ancien au
-    /// plus récent, borné. Rouvrir une lecture ne régénère jamais.
+    /// One result per target (account + room + session), from the oldest to the
+    /// most recent, bounded. Opening a reading again never generates anything.
     results: VecDeque<SummaryResult>,
     viewing: bool,
     retired: VecDeque<u64>,
-    /// Contexte du clic (publication éventuelle), effacé avec la cible.
+    /// Context of the click (possible publication), erased with the target.
     context: Option<SummaryContext>,
-    /// Publication en vol dans le salon de session, son erreur et le dernier
-    /// payload (bouton « Réessayer » sans recalcul).
+    /// Publication in flight in the session room, its error and the last
+    /// payload ("Retry" button without computing again).
     publish: Option<PublishRequest>,
     publish_error: Option<(String, SummaryTarget)>,
     publish_payload: Option<(SummaryTarget, Value)>,
@@ -140,10 +139,10 @@ impl TranscriptSummary {
         }
     }
 
-    /// Réserve l'id avant l'envoi. Un second clic pendant le vol est refusé :
-    /// le moteur ne doit pas recevoir deux demandes, ni rendre deux `Failed`.
-    /// Une cible qui possède déjà un compte-rendu n'est jamais recalculée :
-    /// le clic doit rouvrir la lecture, pas relancer le modèle.
+    /// Reserves the id before the sending. A second click during the flight is
+    /// refused: the engine must neither receive two requests nor return two
+    /// `Failed`. A target that already has a summary is never computed again:
+    /// the click must open the reading, not run the model again.
     fn begin(&mut self, id: u64, target: SummaryTarget) -> bool {
         if self.is_busy() || self.has_result(&target) {
             return false;
@@ -164,8 +163,8 @@ impl TranscriptSummary {
         self.context = Some(context);
     }
 
-    /// Réserve l'envoi du résumé dans son salon de session. Un seul envoi en
-    /// vol ; le payload est conservé pour « Réessayer » en cas d'échec.
+    /// Reserves the sending of the summary to its session room. A single
+    /// sending in flight; the payload is kept for "Retry" on a failure.
     fn begin_publish(&mut self, id: u64, target: SummaryTarget, payload: Value) -> bool {
         if self.publish.is_some() {
             return false;
@@ -223,8 +222,8 @@ impl TranscriptSummary {
         Some((target, payload))
     }
 
-    /// Abandon explicite : l'id passe en consommé et l'état en vol est effacé.
-    /// Le dernier résultat reste en mémoire, mais la carte se referme.
+    /// Explicitly given up: the id becomes consumed and the state in flight is
+    /// erased. The last result stays in memory, but the card closes.
     fn cancel(&mut self) -> Option<u64> {
         let id = self.request.take()?;
         self.retire(id);
@@ -234,8 +233,8 @@ impl TranscriptSummary {
         Some(id)
     }
 
-    /// Déconnexion, changement de compte ou changement effectif de salon
-    /// vocal : rien du précédent ne doit survivre, cache compris.
+    /// Sign-out, change of account or real change of voice room: nothing of the
+    /// previous one must survive, cache included.
     fn reset(&mut self) -> Option<u64> {
         let id = self.request.take();
         if let Some(id) = id {
@@ -254,9 +253,9 @@ impl TranscriptSummary {
         id
     }
 
-    /// Fermeture du volet Transcription : la requête en vol est abandonnée,
-    /// mais les compte-rendus déjà obtenus restent en cache pour la
-    /// réouverture. Aucun résultat n'est perdu, aucune requête ne survit.
+    /// Closing of the Transcription panel: the request in flight is given up,
+    /// but the summaries already obtained stay cached for the reopening. No
+    /// result is lost, no request survives.
     fn panel_closed(&mut self) -> Option<u64> {
         let id = self.request.take();
         if let Some(id) = id {
@@ -274,8 +273,8 @@ impl TranscriptSummary {
             .any(|result| result.target == *target)
     }
 
-    /// Enregistre un résultat unique par cible ; les plus anciens sortent quand
-    /// le cache atteint sa borne.
+    /// Stores a single result per target; the oldest ones leave when the cache
+    /// reaches its limit.
     fn store_result(&mut self, result: SummaryResult) {
         self.results
             .retain(|existing| existing.target != result.target);
@@ -285,8 +284,8 @@ impl TranscriptSummary {
         }
     }
 
-    /// Une progression n'est acceptée que pour l'id réservé. Une opération
-    /// inconnue avec notre id est consommée sans changer la phase.
+    /// A progress is only accepted for the reserved id. An unknown operation
+    /// with this id is consumed without changing the phase.
     fn progress(&mut self, id: u64, operation: &str, percent: u64) -> bool {
         if !self.is_current(id) {
             return false;
@@ -306,9 +305,8 @@ impl TranscriptSummary {
             return true;
         }
         self.percent = percent.min(100);
-        // Une phase d'assets terminée rend la main à la génération ; si un
-        // second asset manque, son premier événement rebascule en
-        // téléchargement.
+        // A finished asset phase gives the hand back to the generation; when a
+        // second asset is missing, its first event goes back to the download.
         self.phase = if self.percent >= 100 {
             SummaryPhase::Running
         } else {
@@ -317,8 +315,8 @@ impl TranscriptSummary {
         true
     }
 
-    /// Termine la demande. Le résultat est toujours lié à la cible du clic ;
-    /// `viewing` ne s'ouvre que si la session regardée est encore la sienne.
+    /// Ends the request. The result is always tied to the target of the click;
+    /// `viewing` only opens when the session being looked at is still its own.
     fn complete(
         &mut self,
         id: u64,
@@ -408,17 +406,16 @@ impl TranscriptSummary {
                 .is_some_and(|target| target.matches(account, room, session))
     }
 
-    /// `(téléchargement en cours, pourcentage)` quand une demande est en vol.
-    /// État brut de la progression (téléchargement ?, pourcentage), pour
-    /// les tests d'état.
+    /// `(download in progress, percentage)` when a request is in flight. Raw
+    /// state of the progress, for the state tests.
     #[cfg(test)]
     fn progress_label(&self) -> Option<(bool, u64)> {
         self.request
             .map(|_| (self.phase == SummaryPhase::Downloading, self.percent))
     }
 
-    /// Libellé de la demande en vol : téléchargement des actifs, partie en
-    /// cours d'un long résumé, synthèse finale, ou passe unique.
+    /// Label of the request in flight: download of the assets, current part of
+    /// a long summary, final synthesis, or single pass.
     pub(super) fn progress_text(&self) -> Option<String> {
         self.request?;
         Some(match (self.phase, self.stage) {
@@ -444,7 +441,8 @@ impl TranscriptSummary {
                 .is_some_and(|target| target.matches(account, room, session))
     }
 
-    /// Ouvre la lecture d'un résumé publié, sans génération ni résultat local.
+    /// Opens the reading of a published summary, without a generation nor a
+    /// local result.
     fn open_published(&mut self, target: SummaryTarget) -> bool {
         if !self.viewing || self.target.as_ref() != Some(&target) {
             self.target = Some(target);
@@ -469,9 +467,9 @@ impl TranscriptSummary {
         session: Option<&str>,
     ) -> bool {
         if want {
-            // Ouvrir une lecture n'est possible que pour la cible réellement
-            // affichée, qu'elle vienne d'une requête en vol, d'une erreur ou
-            // du cache. La cible de lecture suit alors cette session.
+            // Opening a reading is only possible for the target really
+            // displayed, whether it comes from a request in flight, an error or
+            // the cache. The reading target then follows this session.
             let scope = SummaryTarget {
                 account: account.to_owned(),
                 room: room.to_owned(),
@@ -504,12 +502,11 @@ impl TranscriptSummary {
 }
 
 impl SionApp {
-    /// Salon vocal et identifiant du corpus réellement affiché. `Some("")`
-    /// désigne le détail des anciennes lignes ; `None` le Direct sans session.
-    /// La liste d'historique (aucun détail ouvert) n'a pas de corpus.
-    /// Salon cible, id de session et caractère legacy du corpus réellement
-    /// affiché. `Some("")` pour les anciennes lignes sans session ; le salon
-    /// d'une réunion v2 est son salon de session (jamais le vocal).
+    /// Target room, session id and legacy nature of the corpus really
+    /// displayed. `Some("")` for the older lines without a session; `None` for
+    /// the Live view without a session. The history list (no open detail) has
+    /// no corpus. The room of a v2 meeting is its session room (never the voice
+    /// room).
     fn transcript_summary_scope(&self) -> Option<(String, Option<String>, bool)> {
         let voice = self.transcript_voice_room()?;
         let viewed = if self.transcript_tab_history {
@@ -543,8 +540,9 @@ impl SionApp {
         }
     }
 
-    /// Bornes du corpus et début de session pour le payload publié. Une
-    /// session v2 prend son début du marqueur lié ; le legacy de son `start`.
+    /// Bounds of the corpus and start of the session for the published payload.
+    /// A v2 session takes its start from the linked marker; the legacy from its
+    /// `start`.
     fn transcript_publish_context(
         &self,
         room: &str,
@@ -588,10 +586,10 @@ impl SionApp {
         (started_at, from_ts, to_ts)
     }
 
-    /// Clic « Résumer » : corpus de la liste affichée, id réservé avant envoi,
-    /// langue de l'interface lue au code courant. Jamais au rendu, et jamais
-    /// sur une session qui possède déjà son compte-rendu : ce clic rouvre la
-    /// lecture, sans requête.
+    /// "Summarise" click: corpus of the displayed list, id reserved before the
+    /// sending, current language of the interface. Never at the render, and
+    /// never on a session that already has its summary: this click opens the
+    /// reading again, without a request.
     pub(super) fn summarize_transcript(&mut self, cx: &mut Context<Self>) {
         if self.transcript_summary.is_busy() {
             self.preview_transcript_summary_state("refused-busy");
@@ -609,7 +607,8 @@ impl SionApp {
             room: room.clone(),
             session: session.clone(),
         };
-        // Un résumé publié existe déjà : le clic l'ouvre, sans régénération.
+        // A published summary already exists: the click opens it, without
+        // generating again.
         let published = self
             .transcript_published_summary(&room, session.as_deref().unwrap_or_default())
             .is_some();
@@ -619,8 +618,8 @@ impl SionApp {
             cx.notify();
             return;
         }
-        // Garde de production, pas seulement de rendu : la cible a déjà un
-        // résultat lié, donc aucune requête ne part et la lecture s'ouvre.
+        // Production guard, not only for the render: the target already has a
+        // linked result, so no request leaves and the reading opens.
         if self
             .transcript_summary
             .linked_result(&account, &room, session.as_deref())
@@ -658,8 +657,8 @@ impl SionApp {
         self.dispatch_transcript_summary(id, target, lines, cx);
     }
 
-    /// Relance explicite après un échec, sur la cible conservée au clic. La
-    /// vue doit toujours montrer cette session, sinon le clic ne fait rien.
+    /// Explicit retry after a failure, on the target kept at the click. The
+    /// view must still show this session, otherwise the click does nothing.
     pub(super) fn transcript_summary_retry(&mut self, cx: &mut Context<Self>) {
         if self.transcript_summary.is_busy() {
             self.preview_transcript_summary_state("refused-busy");
@@ -711,8 +710,8 @@ impl SionApp {
         let _ = target;
         #[cfg(debug_assertions)]
         if self.preview_mode {
-            // Même fichier qu'avant pour le harnais existant (session +
-            // transcript), enrichi de l'id et de la cible corrélée.
+            // File for the harness (session + transcript), with the id and the
+            // matched target.
             let _ = crate::config::private_write(
                 &self
                     .backend
@@ -721,9 +720,9 @@ impl SionApp {
                 json!({
                     "action": "dispatch",
                     "request": id,
-                    "room": target.room.clone(),
-                    "session": target.session.clone(),
-                    "account": target.account.clone(),
+                    "room": target.room,
+                    "session": target.session,
+                    "account": target.account,
                     "lang": lang,
                     "lines": lines.len(),
                     "transcript": transcript,
@@ -743,11 +742,9 @@ impl SionApp {
         cx.notify();
     }
 
-    /// Interception avant le routage générique : une réponse corrélée à l'id
-    /// réservé ne doit jamais écrire dans `self.error` ni dans un overlay.
-    /// Après une génération locale réussie d'une session v2, publie le résumé
-    /// dans son salon de session. Le legacy reste local : aucun événement
-    /// n'est jamais envoyé dans le salon vocal pour une ancienne session.
+    /// After a successful local generation of a v2 session, publishes the
+    /// summary in its session room. The legacy stays local: no event is ever
+    /// sent to the voice room for an older session.
     fn publish_transcript_summary_text(&mut self, text: &str, cx: &mut Context<Self>) {
         let Some(context) = self.transcript_summary.context.clone() else {
             return;
@@ -787,14 +784,7 @@ impl SionApp {
     }
 
     fn transcript_joined_at(&self) -> Option<i64> {
-        #[cfg(feature = "native-voice")]
-        {
-            self.voice.transcript_joined_at
-        }
-        #[cfg(not(feature = "native-voice"))]
-        {
-            None
-        }
+        self.voice.transcript_joined_at
     }
 
     fn dispatch_summary_publish(
@@ -836,9 +826,9 @@ impl SionApp {
         cx.notify();
     }
 
-    /// Réponse corrélée de l'envoi : succès (le résumé publié devient
-    /// immédiatement lisible, sans attendre l'écho) ou échec (le résultat
-    /// local reste lisible, « Réessayer » republie le même payload).
+    /// Matched answer of the sending: success (the published summary can be
+    /// read at once, without waiting for the echo) or failure (the local result
+    /// stays readable, "Retry" publishes the same payload again).
     pub(super) fn transcript_summary_published(
         &mut self,
         request: u64,
@@ -878,8 +868,8 @@ impl SionApp {
         }
     }
 
-    /// « Réessayer » sous le résumé : republie le payload conservé, sans
-    /// relancer le modèle et sans perdre le résultat local.
+    /// "Retry" under the summary: publishes the kept payload again, without
+    /// running the model and without losing the local result.
     pub(super) fn transcript_summary_republish(&mut self, cx: &mut Context<Self>) {
         let (account, room, session) = self.transcript_summary_parts();
         if self
@@ -940,8 +930,8 @@ impl SionApp {
                     session.as_deref(),
                 );
                 if finished {
-                    // Publication dans le salon de session (jamais le vocal,
-                    // jamais `m.room.message`) ; le legacy reste local.
+                    // Publication in the session room (never the voice room,
+                    // never `m.room.message`); the legacy stays local.
                     self.publish_transcript_summary_text(&text, cx);
                 }
                 self.preview_transcript_summary_state("completed");
@@ -1008,7 +998,7 @@ impl SionApp {
         }
     }
 
-    /// La carte n'existe que dans le module Transcription visible.
+    /// The card only exists in the visible Transcription module.
     fn transcript_summary_panel_visible(&self) -> bool {
         self.preferences
             .panels
@@ -1016,7 +1006,7 @@ impl SionApp {
             .any(|panel| panel == "transcription")
     }
 
-    /// La carte est-elle visible pour la session regardée ? Sert à Échap.
+    /// Is the card visible for the session being looked at? Used by Escape.
     pub(super) fn transcript_summary_open(&self) -> bool {
         if !self.transcript_summary.active() || !self.transcript_summary_panel_visible() {
             return false;
@@ -1026,8 +1016,8 @@ impl SionApp {
             .is_open_for(&account, &room, session.as_deref())
     }
 
-    /// Ne copie que le résultat réel de la session affichée ; un statut, une
-    /// erreur ou le placeholder de génération n'atteint jamais le presse-papier.
+    /// Only copies the real result of the displayed session; a status, an error
+    /// or the generation placeholder never reaches the clipboard.
     pub(super) fn transcript_summary_copy(&mut self, cx: &mut Context<Self>) {
         let (account, room, session) = self.transcript_summary_parts();
         let text = self
@@ -1064,7 +1054,7 @@ impl SionApp {
         cx.notify();
     }
 
-    /// Déconnexion ou changement effectif de salon vocal.
+    /// Sign-out or real change of voice room.
     pub(super) fn transcript_summary_reset(&mut self) {
         if let Some(id) = self.transcript_summary.reset() {
             self.dispatch_transcript_summary_cancel(id);
@@ -1072,9 +1062,9 @@ impl SionApp {
         self.preview_transcript_summary_state("reset");
     }
 
-    /// Fermeture du volet Transcription : la génération en vol est annulée,
-    /// les compte-rendus déjà obtenus restent en cache et reviennent à la
-    /// réouverture du volet (une lecture ne régénère jamais).
+    /// Closing of the Transcription panel: the generation in flight is
+    /// cancelled, the summaries already obtained stay cached and come back when
+    /// the panel opens again (a reading never generates anything).
     pub(super) fn transcript_summary_panel_closed(&mut self) {
         if let Some(id) = self.transcript_summary.panel_closed() {
             self.dispatch_transcript_summary_cancel(id);
@@ -1094,14 +1084,14 @@ impl SionApp {
         });
     }
 
-    /// Sonde de harnais : état corrélé, sans exposer le transcript complet.
+    /// Harness probe: matched state, without exposing the complete transcript.
     #[cfg(debug_assertions)]
     fn preview_transcript_summary_state(&self, action: &str) {
         if !self.preview_mode {
             return;
         }
-        // Le résultat lu est celui de la cible courante (celle de la dernière
-        // requête ou de la lecture ouverte), jamais le plus récent du cache.
+        // The result read is that of the current target (the one of the last
+        // request or of the open reading), never the most recent of the cache.
         let current = self.transcript_summary.target.as_ref().and_then(|target| {
             self.transcript_summary
                 .results
@@ -1143,9 +1133,9 @@ impl SionApp {
     #[cfg(not(debug_assertions))]
     fn preview_transcript_summary_state(&self, _action: &str) {}
 
-    /// Carte ancrée au module, peinte à la racine (la bande de 100 px et le
-    /// scroller de la colonne d'outils la rogneraient sinon). Elle ne remplace
-    /// ni l'onglet Direct ni l'Historique.
+    /// Card anchored to the module, painted at the root (the 100 px strip and
+    /// the scroller of the tool column would crop it otherwise). It replaces
+    /// neither the Live tab nor the History.
     pub(super) fn render_transcript_summary(
         &mut self,
         window: &mut Window,
@@ -1155,14 +1145,14 @@ impl SionApp {
             self.forget_preview_bounds("transcript-summary-");
             return div().into_any_element();
         }
-        // Module replié (disposition ou panneau fermé) : la carte ne flotte
-        // pas sur le chat.
+        // Folded module (layout or closed panel): the card does not float over
+        // the chat.
         if !self.transcript_summary_panel_visible() {
             self.forget_preview_bounds("transcript-summary-");
             return div().into_any_element();
         }
-        // Une modale ou les Paramètres ouverts passent devant : la carte ne
-        // doit pas flotter au-dessus d'une autre surface.
+        // An open dialog or the Settings go in front: the card must not float
+        // above another surface.
         if self.overlay.is_some() || self.image_gallery.is_some() {
             self.forget_preview_bounds("transcript-summary-");
             return div().into_any_element();
@@ -1185,20 +1175,18 @@ impl SionApp {
         let viewport = window.viewport_size();
         let view_width = f32::from(viewport.width);
         let view_height = f32::from(viewport.height);
-        // Surface de lecture réelle : largeur repère bornée par la fenêtre,
-        // hauteur allouée (pas un maximum) sur ~70 % du viewport.
-        // Vraie modale : centrée sur un voile assombri, comme les autres
-        // dialogues de l'app (plus une carte collée au volet qui chevauchait
-        // le chat et le module).
+        // Real reading surface: reference width limited by the window,
+        // allocated height (not a maximum). Real dialog: centred on a darkened
+        // veil, like the other dialogs.
         let width = READER_WIDTH
             .min((view_width - 64.).max(240.))
             .max(READER_MIN_WIDTH.min((view_width - 32.).max(240.)));
         let max_height = (view_height - 32.).max(240.);
         let height = (view_height * READER_HEIGHT_RATIO).clamp(READER_MIN_HEIGHT.min(max_height), max_height);
-        // Sous-titre : date et plage horaire de la session résumée.
+        // Subtitle: date and time range of the summarised session.
         let range = self.transcript_voice_room().and_then(|voice_room| {
-            // Historique : la clé est celle de la session ouverte ; Direct :
-            // le salon de session, ou la clé legacy de la session v1.
+            // History: the key is that of the open session; Live: the session
+            // room, or the legacy key of the v1 session.
             let key = if self.transcript_tab_history {
                 self.transcript_viewed.clone()?
             } else if _legacy {
@@ -1232,8 +1220,8 @@ impl SionApp {
             .transcript_summary
             .linked_error(&account, &room, session.as_deref())
             .map(str::to_owned);
-        // Sondes conditionnelles : un rectangle ne doit pas survivre au
-        // contrôle qu'il décrivait.
+        // Conditional probes: a rectangle must not outlive the control that it
+        // described.
         if !linked {
             self.forget_preview_bounds("transcript-summary-copy");
             self.forget_preview_bounds("transcript-summary-markdown");
@@ -1283,29 +1271,12 @@ impl SionApp {
             .border_color(p.outline_variant)
             .child(title);
         let close_tip = if busy {
-            t("transcript.cancel")
+            t("common.cancel")
         } else {
-            t("chat.close")
+            t("common.close")
         };
         header = header.child(
-            self.bare_control(
-                "transcript-summary-close",
-                UiAction::TranscriptSummaryClose,
-                cx,
-            )
-            .w(px(28.))
-            .h(px(28.))
-            .rounded(px(7.))
-            .flex()
-            .items_center()
-            .justify_center()
-            .text_color(p.muted)
-            .hover(|style| style.bg(p.highest))
-            .tooltip(move |window, cx| {
-                gpui_component::tooltip::Tooltip::new(close_tip).build(window, cx)
-            })
-            .child(Icon::new(IconName::X).size(px(15.)))
-            .child(self.record_bounds("transcript-summary-close")),
+            self.card_close("transcript-summary-close", UiAction::TranscriptSummaryClose, close_tip, cx),
         );
 
         let body = if let Some(label) = self.transcript_summary.progress_text().filter(|_| busy) {
@@ -1336,7 +1307,7 @@ impl SionApp {
                 .text_size(px(12.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .hover(|style| style.bg(p.high))
-                .child(t("gpui.ui.voice_reference_retry"))
+                .child(t("common.retry"))
                 .child(self.record_bounds("transcript-summary-retry"));
             div()
                 .flex_1()
@@ -1363,8 +1334,8 @@ impl SionApp {
                     .map(|result| (result.text.clone(), None))
             })
         {
-            // `flex_1` + `min_h_0` : la zone reçoit la hauteur réelle du
-            // lecteur et défile ; un `max_h` ne l'allouait pas.
+            // `flex_1` + `min_h_0`: the area receives the real height of the
+            // reader and scrolls; a `max_h` would not allocate it.
             let mut area = div()
                 .id("transcript-summary-scroll")
                 .flex_1()
@@ -1426,7 +1397,7 @@ impl SionApp {
             div().flex_1().min_h_0().into_any_element()
         };
 
-        // Pied : actions de la lecture, à droite comme dans les autres modales.
+        // Footer: actions of the reading, on the right as in the other dialogs.
         let footer_button = |id: &'static str, label: &'static str, action: UiAction, cx: &mut Context<Self>| {
             self.bare_control(id, action, cx)
                 .relative()
@@ -1477,14 +1448,14 @@ impl SionApp {
         }
         footer = footer.child(footer_button(
             "transcript-summary-dismiss",
-            if busy { t("transcript.cancel") } else { t("chat.close") },
+            if busy { t("common.cancel") } else { t("common.close") },
             UiAction::TranscriptSummaryClose,
             cx,
         ));
 
-        // Position absolue calculée plutôt qu'un centrage flex : un enfant
-        // flex est d'abord mesuré à sa largeur minimale, et GPUI peut garder
-        // cette mesure (les puces Markdown s'affichaient vides).
+        // Computed absolute position rather than a flex centring: a flex child
+        // is first measured at its minimum width, and GPUI may keep this
+        // measure (the Markdown bullets would show empty).
         let left = ((view_width - width) / 2.).max(8.);
         let top = ((view_height - height) / 2.).max(8.);
         self.modal_backdrop(
@@ -1512,7 +1483,7 @@ impl SionApp {
                 .bg(p.card)
                 .shadow_lg()
                 .overflow_hidden()
-                // Un clic dans la modale ne doit pas atteindre le voile qui ferme.
+                // A click in the dialog must not reach the veil that closes it.
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(self.record_bounds("transcript-summary-card"))
                 .child(header)
@@ -1550,20 +1521,20 @@ mod tests {
     fn stage_progress_moves_only_the_owned_request() {
         let mut state = TranscriptSummary::default();
         assert!(state.begin(7, target("@a", "!v", Some("s1"))));
-        // Une étape d'une autre demande (ancienne ou concurrente) n'est pas
-        // consommée et ne change rien.
+        // A step of another request (older or concurrent) is not consumed and
+        // changes nothing.
         assert!(!state.progress(8, "summary-stage:2/4", 0));
         assert_eq!(state.stage, None);
         assert!(state.progress(7, "summary-stage:2/4", 0));
         assert_eq!(state.stage, Some((2, 4)));
         assert_eq!(state.progress_label(), Some((false, 0)));
-        // Une étape malformée ou hors bornes est avalée sans effet.
+        // A malformed or out of range step is swallowed without an effect.
         assert!(state.progress(7, "summary-stage:5/4", 0));
         assert!(state.progress(7, "summary-stage:x/4", 0));
         assert_eq!(state.stage, Some((2, 4)));
         assert!(state.progress(7, "summary-stage:4/4", 0));
         assert_eq!(state.stage, Some((4, 4)));
-        // Une nouvelle demande repart sans l'étape de la précédente.
+        // A new request starts without the step of the previous one.
         state.cancel();
         assert!(state.begin(9, target("@a", "!v", Some("s2"))));
         assert_eq!(state.stage, None);
@@ -1675,11 +1646,11 @@ mod tests {
         let scope = target("@a", "!v", Some("s1"));
         assert!(state.begin(7, scope.clone()));
         assert!(state.complete(7, "## Compte-rendu".into(), "@a", "!v", Some("s1")));
-        // Même cible : aucune nouvelle réservation, même avec un nouvel id.
-        assert!(!state.begin(8, scope.clone()));
+        // Same target: no new reservation, even with a new id.
+        assert!(!state.begin(8, scope));
         assert!(!state.is_busy());
         assert_eq!(state.linked_text("@a", "!v", Some("s1")), Some("## Compte-rendu"));
-        // Une autre session reste générable.
+        // Another session can still be generated.
         assert!(state.begin(9, target("@a", "!v", Some("s2"))));
     }
 
@@ -1688,11 +1659,11 @@ mod tests {
         let mut state = TranscriptSummary::default();
         assert!(state.begin(7, target("@a", "!v", Some("s1"))));
         assert!(state.complete(7, "résultat".into(), "@a", "!v", Some("s1")));
-        // Le volet se ferme : la requête en vol tombe, le résultat reste.
+        // The panel closes: the request in flight falls, the result stays.
         assert_eq!(state.panel_closed(), None);
         assert!(!state.viewing);
         assert_eq!(state.linked_text("@a", "!v", Some("s1")), Some("résultat"));
-        // Réouverture du même résultat, sans requête ni recalcul.
+        // Same result opened again, without a request nor a computation.
         assert!(state.set_viewing(true, "@a", "!v", Some("s1")));
         assert!(state.is_open_for("@a", "!v", Some("s1")));
         assert!(state.linked_result("@a", "!v", Some("s1")).is_some());
@@ -1706,7 +1677,7 @@ mod tests {
         assert_eq!(state.panel_closed(), Some(7));
         assert!(state.is_retired(7));
         assert!(!state.is_busy());
-        // La réponse tardive de cet id est consommée sans peindre d'erreur.
+        // The late answer of this id is consumed without painting an error.
         assert!(!state.complete(7, "tardif".into(), "@a", "!v", Some("s1")));
         assert!(state.linked_result("@a", "!v", Some("s1")).is_none());
     }
@@ -1729,11 +1700,12 @@ mod tests {
         assert_eq!(state.results.len(), 6);
         assert!(state.linked_result("@a", "!v", Some("s0")).is_none());
         assert!(state.linked_result("@a", "!v", Some("s7")).is_some());
-        // Une autre session du même salon n'hérite jamais du résultat voisin.
+        // Another session of the same room never inherits the neighbouring
+        // result.
         assert!(state.linked_result("@a", "!v", Some("inconnue")).is_none());
         assert!(state.linked_result("@b", "!v", Some("s7")).is_none());
         assert!(state.linked_result("@a", "!autre", Some("s7")).is_none());
-        // Déconnexion ou changement de compte : rien ne survit.
+        // Sign-out or change of account: nothing survives.
         assert_eq!(state.reset(), None);
         assert!(state.linked_result("@a", "!v", Some("s7")).is_none());
         assert_eq!(state.results.len(), 0);
@@ -1744,10 +1716,10 @@ mod tests {
         let mut state = TranscriptSummary::default();
         assert!(state.begin(7, target("@a", "!v", Some("passée"))));
         assert!(state.complete(7, "résultat".into(), "@a", "!v", Some("passée")));
-        // Direct = session courante (`None`) : ni ouverture ni résultat.
+        // Live = current session (`None`): neither an opening nor a result.
         assert!(!state.set_viewing(true, "@a", "!v", None));
         assert!(state.linked_result("@a", "!v", None).is_none());
-        // Le détail historique de cette session le retrouve.
+        // The history detail of this session finds it again.
         assert!(state.set_viewing(true, "@a", "!v", Some("passée")));
     }
 
@@ -1758,7 +1730,8 @@ mod tests {
         assert!(state.complete(7, "un".into(), "@a", "!v", Some("s1")));
         assert!(state.begin(8, target("@a", "!v", Some("s2"))));
         assert!(state.complete(8, "deux".into(), "@a", "!v", Some("s2")));
-        // Après avoir fermé s2, rouvrir s1 reste possible et ne mélange rien.
+        // After s2 was closed, opening s1 again stays possible and mixes
+        // nothing.
         assert!(state.set_viewing(false, "@a", "!v", Some("s2")));
         assert!(state.set_viewing(true, "@a", "!v", Some("s1")));
         assert!(state.is_open_for("@a", "!v", Some("s1")));
@@ -1776,8 +1749,8 @@ mod tests {
         assert!(live.matches("@a", "!v", None));
         assert!(!live.matches("@a", "!v", Some("")));
 
-        // Une relance depuis le détail « anciennes lignes » garde l'id vide :
-        // elle ne doit pas se transformer en Direct sans session.
+        // A retry from the "older lines" detail keeps the empty id: it must not
+        // turn into a Live view without a session.
         let mut state = TranscriptSummary::default();
         assert!(state.begin(9, legacy));
         assert!(state.fail(9, "échec".into()));

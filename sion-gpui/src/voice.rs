@@ -31,9 +31,10 @@ use std::{
     time::{Duration, Instant},
 };
 
+use crate::publish_options::{camera_publish_options, mic_publish_options};
 use crate::screenshare_options::{
-    ScreenShareConfig, camera_publish_options, fit_screenshare_dimensions, mic_publish_options,
-    resolve_share_codec, screenshare_config, screenshare_publish_options_for,
+    ScreenShareConfig, fit_screenshare_dimensions, resolve_share_codec, screenshare_config,
+    screenshare_publish_options_for,
 };
 use crate::video_budget::{
     FrameClass, PendingFrames, StreamInfo, SubscriptionCommand, VideoAdmission,
@@ -49,76 +50,76 @@ pub struct VoiceSnapshot {
     pub room: Option<String>,
     pub connecting: bool,
     pub reconnecting: bool,
-    /// Reprise automatique du salon perdu : `attempt == 0` avant le premier
-    /// essai, puis le numéro du dernier essai programmé. `None` hors reprise.
+    /// Automatic resumption of the lost room: `attempt == 0` before the first
+    /// attempt, then the number of the last scheduled one. `None` outside a
+    /// resumption.
     pub reprise: Option<RepriseVocale>,
-    /// Session LiveKit réellement établie : `participants` fait foi pour la
-    /// liste des occupants (il est rempli par `RoomEvent::Connected`).
+    /// LiveKit session really established: `participants` is authoritative for
+    /// the list of the people present (it is filled by `RoomEvent::Connected`).
     pub connected: bool,
-    /// Identité LiveKit exacte de notre appareil (`@user:serveur:APPAREIL`),
-    /// posée à la connexion et effacée à la déconnexion. Elle distingue la
-    /// ligne locale de celle d'un autre appareil du même compte ; `None` hors
-    /// session ou pendant une jonction, où la liste Matrix agrégée reste la
-    /// seule source.
+    /// Exact LiveKit identity of this device (`@user:server:DEVICE`), set at
+    /// the connection and erased at the disconnection. It tells the local line
+    /// from that of another device of the same account; `None` outside a
+    /// session or while joining, when the aggregated Matrix list stays the only
+    /// source.
     pub local_identity: Option<String>,
     pub muted: bool,
     pub deafened: bool,
     pub sharing: bool,
-    /// Capture d'écran en préparation : le sélecteur système peut durer, l'UI
-    /// montre « démarrage… » et un second clic annule.
+    /// Screen capture being prepared: the system picker may take long, the UI
+    /// shows "starting…" and a second click cancels.
     pub share_starting: bool,
-    /// Le son du partage était demandé mais sa piste n'a pas pu être publiée
-    /// (plateforme sans capture système, piste refusée). L'en-tête affiche
-    /// alors le badge « Sans son » de Tauri pendant le partage.
+    /// The sound of the share was requested but its track could not be
+    /// published (platform without a system capture, refused track). The header
+    /// then shows the "No sound" badge during the share.
     pub share_audio_missing: bool,
     pub camera: bool,
-    /// État identifiable de la tentative caméra : phase, périphérique, jeton
-    /// de tentative et erreur. `camera` reste le seul indicateur « publiée ».
-    /// Contrat JSON : `CameraStatus::json` (camelCase, même forme que Tauri).
+    /// Identifiable state of the camera attempt: phase, device, attempt token
+    /// and error. `camera` stays the only "published" indicator. JSON contract:
+    /// `CameraStatus::json` (camelCase).
     pub camera_state: crate::camera_state::CameraStatus,
     pub participants: Vec<String>,
-    /// Participants dont le client a annoncé l'AFK (`sion-afk`), en identités
-    /// LiveKit. Sert au badge et au silence des indicateurs de parole ; ne
-    /// touche jamais à la vidéo ni aux pistes publiées.
+    /// Participants whose client announced the AFK state (`sion-afk`), as
+    /// LiveKit identities. Serves the badge and the silence of the speech
+    /// indicators; never touches the video nor the published tracks.
     pub afk: Vec<String>,
     pub speakers: Vec<String>,
     pub local_speaking: bool,
     pub transcription_armed: bool,
     pub transcribing: bool,
     pub armed_peers: Vec<String>,
-    /// Lien v2 actif du salon vocal courant et état de notre participation
-    /// (plan 3.4 / 4.2) : sert à la bannière « En attente » et à l'heure de
-    /// jonction. `None` hors session v2 liée.
+    /// Active v2 link of the current voice room and state of the user's
+    /// participation: serves the "Waiting" banner and the joining time. `None`
+    /// outside a linked v2 session.
     pub transcript_link: Option<crate::transcription::LinkedSession>,
-    /// Sommes-nous membre (`join`) du salon de session lié ?
+    /// Is the user a member (`join`) of the linked session room?
     pub transcript_member: bool,
-    /// Demande de join publiée, en attente d'un participant.
+    /// Request to join published, waiting for a participant.
     pub transcript_waiting: bool,
-    /// Les trois réémissions sont épuisées : l'UI propose « Redemander ».
+    /// The three retransmissions are used up: the UI offers "Ask again".
     pub transcript_wait_retry: bool,
-    /// Heure locale de notre jonction au salon de session (plan 4.2.6).
+    /// Local time of the joining of the session room.
     pub transcript_joined_at: Option<i64>,
-    /// Badge « son en cours » de chaque participant, en identités LiveKit
-    /// (suffixe d'appareil possible) : emoji du son Soundboard ou 🎬 d'un
-    /// mème, et échéance monotone. Miroir de `playingSoundEmoji` /
-    /// `badge_deadline_ms` de Tauri (`voice_native.rs`), vidé au changement
-    /// de salon et à la déconnexion.
+    /// "Sound in progress" badge of each participant, as LiveKit identities
+    /// (device suffix possible): emoji of the soundboard sound or 🎬 of a meme,
+    /// and monotonic deadline. Emptied at a change of room and at the
+    /// disconnection.
     pub sound_badges: Vec<SoundBadge>,
-    /// Catalogue vidéo distant publié, y compris les flux suspendus par le
-    /// budget d'images (`receiving == false`). Jamais l'aperçu privé ni un
-    /// flux local ; un flux retiré ou une caméra muette n'y figure pas.
+    /// Published remote video catalogue, including the streams suspended by the
+    /// picture budget (`receiving == false`). Never the private preview nor a
+    /// local stream; a removed stream or a muted camera is not in it.
     pub video_streams: Vec<StreamInfo>,
 }
 
-/// Reprise vocale automatique exposée à l'UI (contrat stable).
+/// Automatic voice resumption exposed to the UI (stable contract).
 #[derive(Clone, Debug, PartialEq)]
 pub struct RepriseVocale {
     pub room: String,
     pub attempt: u32,
 }
 
-/// Un badge de lecture attaché à une identité LiveKit. L'échéance ne recule
-/// jamais : un son tardif allonge le badge, il ne le raccourcit pas.
+/// A playback badge tied to a LiveKit identity. The deadline never goes back: a
+/// late sound extends the badge, it does not shorten it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SoundBadge {
     pub identity: String,
@@ -126,16 +127,14 @@ pub struct SoundBadge {
     pub until: Instant,
 }
 
-/// Repli quand la durée n'est pas connue (sonde en échec, métadonnée
-/// absente) — `BADGE_DEFAULT_MS` de `voice_native.rs`.
+/// Fallback when the duration is unknown (failed probe, missing metadata).
 const BADGE_DEFAULT_MS: u64 = 3_000;
-/// Plafond de sécurité d'un badge, comme `BADGE_MAX_MS` côté Tauri.
+/// Safety limit of a badge.
 const BADGE_MAX_MS: u64 = 60_000;
-/// Un mème n'annonce jamais plus de dix secondes (`MEME_DUREE_MAX_MS`).
+/// A meme never announces more than ten seconds (`MEME_DUREE_MAX_MS`).
 const MEME_BADGE_MAX_MS: u64 = 10_000;
 
-/// Même normalisation que `sane_badge_ms` (Tauri) et
-/// `resolveBadgeDurationMs` : 0 ou absente → 3 s, au-delà de 60 s → 60 s.
+/// Normalisation: 0 or missing → 3 s, beyond 60 s → 60 s.
 fn sane_badge_ms(raw: u64) -> u64 {
     if raw == 0 {
         BADGE_DEFAULT_MS
@@ -144,10 +143,9 @@ fn sane_badge_ms(raw: u64) -> u64 {
     }
 }
 
-/// Durée annoncée par un son : la mesure du PCM réellement mis en lecture
-/// quand elle existe, sinon la métadonnée du board — puis normalisation
-/// (`resolveBadgeDurationMs`). Un mème garde son propre plafond et n'emprunte
-/// pas ce chemin.
+/// Duration announced by a sound: the measure of the PCM really played when it
+/// exists, otherwise the metadata of the board — then normalised. A meme keeps
+/// its own limit and does not take this path.
 fn announced_sound_badge_ms(measured: Option<u64>, metadata: u64) -> u64 {
     sane_badge_ms(match measured {
         Some(measured) if measured > 0 => measured,
@@ -155,16 +153,16 @@ fn announced_sound_badge_ms(measured: Option<u64>, metadata: u64) -> u64 {
     })
 }
 
-/// Échéance proposée par un nouveau son, sans jamais raccourcir celle d'un
-/// son encore en cours (Tauri : `badge_deadline_ms.max(now + duration)`).
+/// Deadline suggested by a new sound, without ever shortening that of a sound
+/// still in progress.
 fn badge_deadline(now: Instant, current: Option<Instant>, duration_ms: u64) -> Instant {
     let proposed = now + Duration::from_millis(sane_badge_ms(duration_ms));
     current.map_or(proposed, |current| current.max(proposed))
 }
 
-/// Pose ou prolonge le badge d'une identité. Rend vrai quand l'échéance a
-/// bougé (ou que le badge est nouveau), c'est-à-dire quand une expiration
-/// doit être réarmée. L'emoji suit le dernier son, comme `apply_soundboard_badge`.
+/// Sets or extends the badge of an identity. Returns true when the deadline moved
+/// (or when the badge is new), that is when an expiry must be armed again. The
+/// emoji follows the last sound.
 fn apply_sound_badge(
     badges: &mut Vec<SoundBadge>,
     identity: &str,
@@ -188,24 +186,24 @@ fn apply_sound_badge(
     }
 }
 
-/// Retire le badge d'une identité s'il est arrivé à échéance. Un minuteur
-/// ancien qui se réveille après une prolongation ne retire donc rien.
+/// Removes the badge of an identity when it reached its deadline. An old timer
+/// that wakes up after an extension therefore removes nothing.
 fn expire_sound_badge(badges: &mut Vec<SoundBadge>, identity: &str, now: Instant) -> bool {
     let before = badges.len();
     badges.retain(|badge| !(badge.identity == identity && badge.until <= now));
     badges.len() != before
 }
 
-/// Nouvelle session ou fin d'appel : aucun badge ne survit au changement de
-/// salon, quelle que soit l'échéance qui restait.
+/// New session or end of the call: no badge survives the change of room,
+/// whatever the deadline that was left.
 fn reset_sound_badges(state: &mut VoiceSnapshot) {
     state.sound_badges.clear();
 }
 
-/// Emoji du badge visible pour un user id Matrix. Une identité LiveKit peut
-/// porter un suffixe d'appareil (`@u:serveur:APPAREIL`) : la comparaison se
-/// fait sur l'id réduit. Deux appareils du même compte : le badge qui vit le
-/// plus longtemps gagne, jamais un badge expiré.
+/// Emoji of the visible badge for a Matrix user id. A LiveKit identity may
+/// carry a device suffix (`@u:server:DEVICE`): the comparison uses the reduced
+/// id. Two devices of the same account: the badge that lives the longest wins,
+/// never an expired one.
 fn badge_emoji_at<'a>(badges: &'a [SoundBadge], user_id: &str, now: Instant) -> Option<&'a str> {
     badges
         .iter()
@@ -215,14 +213,15 @@ fn badge_emoji_at<'a>(badges: &'a [SoundBadge], user_id: &str, now: Instant) -> 
 }
 
 impl VoiceSnapshot {
-    /// Emoji du son en cours pour ce participant, s'il est encore valide.
+    /// Emoji of the sound in progress for this participant, when it is still
+    /// valid.
     pub fn sound_emoji(&self, user_id: &str) -> Option<&str> {
         badge_emoji_at(&self.sound_badges, user_id, Instant::now())
     }
 
-    /// Emoji du son en cours pour l'identité LiveKit exacte d'une ligne
-    /// d'appareil. Deux appareils du même compte ne portent jamais le badge
-    /// l'un de l'autre ; `sound_emoji` reste la lecture agrégée hors appel.
+    /// Emoji of the sound in progress for the exact LiveKit identity of a
+    /// device line. Two devices of the same account never carry the badge of
+    /// each other; `sound_emoji` stays the aggregated reading outside a call.
     pub fn sound_emoji_exact(&self, identity: &str) -> Option<&str> {
         self.sound_badges
             .iter()
@@ -233,27 +232,27 @@ impl VoiceSnapshot {
 }
 
 pub enum VoiceEvent {
-    State(VoiceSnapshot),
+    State(Box<VoiceSnapshot>),
     Frames,
     RemoveVideo(String),
-    /// Flux distant toujours publié mais suspendu par le budget d'images :
-    /// l'UI retire ses pixels (y compris PiP) et garde son entrée et son choix.
-    /// `RemoveVideo` reste réservé à une fin réelle ou à une caméra muette.
+    /// Remote stream still published but suspended by the picture budget: the
+    /// UI removes its pixels (PiP included) and keeps its entry and its choice.
+    /// `RemoveVideo` stays reserved to a real end or to a muted camera.
     VideoSuspended(String),
     Devices(Value),
-    /// Caméras disponibles (requête dédiée, sans dépendre de l'audio).
+    /// Available cameras (dedicated request, independent of the audio).
     CameraDevices(Vec<crate::camera::CameraDevice>),
-    /// Configuration d'effets réellement appliquée par le moteur.
+    /// Effect configuration really applied by the engine.
     CameraEffectsApplied {
         version: u64,
         settings: sion_camera_effects::Settings,
     },
-    /// Échec de configuration : l'ancienne configuration reste active.
+    /// Failed configuration: the previous one stays active.
     CameraEffectsFailed {
         version: u64,
         error: String,
     },
-    /// État de préparation du processeur d'effets (sonde de la modale).
+    /// Preparation state of the effect processor (probe of the dialog).
     CameraEffectsStatus {
         ready: bool,
         error: Option<String>,
@@ -262,24 +261,24 @@ pub enum VoiceEvent {
     MutedSpeak,
     Error(String),
     Played { event: String, meme: bool },
-    /// Fin de session publiée et acquittée : l'UI peut peindre l'état terminé
-    /// sans attendre l'écho Matrix (lequel ne rejouera rien).
+    /// End of session published and acknowledged: the UI can paint the ended
+    /// state without waiting for the Matrix echo (which will replay nothing).
     TranscriptSessionEnded {
         room: String,
         session: String,
         ts: i64,
     },
-    /// Témoin de départ qui n'a pas pu être publié : à garder localement pour
-    /// que l'affichage cesse de montrer le fantôme.
+    /// Witness of a leave that could not be published: to keep locally so that
+    /// the display stops showing the ghost.
     TemoinLocal(crate::call_witness::TemoinLocal),
-    /// Éjecté du vocal par un modérateur : la session est quittée, l'UI
-    /// garde un bandeau avec l'auteur, la raison et « Reconnecter ».
+    /// Kicked from the voice by a moderator: the session is left, the UI keeps
+    /// a banner with the author, the reason and "Reconnect".
     Kicked {
         room: String,
         by: String,
         reason: Option<String>,
     },
-    /// LiveKit revoit l'identité : le cache local n'a plus lieu d'être.
+    /// LiveKit sees the identity again: the local cache is no longer needed.
     TemoinOublie {
         salon: String,
         user_id: String,
@@ -289,62 +288,57 @@ pub enum VoiceEvent {
 
 pub enum VoiceCommand {
     Join(String),
-    /// Essai de reprise automatique : même chemin que `Join`, mais l'état
-    /// muet/sourd d'avant la perte est réappliqué et l'échec ne remonte pas
-    /// comme une erreur utilisateur.
+    /// Automatic resumption attempt: same path as `Join`, but the
+    /// muted/deafened state from before the loss is applied again and the
+    /// failure is not reported as a user error.
     RepriseAttempt(String),
-    /// Abandon explicite de la reprise (bouton) : ne quitte pas le salon.
+    /// The resumption is explicitly given up (button): does not leave the room.
     CancelReprise,
     Leave,
     ConnectionLost,
     Mute(bool),
     Deafen(bool),
     Share,
-    /// Applique en cours de partage les réglages de la fenêtre d'options
-    /// (« Appliquer ») : son sans relance, republication vidéo si la qualité,
-    /// le codec, la résolution ou la cadence changent.
+    /// Applies the settings of the options window during a share ("Apply"):
+    /// sound without a restart, video published again when the quality, the
+    /// codec, the resolution or the frame rate change.
     ApplyShare,
     ShareFailed(uuid::Uuid),
-    /// Aucune première image après le délai du sélecteur : message distinct
-    /// de l'annulation, pour que l'utilisateur sache que le portail n'a pas
-    /// répondu plutôt que d'avoir annulé.
+    /// No first picture after the delay of the picker: message distinct from
+    /// the cancellation, so that the user knows that the portal did not answer.
     ShareTimedOut(uuid::Uuid),
-    /// Première image reçue : le sélecteur d'écran a répondu, la piste vidéo
-    /// peut être publiée (le portail Wayland ne l'ouvre qu'à ce moment-là).
+    /// First picture received: the screen picker answered, the video track can
+    /// be published (the Wayland portal only opens it at this point).
     ShareFirstFrame(uuid::Uuid),
-    Camera,
-    /// Ouvre (ou remplace) un aperçu privé. `None` = périphérique mémorisé,
-    /// puis premier disponible. Ne publie jamais.
-    #[allow(dead_code)] // API de la modale d'aperçu (lot L2), testée par la machine pure.
+    /// Opens (or replaces) a private preview. `None` = remembered device, then
+    /// first available one. Never publishes.
     CameraPreview(Option<String>),
-    /// Démarrage interne d'une tentative déjà réservée par `dispatch`
-    /// (`attempt`/`session` alloués à l'intention). Ignoré si un arrêt ou un
-    /// remplacement est survenu entre-temps.
+    /// Internal start of an attempt already reserved by `dispatch`
+    /// (`attempt`/`session` allocated at the intention). Ignored when a stop or
+    /// a replacement happened in the meantime.
     CameraPreviewStart {
         device: Option<String>,
         attempt: u64,
         session: u64,
     },
-    /// Publication explicite de la tentative que l'UI a vue. Le couple
-    /// `(attempt, session)` interdit de publier une capture remplacée.
-    #[allow(dead_code)] // API de la modale d'aperçu (lot L2).
+    /// Explicit publication of the attempt that the UI saw. The `(attempt,
+    /// session)` pair forbids publishing a replaced capture.
     CameraPublish { attempt: u64, session: u64 },
-    /// Ferme la tentative. `attempt == 0` vise la tentative courante ; une
-    /// valeur précise ne peut pas retirer une capture plus récente.
-    #[allow(dead_code)] // API de la modale d'aperçu (lot L2).
+    /// Closes the attempt. `attempt == 0` targets the current attempt; a
+    /// precise value cannot remove a more recent capture.
     CameraStop { attempt: u64 },
-    /// Liste dédiée des caméras, indépendante de l'énumération audio (dont
-    /// l'échec ne doit pas masquer les caméras).
+    /// Dedicated list of the cameras, independent of the audio enumeration
+    /// (whose failure must not hide the cameras).
     CameraDevices,
-    /// Applique des effets caméra, hors du fil GPUI, sous une version
-    /// croissante : une réponse ou une commande périmée n'écrase jamais une
-    /// version plus récente. Le succès seul met à jour la configuration
-    /// mémorisée ; un échec laisse la précédente active.
+    /// Applies camera effects, outside the GPUI thread, under an increasing
+    /// version: an outdated answer or command never overwrites a more recent
+    /// version. Only a success updates the remembered configuration; a failure
+    /// leaves the previous one active.
     CameraEffects {
         version: u64,
         settings: sion_camera_effects::Settings,
     },
-    /// Sonde l'état prêt/erreur du processeur d'effets.
+    /// Probes the ready/error state of the effect processor.
     CameraEffectsStatus,
     CameraFailed(u64),
     Devices(Preferences),
@@ -352,10 +346,10 @@ pub enum VoiceCommand {
     AudioSettings(bool),
     Sound(Son),
     Meme(Meme),
-    /// Intention explicite de participation : salon visé, état voulu et
-    /// réglages à appliquer. Deux commandes successives convergent sur le
-    /// dernier état au lieu de s'annuler. Le salon est revérifié à
-    /// l'exécution, jamais celui du rendu.
+    /// Explicit intention to take part: targeted room, wanted state and
+    /// settings to apply. Two commands in a row converge on the last state
+    /// instead of cancelling each other. The room is checked again when it
+    /// runs, never the one of the render.
     TranscriptionArmed {
         room: String,
         armed: bool,
@@ -363,37 +357,37 @@ pub enum VoiceCommand {
     },
     Push(bool),
     TranscriptSession(sion_matrix::EvenementSion),
-    /// Marqueur v2 (`com.sion.transcript.session.v2`) lu dans le salon vocal :
-    /// élection, lien autoritaire et fin de la session de session.
+    /// v2 marker (`com.sion.transcript.session.v2`) read in the voice room:
+    /// election, authoritative link and end of the session.
     TranscriptMarkerV2(sion_matrix::EvenementSion),
-    /// Fin de session demandée par l'UI : salon et id capturés au clic. Le
-    /// service revérifie que la session est encore exactement la session
-    /// active de ce salon avant de publier ; un échec ne termine rien ici.
+    /// End of session requested by the UI: room and id captured at the click.
+    /// The service checks again that the session is still exactly the active
+    /// one of this room before publishing; a failure ends nothing here.
     EndTranscriptSession {
         room: String,
         session: String,
     },
-    /// Clic « Rejoindre » sur une session v2 liée dont on n'est pas membre :
-    /// consentement local puis `com.sion.transcript.request` dans le vocal
-    /// (lot 2, plan 4.3). N'arme jamais le micro.
+    /// "Join" click on a linked v2 session of which the user is not a member:
+    /// local consent then `com.sion.transcript.request` in the voice room.
+    /// Never arms the microphone.
     TranscriptJoinRequest {
         room: String,
         session: String,
     },
-    /// Demande de join reçue d'un retardataire : un membre du salon de
-    /// session présent dans l'appel peut l'inviter (plan 4.2.3).
+    /// Request to join received from a latecomer: a member of the session room
+    /// present in the call can invite them.
     TranscriptJoinOffer(sion_matrix::EvenementSion),
-    /// Réévalue les invitations de transcription en attente (entrée en
-    /// appel, nouveau lien, synchro de la liste des salons).
+    /// Evaluates the waiting transcription invitations again (entry into the
+    /// call, new link, synchronisation of the list of the rooms).
     TranscriptInvitesReevaluate,
     ModerationEvent(sion_matrix::EvenementSion),
     ParticipantVolumes(Preferences),
-    /// Nouveaux réglages de partage (qualité, codec, overlay) : mémorisés par
-    /// le moteur pour la prochaine piste et pour l'overlay des spectateurs,
-    /// qui se crée/détruit immédiatement comme dans Tauri.
+    /// New share settings (quality, codec, overlay): remembered by the engine
+    /// for the next track and for the overlay of the viewers, which is
+    /// created/destroyed at once.
     SharePreferences(Preferences),
-    /// Affiche ou masque la vidéo d'un partage (clé `video_key`). Masquée,
-    /// le serveur cesse de l'envoyer : ni données ni décodage, le son reste.
+    /// Shows or hides the video of a share (`video_key` key). Hidden, the
+    /// server stops sending it: neither data nor decoding, the sound stays.
     ShareVideoVisible(String, bool),
 }
 
@@ -417,15 +411,14 @@ impl FrameMailbox {
     }
 
     fn signal(&self) {
-        if !self.pending_event.swap(true, Ordering::AcqRel) {
-            if self
+        if !self.pending_event.swap(true, Ordering::AcqRel)
+            && self
                 .events
                 .try_send(Event::Voice(VoiceEvent::Frames))
                 .is_err()
             {
                 self.pending_event.store(false, Ordering::Release);
             }
-        }
     }
 
     fn class_of(key: &str) -> FrameClass {
@@ -436,8 +429,8 @@ impl FrameMailbox {
         }
     }
 
-    /// Insertion sans génération : fixtures UI et voie locale publiée. Une
-    /// trame distante de production passe par `push_current` et son jeton.
+    /// Insertion without a generation: UI fixtures and published local track. A
+    /// remote production frame goes through `push_current` and its token.
     pub fn push(&self, key: String, frame: Arc<RenderImage>) {
         let bytes = frame.as_bytes(0).map_or(0, |bytes| bytes.len() as u64);
         let inserted =
@@ -449,8 +442,8 @@ impl FrameMailbox {
         }
     }
 
-    /// Ouvre la génération de la pompe d'une clé. Une pompe précédente ne
-    /// peut plus insérer de trame, même après un réabonnement au même SID.
+    /// Opens the generation of the pump of a key. A previous pump can no longer
+    /// insert a frame, even after a new subscription to the same SID.
     pub fn begin_stream(&self, key: &str) -> u64 {
         self.pending.lock_or_recover().begin_stream(key)
     }
@@ -459,8 +452,8 @@ impl FrameMailbox {
         self.pending.lock_or_recover().current_token(key) == Some(token)
     }
 
-    /// Insère une trame seulement si sa génération est courante et si le
-    /// budget d'octets de la boîte l'accepte.
+    /// Inserts a frame only when its generation is current and when the byte
+    /// budget of the mailbox accepts it.
     pub fn push_current(&self, key: &str, token: u64, frame: Arc<RenderImage>) -> bool {
         let bytes = frame.as_bytes(0).map_or(0, |bytes| bytes.len() as u64);
         let inserted =
@@ -483,21 +476,21 @@ impl FrameMailbox {
         self.pending.lock_or_recover().clear();
     }
 
-    /// Retire la trame en attente d'un flux et invalide sa génération : un
-    /// mute, une suspension ou un désabonnement ne doit jamais repeindre
-    /// l'image précédente, même si elle était déjà dans la boîte aux lettres
-    /// au moment de l'événement.
+    /// Removes the waiting frame of a stream and invalidates its generation: a
+    /// mute, a suspension or an unsubscription must never paint the previous
+    /// picture again, even when it was already in the mailbox at the time of
+    /// the event.
     pub fn remove(&self, key: &str) {
         self.pending.lock_or_recover().remove(key);
     }
 }
 
-/// Publication différée jusqu'à la première image : sur Wayland, le portail
-/// n'ouvre son sélecteur qu'au premier `capture_frame`, donc la piste vidéo et
-/// le son ne doivent être publiés qu'à ce moment-là.
+/// Publication deferred until the first picture: on Wayland, the portal only
+/// opens its picker at the first `capture_frame`, so the video track and the
+/// sound must only be published at that point.
 struct PendingPublish {
-    /// Plafonds retenus au démarrage (ou révisés par « Appliquer » avant le
-    /// choix de l'écran).
+    /// Limits chosen at the start (or revised by "Apply" before the choice of
+    /// the screen).
     config: ScreenShareConfig,
     codec: &'static str,
     hardware: bool,
@@ -508,17 +501,18 @@ struct Capture {
     stop: Arc<AtomicBool>,
     sid: Option<TrackSid>,
     audio_sid: Option<TrackSid>,
-    /// Publication en attente : `Some` tant que la première image n'a pas été
-    /// reçue, `None` une fois la piste vidéo publiée.
+    /// Waiting publication: `Some` as long as the first picture was not
+    /// received, `None` once the video track is published.
     pending: Option<PendingPublish>,
     id: uuid::Uuid,
-    /// Source vidéo de la capture en cours : « Appliquer » en republie une
-    /// piste avec les nouvelles options sans rouvrir de sélecteur d'écran.
+    /// Video source of the capture in progress: "Apply" publishes a track from
+    /// it again with the new options without opening a screen picker.
     video: NativeVideoSource,
-    /// Plafonds lus par le fil de capture à chaque image : une republication
-    /// change la définition et la cadence sans interrompre le portail.
+    /// Limits read by the capture thread at each picture: a new publication
+    /// changes the definition and the frame rate without interrupting the
+    /// portal.
     limits: Arc<ShareLimits>,
-    /// Réglages réellement publiés, pour décider quoi refaire sur « Appliquer ».
+    /// Settings really published, to decide what to do again on "Apply".
     applied: PartageCapturePrefs,
 }
 impl Drop for Capture {
@@ -530,21 +524,22 @@ impl Drop for Capture {
     }
 }
 
-/// Capture caméra locale d'une tentative. L'aperçu reste privé : les images
-/// utilisables sont conservées dans `capture.preview`, jamais dans `videos`.
+/// Local camera capture of an attempt. The preview stays private: the usable
+/// pictures are kept in `capture.preview`, never in `videos`.
 struct Camera {
     attempt: u64,
     session: u64,
     capture: crate::camera::CameraCapture,
-    /// Renseigné seulement une fois la piste publiée ; `None` en aperçu.
+    /// Only filled once the track is published; `None` in preview.
     sid: Option<TrackSid>,
     track: LocalVideoTrack,
 }
 
 struct Session {
     room: Arc<Room>,
-    // Ordre volontaire : salle, micro, tâches, ADM audio. Un drop implicite
-    // (tâche annulée au dernier moment) garde le même ordre sûr que `fermer`.
+    // Deliberate order: room, microphone, tasks, audio ADM. An implicit drop
+    // (task cancelled at the last moment) keeps the same safe order as
+    // `fermer`.
     microphone: LocalAudioTrack,
     tasks: SessionTasks,
     audio: PlatformAudio,
@@ -554,8 +549,8 @@ struct Session {
     camera: Option<Camera>,
 }
 
-/// Tâches de la session : abandonnées explicitement quand la session est
-/// démontée, jamais laissées à un drop implicite.
+/// Tasks of the session: explicitly aborted when the session is torn down,
+/// never left to an implicit drop.
 struct SessionTasks(Vec<tokio::task::JoinHandle<()>>);
 impl SessionTasks {
     fn abort(&self) {
@@ -571,10 +566,10 @@ impl Drop for SessionTasks {
 }
 
 impl Session {
-    /// Ferme la salle jusqu'au bout (plafond de sécurité 30 s), puis libère
-    /// les ressources dans l'ordre sûr : salle, micro, ADM audio. Appelée
-    /// dans une tâche détachée qui possède toute la session : une annulation
-    /// en plein `close()` laisserait l'ADM livrer à un flux détruit.
+    /// Closes the room to the end (30 s safety limit), then frees the resources
+    /// in the safe order: room, microphone, audio ADM. Called in a detached
+    /// task that owns the whole session: a cancellation in the middle of
+    /// `close()` would let the ADM deliver to a destroyed stream.
     async fn fermer(self) {
         let debut = Instant::now();
         match tokio::time::timeout(Duration::from_secs(30), self.room.close()).await {
@@ -616,8 +611,8 @@ impl Session {
 /// pumps is decided by `VideoAdmission`, never by a silent count cap here.
 struct VideoPump {
     task: tokio::task::JoinHandle<()>,
-    /// Le plafond de rendu de cette pompe (2560×1440 en focus, 1920×1080 en
-    /// vignette) suit le focus sans redémarrer la pompe.
+    /// The render limit of this pump (2560×1440 when focused, 1920×1080 as a
+    /// thumbnail) follows the focus without restarting the pump.
     focus: Arc<AtomicBool>,
 }
 #[derive(Default)]
@@ -660,8 +655,8 @@ impl Drop for VideoTasks {
     }
 }
 
-/// Reprise en cours, interne au service : l'instantané public n'expose que
-/// le salon et le numéro d'essai.
+/// Resumption in progress, internal to the service: the public snapshot only
+/// exposes the room and the attempt number.
 #[derive(Clone)]
 struct RepriseEnCours {
     room: String,
@@ -677,8 +672,8 @@ pub struct VoiceService {
     runtime: Arc<crate::runtime::Runtime>,
     directory: PathBuf,
     session: tokio::sync::Mutex<Option<Session>>,
-    /// Fermeture détachée de la session précédente : `connect` l'attend avant
-    /// de préparer un nouvel ADM, pour ne jamais en avoir deux vivants.
+    /// Detached closing of the previous session: `connect` waits for it before
+    /// preparing a new ADM, so as never to have two of them alive.
     pending_close: tokio::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
     transition: tokio::sync::Mutex<()>,
     state: Mutex<VoiceSnapshot>,
@@ -687,178 +682,168 @@ pub struct VoiceService {
     commands: async_channel::Sender<(u64, VoiceCommand)>,
     generation: AtomicU64,
     capture_generation: AtomicU64,
-    /// Jeton du démarrage de partage en cours : incrémenté pour annuler le
-    /// portail Wayland sans attendre son retour.
+    /// Token of the share start in progress: incremented to cancel the Wayland
+    /// portal without waiting for its return.
     share_attempt: AtomicU64,
-    /// Machine pure de la tentative caméra (aperçu → prête → publiée).
+    /// Pure machine of the camera attempt (preview → ready → published).
     camera: Mutex<crate::camera_state::CameraMachine>,
-    /// Jeton courant de tentative caméra : incrémenté à chaque demande,
-    /// remplacement, arrêt, échec et fin d'appel. Un retour asynchrone qui ne
-    /// porte pas la valeur courante est ignoré.
+    /// Current token of the camera attempt: incremented at each request,
+    /// replacement, stop, failure and end of the call. An asynchronous return
+    /// that does not carry the current value is ignored.
     camera_attempt: AtomicU64,
-    /// Dernière image utilisable, pour l'aperçu privé L2 : jamais dans
-    /// `frames`/`videos`, donc invisible du panneau partagé et du PiP. Le
-    /// numéro de tentative évite qu'un arrêt tardif efface l'image d'une
-    /// capture plus récente.
+    /// Last usable picture, for the private preview: never in
+    /// `frames`/`videos`, so invisible to the shared panel and to the PiP. The
+    /// attempt number keeps a late stop from erasing the picture of a more
+    /// recent capture.
     camera_preview: Mutex<Option<(u64, Arc<Mutex<Option<crate::camera::PreviewFrame>>>)>>,
-    /// Réveil coalescé de l'aperçu privé et de la tuile locale : un compteur
-    /// monotone, jamais une file. Une rafale de copies conformes ne réveille
-    /// le consommateur qu'une fois, et une invalidation réveille aussi pour
-    /// qu'il s'arrête sans attendre un minuteur.
+    /// Coalesced wake-up of the private preview and of the local tile: a
+    /// monotonic counter, never a queue. A burst of identical copies only wakes
+    /// the consumer once, and an invalidation also wakes it so that it stops
+    /// without waiting for a timer.
     camera_preview_wake: tokio::sync::watch::Sender<u64>,
-    /// Drapeau d'arrêt de la capture courante, lisible sans verrou asynchrone
-    /// pour couper le flux dès l'intention de fermeture.
+    /// Stop flag of the current capture, readable without an asynchronous lock
+    /// to cut the stream as soon as the closing is intended.
     camera_stop: Mutex<Option<(u64, Arc<std::sync::atomic::AtomicBool>)>>,
-    /// Caméras distantes abonnées : clé `camera:<identité>` -> SID courant et
-    /// état mute. Une frame n'est peinte que si ce SID est actif ; un événement
-    /// tardif portant l'ancien SID est ignoré.
+    /// Subscribed remote cameras: key `camera:<identity>` -> current SID and
+    /// mute state. A frame is only painted when this SID is active; a late
+    /// event that carries the old SID is ignored.
     camera_tracks: Mutex<crate::camera_reception::CameraTracks>,
-    /// Autorité unique des effets caméra : `Settings` réellement installés,
-    /// version et révision moteur. Les préférences persistées n'amorcent
-    /// qu'au premier besoin ; une capture ne les relit jamais.
+    /// Single authority of the camera effects: `Settings` really installed,
+    /// version and engine revision. The persisted preferences only seed it at
+    /// the first need; a capture never reads them again.
     camera_effects: Arc<crate::camera_effects_service::CameraEffectsAuthority>,
     cancel_join: tokio::sync::Notify,
-    /// Autorité du cycle de vie de la session du salon courant : adoption du
-    /// `start`, fenêtre 12 h, ids terminés. Aucune activation n'est décidée
-    /// au rendu ni sur une simple annonce ; tout passe par `update_transcription`.
-    #[cfg(feature = "local-inference")]
+    /// Authority of the life cycle of the session of the current room: adoption of
+    /// the `start`, 12 h window, ended ids. No activation is decided at the render
+    /// nor on a mere announcement; everything goes through `update_transcription`.
     transcript_sessions: Mutex<crate::transcription::Sessions>,
-    /// Marqueurs v2 du salon vocal courant : élection, lien autoritaire et fin
-    /// (plan 4.1). Le lien seul autorise le moteur et fixe sa destination.
-    #[cfg(feature = "local-inference")]
+    /// v2 markers of the current voice room: election, authoritative link and
+    /// end. The link alone allows the engine to run and sets its destination.
     v2_sessions: Mutex<crate::transcription::V2Sessions>,
-    /// Salon créé par notre proposition v2 `(session, room)`, pour l'abandonner
-    /// si un `link` concurrent gagne.
-    #[cfg(feature = "local-inference")]
+    /// Room created by this client's v2 proposal `(session, room)`, to abandon
+    /// it when a concurrent `link` wins.
     v2_created: Mutex<Option<(String, String)>>,
-    /// Notre salon créé a-t-il déjà été le lien autoritaire ? Un salon qui a
-    /// pu recevoir des segments est de l'historique : plus jamais quitté seul.
-    #[cfg(feature = "local-inference")]
+    /// Was the created room already the authoritative link? A room that may
+    /// have received segments is history: it is never left on its own again.
     v2_created_linked: AtomicBool,
-    /// Demandes de join déjà déclenchées par le clic Démarrer, par session :
-    /// une seule demande par session, même si `update` repasse.
-    #[cfg(feature = "local-inference")]
+    /// Requests to join already triggered by the Start click, per session: a
+    /// single request per session, even when `update` runs again.
     v2_join_requested: Mutex<HashSet<String>>,
-    /// Une seule boucle de réémission (5/15/45 s) par session : un clic
-    /// « Redemander » ou une reprise de `update` ne doit pas empiler des
-    /// boucles qui publieraient plusieurs demandes en parallèle.
-    #[cfg(feature = "local-inference")]
+    /// A single retransmission loop (5/15/45 s) per session: an "Ask again"
+    /// click or another `update` must not stack loops that would publish
+    /// several requests in parallel.
     transcript_join_retrying: Mutex<HashSet<String>>,
-    /// Une proposition de `start` est en vol : un recompute répété (paquet
-    /// d'armement, départ d'un pair) ne la republie pas.
-    #[cfg(feature = "local-inference")]
+    /// A `start` proposal is in flight: a repeated computation (arming packet,
+    /// departure of a peer) does not publish it again.
     transcript_proposed: AtomicBool,
-    /// Consentements locaux de join (critère 0 du plan 3.4), persistés dans
-    /// le dossier de profil pour survivre à un redémarrage.
-    #[cfg(feature = "local-inference")]
+    /// Local consents to join, persisted in the profile folder to survive a
+    /// restart.
     pending_consents: Mutex<crate::transcription::PendingConsents>,
-    #[cfg(feature = "local-inference")]
     consents_loaded: AtomicBool,
-    /// Une seule invitation émise par `(session, demandeur)`.
-    #[cfg(feature = "local-inference")]
+    /// A single invitation sent per `(session, requester)`.
     responder: Mutex<crate::transcription::ResponderBook>,
-    /// Sérialise les passes d'auto-acceptation (réévaluations rapprochées).
-    #[cfg(feature = "local-inference")]
+    /// Serialises the auto-acceptance passes (evaluations close to each other).
     transcript_invites: tokio::sync::Mutex<()>,
     keys: KeyProvider,
     own_key: Mutex<Option<sion_matrix::CleMedia>>,
     pub frames: Arc<FrameMailbox>,
-    /// Partages affichés en grand (plein écran, PiP, fenêtre détachée) : pour
-    /// ceux-là on garde la trame native. Les tuiles, elles, se contentent de
-    /// 1920×1080 au plus, ce qui suffit et coûte dix fois moins de mémoire.
+    /// Shares displayed in large (full screen, PiP, detached window): for those
+    /// the native frame is kept. The tiles make do with 1920×1080 at most,
+    /// which is enough and costs ten times less memory.
     pub net: Arc<Mutex<std::collections::HashSet<String>>>,
-    /// Vidéos masquées par l'utilisateur, réappliquées à chaque
-    /// (ré)abonnement et oubliées en quittant le vocal, comme dans Tauri.
+    /// Videos hidden by the user, applied again at each (new) subscription and
+    /// forgotten when the voice room is left.
     hidden_videos: Mutex<std::collections::HashSet<String>>,
-    /// Admission vidéo distante : catalogue publié, focus/visible et budget
-    /// d'images. Ne touche jamais LiveKit directement ; l'UI ne fait que
-    /// déposer sa préférence, la pompe d'événements applique le plan.
+    /// Remote video admission: published catalogue, focus/visible and picture
+    /// budget. Never touches LiveKit directly; the UI only states its
+    /// preference, the event pump applies the plan.
     video: Mutex<VideoAdmission>,
-    /// Réveille la pompe d'événements quand la vue visible/focus change.
-    /// `send_replace` coalesce les rafales de rendu en une seule passe.
+    /// Wakes the event pump when the visible view/focus changes. `send_replace`
+    /// merges the render bursts into a single pass.
     video_wake: tokio::sync::watch::Sender<u64>,
-    /// Chien de garde des partages reçus : sans image décodée pendant 10 s,
-    /// il désabonne puis réabonne la piste pour relancer le décodeur. Règles
-    /// pures et testées dans `video_watchdog`.
+    /// Watchdog of the received shares: without a decoded picture for 10 s, it
+    /// unsubscribes then subscribes the track again to restart the decoder.
+    /// Pure and tested rules in `video_watchdog`.
     video_watchdog: Arc<Mutex<crate::video_watchdog::StallWatchdog>>,
-    /// Clés dont le `TrackUnsubscribed` attendu vient de NOTRE suspension.
-    /// Il peut arriver après un mute (caméra sortie du catalogue) ou après
-    /// une promotion : il ne doit jamais passer pour une fin réelle ni
-    /// oublier le SID d'une caméra encore publiée.
+    /// Keys whose expected `TrackUnsubscribed` comes from THIS client's
+    /// suspension. It may arrive after a mute (camera out of the catalogue) or
+    /// after a promotion: it must never pass for a real end nor forget the SID
+    /// of a camera still published.
     suspended_unsubscribes: Mutex<std::collections::HashSet<String>>,
-    /// SID courant de chaque clé vidéo publiée. Un `TrackUnpublished` tardif
-    /// portant l'ancien SID après un remplacement ne retire pas la nouvelle
-    /// piste du catalogue.
+    /// Current SID of each published video key. A late `TrackUnpublished` that
+    /// carries the old SID after a replacement does not remove the new track
+    /// from the catalogue.
     video_sids: Mutex<HashMap<String, String>>,
-    /// Suspensions déjà annoncées à l'UI, pour qu'un flux né suspendu reçoive
-    /// son `VideoSuspended` une fois sans le répéter à chaque réconciliation.
+    /// Suspensions already announced to the UI, so that a stream born suspended
+    /// receives its `VideoSuspended` once without repeating it at each
+    /// reconciliation.
     video_suspended: Mutex<std::collections::HashSet<String>>,
     meme_times: Mutex<HashMap<String, std::time::Instant>>,
-    /// Pseudos Matrix du salon (user id -> nom affiché), pour ne jamais
-    /// afficher l'identifiant dans l'overlay des mèmes.
+    /// Matrix names of the room (user id -> displayed name), so as never to
+    /// show the identifier in the overlay of the memes.
     display_names: Mutex<HashMap<String, String>>,
     cues: Arc<crate::cues::Player>,
-    /// Anti-clignotement des reconnexions : un départ de pair est retardé de
-    /// `cues::LEAVE_GRACE`, un retour dans la fenêtre annule les deux cues.
+    /// Anti-flicker of the reconnections: the departure of a peer is delayed by
+    /// `cues::LEAVE_GRACE`, a return within the window cancels both cues.
     anti_rebond: Mutex<crate::cues::AntiRebond>,
     recent_kicks: Mutex<HashMap<String, std::time::Instant>>,
-    /// Coupures en attente du délai de grâce, par identité LiveKit : une
-    /// reconnexion de la même identité (user + appareil) annule la publication
-    /// différée du témoin.
+    /// Disconnections waiting for the grace period, by LiveKit identity: a
+    /// reconnection of the same identity (user + device) cancels the deferred
+    /// publication of the witness.
     temoins_en_attente: Mutex<crate::call_witness::AttentesTemoin>,
-    /// Instant local du dernier événement de connexion de NOTRE session
-    /// LiveKit (Reconnecting, Reconnected, changement d'état, qualité
-    /// perdue). Une coupure locale ne doit jamais produire de témoin contre
-    /// les pairs, qui ont seulement disparu de notre vue.
+    /// Local time of the last connection event of THIS LiveKit session
+    /// (Reconnecting, Reconnected, change of state, lost quality). A local cut
+    /// must never produce a witness against the peers, who only disappeared
+    /// from this client's view.
     dernier_evenement_connexion: Mutex<Option<Instant>>,
-    /// Déconnexions récentes de pairs (identité LiveKit, instant local) :
-    /// deux identités distinctes « parties » à moins de 3 s signent une
-    /// coupure locale, pas deux départs réels.
+    /// Recent disconnections of peers (LiveKit identity, local time): two
+    /// distinct identities "gone" less than 3 s apart are the signature of a
+    /// local cut, not of two real departures.
     deconnexions_recentes: Mutex<Vec<(String, Instant)>>,
-    /// Reprise vocale automatique en cours (salon perdu, état muet/sourd
-    /// d'avant la coupure). `reprise_token` invalide les boucles périmées.
+    /// Automatic voice resumption in progress (lost room, muted/deafened state
+    /// from before the cut). `reprise_token` invalidates the outdated loops.
     reprise: Mutex<Option<RepriseEnCours>>,
     reprise_token: AtomicU64,
-    /// Résultat du dernier essai de reprise : réveille la boucle sans
-    /// attendre un sondage.
+    /// Result of the last resumption attempt: wakes the loop without waiting
+    /// for a poll.
     reprise_issue: tokio::sync::Notify,
     reprise_resultat: Mutex<Option<bool>>,
-    /// Un Join (manuel ou repris) est enfilé ou s'exécute : la reprise ne
-    /// lance jamais un second essai concurrent.
+    /// A Join (manual or resumed) is queued or running: the resumption never
+    /// starts a second concurrent attempt.
     join_in_flight: AtomicBool,
     settings_meter: Mutex<Option<settings::SettingsMeter>>,
-    /// Identité LiveKit locale (`@user:serveur:appareil`), cible des paquets
-    /// `sion-cursor` que le partageur redirige vers son overlay.
+    /// Local LiveKit identity (`@user:server:device`), target of the
+    /// `sion-cursor` packets that the sharer redirects to their overlay.
     own_identity: Mutex<Option<String>>,
-    /// Réglage « ma souris est partagée » : garde commune des émissions de
-    /// pointeur et de clic des surfaces de partage (panneau, plein écran).
-    /// Le PiP a sa propre option et passe par `CursorSource::Pip`.
+    /// "My mouse is shared" setting: common guard of the pointer and click
+    /// sendings of the share surfaces (panel, full screen). The PiP has its own
+    /// option and goes through `CursorSource::Pip`.
     share_cursor: AtomicBool,
-    /// Génération des émissions de pointeur : incrémentée au passage OFF et
-    /// au changement de session. Un paquet déjà enfilé est jeté au dernier
-    /// point avant publication s'il ne porte plus la génération courante.
+    /// Generation of the pointer sendings: incremented when turned OFF and at a
+    /// change of session. A packet already queued is thrown away at the last
+    /// point before the publication when it no longer carries the current
+    /// generation.
     cursor_generation: AtomicU64,
-    /// Cibles ayant reçu une position de la surface partagée, expirées au
-    /// passage OFF. Le PiP tient son propre ensemble : couper le réglage du
-    /// panneau ne doit pas effacer un pointeur qu'il a activé séparément.
+    /// Targets that received a position from the shared surface, expired when
+    /// turned OFF. The PiP keeps its own set: turning off the setting of the
+    /// panel must not erase a pointer that the PiP enabled separately.
     cursor_targets: Mutex<HashSet<String>>,
     pip_cursor_targets: Mutex<HashSet<String>>,
-    #[cfg(feature = "local-inference")]
     transcription: tokio::sync::Mutex<
         Option<(
             crate::transcription::Session,
             crate::transcription::SegmentOrigin,
         )>,
     >,
-    /// Transport factice du harnais L7b : clés réellement abonnées, alimentées
-    /// par le plan de `VideoAdmission` (aucun appel SFU).
+    /// Fake transport of the harness: keys really subscribed, fed by the plan
+    /// of `VideoAdmission` (no SFU call).
     #[cfg(debug_assertions)]
     preview_transport: Mutex<Vec<String>>,
-    /// Dernier plan appliqué, exposé au rapport du harnais.
+    /// Last applied plan, exposed to the report of the harness.
     #[cfg(debug_assertions)]
     preview_last_plan: Mutex<Vec<SubscriptionCommand>>,
-    /// Journal des émissions réellement tentées à la frontière du service,
-    /// activé seulement par le harnais de partage (`preview-share-stream`).
+    /// Log of the sendings really attempted at the border of the service, only
+    /// enabled by the share harness (`preview-share-stream`).
     #[cfg(debug_assertions)]
     preview_cursor_entries: Mutex<Vec<Value>>,
     #[cfg(debug_assertions)]
@@ -867,12 +852,12 @@ pub struct VoiceService {
 
 static CAMERA_SERVICE: OnceLock<Mutex<Weak<VoiceService>>> = OnceLock::new();
 
-/// Origine d'un pointeur émis vers un partage.
+/// Origin of a pointer sent to a share.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum CursorSource {
-    /// Panneau de partage et plein écran : soumis au réglage utilisateur.
+    /// Share panel and full screen: subject to the user setting.
     Share,
-    /// Incrustation système : sa propre option, déjà appliquée par la vue.
+    /// System overlay: its own option, already applied by the view.
     Pip,
 }
 
@@ -886,9 +871,9 @@ impl CursorSource {
     }
 }
 
-/// Décision pure d'émission d'un pointeur. Le PiP garde son option propre ;
-/// pour le partage, le réglage doit être actif et le paquet doit appartenir à
-/// la génération courante (un OFF survenu après la mise en file le jette).
+/// Pure decision to send a pointer. The PiP keeps its own option; for the
+/// share, the setting must be enabled and the packet must belong to the current
+/// generation (an OFF that came after the queuing throws it away).
 fn cursor_emission_allowed(
     source: CursorSource,
     enabled: bool,
@@ -898,19 +883,19 @@ fn cursor_emission_allowed(
     source == CursorSource::Pip || (enabled && queued_generation == current_generation)
 }
 
-/// Sort d'un paquet qui devait traverser le verrou de session.
+/// Fate of a packet that had to go through the session lock.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum LockedEmission {
-    /// Aucune session : le harnais de partage n'a pas de transport réel.
+    /// No session: the share harness has no real transport.
     NoSession,
-    /// Le verrou a été obtenu, mais le réglage s'est coupé pendant l'attente :
-    /// ce paquet n'a jamais atteint `publish_data`.
+    /// The lock was obtained, but the setting was turned off during the wait:
+    /// this packet never reached `publish_data`.
     Dropped,
-    /// `publish_data` a été appelé avec succès : le paquet est soumis.
+    /// `publish_data` was called successfully: the packet is submitted.
     Submitted,
 }
 
-/// Décision prise **après** la prise du verrou de session.
+/// Decision taken **after** the session lock is held.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum LockedGate {
     NoSession,
@@ -918,17 +903,18 @@ enum LockedGate {
     Open,
 }
 
-/// Prend le verrou de session, puis seulement revalide la garde. Le verrou
-/// reste tenu par l'appelant, qui émet au plus près de `publish_data` : un
-/// paquet qui attendait une émission en cours est refusé si le réglage est
-/// passé OFF entre-temps. Un paquet déjà soumis n'est jamais rappelé.
+/// Takes the session lock, and only then checks the guard again. The lock stays
+/// held by the caller, which sends as close as possible to `publish_data`: a
+/// packet that was waiting for a sending in progress is refused when the
+/// setting went OFF in the meantime. A packet already submitted is never called
+/// back.
 async fn gate_under_session_lock<'a, T>(
     lock: &'a tokio::sync::Mutex<Option<T>>,
     allowed: impl FnOnce() -> bool,
 ) -> (tokio::sync::MutexGuard<'a, Option<T>>, LockedGate) {
     let guard = lock.lock().await;
-    // La garde est relue sous le verrou, même sans session : un OFF ne doit
-    // jamais être journalisé comme une émission tentée.
+    // The guard is read again under the lock, even without a session: an OFF
+    // must never be logged as an attempted sending.
     let gate = if !allowed() {
         LockedGate::Refused
     } else if guard.is_none() {
@@ -939,11 +925,10 @@ async fn gate_under_session_lock<'a, T>(
     (guard, gate)
 }
 
-/// Applique un paquet `sion-transcribe-arm` d'un pair. L'identité locale
-/// n'est jamais un pair : LiveKit ne renvoie pas nos propres paquets, mais une
-/// reconnexion ou un test ne doivent pas compter l'utilisateur lui-même. Un
-/// autre appareil du même compte reste un pair, comme dans Tauri où
-/// `armedTranscribers` est indexé par l'identité LiveKit complète.
+/// Applies a `sion-transcribe-arm` packet of a peer. The local identity is
+/// never a peer: LiveKit does not send a client's own packets back, but a
+/// reconnection or a test must not count the user. Another device of the same
+/// account stays a peer.
 fn note_remote_arm(
     local_identity: Option<&str>,
     peer: &str,
@@ -965,10 +950,10 @@ fn note_remote_arm(
     true
 }
 
-/// Nombre de participants distants distincts par compte Matrix. Un second
-/// appareil du même compte exprime le même consentement : il ne compte pas
-/// comme le second participant exigé avant d'ouvrir une session. Plusieurs
-/// identités LiveKit d'un même compte ne comptent donc qu'une fois.
+/// Number of distinct remote participants by Matrix account. A second device of
+/// the same account expresses the same consent: it does not count as the second
+/// participant required before a session opens. Several LiveKit identities of a
+/// same account therefore only count once.
 fn distinct_remote_users(local_identity: Option<&str>, peers: &[String]) -> usize {
     let local = local_identity.map(matrix_user_id_of);
     let mut users: Vec<&str> = peers
@@ -981,11 +966,10 @@ fn distinct_remote_users(local_identity: Option<&str>, peers: &[String]) -> usiz
     users.len()
 }
 
-/// Extrait l'événement de session d'un `com.sion.transcript.session`. Une
-/// action inconnue, un id vide ou un horodatage absent sont ignorés : aucune
-/// session ne naît d'un contenu partiel. L'horodatage du contenu fait foi,
-/// avec `event.ts` en repli comme dans `ui/transcripts.rs`.
-#[cfg(feature = "local-inference")]
+/// Extracts the session event of a `com.sion.transcript.session`. An unknown
+/// action, an empty id or a missing timestamp are ignored: no session is born
+/// from a partial content. The timestamp of the content is authoritative, with
+/// `event.ts` as a fallback, as in `ui/transcripts.rs`.
 fn transcript_session_event(
     event: &sion_matrix::EvenementSion,
 ) -> Option<crate::transcription::SessionEvent> {
@@ -1076,27 +1060,16 @@ impl VoiceService {
             camera_tracks: Mutex::new(crate::camera_reception::CameraTracks::default()),
             camera_effects,
             cancel_join: tokio::sync::Notify::new(),
-            #[cfg(feature = "local-inference")]
             transcript_sessions: Mutex::new(crate::transcription::Sessions::default()),
-            #[cfg(feature = "local-inference")]
             v2_sessions: Mutex::new(crate::transcription::V2Sessions::default()),
-            #[cfg(feature = "local-inference")]
             v2_created: Mutex::new(None),
-            #[cfg(feature = "local-inference")]
             v2_created_linked: AtomicBool::new(false),
-            #[cfg(feature = "local-inference")]
             v2_join_requested: Mutex::new(HashSet::new()),
-            #[cfg(feature = "local-inference")]
             transcript_join_retrying: Mutex::new(HashSet::new()),
-            #[cfg(feature = "local-inference")]
             transcript_proposed: AtomicBool::new(false),
-            #[cfg(feature = "local-inference")]
             pending_consents: Mutex::new(crate::transcription::PendingConsents::default()),
-            #[cfg(feature = "local-inference")]
             consents_loaded: AtomicBool::new(false),
-            #[cfg(feature = "local-inference")]
             responder: Mutex::new(crate::transcription::ResponderBook::default()),
-            #[cfg(feature = "local-inference")]
             transcript_invites: tokio::sync::Mutex::new(()),
             keys: KeyProvider::new(KeyProviderOptions {
                 ratchet_window_size: 10,
@@ -1125,7 +1098,6 @@ impl VoiceService {
             cursor_generation: AtomicU64::new(0),
             cursor_targets: Mutex::new(HashSet::new()),
             pip_cursor_targets: Mutex::new(HashSet::new()),
-            #[cfg(feature = "local-inference")]
             transcription: tokio::sync::Mutex::new(None),
             #[cfg(debug_assertions)]
             preview_transport: Mutex::new(Vec::new()),
@@ -1167,19 +1139,19 @@ impl VoiceService {
         service
     }
 
-    /// Remplace les pseudos connus (user id Matrix -> nom du salon). L'UI les
-    /// resynchronise à chaque arrivée de détails ou de changement de salon.
+    /// Replaces the known names (Matrix user id -> name in the room). The UI
+    /// synchronises them again each time details arrive or the room changes.
     pub fn set_display_names(&self, names: HashMap<String, String>) {
         *self.display_names.lock_or_recover() = names;
     }
 
-    /// Dépose la vue vidéo demandée par l'UI. `room` doit être le salon vocal
-    /// courant, sinon la demande est ignorée. `focus = None` et
-    /// `visible = None` signifient « tout flux éligible visible » ;
-    /// `visible = Some(vec![])` signifie « aucune demande visible ». La vue est
-    /// canonisée : un rendu qui répète la même demande ne redéclenche rien.
-    /// L'application réelle (abonnements, images) se fait dans la pompe
-    /// d'événements, jamais depuis le fil GPUI.
+    /// States the video view requested by the UI. `room` must be the current
+    /// voice room, otherwise the request is ignored. `focus = None` and
+    /// `visible = None` mean "every eligible stream is visible"; `visible =
+    /// Some(vec![])` means "no visible demand". The view is put in a canonical
+    /// form: a render that repeats the same demand triggers nothing. It is
+    /// really applied (subscriptions, pictures) in the event pump, never from
+    /// the GPUI thread.
     pub fn set_video_view(
         &self,
         room: &str,
@@ -1192,9 +1164,7 @@ impl VoiceService {
                 return;
             }
         }
-        let changed = self
-            .video
-            .lock_or_recover()
+        let changed = self.video.lock_or_recover()
             .set_view(focus.as_deref(), visible.as_deref());
         if changed {
             self.video_wake
@@ -1202,11 +1172,10 @@ impl VoiceService {
         }
     }
 
-    /// Chemin de production pour décider si une trame peut encore être
-    /// affichée. Un flux distant suspendu, retiré ou jamais admis répond
-    /// faux ; la voie locale publiée répond vrai seulement quand la caméra
-    /// est réellement publiée. L'appelant conserve ses propres gardes
-    /// (tentative caméra, SID, mute).
+    /// Production path that decides whether a frame can still be displayed. A
+    /// remote stream suspended, removed or never admitted answers false; the
+    /// published local track only answers true when the camera is really
+    /// published. The caller keeps its own guards (camera attempt, SID, mute).
     pub fn video_frame_allowed(&self, key: &str) -> bool {
         if key == crate::camera::PREVIEW_KEY {
             return self.camera_status().published();
@@ -1236,11 +1205,29 @@ impl VoiceService {
             .insert(key.to_owned());
     }
 
-    /// Rend vrai si ce désabonnement est celui de notre suspension, et
-    /// consomme la marque. Une promotion retire la marque : une clé encore
-    /// listée est de toute façon protégée par `video_listed`.
+    /// Returns true when this unsubscription is that of this client's
+    /// suspension, and consumes the mark. A promotion removes the mark: a key
+    /// still listed is protected by `video_listed` anyway.
     fn take_suspended_unsubscribe(&self, key: &str) -> bool {
         self.suspended_unsubscribes.lock_or_recover().remove(key)
+    }
+
+    /// Lists a published video, before its first picture. A camera follows its
+    /// track and its mute state: one already muted when we join is not listed.
+    fn announce_video(&self, participant: &RemoteParticipant, publication: &RemoteTrackPublication) {
+        let key = video_key(&participant.identity().to_string(), publication.source());
+        let sid = publication.sid().to_string();
+        self.remember_video_sid(&key, &sid);
+        let camera = publication.source() == TrackSource::Camera;
+        let active = !camera || !publication.is_muted();
+        if camera {
+            self.camera_track(&key, &sid, active);
+        }
+        if active {
+            self.video_add(&key, camera);
+        } else {
+            self.video_remove(&key);
+        }
     }
 
     fn remember_video_sid(&self, key: &str, sid: &str) {
@@ -1249,8 +1236,8 @@ impl VoiceService {
             .insert(key.to_owned(), sid.to_owned());
     }
 
-    /// Une clé sans SID mémorisé accepte l'événement (course au tout début de
-    /// session) ; sinon seul le SID courant peut retirer la piste.
+    /// A key without a remembered SID accepts the event (race at the very start
+    /// of the session); otherwise only the current SID can remove the track.
     fn video_sid_is_current(&self, key: &str, sid: &str) -> bool {
         self.video_sids
             .lock_or_recover()
@@ -1262,8 +1249,9 @@ impl VoiceService {
         self.video_sids.lock_or_recover().remove(key);
     }
 
-    /// Pseudo à afficher pour un participant LiveKit : nom du salon, puis nom
-    /// LiveKit s'il n'est pas un identifiant, puis partie locale du user id.
+    /// Name to display for a LiveKit participant: name in the room, then
+    /// LiveKit name when it is not an identifier, then local part of the user
+    /// id.
     fn display_name(&self, identity: &str, livekit_name: &str) -> String {
         resolve_display_name(
             &self.display_names.lock_or_recover(),
@@ -1272,43 +1260,37 @@ impl VoiceService {
         )
     }
 
-    /// Coupe immédiatement le flux local d'une tentative, sans attendre la
-    /// boucle de commandes : le drapeau d'arrêt est partagé avec les fils de
-    /// capture et aucun verrou asynchrone n'est pris sur le fil GPUI.
+    /// Cuts the local stream of an attempt at once, without waiting for the
+    /// command loop: the stop flag is shared with the capture threads and no
+    /// asynchronous lock is taken on the GPUI thread.
     fn signal_camera_stop(&self, attempt: u64) {
         let mut slot = self.camera_stop.lock_or_recover();
-        if let Some((current, flag)) = slot.as_ref() {
-            if *current == attempt {
+        if let Some((current, flag)) = slot.as_ref()
+            && *current == attempt {
                 flag.store(true, Ordering::Release);
             }
-        }
         if slot.as_ref().is_some_and(|(current, _)| *current == attempt) {
             slot.take();
         }
     }
 
-    /// Efface l'image d'aperçu seulement si elle appartient à `attempt` : un
-    /// arrêt tardif ne doit pas vider la capture qui l'a remplacée. Toute
-    /// invalidation réveille le consommateur, même sans copie installée, pour
-    /// qu'une tentative échouée avant la première image ne laisse pas sa
-    /// boucle endormie.
+    /// Erases the preview picture only when it belongs to `attempt`: a late
+    /// stop must not empty the capture that replaced it. Any invalidation wakes
+    /// the consumer, even without an installed copy, so that an attempt that
+    /// failed before the first picture does not leave its loop asleep.
     fn forget_camera_preview(&self, attempt: u64) {
         {
-            let mut slot = self
-                .camera_preview
-                .lock()
-                .unwrap_or_else(|error| error.into_inner());
-            if slot.as_ref().is_some_and(|(current, _)| *current == attempt) {
-                if let Some((_, frame)) = slot.take() {
+            let mut slot = self.camera_preview.lock_or_recover();
+            if slot.as_ref().is_some_and(|(current, _)| *current == attempt)
+                && let Some((_, frame)) = slot.take() {
                     *frame.lock_or_recover() = None;
                 }
-            }
         }
         self.notify_camera_preview();
     }
 
-    /// Réveille les consommateurs de l'aperçu privé/tuile locale. `watch`
-    /// coalesce les rafales : seule la dernière version compte.
+    /// Wakes the consumers of the private preview/local tile. `watch` merges
+    /// the bursts: only the last version counts.
     pub(crate) fn notify_camera_preview(&self) {
         self.camera_preview_wake
             .send_modify(|version| *version = version.wrapping_add(1));
@@ -1328,10 +1310,10 @@ impl VoiceService {
         });
     }
 
-    /// Intention d'arrêt : invalide la tentative **avant** toute file
-    /// d'attente, coupe le flux local tout de suite, puis libère la capture et
-    /// retire la piste sur une tâche asynchrone. Un arrêt visant une tentative
-    /// ancienne ne touche jamais une capture plus récente.
+    /// Stop intention: invalidates the attempt **before** any queue, cuts the
+    /// local stream at once, then frees the capture and removes the track in an
+    /// asynchronous task. A stop that targets an old attempt never touches a
+    /// more recent capture.
     pub fn camera_stop_intent(self: &Arc<Self>, requested_attempt: u64) {
         let status = self.camera_status();
         if requested_attempt != 0 {
@@ -1355,10 +1337,10 @@ impl VoiceService {
         }
     }
 
-    /// Intention d'aperçu : réserve la tentative que l'UI verra, invalide
-    /// l'ancienne et signale son arrêt immédiatement. Le démarrage bloquant
-    /// (énumération, ouverture du périphérique) part ensuite dans la boucle de
-    /// commandes avec ce couple `(attempt, session)`.
+    /// Preview intention: reserves the attempt that the UI will see,
+    /// invalidates the old one and signals its stop at once. The blocking start
+    /// (enumeration, opening of the device) then goes to the command loop with
+    /// this `(attempt, session)` pair.
     pub fn camera_preview_intent(self: &Arc<Self>, device: Option<String>) {
         let connected = self.state.lock_or_recover().room.is_some();
         if !connected {
@@ -1416,9 +1398,9 @@ impl VoiceService {
         {
             return;
         }
-        // Les intentions caméra ne passent jamais par la file : une fermeture
-        // doit invalider et couper le flux même quand une publication occupe
-        // la boucle ou que la file est pleine.
+        // The camera intentions never go through the queue: a closing must
+        // invalidate and cut the stream even when a publication keeps the loop
+        // busy or when the queue is full.
         if let VoiceCommand::CameraStop { attempt } = &command {
             self.camera_stop_intent(*attempt);
             return;
@@ -1479,8 +1461,8 @@ impl VoiceService {
                 }
                 VoiceCommand::SharePreferences(preferences) => {
                     *self.preferences.lock_or_recover() = preferences.clone();
-                    // L'ouverture de l'overlay peut attendre l'hôte natif
-                    // (jusqu'à 5 s) : jamais sur le fil GPUI.
+                    // Opening the overlay may wait for the native host (up to 5
+                    // s): never on the GPUI thread.
                     let service = self.clone();
                     self.runtime.spawn(async move {
                         service.sync_cursor_overlay();
@@ -1584,7 +1566,6 @@ impl VoiceService {
             && active == self.generation.load(Ordering::Acquire)
             && !controls.capture_muted();
         sion_native_audio::set_device_capture_allowed(allowed);
-        #[cfg(feature = "local-inference")]
         sion_asr::note_native_mic_enabled(allowed);
         let mut state = self.state.lock_or_recover();
         state.muted = controls.capture_muted();
@@ -1594,47 +1575,37 @@ impl VoiceService {
         }
         let _ = self
             .events
-            .try_send(Event::Voice(VoiceEvent::State(state.clone())));
+            .try_send(Event::Voice(VoiceEvent::State(Box::new(state.clone()))));
     }
 
     pub fn play_cue(&self, cue: crate::cues::Cue) {
         self.play_cue_detail(cue, None);
     }
 
-    /// Comme [`Self::play_cue`], en ajoutant l'identité du pair et/ou la raison
-    /// LiveKit aux lignes « demandé » / « refusé ».
+    /// Like [`Self::play_cue`], with the identity of the peer and/or the
+    /// LiveKit reason added to the "requested" / "refused" lines.
     pub fn play_cue_detail(&self, cue: crate::cues::Cue, detail: Option<&str>) {
-        let deafened = self
-            .controls
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
+        let deafened = self.controls.lock_or_recover()
             .deafened;
-        let preferences = self.preferences.lock().unwrap_or_else(|e| e.into_inner());
+        let preferences = self.preferences.lock_or_recover();
         self.cues.play_with_detail(cue, &preferences, deafened, detail);
     }
 
-    /// Quitte le salon (commande locale, éjection, déconnexion) : plus aucun
-    /// départ de pair n'est en attente.
+    /// Leaves the room (local command, kick, disconnection): no departure of a
+    /// peer is waiting any more.
     fn reset_anti_rebond(&self) {
         self.anti_rebond.lock_or_recover().reset();
     }
 
-    /// L'overlay des curseurs des spectateurs n'existe que si le réglage est
-    /// actif **et** qu'un partage tourne chez nous : aucune fenêtre
-    /// permanente (contrainte mémoire du projet). Appelé à chaque transition
-    /// (début/arrêt de partage, changement du réglage en cours de partage).
+    /// The overlay of the cursors of the viewers only exists when the setting
+    /// is enabled **and** a share is running here: no permanent window (memory
+    /// constraint of the project). Called at each transition (start/stop of a
+    /// share, change of the setting during a share).
     fn sync_cursor_overlay(&self) {
-        #[cfg(all(feature = "native-voice", not(target_os = "android")))]
         {
-            let enabled = self
-                .preferences
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
+            let enabled = self.preferences.lock_or_recover()
                 .share_cursor_overlay;
-            let sharing = self
-                .state
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
+            let sharing = self.state.lock_or_recover()
                 .sharing;
             if overlay_visible(enabled, sharing) {
                 if crate::cursor_overlay::cursor_overlay_open() {
@@ -1645,7 +1616,6 @@ impl VoiceService {
                     );
                 }
             } else {
-                #[cfg(all(feature = "native-voice", not(target_os = "android")))]
                 if crate::cursor_overlay::cursor_overlay_is_open() {
                     log::info!("[Sion][partage] overlay des curseurs fermé");
                 }
@@ -1654,12 +1624,12 @@ impl VoiceService {
         }
     }
 
-    /// `rejoindre_voix` publie l'appartenance avec muet et sourd à faux. Un
-    /// micro déjà coupé en entrant (sourdine gardée d'un appel à l'autre,
-    /// retour automatique au démarrage) n'était annoncé qu'au changement
-    /// suivant : les autres voyaient un micro ouvert, le nôtre affichait muet.
-    /// La reprise après coupure fait déjà la même chose ; l'AFK, lui, part
-    /// déjà de `connect` avec l'état réel.
+    /// `rejoindre_voix` publishes the membership with muted and deafened set to
+    /// false. A microphone already off when entering (mute kept from one call
+    /// to the next, automatic return at startup) would only be announced at the
+    /// next change: the others would see an open microphone while this client
+    /// shows it muted. The resumption after a cut already does the same; the
+    /// AFK state already leaves from `connect` with the real state.
     async fn announce_controls_after_join(&self) {
         let (muted, deafened) = {
             let controls = self.controls.lock_or_recover();
@@ -1671,9 +1641,10 @@ impl VoiceService {
         }
     }
 
-    /// L'AFK (`sion-afk`) nous décrit : coupé pour nous-mêmes (les pistes
-    /// audio ne sont plus reçues), jamais la vidéo ni nos publications. Tauri
-    /// l'annonce à la connexion, à chaque bascule et par battement de 30 s.
+    /// The AFK state (`sion-afk`) describes the user: cut for themselves (the
+    /// audio tracks are no longer received), never the video nor their
+    /// publications. Announced at the connection, at each toggle and with a 30
+    /// s heartbeat.
     async fn publish_afk(&self, changed: bool) {
         let deafened = self.controls.lock_or_recover().deafened;
         if changed {
@@ -1686,10 +1657,9 @@ impl VoiceService {
             .await;
     }
 
-    /// Paquets de spectateur reçus : ceux qui visent NOTRE partage alimentent
-    /// l'overlay natif du partageur, comme `forward_cursor_to_overlay` du
-    /// client Tauri. Un masquage sans cible efface tout.
-    #[cfg(all(feature = "native-voice", not(target_os = "android")))]
+    /// Viewer packets received: those that target THIS client's share feed the
+    /// native overlay of the sharer. A hiding without a target erases
+    /// everything.
     fn push_cursor_to_overlay(
         &self,
         topic: &str,
@@ -1738,7 +1708,6 @@ impl VoiceService {
         }
     }
 
-    #[cfg(all(feature = "native-voice", not(target_os = "android")))]
     fn overlay_target_is_me(&self, target: Option<&str>) -> bool {
         let Some(target) = target else {
             return false;
@@ -1750,17 +1719,17 @@ impl VoiceService {
         let _ = self.events.send(Event::Voice(event)).await;
     }
 
-    /// Enregistre une coupure en attente du délai de grâce pour cette identité
-    /// LiveKit et rend son jeton. Appelé synchroniquement à la réception de
-    /// `ParticipantDisconnected`, avant toute lecture réseau : ainsi une
-    /// reconnexion immédiate ne peut pas passer avant l'enregistrement.
+    /// Records a disconnection waiting for the grace period for this LiveKit
+    /// identity and returns its token. Called synchronously when
+    /// `ParticipantDisconnected` arrives, before any network reading: an
+    /// immediate reconnection can therefore not go before the recording.
     fn ouvrir_attente_temoin(&self, identite: &str) -> u64 {
         self.temoins_en_attente.lock_or_recover().ouvrir(identite)
     }
 
-    /// La même identité (user + appareil) est réapparue dans LiveKit : annule
-    /// la publication différée de son témoin. Un autre appareil du même
-    /// utilisateur ne touche pas l'attente.
+    /// The same identity (user + device) appeared again in LiveKit: cancels the
+    /// deferred publication of its witness. Another device of the same user
+    /// does not touch the wait.
     fn annuler_attente_temoin(&self, identite: &str) {
         let annulee = self.temoins_en_attente.lock_or_recover().annuler(identite);
         if annulee {
@@ -1768,23 +1737,23 @@ impl VoiceService {
         }
     }
 
-    /// Vrai si cette coupure attend encore son délai de grâce (ni annulée par
-    /// une reconnexion, ni remplacée par une coupure plus récente).
+    /// True when this disconnection still waits for its grace period (neither
+    /// cancelled by a reconnection nor replaced by a more recent one).
     fn attente_temoin_ouverte(&self, identite: &str, jeton: u64) -> bool {
         self.temoins_en_attente
             .lock_or_recover()
             .en_attente(identite, jeton)
     }
 
-    /// Retire l'attente si c'est encore celle de ce jeton.
+    /// Removes the wait when it is still that of this token.
     fn clore_attente_temoin(&self, identite: &str, jeton: u64) {
         self.temoins_en_attente
             .lock_or_recover()
             .clore(identite, jeton);
     }
 
-    /// Annule toutes les attentes de témoin : une coupure locale probable
-    /// (plusieurs pairs partis ensemble) rend tous les « départs » suspects.
+    /// Cancels all the waits for a witness: a probable local cut (several peers
+    /// gone together) makes all the "departures" suspicious.
     fn annuler_toutes_attentes_temoin(&self, raison: &str) {
         let n = self.temoins_en_attente.lock_or_recover().vider();
         if n > 0 {
@@ -1792,23 +1761,23 @@ impl VoiceService {
         }
     }
 
-    /// Note un événement de connexion de NOTRE session LiveKit. Il bloque
-    /// toute publication de témoin dans sa fenêtre : les pairs qui ont
-    /// « disparu » à ce moment-là sont partis de notre vue, pas de l'appel.
+    /// Records a connection event of THIS LiveKit session. It blocks any
+    /// publication of a witness within its window: the peers who "disappeared"
+    /// at that time left this client's view, not the call.
     fn noter_evenement_connexion(&self) {
         *self.dernier_evenement_connexion.lock_or_recover() = Some(Instant::now());
     }
 
-    /// Vrai si notre session a connu un événement de connexion dans la
-    /// fenêtre `[coupure - 10 s, maintenant]`.
+    /// True when this session had a connection event within the `[disconnection
+    /// - 10 s, now]` window.
     fn coupure_locale_recente(&self, debut_coupure: Instant) -> bool {
         let dernier = *self.dernier_evenement_connexion.lock_or_recover();
         crate::call_witness::evenement_local_dans_fenetre(dernier, debut_coupure)
     }
 
-    /// Note la déconnexion d'un pair et rend `true` si elle complète la
-    /// signature d'une coupure locale (au moins deux pairs distincts partis à
-    /// moins de 3 s d'intervalle).
+    /// Records the disconnection of a peer and returns `true` when it completes
+    /// the signature of a local cut (at least two distinct peers gone less than
+    /// 3 s apart).
     fn noter_deconnexion_pair(&self, identite: &str) -> bool {
         let maintenant = Instant::now();
         let mut recentes = self.deconnexions_recentes.lock_or_recover();
@@ -1819,20 +1788,21 @@ impl VoiceService {
         crate::call_witness::coupure_locale_signature(&recentes)
     }
 
-    /// Un pair est revenu : sa déconnexion ne compte plus dans la signature
-    /// d'une coupure locale pour les départs suivants.
+    /// A peer is back: their disconnection no longer counts in the signature of
+    /// a local cut for the next departures.
     fn oublier_deconnexion_pair(&self, identite: &str) {
         self.deconnexions_recentes
             .lock_or_recover()
             .retain(|(id, _)| id != identite);
     }
 
-    /// Un pair vient d'être coupé par LiveKit : publie un témoin qui invalide
-    /// sa déclaration `call.member`, après le délai de grâce `GRACE_TEMOIN`.
-    /// Une reconnexion de la même identité ou la fin de la session vocale
-    /// pendant ce délai annule la publication. Les non-élus attendent
-    /// `ATTENTE_AUTRE_PUBLIEUR` de plus, puis relisent l'état. Échec de
-    /// publication (droits, réseau) : cache local, sans erreur utilisateur.
+    /// A peer has just been cut by LiveKit: publishes a witness that
+    /// invalidates their `call.member` declaration, after the `GRACE_TEMOIN`
+    /// grace period. A reconnection of the same identity or the end of the
+    /// voice session during this delay cancels the publication. Those who are
+    /// not elected wait `ATTENTE_AUTRE_PUBLIEUR` longer, then read the state
+    /// again. Failed publication (rights, network): local cache, without a user
+    /// error.
     #[allow(clippy::too_many_arguments)]
     async fn observer_deconnexion(
         self: &Arc<Self>,
@@ -1863,7 +1833,8 @@ impl VoiceService {
                 return;
             }
         };
-        // Plusieurs appareils : viser celui dont l'identité LiveKit porte l'id.
+        // Several devices: target the one whose LiveKit identity carries the
+        // id.
         let Some(declaration) = declarations
             .iter()
             .find(|d| d.user_id == user_id && d.device_id == device_id)
@@ -1871,9 +1842,10 @@ impl VoiceService {
             self.clore_attente_temoin(identite, jeton);
             return;
         };
-        // Heure de la coupure, prise à la réception de l'événement — pas après
-        // la lecture des déclarations : un B reconnecté entre-temps aurait
-        // réécrit sa déclaration APRÈS ce `left_ts` et ne doit pas être masqué.
+        // Time of the disconnection, taken when the event arrives — not after
+        // the reading of the declarations: someone who reconnected in the
+        // meantime would have written their declaration again AFTER this
+        // `left_ts` and must not be hidden.
         let temoin = crate::call_witness::TemoinLocal {
             salon: salon.clone(),
             state_key: declaration.state_key.clone(),
@@ -1889,8 +1861,9 @@ impl VoiceService {
             "left_ts": temoin.left_ts,
             "reason": raison,
         });
-        // Élection figée à la coupure : l'élu publie après la grâce, les autres
-        // lui laissent en plus le temps de publier avant de relire l'état.
+        // Election frozen at the disconnection: the elected client publishes
+        // after the grace period, the others also give it time to publish
+        // before reading the state again.
         let est_elu = crate::call_witness::elu(connectes, mon_identite)
             .is_some_and(|elu| elu == mon_identite);
         let delai = if est_elu {
@@ -1940,9 +1913,9 @@ impl VoiceService {
                 return;
             }
         }
-        // Source de vérité directe : si l'identité est revenue dans le SFU
-        // pendant la grâce sans que `ParticipantConnected` nous soit parvenu
-        // (reprise de session LiveKit), il n'y a rien à masquer.
+        // Direct source of truth: when the identity came back to the SFU during
+        // the grace period without a `ParticipantConnected` (LiveKit session
+        // resumed), there is nothing to hide.
         if room
             .remote_participants()
             .keys()
@@ -1956,11 +1929,12 @@ impl VoiceService {
             self.clore_attente_temoin(identite, jeton);
             return;
         }
-        // La déclaration porte `com.sion.delayed_leave` : son client a déposé
-        // un départ différé MSC4140, le serveur écrira `{}` lui-même. Publier
-        // un témoin en plus masquerait une déclaration que le serveur va
-        // retirer de toute façon — et donnerait à un tiers un droit qu'il n'a
-        // pas. Le cache local garde, lui, son effet immédiat pour l'affichage.
+        // The declaration carries `com.sion.delayed_leave`: its client
+        // registered an MSC4140 delayed leave, the server will write `{}` by
+        // itself. Publishing a witness too would hide a declaration that the
+        // server is going to remove anyway — and would give a third party a
+        // right that they do not have. The local cache keeps its immediate
+        // effect for the display.
         if !crate::call_witness::doit_temoigner(declaration.depart_differe) {
             log::info!(
                 "[Sion][vocal] témoin non publié pour {} ({}) : départ différé MSC4140 déposé",
@@ -1971,8 +1945,9 @@ impl VoiceService {
             self.clore_attente_temoin(identite, jeton);
             return;
         }
-        // Dernière barrière : un événement de connexion local peut être arrivé
-        // pendant la lecture de l'état existant (publication des non-élus).
+        // Last barrier: a local connection event may have arrived during the
+        // reading of the existing state (publication by those who are not
+        // elected).
         if pairs_partis_ensemble || self.coupure_locale_recente(debut_coupure) {
             log::info!(
                 "[Sion][vocal] témoin non publié pour {} ({}) : coupure locale de notre session LiveKit (avant publication)",
@@ -1993,10 +1968,10 @@ impl VoiceService {
         self.clore_attente_temoin(identite, jeton);
     }
 
-    /// Un témoin de départ publié contre NOTRE déclaration, après sa dernière
-    /// écriture, la masque partout : on la réécrit aussitôt par le même chemin
-    /// que le renouvellement périodique (`Etat::annoncer`). Une fois par
-    /// témoin (`deja`), depuis le runtime Tokio du service.
+    /// A leave witness published against THIS client's declaration, after its
+    /// last writing, hides it everywhere: it is written again at once through
+    /// the same path as the periodic renewal (`Etat::annoncer`). Once per
+    /// witness (`deja`), from the Tokio runtime of the service.
     async fn reparer_temoin(
         &self,
         salon: &str,
@@ -2034,7 +2009,7 @@ impl VoiceService {
         }
     }
 
-    /// Contenu du témoin déjà écrit à cette clé, s'il existe.
+    /// Content of the witness already written at this key, if any.
     async fn temoin_existant(&self, salon: &str, cle: &str) -> Option<Value> {
         self.core
             .etats(salon, sion_matrix::TYPE_TEMOIN_APPEL)
@@ -2045,7 +2020,7 @@ impl VoiceService {
             .map(|etat| etat.content)
     }
 
-    /// Publie le témoin ; en cas d'échec (403, réseau…), le garde en local.
+    /// Publishes the witness; on a failure (403, network…), keeps it locally.
     async fn publier_temoin(&self, temoin: &crate::call_witness::TemoinLocal, contenu: Value) {
         match self
             .core
@@ -2074,14 +2049,14 @@ impl VoiceService {
             }
         }
     }
-    /// Rétracte les témoins qui masquent un pair POURTANT présent dans
-    /// LiveKit : le porteur est dans l'appel, la déclaration est valide, le
-    /// témoin est faux (il vise une coupure qui n'en était pas une). N'importe
-    /// quel client GPUI connecté peut le faire ; l'élection est celle de la
-    /// publication (plus petit user id), les autres attendent puis relisent.
-    /// Le contenu de rétractation n'a PAS de `left_ts` : le moteur l'ignore,
-    /// et les clients Tauri (qui ne s'auto-réparent pas) redeviennent corrects.
-    /// Une seule écriture par témoin (`deja` : clé d'état -> left_ts).
+    /// Retracts the witnesses that hide a peer who IS present in LiveKit: the
+    /// person is in the call, the declaration is valid, the witness is wrong
+    /// (it targets a cut that was not one). Any connected GPUI client can do
+    /// it; the election is that of the publication (smallest user id), the
+    /// others wait then read again. The retraction content has NO `left_ts`:
+    /// the engine ignores it, and the clients that do not repair themselves
+    /// become right again. A single writing per witness (`deja`: state key ->
+    /// left_ts).
     async fn retracter_temoins(
         &self,
         salon: &str,
@@ -2122,8 +2097,8 @@ impl VoiceService {
                 continue;
             }
             if elu.as_deref() != Some(mon_identite) {
-                // L'élu a la priorité : on lui laisse le temps d'écrire, puis
-                // on relit l'état avant d'agir à sa place.
+                // The elected client has priority: it is given time to write,
+                // then the state is read again before acting in its place.
                 tokio::time::sleep(crate::call_witness::ATTENTE_AUTRE_PUBLIEUR).await;
                 let Ok(actuels) = self
                     .core
@@ -2169,8 +2144,8 @@ impl VoiceService {
                         retractation.device_id,
                         salon
                     );
-                    // Le cache local de secours ne doit pas continuer à masquer
-                    // ce pair si notre propre publication avait échoué.
+                    // The local fallback cache must not go on hiding this peer
+                    // when this client's own publication had failed.
                     self.emit(VoiceEvent::TemoinOublie {
                         salon: salon.to_owned(),
                         user_id: retractation.user_id,
@@ -2200,7 +2175,7 @@ impl VoiceService {
             }
             (state.clone(), result)
         };
-        self.emit(VoiceEvent::State(snapshot)).await;
+        self.emit(VoiceEvent::State(Box::new(snapshot))).await;
         result
     }
 
@@ -2231,8 +2206,9 @@ impl VoiceService {
                     && self.state.lock_or_recover().room.as_deref() == Some(room.as_str());
                 match &result {
                     Ok(()) if ok => {
-                        // Tauri remet la sourdine après la reprise ; le micro
-                        // a déjà été publié muet par `connect`.
+                        // The deafened state comes back after the resumption;
+                        // the microphone was already published muted by
+                        // `connect`.
                         self.apply_controls().await;
                         self.publish_afk(true).await;
                         self.arreter_reprise("salon rejoint");
@@ -2242,8 +2218,8 @@ impl VoiceService {
                         log::warn!(
                             "[Sion][voix] reconnexion : essai échoué pour {room} ({error:#})"
                         );
-                        // Réessayer ne lèverait pas ce refus (service audio
-                        // absent, accès refusé) : on le dit une fois.
+                        // Retrying would not lift this refusal (missing audio
+                        // service, access refused): it is said once.
                         if echec_connexion_definitif(error) {
                             self.arreter_reprise("échec définitif");
                             self.emit(VoiceEvent::Error(format!("{error:#}"))).await;
@@ -2259,7 +2235,7 @@ impl VoiceService {
             }
             VoiceCommand::Deafen(_) => {
                 self.apply_controls().await;
-                // Annonce AFK immédiate, comme `voice_native_set_deafened`.
+                // Immediate AFK announcement.
                 self.publish_afk(true).await;
             }
             VoiceCommand::Mute(_) | VoiceCommand::Push(_) => self.apply_controls().await,
@@ -2279,24 +2255,14 @@ impl VoiceService {
                 if current {
                     self.toggle_share().await?;
                     if timed_out {
-                        // Sur Linux, le sélecteur est celui du portail : le
-                        // message explique comment débloquer un portail muet.
+                        // On Linux, the picker is that of the portal: the
+                        // message explains how to unblock a silent portal.
                         #[cfg(target_os = "linux")]
                         anyhow::bail!(t("gpui.ui.share_selector_never_answered_portal"));
                         #[cfg(not(target_os = "linux"))]
                         anyhow::bail!(t("gpui.ui.share_selector_never_answered"));
                     }
                     anyhow::bail!(t("gpui.ui.screen_sharing_was_canceled_or_interrupted"));
-                }
-            }
-            VoiceCommand::Camera => {
-                // Alias transitoire pour l'UI encore branchée sur l'ancien
-                // geste : ne publie jamais. Une caméra active s'arrête ; sinon
-                // on demande l'aperçu privé. Passe par les intentions, donc
-                // par le même jeton et le même arrêt immédiat que la modale.
-                match crate::camera_state::camera_intent(self.camera_status().phase) {
-                    crate::camera_state::CameraIntent::Stop => self.camera_stop_intent(0),
-                    crate::camera_state::CameraIntent::Preview => self.camera_preview_intent(None),
                 }
             }
             VoiceCommand::CameraPreviewStart {
@@ -2324,18 +2290,18 @@ impl VoiceService {
                 }
             }
             VoiceCommand::CameraStop { attempt } => {
-                // Intercepté dans `dispatch` : jamais mis en file.
+                // Intercepted in `dispatch`: never queued.
                 self.camera_stop_intent(attempt);
             }
             VoiceCommand::CameraPreview(device) => {
-                // Intercepté dans `dispatch` : jamais mis en file.
+                // Intercepted in `dispatch`: never queued.
                 self.camera_preview_intent(device);
             }
             VoiceCommand::CameraEffects { version, settings } => {
-                // Le contrôle de version, la configuration et le commit se
-                // font sous le verrou de l'autorité, sur un job bloquant :
-                // une réponse périmée n'enregistre jamais rien et une
-                // capture concurrente relit la même vérité.
+                // The version check, the configuration and the commit are made
+                // under the lock of the authority, on a blocking job: an
+                // outdated answer never saves anything and a concurrent capture
+                // reads the same truth again.
                 let authority = self.camera_effects.clone();
                 let control = crate::camera_effects::control();
                 let outcome = tokio::task::spawn_blocking(move || {
@@ -2344,9 +2310,10 @@ impl VoiceService {
                 .await?;
                 match outcome {
                     crate::camera_effects_service::ApplyOutcome::Applied(effective) => {
-                        // La nouvelle révision est déjà installée : réveiller
-                        // l'aperçu sans attendre la prochaine image, sinon une
-                        // caméra lente garde une copie de l'ancienne révision.
+                        // The new revision is already installed: wake the
+                        // preview without waiting for the next picture,
+                        // otherwise a slow camera keeps a copy of the old
+                        // revision.
                         self.notify_camera_preview();
                         self.emit(VoiceEvent::CameraEffectsApplied {
                             version,
@@ -2357,8 +2324,8 @@ impl VoiceService {
                     crate::camera_effects_service::ApplyOutcome::Stale
                     | crate::camera_effects_service::ApplyOutcome::Superseded => {}
                     crate::camera_effects_service::ApplyOutcome::Failed(error) => {
-                        // Rien n'est enregistré : l'UI revient à la dernière
-                        // configuration réellement appliquée.
+                        // Nothing is saved: the UI goes back to the last
+                        // configuration really applied.
                         self.emit(VoiceEvent::CameraEffectsFailed { version, error })
                             .await;
                     }
@@ -2398,9 +2365,9 @@ impl VoiceService {
                     settings::update_quality(session, &preferences.audio_quality).await?;
                 }
                 self.update_meter_devices(&preferences).await?;
-                // Les effets caméra ont leur propre commande versionnée
-                // (`CameraEffects`) : `Devices` ne les applique plus, pour
-                // qu'une seule logique possède la configuration effective.
+                // The camera effects have their own versioned command
+                // (`CameraEffects`): `Devices` does not apply them, so that a
+                // single logic owns the effective configuration.
                 self.apply_controls().await;
             }
             VoiceCommand::Enumerate => {
@@ -2416,9 +2383,9 @@ impl VoiceService {
             VoiceCommand::AudioSettings(active) => self.set_audio_settings(active).await?,
             VoiceCommand::Sound(sound) => {
                 let played = self.play_sound(&sound.mxc_url, sound.gain as f32).await?;
-                // Durée annoncée : celle réellement lue quand la lecture l'a
-                // mesurée, sinon la métadonnée du board (repli 3 s), comme
-                // `measuredMs ?? s.duration` puis `resolveBadgeDurationMs`.
+                // Announced duration: the one really read when the playback
+                // measured it, otherwise the metadata of the board (3 s
+                // fallback).
                 let metadata = sound
                     .duration
                     .and_then(|duration| u64::try_from(duration).ok())
@@ -2430,8 +2397,8 @@ impl VoiceService {
                     .filter(|emoji| !emoji.trim().is_empty())
                     .unwrap_or_else(|| "🔊".to_owned());
                 self.publish("sion-soundboard", json!({ "mxc": sound.mxc_url, "emoji": emoji, "duration": duration, "gain": sound.gain })).await?;
-                // Badge local après envoi réussi seulement : LiveKit ne renvoie
-                // pas le paquet à son émetteur (`voice_native.rs:2890`).
+                // Local badge only after a successful sending: LiveKit does not
+                // send the packet back to its sender.
                 if let Some(identity) = self.local_identity() {
                     self.show_sound_badge(&identity, &emoji, duration, generation)
                         .await;
@@ -2476,8 +2443,8 @@ impl VoiceService {
                         .unwrap_or(MEME_BADGE_MAX_MS as i64)
                         .min(MEME_BADGE_MAX_MS as i64);
                     self.publish("sion-memeboard", json!({ "mxc": meme.mxc_url, "emoji": "🎬", "duration": announced, "gain": meme.gain })).await?;
-                    // Mème local : badge 🎬 après l'envoi réussi, avec la durée
-                    // annoncée (plafonnée à 10 s), comme l'écho de Tauri.
+                    // Local meme: 🎬 badge after the successful sending, with
+                    // the announced duration (limited to 10 s).
                     if let Some(identity) = self.local_identity() {
                         self.show_sound_badge(
                             &identity,
@@ -2505,99 +2472,73 @@ impl VoiceService {
                     .await?;
             }
             VoiceCommand::TranscriptSession(_event) => {
-                #[cfg(feature = "local-inference")]
                 self.apply_transcript_session(_event).await?;
             }
             VoiceCommand::TranscriptMarkerV2(_event) => {
-                #[cfg(feature = "local-inference")]
                 self.apply_transcript_marker_v2(_event).await?;
             }
             VoiceCommand::EndTranscriptSession { room, session } => {
-                #[cfg(feature = "local-inference")]
                 self.end_transcript_session(room, session).await?;
-                #[cfg(not(feature = "local-inference"))]
-                {
-                    let _ = (room, session);
-                }
             }
             VoiceCommand::TranscriptJoinRequest { room, session } => {
-                #[cfg(feature = "local-inference")]
                 self.request_transcript_join(room, session, generation).await?;
-                #[cfg(not(feature = "local-inference"))]
-                {
-                    let _ = (room, session);
-                }
             }
             VoiceCommand::TranscriptJoinOffer(event) => {
-                #[cfg(feature = "local-inference")]
                 self.transcript_join_offer(event, generation).await?;
-                #[cfg(not(feature = "local-inference"))]
-                {
-                    let _ = event;
-                }
             }
             VoiceCommand::TranscriptInvitesReevaluate => {
-                #[cfg(feature = "local-inference")]
                 self.reevaluate_transcript_invites().await?;
             }
         }
         Ok(())
     }
 
-    /// Chemin commun d'une session de transcription : écho Matrix authentifié
-    /// ou ACK local d'un `end` que nous venons de publier. `Sessions::absorb`
-    /// rend `Ignored` sur un id déjà terminé, donc l'arrêt local n'est joué
-    /// qu'une fois et un écho ne relance ni envoi ni bascule.
-    #[cfg(feature = "local-inference")]
+    /// Common path of a transcription session: authenticated Matrix echo or
+    /// local ACK of an `end` that this client has just published.
+    /// `Sessions::absorb` returns `Ignored` for an id already ended, so the
+    /// local stop is only played once and an echo restarts neither a sending
+    /// nor a toggle.
     async fn apply_transcript_session(
         self: &Arc<Self>,
         event: sion_matrix::EvenementSion,
     ) -> Result<()> {
         let room = self.state.lock_or_recover().room.clone();
-        // Garde salon : un événement d'un autre salon (ou reçu après un
-        // départ) ne touche ni la session ni le moteur.
+        // Room guard: an event of another room (or received after a departure)
+        // touches neither the session nor the engine.
         if room.as_deref() != Some(&event.salon) {
             return Ok(());
         }
         let Some(parsed) = transcript_session_event(&event) else {
             return Ok(());
         };
-        // Une session v2 liée est autoritaire : les marqueurs v1 d'un ancien
-        // client ne doivent pas basculer le moteur dans le salon vocal.
+        // A linked v2 session is authoritative: the v1 markers of an older
+        // client must not move the engine to the voice room.
         if !crate::transcription::legacy_session_allowed(&self.v2_sessions.lock_or_recover()) {
             log::info!("[Sion][transcribe] marqueur v1 ignoré : session v2 liée");
             return Ok(());
         }
         let now = chrono::Utc::now().timestamp_millis();
-        let change = self
-            .transcript_sessions
-            .lock_or_recover()
+        let change = self.transcript_sessions.lock_or_recover()
             .absorb(&parsed, now);
         match change {
             crate::transcription::SessionChange::Ignored => {}
             crate::transcription::SessionChange::Started => {
                 self.transcript_proposed
                     .store(false, Ordering::Release);
-                let armed = self
-                    .state
-                    .lock()
-                    .unwrap_or_else(|error| error.into_inner())
+                let armed = self.state.lock_or_recover()
                     .transcription_armed;
                 log::info!(
                     "[Sion][transcribe] session adoptée : armé={armed}, moteur recalculé"
                 );
-                // Recalcul immédiat : une session active suffit, même sans
-                // aucun pair armé (Tauri `startEngine`).
+                // Immediate computation: an active session is enough, even
+                // without any armed peer.
                 self.update_transcription().await?;
             }
             crate::transcription::SessionChange::Ended => {
                 self.transcript_proposed
                     .store(false, Ordering::Release);
                 let was_active = {
-                    let state = self
-                        .state
-                        .lock()
-                        .unwrap_or_else(|error| error.into_inner());
+                    let state = self.state.lock_or_recover();
                     state.transcription_armed || state.transcribing
                 };
                 if was_active {
@@ -2614,20 +2555,19 @@ impl VoiceService {
                 log::info!(
                     "[Sion][transcribe] session terminée : participation locale arrêtée"
                 );
-                // Arrêter le moteur avant de considérer la session close :
-                // `stop` ferme aussi la publication et joint le fil, donc
-                // aucun segment postérieur à la fin n'est émis.
+                // Stop the engine before considering the session closed: `stop`
+                // also closes the publication and joins the thread, so no
+                // segment later than the end is sent.
                 self.update_transcription().await?;
             }
         }
         Ok(())
     }
 
-    /// Marqueur v2 du salon vocal : le premier `link` (ordre serveur) devient
-    /// la session autoritaire ; un `end` de cet id arrête le moteur. Notre
-    /// proposition perdante publie un `end superseded` et n'écrit rien dans
-    /// le salon vocal.
-    #[cfg(feature = "local-inference")]
+    /// v2 marker of the voice room: the first `link` (server order) becomes the
+    /// authoritative session; an `end` of this id stops the engine. A losing
+    /// proposal of this client publishes an `end superseded` and writes nothing
+    /// else in the voice room.
     async fn apply_transcript_marker_v2(
         self: &Arc<Self>,
         event: sion_matrix::EvenementSion,
@@ -2652,18 +2592,17 @@ impl VoiceService {
             }
             crate::transcription::V2Change::Linked => {
                 self.transcript_proposed.store(false, Ordering::Release);
-                // Notre proposition a été adoptée comme lien : ce salon porte
-                // l'historique et ne sera plus jamais abandonné automatiquement.
-                if self
-                    .v2_created
-                    .lock_or_recover()
+                // This client's proposal was adopted as the link: this room
+                // carries the history and will never be abandoned automatically
+                // again.
+                if self.v2_created.lock_or_recover()
                     .as_ref()
                     .is_some_and(|(id, _)| id == &marker.id)
                 {
                     self.v2_created_linked.store(true, Ordering::Release);
                 }
-                // Coupe la publication legacy avant toute bascule : même un
-                // segment déjà lu ne doit pas partir dans le salon vocal.
+                // Cuts the legacy publication before any switch: even a segment
+                // already read must not go to the voice room.
                 if let Some((running, _)) = self.transcription.lock().await.as_ref() {
                     running.suspend_publication();
                 }
@@ -2674,21 +2613,20 @@ impl VoiceService {
                     marker.room.as_deref().unwrap_or_default()
                 );
                 self.update_transcription().await?;
-                // Une invitation déjà reçue peut maintenant être validée
-                // (critères 3), et une demande de retardataire attend peut-être
-                // une réponse (plan 4.3).
+                // An invitation already received can now be validated, and the
+                // request of a latecomer may be waiting for an answer.
                 self.reevaluate_transcript_invites().await?;
                 self.respond_to_recent_requests(&event.salon).await;
-                // Armé mais pas encore membre : le clic Démarrer vaut
-                // consentement, on demande le join sans attendre un nouveau clic.
+                // Armed but not a member yet: the Start click is a consent, the
+                // joining is requested without waiting for another click.
                 self.maybe_request_transcript_join(&event.salon, &marker.id);
             }
             crate::transcription::V2Change::Ended => {
                 log::info!("[Sion][transcribe] fin v2 reçue (session {})", marker.id);
                 self.responder.lock_or_recover().forget_session(&marker.id);
-                // Une fin `stale` vient de la reprise d'un lien mort : elle ne
-                // désarme pas le clic qui vient de démarrer et qui va proposer
-                // une session neuve.
+                // A `stale` end comes from the recovery of a dead link: it does
+                // not disarm the click that has just started and that will
+                // propose a new session.
                 let disarm = marker.reason.as_deref() != Some(crate::transcription::V2_END_REASON_STALE);
                 self.on_v2_session_ended(&marker.id, disarm).await;
                 self.update_transcription().await?;
@@ -2697,12 +2635,11 @@ impl VoiceService {
         Ok(())
     }
 
-    /// Fin d'une session v2, locale ou écho Matrix : parité Tauri, la fin
-    /// désarme. Aucun client ne republie de `start` avant un nouveau clic
-    /// Démarrer. Idempotent : l'écho d'une fin locale ne rejoue rien.
-    /// `disarm` est faux pour une fin `stale`, qui vient de la reprise d'un
-    /// lien d'historique et ne doit pas couper le clic en cours.
-    #[cfg(feature = "local-inference")]
+    /// End of a v2 session, local or Matrix echo: the end disarms. No client
+    /// publishes a `start` again before a new Start click. Idempotent: the echo
+    /// of a local end replays nothing. `disarm` is false for a `stale` end,
+    /// which comes from the recovery of a history link and must not cut the
+    /// click in progress.
     async fn on_v2_session_ended(self: &Arc<Self>, session: &str, disarm: bool) {
         self.transcript_proposed.store(false, Ordering::Release);
         {
@@ -2745,19 +2682,16 @@ impl VoiceService {
         }
     }
 
-    /// Un lien v2 est adopté et le micro est armé, mais nous ne sommes pas
-    /// encore membre du salon de session : le clic Démarrer vaut consentement.
-    /// Une seule demande par session ; `request_transcript_join` gère les
-    /// réessais, l'invitation et la jonction effective.
-    #[cfg(feature = "local-inference")]
+    /// A v2 link is adopted and the microphone is armed, but the user is not a
+    /// member of the session room yet: the Start click is a consent. A single
+    /// request per session; `request_transcript_join` handles the retries, the
+    /// invitation and the real joining.
     fn maybe_request_transcript_join(self: &Arc<Self>, voice_room: &str, session: &str) {
         let armed = self.state.lock_or_recover().transcription_armed;
         if !armed {
             return;
         }
-        let first = self
-            .v2_join_requested
-            .lock_or_recover()
+        let first = self.v2_join_requested.lock_or_recover()
             .insert(session.to_owned());
         if !first {
             return;
@@ -2779,18 +2713,14 @@ impl VoiceService {
         });
     }
 
-    /// Abandonne le salon que NOTRE proposition a créé si un `link` concurrent
-    /// gagne : `end superseded` pour notre id, puis sortie du salon.
-    #[cfg(feature = "local-inference")]
+    /// Abandons the room that THIS client's proposal created when a concurrent
+    /// `link` wins: `end superseded` for its id, then exit from the room.
     async fn abandon_superseded_room(
         self: &Arc<Self>,
         voice_room: &str,
         winning_id: &str,
     ) {
-        let created = self
-            .v2_created
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
+        let created = self.v2_created.lock_or_recover()
             .clone();
         let Some((id, session_room)) = created else {
             return;
@@ -2801,8 +2731,8 @@ impl VoiceService {
         let ended = self.v2_sessions.lock_or_recover().is_ended(&id);
         let was_linked = self.v2_created_linked.load(Ordering::Acquire);
         if !crate::transcription::should_abandon_created(&id, winning_id, ended, was_linked) {
-            // Salon déjà autoritaire ou terminé : c'est l'historique de la
-            // session, on ne le quitte jamais tout seul.
+            // Room already authoritative or ended: it is the history of the
+            // session, never left on its own.
             self.v2_created.lock_or_recover().take();
             self.v2_created_linked.store(false, Ordering::Release);
             log::info!(
@@ -2839,21 +2769,18 @@ impl VoiceService {
     }
 
 
-    /// Clic « Rejoindre » sur une session v2 liée dont on n'est pas membre :
-    /// enregistre le consentement local (10 min) et publie la demande dans le
-    /// salon vocal. Le micro n'est **pas** armé avant la jonction effective.
-    #[cfg(feature = "local-inference")]
+    /// "Join" click on a linked v2 session of which the user is not a member:
+    /// saves the local consent (10 min) and publishes the request in the voice
+    /// room. The microphone is **not** armed before the real joining.
     async fn request_transcript_join(
         self: &Arc<Self>,
         room: String,
         session: String,
         generation: u64,
     ) -> Result<()> {
-        // Une boucle de réémission est déjà en vol pour cette session : un
-        // second clic « Rejoindre/Redemander » ne republie pas une demande.
-        if self
-            .transcript_join_retrying
-            .lock_or_recover()
+        // A retransmission loop is already in flight for this session: a second
+        // "Join/Ask again" click does not publish a request again.
+        if self.transcript_join_retrying.lock_or_recover()
             .contains(&session)
         {
             return Ok(());
@@ -2878,8 +2805,7 @@ impl VoiceService {
         }
         let now = chrono::Utc::now().timestamp_millis();
         self.pending_consents
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
+            .lock_or_recover()
             .remember(crate::transcription::PendingConsent::new(
                 &session,
                 &lien.room,
@@ -2904,13 +2830,12 @@ impl VoiceService {
     }
 
 
-    /// Réémet la demande selon le barème 5 s / 15 s / 45 s. Une seule boucle
-    /// par session : un clic « Redemander » ne doit pas empiler des boucles
-    /// qui publieraient plusieurs demandes en parallèle. Barème épuisé sans
-    /// invitation : si le salon de session n'a plus aucun membre, le lien est
-    /// mort et il est terminé (`stale`) pour laisser la proposition normale
-    /// créer une session neuve.
-    #[cfg(feature = "local-inference")]
+    /// Sends the request again following the 5 s / 15 s / 45 s schedule. A
+    /// single loop per session: an "Ask again" click must not stack loops that
+    /// would publish several requests in parallel. Schedule used up without an
+    /// invitation: when the session room has no member left, the link is dead
+    /// and it is ended (`stale`) to let the normal proposal create a new
+    /// session.
     fn spawn_transcript_request_retries(self: &Arc<Self>, room: String, session: String, generation: u64) {
         {
             let mut retrying = self.transcript_join_retrying.lock_or_recover();
@@ -2920,8 +2845,8 @@ impl VoiceService {
         }
         let service = self.clone();
         self.runtime.spawn(async move {
-            // Le retour quitte ce bloc, pas la tâche : la garde est toujours
-            // retirée, même sur abandon (génération, lien, adhésion).
+            // The return leaves this block, not the task: the guard is always
+            // removed, even when given up (generation, link, membership).
             let completed = async {
                 for attempt in 0..crate::transcription::JOIN_REQUEST_BACKOFF_MS.len() {
                     let Some(delay) = crate::transcription::join_request_delay_ms(attempt) else {
@@ -2932,7 +2857,7 @@ impl VoiceService {
                         return false;
                     }
                     let (courant, waiting) = {
-                        let state = service.state.lock().unwrap_or_else(|error| error.into_inner());
+                        let state = service.state.lock_or_recover();
                         (state.room.clone(), state.transcript_waiting)
                     };
                     if courant.as_deref() != Some(room.as_str()) || !waiting {
@@ -2940,8 +2865,7 @@ impl VoiceService {
                     }
                     let lien = service
                         .v2_sessions
-                        .lock()
-                        .unwrap_or_else(|error| error.into_inner())
+                        .lock_or_recover()
                         .link()
                         .cloned();
                     let Some(lien) = lien.filter(|lien| lien.id == session && lien.parent == room) else {
@@ -2995,12 +2919,46 @@ impl VoiceService {
         });
     }
 
-    /// Barème de demande de join épuisé sans invitation : si le salon de
-    /// session n'a plus aucun membre (personne pour inviter, rien à
-    /// transcrire), le lien est mort. On publie sa fin `stale` dans le vocal
-    /// et on l'absorbe localement sans désarmer ; `update_transcription`
-    /// repropose alors une session neuve si l'utilisateur est toujours armé.
-    #[cfg(feature = "local-inference")]
+    /// Publishes the `stale` end of a transcription session in the voice room
+    /// and forgets it here. Returns whether it was still the current session.
+    async fn end_stale_link(self: &Arc<Self>, room: &str, link: &crate::transcription::LinkedSession, now: i64) -> bool {
+        let reason = crate::transcription::V2_END_REASON_STALE;
+        if let Err(error) = self
+            .core
+            .envoyer_evenement(
+                room,
+                crate::transcription::V2_MARKER_EVENT_TYPE,
+                crate::transcription::v2_end_payload(&link.id, Some(&link.room), reason, now),
+            )
+            .await
+        {
+            log::warn!("[Sion][transcribe] fin stale non publiée : {error}");
+        }
+        let marker = crate::transcription::V2Marker {
+            action: crate::transcription::V2Action::End,
+            id: link.id.clone(),
+            room: Some(link.room.clone()),
+            parent: Some(link.parent.clone()),
+            ts: now,
+            reason: Some(reason.into()),
+        };
+        let ended = {
+            let mut v2 = self.v2_sessions.lock_or_recover();
+            v2.link().is_some_and(|current| current.id == link.id)
+                && v2.absorb(&marker, (now, format!("$local-v2-stale-{}", link.id)))
+                    == crate::transcription::V2Change::Ended
+        };
+        if ended {
+            self.on_v2_session_ended(&link.id, false).await;
+        }
+        ended
+    }
+
+    /// Schedule of the request to join used up without an invitation: when the
+    /// session room has no member left (nobody to invite, nothing to
+    /// transcribe), the link is dead. Its `stale` end is published in the voice
+    /// room and absorbed locally without disarming; `update_transcription` then
+    /// proposes a new session when the user is still armed.
     async fn end_dead_transcript_link(self: &Arc<Self>, room: &str, session: &str, generation: u64) {
         if self.generation.load(Ordering::Acquire) != generation {
             return;
@@ -3016,9 +2974,7 @@ impl VoiceService {
         if courant.as_deref() != Some(room) || !waiting || !armed {
             return;
         }
-        let link = self
-            .v2_sessions
-            .lock_or_recover()
+        let link = self.v2_sessions.lock_or_recover()
             .link()
             .filter(|link| link.id == session && link.parent == room)
             .cloned();
@@ -3036,40 +2992,7 @@ impl VoiceService {
             return;
         }
         let now = chrono::Utc::now().timestamp_millis();
-        if let Err(error) = self
-            .core
-            .envoyer_evenement(
-                room,
-                crate::transcription::V2_MARKER_EVENT_TYPE,
-                crate::transcription::v2_end_payload(
-                    &link.id,
-                    Some(&link.room),
-                    crate::transcription::V2_END_REASON_STALE,
-                    now,
-                ),
-            )
-            .await
-        {
-            log::warn!("[Sion][transcribe] fin stale non publiée : {error}");
-        }
-        let marker = crate::transcription::V2Marker {
-            action: crate::transcription::V2Action::End,
-            id: link.id.clone(),
-            room: Some(link.room.clone()),
-            parent: Some(link.parent.clone()),
-            ts: now,
-            reason: Some(crate::transcription::V2_END_REASON_STALE.into()),
-        };
-        let ended = {
-            let mut v2 = self.v2_sessions.lock_or_recover();
-            if v2.link().is_some_and(|current| current.id == link.id) {
-                v2.absorb(&marker, (now, format!("$local-v2-stale-{}", link.id)))
-            } else {
-                crate::transcription::V2Change::Ignored
-            }
-        };
-        if ended == crate::transcription::V2Change::Ended {
-            self.on_v2_session_ended(&link.id, false).await;
+        if self.end_stale_link(room, &link, now).await {
             log::info!(
                 "[Sion][transcribe] lien v2 mort terminé (stale) : session {}",
                 link.id
@@ -3080,17 +3003,15 @@ impl VoiceService {
         }
     }
 
-    /// Jonction effective : le critère de consentement est consommé, l'heure
-    /// de jonction est retenue et le moteur est recalculé (la porte
-    /// d'appartenance du lot 1 s'ouvre).
-    #[cfg(feature = "local-inference")]
+    /// Real joining: the consent is consumed, the joining time is kept and the
+    /// engine is computed again (the membership gate opens).
     async fn finish_transcript_join(self: &Arc<Self>, room: &str) {
         let now = chrono::Utc::now().timestamp_millis();
         self.change(|state| {
             if state.room.as_deref() == Some(room) {
                 state.transcript_waiting = false;
                 state.transcript_wait_retry = false;
-                // Consentement déjà donné : la jonction autorise le micro.
+                // Consent already given: the joining allows the microphone.
                 state.transcription_armed = true;
                 if state.transcript_joined_at.is_none() {
                     state.transcript_joined_at = Some(now);
@@ -3104,10 +3025,9 @@ impl VoiceService {
     }
 
 
-    /// Rejoint une invitation validée par la règle 3.4 puis applique les
-    /// vérifications post-join : tout échec quitte et oublie le salon ; un
-    /// succès pose la règle push `dont_notify` et ouvre le moteur.
-    #[cfg(feature = "local-inference")]
+    /// Joins a validated invitation then applies the checks that follow the
+    /// joining: any failure leaves and forgets the room; a success sets the
+    /// `dont_notify` push rule and opens the engine.
     async fn accept_transcript_invitation(
         self: &Arc<Self>,
         invitation: &sion_matrix::InvitationTranscription,
@@ -3119,8 +3039,9 @@ impl VoiceService {
             log::warn!("[Sion][transcribe] join {} échoué : {error}", invitation.salon);
             return;
         }
-        // L'état post-join peut arriver avec la synchro : on relit quelques
-        // instants ; une valeur qui reste inconnue est un échec (plan 3.4.7).
+        // The state after the joining may arrive with the synchronisation: it
+        // is read again for a few moments; a value that stays unknown is a
+        // failure.
         let mut etat = None;
         for _ in 0..20 {
             match self.core.etat_transcription(&invitation.salon).await {
@@ -3168,8 +3089,8 @@ impl VoiceService {
                     if state.room.as_deref() == Some(voice_room) {
                         state.transcript_waiting = false;
                         state.transcript_wait_retry = false;
-                        // Le consentement local (critère 0) valait accord :
-                        // la jonction ouvre le micro (plan 4.2.5).
+                        // The local consent was an agreement: the joining opens
+                        // the microphone.
                         state.transcription_armed = true;
                         state.transcript_joined_at = Some(now);
                     }
@@ -3199,10 +3120,10 @@ impl VoiceService {
     }
 
 
-    /// Réévalue les invitations de transcription en attente (plan 3.4) :
-    /// entrée en appel, adoption d'un lien, synchro des salons. Court quand
-    /// l'état vocal manque ; une invitation refusée est quittée et oubliée.
-    #[cfg(feature = "local-inference")]
+    /// Evaluates the waiting transcription invitations again: entry into the
+    /// call, adoption of a link, synchronisation of the rooms. Returns early
+    /// when the voice state is missing; a refused invitation is left and
+    /// forgotten.
     async fn reevaluate_transcript_invites(self: &Arc<Self>) -> Result<()> {
         let _passe = self.transcript_invites.lock().await;
         self.load_consents().await;
@@ -3224,11 +3145,11 @@ impl VoiceService {
                 .unwrap_or_default()
                 .to_owned();
             let (link, ended) = {
-                let v2 = self.v2_sessions.lock().unwrap_or_else(|error| error.into_inner());
+                let v2 = self.v2_sessions.lock_or_recover();
                 (v2.link().cloned(), v2.is_ended(&session))
             };
             let consentement = {
-                let store = self.pending_consents.lock().unwrap_or_else(|error| error.into_inner());
+                let store = self.pending_consents.lock_or_recover();
                 store.get(&session, &invitation.salon, &voice_room, now).cloned()
             };
             let invitant = invitation.invitant.clone();
@@ -3274,9 +3195,8 @@ impl VoiceService {
     }
 
 
-    /// Traite les demandes de join encore récentes de l'historique du salon
-    /// vocal (plan 4.3 : un membre qui arrive en ligne plus tard répond).
-    #[cfg(feature = "local-inference")]
+    /// Handles the requests to join still recent in the history of the voice
+    /// room (a member who comes online later answers).
     async fn respond_to_recent_requests(self: &Arc<Self>, voice_room: &str) {
         let now = chrono::Utc::now().timestamp_millis();
         let events = match self
@@ -3303,10 +3223,9 @@ impl VoiceService {
         }
     }
 
-    /// Vrai si cet utilisateur participe à l'appel du salon vocal : les
-    /// identités LiveKit font foi quand la session est connectée ; sinon on
-    /// retombe sur les déclarations `m.call.member` (plan 7.3).
-    #[cfg(feature = "local-inference")]
+    /// True when this user takes part in the call of the voice room: the
+    /// LiveKit identities are authoritative when the session is connected;
+    /// otherwise the `m.call.member` declarations are used.
     async fn transcript_user_in_call(&self, voice_room: &str, user: &str) -> bool {
         let (connected, participants) = {
             let state = self.state.lock_or_recover();
@@ -3326,10 +3245,9 @@ impl VoiceService {
         }
     }
 
-    /// Demande de join reçue (`com.sion.transcript.request`) : membre du salon
-    /// de session et présent dans l'appel, on invite l'émetteur s'il est un
-    /// participant courant et pas déjà membre (plan 4.2.3).
-    #[cfg(feature = "local-inference")]
+    /// Request to join received (`com.sion.transcript.request`): as a member of
+    /// the session room present in the call, invite the sender when they are a
+    /// current participant and not a member yet.
     async fn transcript_join_offer(self: &Arc<Self>, event: sion_matrix::EvenementSion, generation: u64) -> Result<()> {
         let Some(demande) = crate::transcription::parse_join_request(&event) else {
             return Ok(());
@@ -3344,7 +3262,7 @@ impl VoiceService {
         }) else {
             return Ok(());
         };
-        // Une session terminée ne reçoit plus d'invitation (plan 4.2.3).
+        // An ended session receives no invitation any more.
         if self.v2_sessions.lock_or_recover().is_ended(&lien.id) {
             return Ok(());
         }
@@ -3365,9 +3283,7 @@ impl VoiceService {
             .await
             .ok()
             .flatten();
-        let deja_tente = self
-            .responder
-            .lock_or_recover()
+        let deja_tente = self.responder.lock_or_recover()
             .contains(&demande.id, &event.sender);
         if !crate::transcription::should_invite_requester(
             true,
@@ -3379,9 +3295,7 @@ impl VoiceService {
         ) {
             return Ok(());
         }
-        if !self
-            .responder
-            .lock_or_recover()
+        if !self.responder.lock_or_recover()
             .begin(&demande.id, &event.sender)
         {
             return Ok(());
@@ -3391,8 +3305,8 @@ impl VoiceService {
         let cible = event.sender.clone();
         let salon_session = lien.room.clone();
         self.runtime.spawn(async move {
-            // Petit délai aléatoire : évite N invitations parallèles quand
-            // plusieurs membres répondent à la même demande.
+            // Small random delay: avoids N parallel invitations when several
+            // members answer the same request.
             let nanos = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map(|duree| duree.subsec_nanos())
@@ -3401,8 +3315,8 @@ impl VoiceService {
             if service.generation.load(Ordering::Acquire) != generation {
                 return;
             }
-            // Quelqu'un a pu inviter pendant le délai : l'état d'adhésion
-            // tranche avant d'émettre une seconde invitation.
+            // Someone may have sent the invitation during the delay: the
+            // membership state settles it before a second one is sent.
             let adhesion = service
                 .core
                 .adhesion_dans(&salon_session, &cible)
@@ -3426,9 +3340,8 @@ impl VoiceService {
     }
 
 
-    /// Publie `com.sion.transcript.request` si le lien et le salon sont
-    /// toujours ceux du clic. Rend vrai si l'événement est parti.
-    #[cfg(feature = "local-inference")]
+    /// Publishes `com.sion.transcript.request` when the link and the room are
+    /// still those of the click. Returns true when the event left.
     async fn publish_transcript_request(
         &self,
         room: &str,
@@ -3466,8 +3379,7 @@ impl VoiceService {
         }
     }
 
-    /// Charge une fois les consentements persistés du profil (critère 0).
-    #[cfg(feature = "local-inference")]
+    /// Loads the persisted consents of the profile once.
     async fn load_consents(&self) {
         if self.consents_loaded.swap(true, Ordering::AcqRel) {
             return;
@@ -3487,9 +3399,8 @@ impl VoiceService {
         }
     }
 
-    /// Écrit les consentements valides dans le dossier de profil : une
-    /// invitation reçue après un redémarrage doit encore être acceptée.
-    #[cfg(feature = "local-inference")]
+    /// Writes the valid consents to the profile folder: an invitation received
+    /// after a restart must still be accepted.
     async fn persist_consents(&self) {
         let entrees = {
             let mut store = self.pending_consents.lock_or_recover();
@@ -3505,23 +3416,20 @@ impl VoiceService {
     }
 
 
-    /// « Terminer pour tous » : publie `end` pour la session exacte du salon
-    /// capturé, puis emprunte le chemin commun pour l'ACK. Rien n'est terminé
-    /// localement tant que l'envoi n'a pas réussi ; un refus remonte comme
-    /// erreur visible et laisse le geste retentable.
-    #[cfg(feature = "local-inference")]
+    /// "End for everyone": publishes `end` for the exact session of the
+    /// captured room, then takes the common path for the ACK. Nothing is ended
+    /// locally as long as the sending did not succeed; a refusal is reported as
+    /// a visible error and the gesture can be retried.
     async fn end_transcript_session(self: &Arc<Self>, room: String, session: String) -> Result<()> {
         let current_room = self.state.lock_or_recover().room.clone();
-        let current = self
-            .transcript_sessions
-            .lock_or_recover()
+        let current = self.transcript_sessions.lock_or_recover()
             .current()
             .cloned();
         let now = chrono::Utc::now().timestamp_millis();
         let link = self.v2_sessions.lock_or_recover().link().cloned();
         if let Some(link) = link.as_ref() {
-            // Le marqueur du salon de session n'est envoyable que si nous en
-            // sommes membre ; sinon « salon inconnu » ferait échouer la fin.
+            // The marker of the session room can only be sent by a member;
+            // otherwise "unknown room" would make the end fail.
             let membre = self.core.est_membre(&link.room).await.unwrap_or(false);
             let Some(requetes) = crate::transcription::end_v2_requests(
                 &room,
@@ -3533,7 +3441,7 @@ impl VoiceService {
             ) else {
                 anyhow::bail!(t("gpui.ui.the_transcription_session_is_no_longer_active"));
             };
-            // Marqueur du vocal : autoritaire, son échec est visible.
+            // Marker of the voice room: authoritative, its failure is visible.
             let mut requetes = requetes.into_iter();
             let Some((salon, event_type, payload)) = requetes.next() else {
                 anyhow::bail!(t("gpui.ui.the_transcription_session_is_no_longer_active"));
@@ -3541,7 +3449,7 @@ impl VoiceService {
             self.core
                 .envoyer_evenement(&salon, event_type, payload)
                 .await?;
-            // Salon de session : best-effort, jamais bloquant pour la fin.
+            // Session room: best effort, never blocks the end.
             for (salon, event_type, payload) in requetes {
                 if let Err(error) = self
                     .core
@@ -3575,8 +3483,8 @@ impl VoiceService {
             .await;
             return Ok(());
         }
-        // Revérification moteur, pas seulement UI : une session perdue,
-        // terminée, remplacée ou d'un autre salon n'envoie rien.
+        // Checked again by the engine, not only by the UI: a session lost,
+        // ended, replaced or from another room sends nothing.
         let Some((room, event_type, payload)) = crate::transcription::end_session_request(
             &room,
             current_room.as_deref(),
@@ -3590,9 +3498,9 @@ impl VoiceService {
             .envoyer_evenement(&room, event_type, payload.clone())
             .await?;
         log::info!("[Sion][transcribe] fin de session publiée ({session})");
-        // ACK authentifié : même chemin que l'écho. `Sessions::absorb` retient
-        // l'id terminé, donc l'écho Matrix qui suivra sera `Ignored` et ne
-        // rejouera ni l'arrêt ni une publication.
+        // Authenticated ACK: same path as the echo. `Sessions::absorb` keeps
+        // the ended id, so the Matrix echo that follows will be `Ignored` and
+        // will replay neither the stop nor a publication.
         self.apply_transcript_session(sion_matrix::EvenementSion {
             salon: room.clone(),
             event_id: format!("$local-transcript-end-{session}"),
@@ -3611,9 +3519,9 @@ impl VoiceService {
         Ok(())
     }
 
-    /// `set_enabled(false)` garde l'abonnement mais coupe l'envoi par le SFU
-    /// et le décodage ; le partage reste listé. Le rétablir redemande une
-    /// image clé.
+    /// `set_enabled(false)` keeps the subscription but cuts the sending by the
+    /// SFU and the decoding; the share stays listed. Turning it back on asks
+    /// for a key frame.
     async fn set_video_visible(&self, key: String, visible: bool) {
         {
             let mut masquees = self.hidden_videos.lock_or_recover();
@@ -3632,10 +3540,9 @@ impl VoiceService {
                         && video_key(&identity, publication.source()) == key
                     {
                         found = true;
-                        // Le masquage utilisateur ne touche que la vidéo déjà
-                        // abonnée et réellement présente ; l'audio et une
-                        // piste seulement suspendue par le budget restent
-                        // intacts.
+                        // The hiding by the user only touches the video already
+                        // subscribed and really present; the audio and a track
+                        // that is only suspended by the budget stay intact.
                         if publication.is_subscribed() && publication.track().is_some() {
                             publication.set_enabled(visible);
                         }
@@ -3694,12 +3601,12 @@ impl VoiceService {
     }
 
     async fn connect(self: &Arc<Self>, room_id: String, generation: u64) -> Result<()> {
-        // Jamais deux ADM PlatformAudio vivants : la fermeture de la session
-        // précédente est détachée par `leave_inner`, on l'attend ici avant de
-        // préparer le nouvel audio (reprise ou re-clic rapide).
+        // Never two PlatformAudio ADMs alive: the closing of the previous
+        // session is detached by `leave_inner`, it is awaited here before the
+        // new audio is prepared (resumption or quick second click).
         let fermeture = self.pending_close.lock().await.take();
-        if let Some(fermeture) = fermeture {
-            if tokio::time::timeout(Duration::from_secs(35), fermeture)
+        if let Some(fermeture) = fermeture
+            && tokio::time::timeout(Duration::from_secs(35), fermeture)
                 .await
                 .is_err()
             {
@@ -3707,16 +3614,14 @@ impl VoiceService {
                     "[Sion][vocal] connexion : fermeture précédente toujours en cours après 35 s, poursuite"
                 );
             }
-        }
-        // Créer l'ADM de plateforme et choisir les périphériques avant de
-        // rejoindre, mais SANS démarrer la capture : WebRTC initialise le
-        // moteur vocal à la première PeerConnection
-        // (`ConnectionContext::AddRefMediaEngine` -> `adm_helpers::Init` ->
-        // `SetRecordingDevice(0)`), et l'ADM PulseAudio refuse ce changement
-        // quand `_recIsInitialized` est déjà vrai
-        // (`audio_device_pulse_linux.cc`: `SetRecordingDevice` renvoie -1).
-        // Démarrer le micro ici produisait « Unable to set recording device »
-        // et laissait la sélection sur le périphérique par défaut.
+        // Create the platform ADM and choose the devices before joining, but
+        // WITHOUT starting the capture: WebRTC initialises the voice engine at
+        // the first PeerConnection (`ConnectionContext::AddRefMediaEngine` ->
+        // `adm_helpers::Init` -> `SetRecordingDevice(0)`), and the PulseAudio
+        // ADM refuses this change when `_recIsInitialized` is already true
+        // (`audio_device_pulse_linux.cc`: `SetRecordingDevice` returns -1).
+        // Starting the microphone here would produce "Unable to set recording
+        // device" and leave the selection on the default device.
         let preferences = self.preferences.lock_or_recover().clone();
         configure_processing(&preferences);
         let audio_preferences = preferences.clone();
@@ -3746,9 +3651,8 @@ impl VoiceService {
                 key_provider: self.keys.clone(),
             });
         }
-        // Le SDK fait trois essais d'environ 15 s ; couper à 40 s tuait le
-        // troisième. Tauri n'a pas de plafond externe : 90 s le laissent
-        // aboutir ou échouer proprement.
+        // The SDK makes three attempts of about 15 s each; a cut at 40 s would
+        // kill the third one. 90 s let them succeed or fail cleanly.
         let (room, mut events) = match tokio::time::timeout(
             Duration::from_secs(90),
             Room::connect(&connection.url, &connection.jeton, options),
@@ -3780,9 +3684,9 @@ impl VoiceService {
             }
         };
         let room = Arc::new(room);
-        // La PeerConnection existe : le moteur vocal a repris l'ADM et remis le
-        // périphérique par défaut. On réapplique le choix de l'utilisateur puis
-        // on démarre la capture, juste avant de publier la piste.
+        // The PeerConnection exists: the voice engine took the ADM over and set
+        // the default device again. The choice of the user is applied again
+        // then the capture starts, right before the track is published.
         let activate_preferences = preferences.clone();
         let (audio, audio_selection, devices) = tokio::task::spawn_blocking(move || {
             activate_audio(audio, &activate_preferences).map(|(audio, selection)| {
@@ -3791,8 +3695,8 @@ impl VoiceService {
             })
         })
         .await??;
-        // L'interface enregistre le nom du périphérique utilisé, ou son
-        // nouvel identifiant s'il a été retrouvé par son nom.
+        // The interface saves the name of the device used, or its new
+        // identifier when it was found by its name.
         self.emit(VoiceEvent::Devices(devices)).await;
         let microphone = LocalAudioTrack::create_audio_track("microphone", audio.rtc_source());
         let desired = self.state.lock_or_recover().clone();
@@ -3843,9 +3747,9 @@ impl VoiceService {
                 service
                     .reparer_temoin(&repair_room, &user_id, &device_id, &mut deja)
                     .await;
-                // Les témoins faux (porteur présent dans LiveKit) sont
-                // rétractés ici : la synchro vocale réveille la boucle, et un
-                // battement de 30 s couvre une rétractation ratée.
+                // The wrong witnesses (person present in LiveKit) are retracted
+                // here: the voice synchronisation wakes the loop, and a 30 s
+                // heartbeat covers a missed retraction.
                 service
                     .retracter_temoins(
                         &repair_room,
@@ -3870,22 +3774,22 @@ impl VoiceService {
         let event_room = room.clone();
         let local_identity = identity.clone();
         let event_task = self.runtime.spawn(async move {
-            // Nouvel appel : aucun souvenir des reprises d'une session passée.
+            // New call: no memory of the recoveries of a past session.
             service
                 .video_watchdog
                 .lock_or_recover()
                 .clear();
             let mut videos = VideoTasks::default();
             let mut participants = HashSet::new();
-            // Préférence de vue déposée par l'UI : réveil coalescé, une seule
-            // réconciliation par rafale, jamais depuis le fil GPUI.
+            // View preference stated by the UI: coalesced wake-up, a single
+            // reconciliation per burst, never from the GPUI thread.
             let mut video_wake = service.video_wake.subscribe();
-            // Sondage du chien de garde toutes les 2 s, sans rattraper les
-            // battements manqués.
+            // Poll of the watchdog every 2 s, without catching up with the
+            // missed ticks.
             let mut video_watchdog_tick = tokio::time::interval(Duration::from_secs(2));
             video_watchdog_tick
                 .set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-            // Relevé des vidéos envoyées : le premier tour pose la référence.
+            // Report of the sent videos: the first round sets the reference.
             let mut video_stats_tick = tokio::time::interval(Duration::from_secs(30));
             video_stats_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             loop {
@@ -3922,52 +3826,22 @@ impl VoiceService {
                         for (participant, publications) in participants_with_tracks {
                             participants.insert(participant.identity().to_string());
                             for publication in publications {
-                                if publication.source() == TrackSource::Microphone {
-                                    if let Some(RemoteTrack::Audio(track)) = publication.track() {
+                                if publication.source() == TrackSource::Microphone
+                                    && let Some(RemoteTrack::Audio(track)) = publication.track() {
                                         service.apply_participant_gain(
                                             &participant.identity().to_string(),
                                             &track,
                                         );
                                     }
-                                }
-                                if publication.source() == TrackSource::ScreenshareAudio {
-                                    if let Some(RemoteTrack::Audio(track)) = publication.track() {
+                                if publication.source() == TrackSource::ScreenshareAudio
+                                    && let Some(RemoteTrack::Audio(track)) = publication.track() {
                                         service.apply_share_gain(
                                             &participant.identity().to_string(),
                                             &track,
                                         );
                                     }
-                                }
                                 if publication.kind() == TrackKind::Video {
-                                    let key = video_key(
-                                        &participant.identity().to_string(),
-                                        publication.source(),
-                                    );
-                                    service.remember_video_sid(
-                                        &key,
-                                        &publication.sid().to_string(),
-                                    );
-                                    let camera = publication.source() == TrackSource::Camera;
-                                    // Une caméra est suivie par SID et par
-                                    // état mute : une publication déjà coupée
-                                    // à la connexion ne figure pas au
-                                    // catalogue et ne peint rien.
-                                    let active = if camera {
-                                        let active = !publication.is_muted();
-                                        service.camera_track(
-                                            &key,
-                                            &publication.sid().to_string(),
-                                            active,
-                                        );
-                                        active
-                                    } else {
-                                        true
-                                    };
-                                    if active {
-                                        service.video_add(&key, camera);
-                                    } else {
-                                        service.video_remove(&key);
-                                    }
+                                    service.announce_video(&participant, &publication);
                                 }
                             }
                         }
@@ -3978,11 +3852,11 @@ impl VoiceService {
                             })
                             .await;
                         service.reconcile_videos(&event_room, &mut videos).await;
-                        // Entrée en appel : les invitations de transcription
-                        // reçues avant la connexion deviennent évaluables, et
-                        // les demandes de join récentes peuvent être servies
-                        // (plan 4.3). Hors pompe LiveKit : la jointure et la
-                        // synchro ne doivent pas la retarder.
+                        // Entry into the call: the transcription invitations
+                        // received before the connection can now be evaluated,
+                        // and the recent requests to join can be served.
+                        // Outside the LiveKit pump: the joining and the
+                        // synchronisation must not delay it.
                         let eval = service.clone();
                         let runtime = eval.runtime.clone();
                         let _ = runtime.spawn(async move {
@@ -4006,10 +3880,10 @@ impl VoiceService {
                                 .room
                                 .is_some()
                         {
-                            // Un retour dans la fenêtre de grâce d'un départ
-                            // annule les deux cues ; un retour en double juste
-                            // après un clignotement reste tu aussi. Les deux
-                            // décisions sont journalisées par `AntiRebond`.
+                            // A return within the grace window of a departure
+                            // cancels both cues; a double return right after a
+                            // flicker stays silent too. Both decisions are
+                            // logged by `AntiRebond`.
                             if service
                                 .anti_rebond
                                 .lock_or_recover()
@@ -4021,17 +3895,17 @@ impl VoiceService {
                                 );
                             }
                         }
-                        // LiveKit le revoit : le témoin local de secours n'a
-                        // plus lieu d'être (il a pu se reconnecter).
-                        // La même identité (user + appareil) revenue pendant la
-                        // grâce annule aussi la publication différée du témoin ;
-                        // un autre appareil du même utilisateur ne la touche pas.
+                        // LiveKit sees them again: the local fallback witness is
+                        // no longer needed. The same identity (user + device)
+                        // back during the grace period also cancels the deferred
+                        // publication of the witness; another device of the same
+                        // user does not touch it.
                         service.annuler_attente_temoin(participant.identity().as_str());
-                        // Sa déconnexion précédente ne compte plus dans la
-                        // signature d'une coupure locale.
+                        // Their previous disconnection no longer counts in the
+                        // signature of a local cut.
                         service.oublier_deconnexion_pair(participant.identity().as_str());
-                        // Nouveau pair pendant notre sourdine : il doit
-                        // apprendre notre AFK sans attendre le battement.
+                        // New peer while the user is deafened: they must learn
+                        // the AFK state without waiting for the heartbeat.
                         if service
                             .controls
                             .lock_or_recover()
@@ -4066,9 +3940,9 @@ impl VoiceService {
                     RoomEvent::ParticipantDisconnected(participant) => {
                         let id = participant.identity().to_string();
                         let raison = participant.disconnect_reason();
-                        // Coupure subie (pas un départ propre ni une
-                        // éjection) : sa déclaration Matrix va rester
-                        // valable une heure, on la neutralise par un témoin.
+                        // Accidental cut (neither a clean departure nor a
+                        // kick): their Matrix declaration will stay valid for
+                        // an hour, a witness neutralises it.
                         let raison_temoin = match raison {
                             livekit::prelude::DisconnectReason::ConnectionTimeout => Some("timeout"),
                             livekit::prelude::DisconnectReason::SignalClose => Some("signal_close"),
@@ -4089,14 +3963,14 @@ impl VoiceService {
                             };
                             let detail = format!("pair={id} raison={raison:?}");
                             if matches!(cue, crate::cues::Cue::MemberKicked) {
-                                // Éjection : annoncée immédiatement, comme avant.
+                                // Kick: announced at once.
                                 if !service.recently_kicked(&id) {
                                     service.play_cue_detail(cue, Some(&detail));
                                 }
                             } else {
-                                // Ordre de Tauri : dédoublonnage, puis attente,
-                                // puis marque de départ — avant la suppression
-                                // d'éjection, pour qu'elle s'applique aussi.
+                                // Order: deduplication, then wait, then
+                                // departure mark — before the removal for a
+                                // kick, so that it applies too.
                                 let jeton = service
                                     .anti_rebond
                                     .lock_or_recover()
@@ -4106,8 +3980,8 @@ impl VoiceService {
                                         log::info!("[Sion][cue] départ {id} en double ignoré")
                                     }
                                     Some(jeton) if service.recently_kicked(&id) => {
-                                        // Le cue d'éjection a déjà parlé : on
-                                        // retire l'attente sans sonner.
+                                        // The kick cue already played: the wait
+                                        // is removed without a sound.
                                         service
                                             .anti_rebond
                                             .lock_or_recover()
@@ -4122,8 +3996,9 @@ impl VoiceService {
                                         let runtime = service.runtime.clone();
                                         let service = service.clone();
                                         let id = id.clone();
-                                        // Tâche détachée : le jeton et l'époque
-                                        // décident seuls de la lecture.
+                                        // Detached task: the token and the
+                                        // epoch alone decide whether the sound
+                                        // plays.
                                         drop(runtime.spawn(async move {
                                             tokio::time::sleep(crate::cues::LEAVE_GRACE).await;
                                             let toujours_en_attente = service
@@ -4144,23 +4019,23 @@ impl VoiceService {
                                 }
                             }
                         }
-                        if let Some(raison) = raison_temoin {
-                            if id != local_identity {
-                                // Deux pairs qui « partent » à moins de 3 s
-                                // d'intervalle : c'est notre lien au SFU qui a
-                                // sauté, pas eux. Aucun témoin permis.
+                        if let Some(raison) = raison_temoin
+                            && id != local_identity {
+                                // Two peers who "leave" less than 3 s apart:
+                                // this client's link to the SFU broke, not
+                                // theirs. No witness allowed.
                                 let pairs_partis_ensemble = service.noter_deconnexion_pair(&id);
                                 if pairs_partis_ensemble {
                                     service.annuler_toutes_attentes_temoin(
                                         "plusieurs pairs partis ensemble (coupure locale probable)",
                                     );
                                 } else {
-                                    // Enregistré avant toute lecture réseau : une
-                                    // reconnexion immédiate de la même identité
-                                    // doit annuler la publication différée.
+                                    // Recorded before any network reading: an
+                                    // immediate reconnection of the same identity
+                                    // must cancel the deferred publication.
                                     let jeton = service.ouvrir_attente_temoin(&id);
-                                    // Jamais depuis le contexte GPUI : ce task
-                                    // tourne dans le runtime Tokio du service.
+                                    // Never from the GPUI context: this task
+                                    // runs in the Tokio runtime of the service.
                                     let connectes: Vec<String> = participants.iter().cloned().collect();
                                     let runtime = service.runtime.clone();
                                     let service = service.clone();
@@ -4187,7 +4062,6 @@ impl VoiceService {
                                     });
                                 }
                             }
-                        }
                         let camera_key = format!("camera:{id}");
                         service.forget_camera_track(&camera_key);
                         for key in [id.clone(), camera_key] {
@@ -4236,32 +4110,12 @@ impl VoiceService {
                         publication,
                         participant,
                     } => {
-                        // Le catalogue suit la publication, pas la première
-                        // image : un flux publié mais jamais encore abonné est
-                        // déjà listé et cliquable, donc réadmissible.
+                        // The catalogue follows the publication, not the first
+                        // picture: a stream published but never subscribed yet
+                        // is already listed and clickable, so it can be
+                        // admitted.
                         if publication.kind() == TrackKind::Video {
-                            let key = video_key(
-                                &participant.identity().to_string(),
-                                publication.source(),
-                            );
-                            service.remember_video_sid(&key, &publication.sid().to_string());
-                            let camera = publication.source() == TrackSource::Camera;
-                            let active = if camera {
-                                let active = !publication.is_muted();
-                                service.camera_track(
-                                    &key,
-                                    &publication.sid().to_string(),
-                                    active,
-                                );
-                                active
-                            } else {
-                                true
-                            };
-                            if active {
-                                service.video_add(&key, camera);
-                            } else {
-                                service.video_remove(&key);
-                            }
+                            service.announce_video(&participant, &publication);
                             service.reconcile_videos(&event_room, &mut videos).await;
                         }
                     }
@@ -4291,8 +4145,8 @@ impl VoiceService {
                             service.remember_video_sid(&key, &publication.sid().to_string());
                             let camera = publication.source() == TrackSource::Camera;
                             if camera {
-                                // Même règle qu'au Connected : SID courant,
-                                // mute initial respecté.
+                                // Same rule as at Connected: current SID,
+                                // initial mute respected.
                                 let sid = publication.sid().to_string();
                                 let active = !publication.is_muted();
                                 service.camera_track(&key, &sid, active);
@@ -4304,10 +4158,10 @@ impl VoiceService {
                             if !camera || !publication.is_muted() {
                                 service.video_add(&key, camera);
                             }
-                            // Masquée par l'utilisateur avant ce
-                            // (ré)abonnement : elle le reste. On ne touche
-                            // `set_enabled` que sur une piste réellement
-                            // abonnée et présente, jamais à l'audio.
+                            // Hidden by the user before this (new)
+                            // subscription: it stays hidden. `set_enabled` is
+                            // only touched on a track really subscribed and
+                            // present, never on the audio.
                             if service
                                 .hidden_videos
                                 .lock_or_recover()
@@ -4323,8 +4177,8 @@ impl VoiceService {
                             .lock_or_recover()
                             .deafened
                         {
-                            // AFK : le son se coupe, la vidéo ci-dessus reste
-                            // publiée et reçue.
+                            // AFK: the sound is cut, the video above stays
+                            // published and received.
                             publication.set_subscribed(abonner_audio_apres_afk(true));
                         }
                     }
@@ -4338,19 +4192,20 @@ impl VoiceService {
                                 &participant.identity().to_string(),
                                 publication.source(),
                             );
-                            // Une clé encore listée ET admise est protégée :
-                            // c'est le désabonnement de NOTRE suspension, ou
-                            // celui d'une suspension déjà promue arrivé en
-                            // retard. `TrackUnpublished` gère la fin réelle
-                            // d'un flux admis. Une clé listée mais non admise
-                            // sans marque est un vrai désabonnement : elle
-                            // quitte le catalogue pour ne pas laisser un
-                            // fantôme.
+                            // A key still listed AND admitted is protected:
+                            // this is the unsubscription of THIS client's
+                            // suspension, or that of a suspension already
+                            // promoted that arrived late. `TrackUnpublished`
+                            // handles the real end of an admitted stream. A key
+                            // listed but not admitted without a mark is a real
+                            // unsubscription: it leaves the catalogue so as not
+                            // to leave a ghost.
                             let listed = service.video_listed(&key);
                             let admitted = service.video_frame_allowed(&key);
-                            // Un désabonnement tardif d'une piste remplacée ne
-                            // consomme pas notre marque et ne retire jamais la
-                            // nouvelle pompe/catalogue, caméra comme partage.
+                            // A late unsubscription of a replaced track does
+                            // not consume the mark and never removes the new
+                            // pump/catalogue entry, for a camera as for a
+                            // share.
                             let sid = publication.sid().to_string();
                             if !service.video_sid_is_current(&key, &sid) {
                                 continue;
@@ -4358,7 +4213,7 @@ impl VoiceService {
                             let ours = service.take_suspended_unsubscribe(&key);
                             if !(listed && admitted) && !ours {
                                 if publication.source() == TrackSource::Camera {
-                                    // Nettoyage ciblé par SID, puis oubli.
+                                    // Cleaning targeted by SID, then forgotten.
                                     let _ = service.camera_unsubscribed(&key, &sid);
                                     service.forget_camera_track(&key);
                                 }
@@ -4375,9 +4230,9 @@ impl VoiceService {
                         publication,
                         participant,
                     } => {
-                        // Fin réelle : le propriétaire a retiré sa piste. Une
-                        // caméra comme un partage quittent le catalogue, ce qui
-                        // libère une place pour un flux en attente.
+                        // Real end: the owner removed their track. A camera and
+                        // a share both leave the catalogue, which frees a place
+                        // for a waiting stream.
                         if publication.kind() == TrackKind::Video {
                             let key = video_key(
                                 &participant.identity().to_string(),
@@ -4385,9 +4240,9 @@ impl VoiceService {
                             );
                             let sid = publication.sid().to_string();
                             if !service.video_sid_is_current(&key, &sid) {
-                                // Publication remplacée : un `TrackUnpublished`
-                                // tardif de l'ancien SID ne retire pas la
-                                // nouvelle piste du catalogue.
+                                // Replaced publication: a late
+                                // `TrackUnpublished` of the old SID does not
+                                // remove the new track from the catalogue.
                                 continue;
                             }
                             service.take_suspended_unsubscribe(&key);
@@ -4407,8 +4262,8 @@ impl VoiceService {
                         participant,
                         publication,
                     } => {
-                        // Caméra seulement : le mute du micro et du son du
-                        // partage garde son traitement actuel.
+                        // Camera only: the mute of the microphone and of the
+                        // sound of the share keeps its current handling.
                         if publication.source() == TrackSource::Camera
                             && publication.kind() == TrackKind::Video
                         {
@@ -4423,12 +4278,12 @@ impl VoiceService {
                             if service.camera_muted(&key, &sid)
                                 == crate::camera_reception::CameraUpdate::Hide
                             {
-                                // La frame déjà dans la mailbox et celle en
-                                // transit sur l'UI/PiP sont rejetées par le
-                                // jeton de pompe et `video_frame_allowed` ;
-                                // l'image et la fenêtre sont retirées tout
-                                // de suite. La caméra muette quitte le
-                                // catalogue (contrat `video_streams`).
+                                // The frame already in the mailbox and the one
+                                // on its way to the UI/PiP are rejected by the
+                                // pump token and `video_frame_allowed`; the
+                                // picture and the window are removed at once.
+                                // The muted camera leaves the catalogue
+                                // (`video_streams` contract).
                                 service.video_remove(&key);
                                 videos.remove(&key);
                                 service.frames.remove(&key);
@@ -4455,10 +4310,11 @@ impl VoiceService {
                             if service.camera_unmuted(&key, &sid)
                                 == crate::camera_reception::CameraUpdate::Show
                             {
-                                // Aucune image n'est repeinte ici : la tuile
-                                // revient à la première frame courante reçue.
-                                // Le catalogue et l'admission décident si une
-                                // pompe redémarre (budget inchangé).
+                                // No picture is painted again here: the tile
+                                // comes back at the first current frame
+                                // received. The catalogue and the admission
+                                // decide whether a pump starts again (unchanged
+                                // budget).
                                 service.video_add(&key, true);
                                 if let TrackPublication::Remote(remote) = &publication {
                                     Self::apply_camera_receive_quality(remote);
@@ -4475,17 +4331,16 @@ impl VoiceService {
                         publication,
                         ..
                     } => {
-                        // LiveKit a republié notre piste après une reconnexion
-                        // complète : le SID mémorisé pour l'arrêt devient
-                        // périmé. Caméra seulement — micro, partage, témoin et
-                        // reconnexion gardent leur comportement.
+                        // LiveKit published the local track again after a full
+                        // reconnection: the SID remembered for the stop becomes
+                        // outdated. Camera only — microphone, share, witness
+                        // and reconnection keep their behaviour.
                         if publication.source() == TrackSource::Camera {
                             let mut guard = service.session.lock().await;
                             if let Some(camera) = guard
                                 .as_mut()
                                 .and_then(|session_state| session_state.camera.as_mut())
-                            {
-                                if camera.sid.as_ref() == Some(&previous_sid) {
+                                && camera.sid.as_ref() == Some(&previous_sid) {
                                     camera.sid = Some(publication.sid());
                                     log::info!(
                                         "[Sion][caméra] piste republiée {} -> {}",
@@ -4493,7 +4348,6 @@ impl VoiceService {
                                         publication.sid()
                                     );
                                 }
-                            }
                         }
                     }
                     RoomEvent::Reconnecting => {
@@ -4509,10 +4363,10 @@ impl VoiceService {
                         service.annuler_toutes_attentes_temoin(
                             "notre session LiveKit vient de se reconnecter (coupure locale)",
                         );
-                        // Une reprise de session ne rejoue pas les
-                        // `ParticipantConnected` des pairs déjà présents : on
-                        // resynchronise depuis le SFU, source de vérité, et on
-                        // annule les attentes de témoin de ceux qui sont là.
+                        // A resumed session does not replay the
+                        // `ParticipantConnected` of the peers already present:
+                        // synchronise again from the SFU, the source of truth,
+                        // and cancel the witness waits of those who are there.
                         let presents: Vec<String> = event_room
                             .remote_participants()
                             .keys()
@@ -4524,12 +4378,12 @@ impl VoiceService {
                             service.annuler_attente_temoin(identite);
                             service.oublier_deconnexion_pair(identite);
                         }
-                        // Le catalogue est reconstruit depuis le SFU, source
-                        // de vérité, indépendamment des premières images :
-                        // caméras actives et partages publiés. Les pompes de
-                        // l'ancien moteur RTC sont arrêtées ; chacune sera
-                        // recréée avec un nouveau jeton, ce qui rejette toute
-                        // trame de l'ancienne génération.
+                        // The catalogue is rebuilt from the SFU, the source of
+                        // truth, independently of the first pictures: active
+                        // cameras and published shares. The pumps of the old
+                        // RTC engine are stopped; each one will be created
+                        // again with a new token, which rejects any frame of
+                        // the old generation.
                         let mut catalog = Vec::new();
                         for participant in event_room.remote_participants().values() {
                             let identity = participant.identity().to_string();
@@ -4564,9 +4418,9 @@ impl VoiceService {
                         let previous_keys = videos.keys();
                         for key in &previous_keys {
                             videos.remove(key);
-                            // Invalide aussi le jeton : une pompe de l'ancien
-                            // moteur RTC en pleine conversion ne peut pas
-                            // insérer une image après la reconnexion.
+                            // Also invalidates the token: a pump of the old RTC
+                            // engine in the middle of a conversion cannot
+                            // insert a picture after the reconnection.
                             service.frames.remove(key);
                         }
                         for key in previous_keys {
@@ -4644,10 +4498,10 @@ impl VoiceService {
                                 crate::cues::Cue::Timeout
                             },
                         );
-                        // Publie immédiatement un event Matrix de leave vide
-                        // pour que les autres clients voient la déconnexion
-                        // tout de suite, sans attendre l'expiration du TTL
-                        // (jusqu'à 1h de fantôme sinon).
+                        // Publishes an empty Matrix leave event at once so that
+                        // the other clients see the disconnection right away,
+                        // without waiting for the TTL to expire (up to 1 h of
+                        // ghost otherwise).
                         if tokio::time::timeout(Duration::from_secs(5), service.core.quitter_voix())
                             .await
                             .is_err()
@@ -4658,9 +4512,10 @@ impl VoiceService {
                         }
                         service.capture_generation.store(0, Ordering::Release);
                         service.refresh_capture_gate();
-                        // Une coupure de session invalide la tentative caméra ;
-                        // l'état publié ne doit pas survivre au départ. Le flux
-                        // local est coupé sans attendre la file de commandes.
+                        // A cut of the session invalidates the camera attempt;
+                        // the published state must not survive the departure.
+                        // The local stream is cut without waiting for the
+                        // command queue.
                         let previous = service.camera_status();
                         service.next_camera_attempt();
                         if previous.attempt != 0 {
@@ -4682,13 +4537,13 @@ impl VoiceService {
                                 state.local_identity = None;
                                 state.reconnecting = false;
                                 state.sharing = false;
-                                // Plus de partage : le badge « Sans son » ne
-                                // doit pas attendre le `Leave` en file.
+                                // No share left: the "No sound" badge must not
+                                // wait for the queued `Leave`.
                                 state.share_audio_missing = false;
                                 state.camera = false;
                                 state.camera_state = Default::default();
-                                // Plus de session : aucun badge de son ne doit
-                                // survivre à la déconnexion.
+                                // No session left: no sound badge must survive
+                                // the disconnection.
                                 reset_sound_badges(state);
                             })
                             .await;
@@ -4715,10 +4570,10 @@ impl VoiceService {
                         ..
                     } => {
                         let data = serde_json::from_slice::<Value>(&payload).unwrap_or_default();
-                        // `sion-afk` : sourdine annoncée par un pair (battement
-                        // de 30 s). Elle coupe SON son chez lui, pas sa vidéo ;
-                        // ici elle alimente le badge AFK et l'indicateur de
-                        // parole, jamais un désabonnement vidéo.
+                        // `sion-afk`: deafened state announced by a peer (30 s
+                        // heartbeat). It cuts THEIR sound on their side, not
+                        // their video; here it feeds the AFK badge and the
+                        // speech indicator, never a video unsubscription.
                         if topic.as_deref() == Some("sion-afk") {
                             if let Some(participant) = participant.as_ref() {
                                 let identity = participant.identity().to_string();
@@ -4752,10 +4607,9 @@ impl VoiceService {
                                     .lock_or_recover()
                                     .local_identity
                                     .clone();
-                                // L'utilisateur lui-même n'est jamais un pair ;
-                                // un autre appareil du même compte en est un,
-                                // comme dans Tauri. Un paquet inchangé ne
-                                // déclenche aucun recompute.
+                                // The user is never a peer; another device of
+                                // the same account is one. An unchanged packet
+                                // triggers no computation.
                                 let changed = service
                                     .change(|state| {
                                         note_remote_arm(
@@ -4767,61 +4621,55 @@ impl VoiceService {
                                     })
                                     .await;
                                 if changed {
-                                    // Une annonce ne démarre jamais le moteur :
-                                    // comme `maybePropose` de Tauri, elle ne peut
-                                    // que publier une proposition quand aucune
-                                    // session n'existe. Le démarrage attend
-                                    // l'écho Matrix durable du `start`.
-                                    #[cfg(feature = "local-inference")]
-                                    {
-                                        // Toujours état puis sessions, jamais
-                                        // l'inverse : `recover` et `update`
-                                        // suivent le même ordre.
-                                        let (armed, in_room, has_peers) = {
-                                            let state = service
-                                                .state
-                                                .lock_or_recover();
-                                            (
-                                                state.transcription_armed,
-                                                state.room.is_some(),
-                                                !state.armed_peers.is_empty(),
-                                            )
-                                        };
-                                        let no_session = service
-                                            .transcript_sessions
-                                            .lock_or_recover()
-                                            .current()
-                                            .is_none();
-                                        let propose =
-                                            armed && in_room && has_peers && no_session;
-                                        if propose {
-                                            // Ne pas bloquer la pompe LiveKit sur
-                                            // un envoi Matrix : `maybePropose` de
-                                            // Tauri est également différé.
-                                            let task_service = service.clone();
-                                            service.runtime.spawn(async move {
-                                                if let Err(error) =
-                                                    task_service.update_transcription().await
-                                                {
-                                                    task_service
-                                                        .emit(VoiceEvent::Error(
-                                                            error.to_string(),
-                                                        ))
-                                                        .await;
-                                                }
-                                            });
-                                        }
+                                    // An announcement never starts the engine: it
+                                    // can only publish a proposal when no session
+                                    // exists. The start waits for the durable
+                                    // Matrix echo of the `start`. Always state
+                                    // then sessions, never the opposite:
+                                    // `recover` and `update` follow the same
+                                    // order.
+                                    let (armed, in_room, has_peers) = {
+                                        let state = service
+                                            .state
+                                            .lock_or_recover();
+                                        (
+                                            state.transcription_armed,
+                                            state.room.is_some(),
+                                            !state.armed_peers.is_empty(),
+                                        )
+                                    };
+                                    let no_session = service
+                                        .transcript_sessions
+                                        .lock_or_recover()
+                                        .current()
+                                        .is_none();
+                                    let propose =
+                                        armed && in_room && has_peers && no_session;
+                                    if propose {
+                                        // Do not block the LiveKit pump on a
+                                        // Matrix sending.
+                                        let task_service = service.clone();
+                                        service.runtime.spawn(async move {
+                                            if let Err(error) =
+                                                task_service.update_transcription().await
+                                            {
+                                                task_service
+                                                    .emit(VoiceEvent::Error(
+                                                        error.to_string(),
+                                                    ))
+                                                    .await;
+                                            }
+                                        });
                                     }
                                 }
                             }
                             continue;
                         }
-                        // `sion-cursor` : position normalisée du pointeur d'un
-                        // spectateur. Elle ne sert qu'à l'overlay du partageur,
-                        // que la capture incruste dans la vidéo : les
-                        // spectateurs ne repeignent rien par-dessus.
-                        // Traité avant le filtre `mxc://`, qui ne concerne que
-                        // les sons et les mèmes.
+                        // `sion-cursor`: normalised position of the pointer of
+                        // a viewer. It only serves the overlay of the sharer,
+                        // which the capture embeds in the video: the viewers
+                        // paint nothing over it. Handled before the `mxc://`
+                        // filter, which only concerns the sounds and the memes.
                         if topic.as_deref() == Some("sion-cursor") {
                             let identity = participant
                                 .as_ref()
@@ -4859,11 +4707,10 @@ impl VoiceService {
                             }
                             continue;
                         }
-                        // `sion-cursor-click` : clic d'un spectateur sur un
-                        // partage. Même protocole que le client Tauri.
+                        // `sion-cursor-click`: click of a viewer on a share.
                         if topic.as_deref() == Some("sion-cursor-click") {
-                            if data["click"] == true {
-                                if let (Some(x), Some(y)) = (data["x"].as_f64(), data["y"].as_f64()) {
+                            if data["click"] == true
+                                && let (Some(x), Some(y)) = (data["x"].as_f64(), data["y"].as_f64()) {
                                     let identity = participant
                                         .as_ref()
                                         .map(|p| p.identity().to_string())
@@ -4887,32 +4734,27 @@ impl VoiceService {
                                         Some((x as f32, y as f32)),
                                     );
                                 }
-                            }
                             continue;
                         }
-                        // Badge « son en cours » : Tauri le pose à la réception
-                        // (`voice_native.rs:1328`), avant la garde de sourdine ;
-                        // la lecture, elle, reste conditionnée par la sourdine
-                        // et par le réglage Soundboard. Un paquet sans `mxc`
-                        // ou sans emoji ne peint rien, comme `SoundboardPayload`.
-                        if topic.as_deref() == Some("sion-soundboard") {
-                            if let Some(participant) = participant.as_ref() {
+                        // "Sound in progress" badge: set on arrival, before the
+                        // deafened guard; the playback stays conditioned by the
+                        // deafened state and by the Soundboard setting. A packet
+                        // without an `mxc` or without an emoji paints nothing.
+                        if topic.as_deref() == Some("sion-soundboard")
+                            && let Some(participant) = participant.as_ref() {
                                 let identity = participant.identity().to_string();
                                 if let (Some(_), Some(emoji)) =
                                     (data["mxc"].as_str(), data["emoji"].as_str())
-                                {
-                                    if !identity.is_empty() {
-                                        // Un `mxc` vide suffit à Tauri pour
-                                        // parser le paquet : le badge est posé,
-                                        // seule la lecture vérifie le préfixe.
+                                    && !identity.is_empty() {
+                                        // An empty `mxc` is enough to parse the
+                                        // packet: the badge is set, only the
+                                        // playback checks the prefix.
                                         let duration = data["duration"].as_u64().unwrap_or(0);
                                         service
                                             .show_sound_badge(&identity, emoji, duration, generation)
                                             .await;
                                     }
-                                }
                             }
-                        }
                         if service
                             .state
                             .lock_or_recover()
@@ -4946,7 +4788,7 @@ impl VoiceService {
                         } else {
                             None
                         };
-                        let badge_identity = sender.clone();
+                        let badge_identity = sender;
                         let badge_emoji = data["emoji"].as_str().unwrap_or("🔊").to_owned();
                         let sound_duration = data["duration"].as_u64().unwrap_or(0);
                         let meme_duration = data["duration"]
@@ -4964,9 +4806,9 @@ impl VoiceService {
                                         )
                                         .await;
                                     match played {
-                                        // `measuredMs ?? data.duration` : la
-                                        // lecture acceptée repousse l'échéance,
-                                        // un board coupé ou la sourdine non.
+                                        // The accepted playback pushes the
+                                        // deadline back, a muted board or the
+                                        // deafened state do not.
                                         Ok(Some(measured)) => {
                                             let duration = announced_sound_badge_ms(
                                                 Some(measured),
@@ -4999,9 +4841,8 @@ impl VoiceService {
                                         )
                                         .await;
                                     match result {
-                                        // Mème distant : badge 🎬 seulement
-                                        // après les gardes et un déclenchement
-                                        // valide, comme `recevoirMeme`.
+                                        // Remote meme: 🎬 badge only after the
+                                        // guards and a valid trigger.
                                         Ok(()) => {
                                             service
                                                 .show_sound_badge(
@@ -5095,8 +4936,8 @@ impl VoiceService {
         });
         let service = self.clone();
         let afk_task = self.runtime.spawn(async move {
-            // Battement AFK de 30 s, comme `useLiveKit.ts` : un état manqué
-            // (pair arrivé pendant notre sourdine, paquet perdu) se répare.
+            // 30 s AFK heartbeat: a missed state (peer who arrived while the
+            // user was deafened, lost packet) is repaired.
             let mut tick = tokio::time::interval(Duration::from_secs(30));
             tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             tick.tick().await;
@@ -5121,9 +4962,8 @@ impl VoiceService {
         *CAMERA_SERVICE
             .get_or_init(|| Mutex::new(Weak::new()))
             .lock_or_recover() = Arc::downgrade(self);
-        // Nouveau salon : les sessions et armements du précédent ne doivent
-        // jamais décider de ce que fait ce moteur-ci.
-        #[cfg(feature = "local-inference")]
+        // New room: the sessions and armings of the previous one must never
+        // decide what this engine does.
         {
             self.transcript_sessions.lock_or_recover().clear();
             self.v2_sessions.lock_or_recover().clear();
@@ -5136,8 +4976,8 @@ impl VoiceService {
         self.change(|state| {
             state.room = Some(room_id);
             state.connecting = false;
-            // L'identité exacte de cet appareil : seule la ligne qui la porte
-            // est « moi », les autres appareils du compte restent des pairs.
+            // The exact identity of this device: only the line that carries it
+            // is the user, the other devices of the account stay peers.
             state.local_identity = Some(identity.clone());
             state.armed_peers.clear();
             state.transcript_link = None;
@@ -5145,23 +4985,24 @@ impl VoiceService {
             state.transcript_waiting = false;
             state.transcript_wait_retry = false;
             state.transcript_joined_at = None;
-            // Nouvelle session : les badges d'un appel précédent ne doivent
-            // jamais réapparaître, même en rejoignant le même salon.
+            // New session: the badges of a previous call must never come back,
+            // even when the same room is joined.
             reset_sound_badges(state);
         })
         .await;
         self.capture_generation.store(generation, Ordering::Release);
         self.refresh_capture_gate();
-        // Best-effort initial AFK, comme Tauri : la jonction remet la sourdine
-        // à zéro, les pairs déjà présents doivent l'apprendre.
+        // Initial AFK, best effort: the joining resets the deafened state, the
+        // peers already present must learn it.
         self.publish_afk(false).await;
         self.play_cue(crate::cues::Cue::Join);
         log::info!("[Sion GPUI] appel connecté : {identity}");
         Ok(())
     }
 
-    /// Même chose pour le son d'un partage : `ScreenShareAudio` porte l'audio
-    /// système du partageur, et son volume est indépendant de sa voix.
+    /// Same thing for the sound of a share: `ScreenShareAudio` carries the
+    /// system audio of the sharer, and its volume is independent of their
+    /// voice.
     fn apply_share_gain(&self, key: &str, track: &RemoteAudioTrack) {
         let gain = self.preferences.lock_or_recover().share_volume_gain(key);
         if !track.rtc_track().set_volume(gain as f64) {
@@ -5282,8 +5123,8 @@ impl VoiceService {
             self.reset_anti_rebond();
             self.play_cue(crate::cues::Cue::Kick);
             crate::meme_overlay::arreter();
-            // Auteur et raison du bandeau, comme Tauri (`evenementsSion.ts`) :
-            // le nom envoyé avec l'éjection, sinon celui du salon.
+            // Author and reason of the banner: the name sent with the kick,
+            // otherwise that of the room.
             let by = event.content["kicked_by_name"]
                 .as_str()
                 .filter(|name| !name.is_empty())
@@ -5339,9 +5180,9 @@ impl VoiceService {
         }
     }
 
-    /// Reconstruit le moteur audio quand le micro ne livre plus rien en plein
-    /// appel (voir `GardeCapture`) : nouvelle connexion au serveur audio,
-    /// lecture et capture reprises. Un premier échec est signalé.
+    /// Rebuilds the audio engine when the microphone delivers nothing any more
+    /// in the middle of a call (see `GardeCapture`): new connection to the
+    /// audio server, playback and capture resumed. A first failure is reported.
     async fn reconstruire_audio(self: Arc<Self>, essai: usize, generation: u64) {
         let audio = match self.session.lock().await.as_ref() {
             Some(session) => session.audio.clone(),
@@ -5385,25 +5226,23 @@ impl VoiceService {
             })
     }
 
-    /// Publie `reprise` dans l'instantané sans passer par `change` : appelable
-    /// depuis `dispatch`, hors tâche asynchrone.
+    /// Publishes `reprise` in the snapshot without going through `change`: can
+    /// be called from `dispatch`, outside an asynchronous task.
     fn publier_reprise(&self) {
         let reprise = self.reprise_courante();
-        let mut state = self
-            .state
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
+        let mut state = self.state.lock_or_recover();
         if state.reprise == reprise {
             return;
         }
         state.reprise = reprise;
         let _ = self
             .events
-            .try_send(Event::Voice(VoiceEvent::State(state.clone())));
+            .try_send(Event::Voice(VoiceEvent::State(Box::new(state.clone()))));
     }
 
-    /// Démarre la reprise après une session subie perdue ou un Join échoué.
-    /// `muet` et `sourd` sont l'état d'avant la perte, restauré à chaque essai.
+    /// Starts the resumption after an accidentally lost session or a failed
+    /// Join. `muet` and `sourd` are the state from before the loss, restored at
+    /// each attempt.
     fn demarrer_reprise(self: &Arc<Self>, room: &str, muet: bool, sourd: bool) {
         let token = self.reprise_token.fetch_add(1, Ordering::AcqRel) + 1;
         *self.reprise.lock_or_recover() = Some(RepriseEnCours {
@@ -5422,7 +5261,7 @@ impl VoiceService {
         });
     }
 
-    /// Abandon (bouton), raccrochage, autre salon, déconnexion du compte.
+    /// Given up (button), hang-up, other room, sign-out.
     fn arreter_reprise(&self, raison: &str) {
         let actif = self.reprise.lock_or_recover().take().is_some();
         if !actif {
@@ -5505,8 +5344,8 @@ impl VoiceService {
         }
     }
 
-    /// Un Join manuel réussi arrête la reprise ; un échec non définitif la
-    /// démarre sur ce salon (y compris l'auto-join du démarrage).
+    /// A successful manual Join stops the resumption; a non-final failure
+    /// starts it on this room (the auto-join of the startup included).
     async fn fin_join(self: &Arc<Self>, room: &str, generation: u64, result: &Result<()>) {
         if result.is_ok() {
             self.arreter_reprise("salon rejoint");
@@ -5551,16 +5390,16 @@ impl VoiceService {
     }
     async fn leave_inner(&self) {
         crate::meme_overlay::arreter();
-        // Invalide un démarrage de partage encore dans le sélecteur système.
+        // Invalidates a share start still in the system picker.
         self.share_attempt.fetch_add(1, Ordering::AcqRel);
         self.hidden_videos.lock_or_recover().clear();
-        // Fin de session : aucune cible de pointeur ne doit survivre à
-        // l'appel, et les paquets encore enfilés sont jetés.
+        // End of session: no pointer target must survive the call, and the
+        // packets still queued are thrown away.
         self.cursor_generation.fetch_add(1, Ordering::AcqRel);
         self.cursor_targets.lock_or_recover().clear();
         self.pip_cursor_targets.lock_or_recover().clear();
-        // Fin d'appel : aucun catalogue, focus ou file d'admission vidéo ne
-        // survit à la session.
+        // End of the call: no catalogue, focus or video admission queue
+        // survives the session.
         self.video.lock_or_recover().clear();
         self.suspended_unsubscribes.lock_or_recover().clear();
         self.video_sids.lock_or_recover().clear();
@@ -5577,12 +5416,11 @@ impl VoiceService {
             state.transcript_wait_retry = false;
             state.transcript_joined_at = None;
         }
-        #[cfg(feature = "local-inference")]
         if let Some(transcription) = self.transcription.lock().await.take() {
             let _ = tokio::task::spawn_blocking(move || transcription.0.stop()).await;
         }
-        // Fin d'appel : toute tentative caméra est invalidée avant de libérer
-        // la capture ; un retour tardif ne peut plus publier ni rouvrir l'état.
+        // End of the call: any camera attempt is invalidated before the capture
+        // is freed; a late return can neither publish nor open the state again.
         let previous = self.camera_status();
         self.next_camera_attempt();
         if previous.attempt != 0 {
@@ -5595,8 +5433,8 @@ impl VoiceService {
         }
         let session = self.session.lock().await.take();
         if let Some(mut session) = session {
-            // Couper la capture micro avant toute fermeture : l'ADM Pulse ne
-            // doit plus alimenter le flux sortant pendant le démontage.
+            // Cut the microphone capture before any closing: the Pulse ADM must
+            // no longer feed the outgoing stream during the teardown.
             session.microphone.mute();
             match session.audio.stop_recording() {
                 Ok(()) => log::info!("[Sion][vocal] sortie : micro coupé"),
@@ -5611,16 +5449,16 @@ impl VoiceService {
                         tokio::task::spawn_blocking(crate::system_audio::system_audio_stop).await;
                 }
             }
-            // Joindre les fils de capture hors du verrou de session : l'arrêt
-            // de la caméra ne bloque ni les autres commandes ni l'UI.
+            // Join the capture threads outside the session lock: the stop of
+            // the camera blocks neither the other commands nor the UI.
             if let Some(camera) = session.camera.take() {
                 let _ = tokio::task::spawn_blocking(move || drop(camera)).await;
             }
             session.tasks.abort();
-            // La tâche possède toute la session : même si l'UI n'attend que
-            // 5 s, elle n'est jamais annulée en plein `close()`. La fermeture
-            // précédente, si elle tourne encore, est attendue d'abord : deux
-            // ADM ne doivent jamais coexister.
+            // The task owns the whole session: even when the UI only waits for
+            // 5 s, it is never cancelled in the middle of `close()`. The
+            // previous closing, when it is still running, is awaited first: two
+            // ADMs must never coexist.
             let precedente = self.pending_close.lock().await.take();
             let mut fermeture = self.runtime.spawn(async move {
                 if let Some(precedente) = precedente {
@@ -5628,9 +5466,9 @@ impl VoiceService {
                 }
                 session.fermer().await;
             });
-            // Un JoinHandle terminé ne doit jamais être ré-attendu (tokio
-            // panique « polled after completion ») : ne le garder que si la
-            // fermeture tourne encore.
+            // A finished JoinHandle must never be awaited again (tokio panics
+            // with "polled after completion"): only keep it when the closing is
+            // still running.
             if tokio::time::timeout(Duration::from_secs(5), &mut fermeture)
                 .await
                 .is_err()
@@ -5641,17 +5479,16 @@ impl VoiceService {
                 *self.pending_close.lock().await = Some(fermeture);
             }
         }
-        // Sans DNS, Matrix peut ne jamais répondre : borner pour que l'UI
-        // passe à l'état suivant sans attendre le réseau.
+        // Without DNS, Matrix may never answer: set a limit so that the UI goes
+        // to the next state without waiting for the network.
         match tokio::time::timeout(Duration::from_secs(5), self.core.quitter_voix()).await {
             Ok(()) => log::info!("[Sion][vocal] sortie : participation Matrix retirée"),
             Err(_) => log::warn!(
                 "[Sion][vocal] sortie : Matrix injoignable, départ non confirmé après 5 s"
             ),
         }
-        // Fin d'appel : aucune session adoptée ni id terminé ne survit au
-        // salon, et une proposition en vol ne doit pas armer le suivant.
-        #[cfg(feature = "local-inference")]
+        // End of the call: no adopted session nor ended id survives the room,
+        // and a proposal in flight must not arm the next one.
         {
             self.transcript_sessions.lock_or_recover().clear();
             self.v2_sessions.lock_or_recover().clear();
@@ -5662,13 +5499,13 @@ impl VoiceService {
             self.transcript_proposed.store(false, Ordering::Release);
         }
         self.frames.clear();
-        // Fin d'appel : plus de partage, donc plus d'overlay ni de cible de
-        // curseurs ; l'identité LiveKit locale ne vaut plus.
+        // End of the call: no share, so neither an overlay nor a cursor target;
+        // the local LiveKit identity is no longer valid.
         self.sync_cursor_overlay();
         self.own_identity.lock_or_recover().take();
         self.change(|state| {
             let (muted, deafened) = (state.muted, state.deafened);
-            // Une reprise en cours survit à la remise à zéro de la session.
+            // A resumption in progress survives the reset of the session.
             let reprise = state.reprise.clone();
             *state = VoiceSnapshot {
                 muted,
@@ -5678,18 +5515,18 @@ impl VoiceService {
             };
         })
         .await;
-        // L'état ne partage plus : fermer l'overlay s'il était encore ouvert.
+        // The state no longer shares: close the overlay when it was still open.
         self.sync_cursor_overlay();
     }
 
-    /// Applique le plan d'abonnement de l'admission aux pistes LiveKit et aux
-    /// pompes. Appelée seulement quand le catalogue ou la vue change, jamais à
-    /// chaque trame. Une clé suspendue garde son entrée de catalogue ; ses
-    /// pixels, sa pompe et sa trame en attente sont retirés, et l'UI reçoit
-    /// `VideoSuspended` (pas `RemoveVideo`).
+    /// Applies the subscription plan of the admission to the LiveKit tracks and
+    /// to the pumps. Only called when the catalogue or the view changes, never
+    /// at each frame. A suspended key keeps its catalogue entry; its pixels,
+    /// its pump and its waiting frame are removed, and the UI receives
+    /// `VideoSuspended` (not `RemoveVideo`).
     ///
-    /// Ordre du plan : désabonnements d'abord (libère la bande passante), puis
-    /// abonnements dans l'ordre d'admission (focus, visibles, reste).
+    /// Order of the plan: unsubscriptions first (frees the bandwidth), then
+    /// subscriptions in the order of admission (focus, visible ones, rest).
     async fn reconcile_videos(&self, room: &Room, videos: &mut VideoTasks) {
         let (plan, streams, focused) = {
             let admission = self.video.lock_or_recover();
@@ -5703,15 +5540,15 @@ impl VoiceService {
             .iter()
             .map(|stream| (stream.key.clone(), stream.receiving))
             .collect();
-        // Synchronisation autoritaire des abonnements, y compris pour un flux
-        // que LiveKit a auto-abonné avant nous : un flux listé mais non admis
-        // est réellement désinscrit même s'il n'a jamais eu de pompe. Une clé
-        // absente du catalogue (caméra muette) garde son abonnement comme
-        // avant. Les marques de suspension couvrent l'événement tardif.
-        // Une seule demande d'abonnement par clé et par réconciliation : la
-        // boucle autoritaire ci-dessous couvre les publications visibles, le
-        // plan ne doit pas renvoyer un second `set_subscribed(true)` pendant
-        // que le SDK n'a pas encore reflété le premier.
+        // Authoritative synchronisation of the subscriptions, even for a stream
+        // that LiveKit subscribed automatically first: a stream listed but not
+        // admitted is really unsubscribed even when it never had a pump. A key
+        // missing from the catalogue (muted camera) keeps its subscription. The
+        // suspension marks cover the late event. A single subscription request
+        // per key and per reconciliation: the authoritative loop below covers
+        // the visible publications, the plan must not send a second
+        // `set_subscribed(true)` while the SDK does not reflect the first one
+        // yet.
         let mut subscribe_requested: HashSet<String> = HashSet::new();
         for participant in room.remote_participants().values() {
             let identity = participant.identity().to_string();
@@ -5720,8 +5557,8 @@ impl VoiceService {
                     continue;
                 }
                 let key = video_key(&identity, publication.source());
-                // Une publication remplacée peut rester listée un instant :
-                // seul le SID courant de la clé peut être abonné/désabonné.
+                // A replaced publication may stay listed for a moment: only the
+                // current SID of the key can be subscribed/unsubscribed.
                 if !self.video_sid_is_current(&key, &publication.sid().to_string()) {
                     continue;
                 }
@@ -5744,9 +5581,9 @@ impl VoiceService {
                     }
                     Some(false) => {
                         if publication.is_subscribed() {
-                            // Marque AVANT la demande : le TrackUnsubscribed
-                            // peut être dispatché avant que la boucle ne
-                            // reprenne la main.
+                            // Marks BEFORE the request: the TrackUnsubscribed
+                            // may be dispatched before the loop takes over
+                            // again.
                             self.mark_suspended_unsubscribe(&key);
                             publication.set_subscribed(false);
                         }
@@ -5755,9 +5592,9 @@ impl VoiceService {
                 }
             }
         }
-        // Le catalogue est publié avant les événements de suspension : quand
-        // l'UI reçoit `VideoSuspended`, `video_streams` dit déjà `receiving:
-        // false` et garde l'entrée.
+        // The catalogue is published before the suspension events: when the UI
+        // receives `VideoSuspended`, `video_streams` already says `receiving:
+        // false` and keeps the entry.
         let suspended_now: HashSet<String> = streams
             .iter()
             .filter(|stream| !stream.receiving)
@@ -5814,8 +5651,8 @@ impl VoiceService {
                                 }
                                 _ => {}
                             }
-                            if let Some(RemoteTrack::Video(track)) = remote.track() {
-                                if !videos.contains(&key) {
+                            if let Some(RemoteTrack::Video(track)) = remote.track()
+                                && !videos.contains(&key) {
                                     let flag = Arc::new(AtomicBool::new(focus));
                                     let handle = self.video_pump(
                                         key.clone(),
@@ -5823,13 +5660,11 @@ impl VoiceService {
                                         flag.clone(),
                                     );
                                     videos.insert(key.clone(), handle, flag);
-                                    // Partage seulement : chaque pompe neuve
-                                    // (re)arme le chien de garde sur son SID
-                                    // courant.
+                                    // Share only: each new pump arms the
+                                    // watchdog (again) on its current SID.
                                     if !key.starts_with("camera:") {
                                         self.video_watchdog
-                                            .lock()
-                                            .unwrap_or_else(|error| error.into_inner())
+                                            .lock_or_recover()
                                             .watch(
                                                 &key,
                                                 &remote.sid().to_string(),
@@ -5837,7 +5672,6 @@ impl VoiceService {
                                             );
                                     }
                                 }
-                            }
                         }
                     }
                     if !found {
@@ -5848,10 +5682,10 @@ impl VoiceService {
                 }
             }
         }
-        // Le focus peut changer sans changer l'ensemble admis : la pompe lit
-        // ce drapeau à chaque trame pour choisir son plafond 1080p/1440p, et
-        // la couche demandée au SFU suit le changement de focus sans
-        // redémarrer la pompe.
+        // The focus may change without changing the admitted set: the pump
+        // reads this flag at each frame to choose its 1080p/1440p limit, and
+        // the layer requested from the SFU follows the change of focus without
+        // restarting the pump.
         for key in videos.keys() {
             let now_focus = focused.as_deref() == Some(key.as_str());
             if videos.set_focus(&key, now_focus) {
@@ -5860,8 +5694,8 @@ impl VoiceService {
         }
     }
 
-    /// Publication vidéo courante d'une clé surveillée : même clé et même SID
-    /// que le catalogue. `None` si la piste a disparu ou été remplacée.
+    /// Current video publication of a watched key: same key and same SID as the
+    /// catalogue. `None` when the track disappeared or was replaced.
     fn video_publication_for(&self, room: &Room, key: &str) -> Option<RemoteTrackPublication> {
         for participant in room.remote_participants().values() {
             let identity = participant.identity().to_string();
@@ -5879,8 +5713,8 @@ impl VoiceService {
         None
     }
 
-    /// `InboundRtp` vidéo des statistiques d'une piste, s'il y en a un : celui
-    /// dont le `kind` vaut `video`, sinon le premier entrant.
+    /// Video `InboundRtp` of the statistics of a track, if any: the one whose
+    /// `kind` is `video`, otherwise the first incoming one.
     fn inbound_video_stats(stats: &[RtcStats]) -> Option<&InboundRtpStats> {
         let mut premier = None;
         for stats in stats {
@@ -5894,8 +5728,8 @@ impl VoiceService {
         premier
     }
 
-    /// Texte d'un champ de statistiques ; `?` s'il est absent plutôt qu'une
-    /// valeur inventée.
+    /// Text of a statistics field; `?` when it is missing rather than an
+    /// invented value.
     fn stat_text(
         inbound: Option<&InboundRtpStats>,
         champ: impl FnOnce(&InboundRtpStats) -> String,
@@ -5903,20 +5737,21 @@ impl VoiceService {
         inbound.map_or_else(|| "?".to_owned(), champ)
     }
 
-    /// Sondage du chien de garde des partages : met à jour l'éligibilité de
-    /// chaque clé surveillée, puis exécute ses décisions. Le verrou du chien
-    /// de garde n'est jamais tenu pendant un `.await`.
+    /// Poll of the watchdog of the shares: updates the eligibility of each
+    /// watched key, then runs its decisions. The lock of the watchdog is never
+    /// held during an `.await`.
     async fn check_video_stalls(&self, room: &Room, videos: &mut VideoTasks) {
         let now = Instant::now();
-        // Intention « masquée » côté GPUI : `is_enabled()` est faux sans piste
-        // après notre désabonnement, tant que la pompe n'est pas revenue.
+        // "Hidden" intention on the GPUI side: `is_enabled()` is false without
+        // a track after this client's unsubscription, as long as the pump is
+        // not back.
         let masquees = self.hidden_videos.lock_or_recover().clone();
         let actions = {
             let mut watchdog = self.video_watchdog.lock_or_recover();
             for key in watchdog.keys() {
                 let publication = self.video_publication_for(room, &key);
-                // Plus de pompe hors reprise, ou plus de publication
-                // courante : cette clé n'a plus rien à surveiller.
+                // No pump left outside a recovery, or no current publication
+                // left: this key has nothing left to watch.
                 if (!videos.contains(&key) && !watchdog.is_recovering(&key))
                     || publication.is_none()
                 {
@@ -5966,8 +5801,8 @@ impl VoiceService {
                         "[Sion][partage] réception figée de {key} : aucune image depuis {:.0} s (reprise {attempt}) ; décodées={decoded} clés={clefs} perdus={perdus} nack={nack} pli={pli} gels={gels} octets={octets}",
                         silent_for.as_secs_f32()
                     );
-                    // La tuile garde sa dernière image : ni `frames.remove`,
-                    // ni `video_remove`, ni événement UI.
+                    // The tile keeps its last picture: neither `frames.remove`,
+                    // nor `video_remove`, nor a UI event.
                     self.mark_suspended_unsubscribe(&key);
                     if let Some(publication) = &publication {
                         publication.set_subscribed(false);
@@ -5976,9 +5811,10 @@ impl VoiceService {
                 }
                 StallAction::Resubscribe { key, attempt } => {
                     log::info!("[Sion][partage] réabonnement de {key} (reprise {attempt})");
-                    // La boucle autoritaire réabonne la clé toujours admise ;
-                    // `TrackSubscribed` recrée la pompe et réarme le chien de
-                    // garde via la branche `Subscribe` de `reconcile_videos`.
+                    // The authoritative loop subscribes the key again when it
+                    // is still admitted; `TrackSubscribed` creates the pump
+                    // again and arms the watchdog through the `Subscribe`
+                    // branch of `reconcile_videos`.
                     self.reconcile_videos(room, videos).await;
                 }
                 StallAction::Rate {
@@ -5989,8 +5825,8 @@ impl VoiceService {
                     log::info!(
                         "[Sion][partage] réception {key} : {per_second:.1} im/s ({frames} images en 30 s)"
                     );
-                    // Détail WebRTC hors de la boucle d'événements : la
-                    // collecte ne doit pas retarder les autres évènements.
+                    // WebRTC detail outside the event loop: the collection must
+                    // not delay the other events.
                     if let Some(RemoteTrack::Video(track)) = self
                         .video_publication_for(room, &key)
                         .and_then(|publication| publication.track())
@@ -6012,8 +5848,8 @@ impl VoiceService {
         }
     }
 
-    /// Relevé des vidéos que l'on envoie (partage d'écran, caméra), une ligne
-    /// par piste toutes les 30 s : `video_stats` dit ce qui limite l'émetteur.
+    /// Report of the sent videos (screen share, camera), one line per track
+    /// every 30 s: `video_stats` says what limits the sender.
     fn log_video_send_stats(&self, room: &Room) {
         for publication in room.local_participant().track_publications().into_values() {
             let source = match publication.source() {
@@ -6035,8 +5871,8 @@ impl VoiceService {
         }
     }
 
-    /// Réapplique la couche de réception d'une clé déjà admise (changement de
-    /// focus, promotion). Aucun effet sur l'audio.
+    /// Applies the reception layer of a key already admitted again (change of
+    /// focus, promotion). No effect on the audio.
     fn apply_receive_quality(&self, room: &Room, key: &str, focus: bool) {
         for participant in room.remote_participants().values() {
             let identity = participant.identity().to_string();
@@ -6067,8 +5903,8 @@ impl VoiceService {
         let mailbox = self.frames.clone();
         let net = self.net.clone();
         let watchdog = self.video_watchdog.clone();
-        // Génération de pompe : une image d'un ancien abonnement (même SID,
-        // même clé) est rejetée même si elle était déjà en conversion.
+        // Pump generation: a picture of an old subscription (same SID, same
+        // key) is rejected even when it was already being converted.
         let token = mailbox.begin_stream(&key);
         let camera = key.starts_with("camera:");
         self.runtime.spawn(async move {
@@ -6080,10 +5916,10 @@ impl VoiceService {
                 if !mailbox.is_current(&key, token) {
                     break;
                 }
-                // Partage seulement : chaque image reçue repousse le délai du
-                // chien de garde. La première d'après une reprise le signale.
-                if !camera {
-                    if let Some(reprises) = watchdog
+                // Share only: each received picture pushes the delay of the
+                // watchdog back. The first one after a recovery reports it.
+                if !camera
+                    && let Some(reprises) = watchdog
                         .lock_or_recover()
                         .frame(&key, Instant::now())
                     {
@@ -6091,16 +5927,15 @@ impl VoiceService {
                             "[Sion][partage] réception de {key} rétablie après {reprises} reprise(s)"
                         );
                     }
-                }
                 let mut buffer = frame.buffer.to_i420();
                 let (mut width, mut height) = (buffer.width(), buffer.height());
                 if width == 0 || height == 0 || width > 16384 || height > 16384 {
                     continue;
                 }
-                // Une tuile de 300 px n'a pas besoin de 4K ; un partage
-                // focalisé, si. Le plafond suit le focus (ou le plein écran
-                // existant) sans redémarrer la pompe ; il reste borné à la
-                // cible Tauri 2560×1440, jamais « natif illimité ».
+                // A 300 px tile does not need 4K; a focused share does. The
+                // limit follows the focus (or the existing full screen) without
+                // restarting the pump; it stays bounded to 2560×1440, never
+                // "unlimited native".
                 let natif = focus.load(Ordering::Acquire)
                     || net
                         .lock_or_recover()
@@ -6138,8 +5973,8 @@ impl VoiceService {
                     height as i32,
                 );
                 if let Some(image) = image::RgbaImage::from_raw(width, height, bytes) {
-                    // Le budget d'octets peut refuser une trame : on garde la
-                    // précédente plutôt que d'évincer un autre flux.
+                    // The byte budget may refuse a frame: the previous one is
+                    // kept rather than evicting another stream.
                     let _ = mailbox.push_current(
                         &key,
                         token,
@@ -6150,11 +5985,10 @@ impl VoiceService {
         })
     }
 
-    /// Un clic sur « partager l'écran » : arrêter un partage, annuler un
-    /// démarrage en cours, ou lancer la capture. Le sélecteur d'écran Wayland
-    /// peut bloquer 60 s : il tourne hors du verrou de session, et le verrou
-    /// n'est repris qu'au moment de publier. Mute/Deafen/Leave ne l'attendent
-    /// jamais.
+    /// A click on "share the screen": stop a share, cancel a start in progress,
+    /// or start the capture. The Wayland screen picker may block for 60 s: it
+    /// runs outside the session lock, and the lock is only taken again to
+    /// publish. Mute/Deafen/Leave never wait for it.
     async fn toggle_share(self: &Arc<Self>) -> Result<()> {
         let start = {
             let mut guard = self.session.lock().await;
@@ -6165,9 +5999,9 @@ impl VoiceService {
             match share_intent(starting, session.capture.is_some()) {
                 ShareIntent::Start => true,
                 ShareIntent::Cancel => {
-                    // Invalide le démarrage en cours : la tâche de capture
-                    // verra le jeton changé et jettera son capturer sans
-                    // publier.
+                    // Invalidates the start in progress: the capture task will
+                    // see the changed token and will throw its capturer away
+                    // without publishing.
                     self.share_attempt.fetch_add(1, Ordering::AcqRel);
                     self.change(close_share).await;
                     log::info!("[Sion][partage] démarrage annulé avant publication");
@@ -6191,8 +6025,8 @@ impl VoiceService {
                                 .await;
                     }
                     self.change(close_share).await;
-                    // Plus de partage : l'overlay des curseurs n'a plus de
-                    // raison d'exister (aucune fenêtre permanente).
+                    // No share left: the overlay of the cursors has no reason
+                    // to exist (no permanent window).
                     self.sync_cursor_overlay();
                     false
                 }
@@ -6206,8 +6040,8 @@ impl VoiceService {
         Ok(())
     }
 
-    /// Prépare la capture hors du verrou de session (création du capturer,
-    /// énumération des sources, sélecteur Wayland), puis publie la piste.
+    /// Prepares the capture outside the session lock (creation of the capturer,
+    /// enumeration of the sources, Wayland picker), then publishes the track.
     fn begin_share_start(self: &Arc<Self>, token: u64) {
         let service = Arc::clone(self);
         self.runtime.spawn(async move {
@@ -6224,9 +6058,9 @@ impl VoiceService {
         });
     }
 
-    /// Tâche de démarrage : aucun verrou de session tenu pendant le portail.
-    /// Le jeton `share_attempt` invalide le travail en cours si l'utilisateur
-    /// reclique ou quitte l'appel entre-temps.
+    /// Start task: no session lock held during the portal. The `share_attempt`
+    /// token invalidates the work in progress when the user clicks again or
+    /// leaves the call in the meantime.
     async fn start_share_capture(self: &Arc<Self>, token: u64) -> Result<(), String> {
         let capture = {
             let preferences = self.preferences.lock_or_recover();
@@ -6255,29 +6089,11 @@ impl VoiceService {
             config.framerate,
             config.max_bitrate
         );
-        // Le chemin VAAPI/H264 peut faire tomber le pilote Mesa (voir
-        // docs/incident-vaapi-partage-2026-11-14.md). La sonde tourne dans un
-        // processus enfant : un plantage du pilote n'emporte pas l'appel.
-        let (hardware, notice_software) = if codec == "h264" {
-            let decision = tokio::task::spawn_blocking(move || {
-                crate::vaapi_probe::decide_hardware_share(config.max_width, config.max_height)
-            })
-            .await
-            .map_err(|error| format!("tâche de sonde VAAPI: {error}"))?;
-            (decision.hardware, decision.notify)
-        } else {
-            (true, false)
-        };
-        if notice_software {
-            self.emit(VoiceEvent::Error(
-                t("gpui.ui.share_hardware_encoder_refused").to_string(),
-            ))
-            .await;
-        }
-        // Le portail ScreenCast pose la seconde moitié de ses abonnements
-        // D-Bus sur le contexte GLib global : sans boucle, GPUI n'obtient
-        // jamais la réponse du sélecteur. La boucle doit tourner avant
-        // `DesktopCapturer::new` (création éventuelle du bus de session).
+        let hardware = self.hardware_share_encoder(codec, config).await?;
+        // The ScreenCast portal sets the second half of its D-Bus subscriptions
+        // on the global GLib context: without a loop, GPUI never gets the
+        // answer of the picker. The loop must run before `DesktopCapturer::new`
+        // (possible creation of the session bus).
         #[cfg(target_os = "linux")]
         crate::portal_glib::ensure();
         let setup = tokio::task::spawn_blocking(move || {
@@ -6297,10 +6113,10 @@ impl VoiceService {
         let session = guard.as_mut().ok_or_else(|| {
             t("gpui.ui.join_a_voice_channel_before_sharing_your_screen").to_string()
         })?;
-        // Le sélecteur Wayland ne s'ouvre qu'à la première image : rien n'est
-        // publié, ni en vidéo ni en audio, tant que l'utilisateur n'a pas
-        // choisi son écran. La publication est différée jusqu'à
-        // `ShareFirstFrame`, donc aucun pair ne voit de partage fantôme.
+        // The Wayland picker only opens at the first picture: nothing is
+        // published, neither video nor audio, as long as the user did not
+        // choose their screen. The publication is deferred until
+        // `ShareFirstFrame`, so no peer sees a ghost share.
         let stop = Arc::new(AtomicBool::new(false));
         let id = uuid::Uuid::new_v4();
         let limits = ShareLimits::new(config);
@@ -6336,7 +6152,7 @@ impl VoiceService {
                 );
             });
         if let Err(error) = capture_spawn {
-            // Ne jamais laisser une capture en attente sans fil de capture.
+            // Never leave a waiting capture without a capture thread.
             if let Some(mut capture) = session.capture.take() {
                 capture.stop.store(true, Ordering::Release);
                 if let Some(sid) = capture.sid.as_ref() {
@@ -6351,9 +6167,9 @@ impl VoiceService {
             self.sync_cursor_overlay();
             return Err(format!("fil de capture: {error}"));
         }
-        // Aucune piste publiée : l'état reste « démarrage » (sharing = false)
-        // pour qu'un second clic arrête la capture en attente. La bascule sous
-        // verrou interdit à un « sharing = true » tardif d'écraser cet arrêt.
+        // No track published: the state stays "starting" (sharing = false) so
+        // that a second click stops the waiting capture. The toggle under the
+        // lock keeps a late "sharing = true" from overwriting this stop.
         self.change(|state| {
             state.share_starting = true;
             state.sharing = false;
@@ -6365,18 +6181,18 @@ impl VoiceService {
         Ok(())
     }
 
-    /// Première image reçue : le sélecteur d'écran a répondu (le portail
-    /// Wayland ne le montre qu'à ce moment-là). Publie la piste vidéo avec les
-    /// réglages retenus, puis le son du partage, et bascule l'état sur
-    /// « partage en cours ». Une commande périmée (capture arrêtée, remplacée
-    /// ou déjà publiée) est ignorée.
+    /// First picture received: the screen picker answered (the Wayland portal
+    /// only shows it at this point). Publishes the video track with the chosen
+    /// settings, then the sound of the share, and moves the state to "sharing".
+    /// An outdated command (capture stopped, replaced or already published) is
+    /// ignored.
     async fn publish_share_after_first_frame(self: &Arc<Self>, id: uuid::Uuid) -> Result<()> {
         let mut guard = self.session.lock().await;
         let Some(session) = guard.as_mut() else {
             return Ok(());
         };
-        // La capture sort du champ le temps de publier : `&session.room` et
-        // `&mut capture` sont alors empruntables ensemble (comme
+        // The capture leaves the field while it is published: `&session.room`
+        // and `&mut capture` can then be borrowed together (like
         // `apply_share`).
         let Some(mut capture) = session.capture.take() else {
             return Ok(());
@@ -6445,18 +6261,17 @@ impl VoiceService {
             state.share_audio_missing = audio_missing;
         })
         .await;
-        // Overlay des curseurs des spectateurs : créé avec le partage, comme
-        // `openCursorOverlay()` dans `toggleScreenShare`.
+        // Overlay of the cursors of the viewers: created with the share.
         self.sync_cursor_overlay();
         log::info!("[Sion][partage] écran choisi : première image reçue, piste publiée");
         Ok(())
     }
 
-    /// « Appliquer » de la fenêtre d'options, pendant un partage. Le son et
-    /// l'overlay des curseurs n'exigent aucune nouvelle capture ; une qualité,
-    /// un codec, une résolution ou une cadence différente republie la piste
-    /// vidéo sur la MÊME source (`NativeVideoSource` clonée), donc sans
-    /// rouvrir le sélecteur d'écran. Tauri, lui, arrête et relance le partage.
+    /// "Apply" of the options window, during a share. The sound and the overlay
+    /// of the cursors require no new capture; a different quality, codec,
+    /// resolution or frame rate publishes the video track again on the SAME
+    /// source (cloned `NativeVideoSource`), so without opening the screen
+    /// picker.
     async fn apply_share(self: &Arc<Self>) -> Result<()> {
         let next = {
             let preferences = self.preferences.lock_or_recover();
@@ -6479,9 +6294,9 @@ impl VoiceService {
             next.with_audio
         );
         if capture.pending.is_some() && decision != ShareApply::Restart {
-            // Rien n'est encore publié : les réglages choisis avant la
-            // première image s'appliquent à la publication, sans rouvrir de
-            // sélecteur ni republier de piste.
+            // Nothing is published yet: the settings chosen before the first
+            // picture apply to the publication, without opening a picker nor
+            // publishing a track again.
             if let Ok(config) =
                 screenshare_config_for(&next.quality_mode, next.resolution, next.framerate)
             {
@@ -6511,8 +6326,8 @@ impl VoiceService {
                 capture.applied = next.clone();
             }
             ShareApply::Restart => {
-                // L'écran a changé : la source ne se remplace pas sur la même
-                // capture, on arrête proprement et on rouvre une capture.
+                // The screen changed: the source is not replaced on the same
+                // capture, it is stopped cleanly and a new capture opens.
                 capture.stop.store(true, Ordering::Release);
                 if let Some(sid) = capture.sid.take() {
                     let _ = session.room.local_participant().unpublish_track(&sid).await;
@@ -6538,8 +6353,8 @@ impl VoiceService {
                             capture.limits.update(config);
                         }
                         let previous = capture.sid.replace(sid);
-                        if let Some(previous) = previous {
-                            if let Err(error) = session
+                        if let Some(previous) = previous
+                            && let Err(error) = session
                                 .room
                                 .local_participant()
                                 .unpublish_track(&previous)
@@ -6549,7 +6364,6 @@ impl VoiceService {
                                     "[Sion][partage] ancienne piste non dépubliée : {error}"
                                 );
                             }
-                        }
                         if capture.applied.with_audio != next.with_audio {
                             audio_missing = self
                                 .set_share_audio_live(
@@ -6562,8 +6376,8 @@ impl VoiceService {
                         capture.applied = next.clone();
                     }
                     Err(error) => {
-                        // La piste en cours reste publiée : un codec refusé ne
-                        // doit pas couper le partage de l'utilisateur.
+                        // The track in progress stays published: a refused
+                        // codec must not cut the user's share.
                         log::warn!("[Sion][partage] republication impossible : {error}");
                         failure = Some(error);
                     }
@@ -6571,8 +6385,8 @@ impl VoiceService {
             }
         }
         if restart {
-            // Capture déjà arrêtée et dépubliée : le redémarrage en ouvre une
-            // neuve sur l'écran choisi.
+            // Capture already stopped and unpublished: the restart opens a new
+            // one on the chosen screen.
             session.capture = None;
         } else {
             session.capture = Some(capture);
@@ -6597,9 +6411,35 @@ impl VoiceService {
         Ok(())
     }
 
-    /// Republication de la piste vidéo sur la capture existante. Publie la
-    /// nouvelle piste avant de dépublicer l'ancienne : un échec laisse le
-    /// partage en place.
+    /// Whether a share may use the hardware encoder, telling the user when it
+    /// has to fall back to software. VAAPI/H264 can crash the Mesa driver
+    /// (docs/incident-vaapi-partage-2026-11-14.md): the probe runs in a child
+    /// process, so that a crash does not end the call.
+    async fn hardware_share_encoder(
+        &self,
+        codec: &str,
+        config: crate::screenshare_options::ScreenShareConfig,
+    ) -> std::result::Result<bool, String> {
+        if codec != "h264" {
+            return Ok(true);
+        }
+        let decision = tokio::task::spawn_blocking(move || {
+            crate::vaapi_probe::decide_hardware_share(config.max_width, config.max_height)
+        })
+        .await
+        .map_err(|error| format!("tâche de sonde VAAPI: {error}"))?;
+        if decision.notify {
+            self.emit(VoiceEvent::Error(
+                t("gpui.ui.share_hardware_encoder_refused").to_string(),
+            ))
+            .await;
+        }
+        Ok(decision.hardware)
+    }
+
+    /// Publishes the video track again on the existing capture. The new track
+    /// is published before the old one is unpublished: a failure leaves the
+    /// share in place.
     async fn republish_share_video(
         &self,
         room: &Room,
@@ -6609,22 +6449,7 @@ impl VoiceService {
         use livekit::webrtc::video_source::RtcVideoSource;
         let config = screenshare_config_for(&next.quality_mode, next.resolution, next.framerate)?;
         let codec = resolve_share_codec(&next.codec, false);
-        let (hardware, notice_software) = if codec == "h264" {
-            let decision = tokio::task::spawn_blocking(move || {
-                crate::vaapi_probe::decide_hardware_share(config.max_width, config.max_height)
-            })
-            .await
-            .map_err(|error| format!("tâche de sonde VAAPI: {error}"))?;
-            (decision.hardware, decision.notify)
-        } else {
-            (true, false)
-        };
-        if notice_software {
-            self.emit(VoiceEvent::Error(
-                t("gpui.ui.share_hardware_encoder_refused").to_string(),
-            ))
-            .await;
-        }
+        let hardware = self.hardware_share_encoder(codec, config).await?;
         let track = LocalVideoTrack::create_video_track(
             "screen-share",
             RtcVideoSource::Native(capture.video.clone()),
@@ -6652,9 +6477,9 @@ impl VoiceService {
         Ok(publication.sid())
     }
 
-    /// Son du partage basculé à chaud : démarre ou arrête la piste audio sans
-    /// toucher à la capture vidéo. Retourne vrai si le son était demandé mais
-    /// n'a pas pu être publié (badge « Sans son »).
+    /// Sound of the share toggled live: starts or stops the audio track without
+    /// touching the video capture. Returns true when the sound was requested
+    /// but could not be published ("No sound" badge).
     async fn set_share_audio_live(
         &self,
         room: &Room,
@@ -6692,9 +6517,9 @@ impl VoiceService {
             _ => false,
         };
         if !missing {
-            // Le son du partage est publié (ou plus demandé) : le badge
-            // « Sans son » tombe tout de suite, sans attendre la fin
-            // d'`apply_share`.
+            // The sound of the share is published (or no longer requested): the
+            // "No sound" badge goes at once, without waiting for the end of
+            // `apply_share`.
             self.change(|state| state.share_audio_missing = false)
                 .await;
         }
@@ -6788,15 +6613,14 @@ impl VoiceService {
         self.camera.lock_or_recover().status().clone()
     }
 
-    /// Une frame de caméra ne peut être peinte que si sa piste est la piste
-    /// courante et non coupée. Les partages d'écran ne passent pas par cette
-    /// garde : leur cycle de vie est inchangé.
+    /// A camera frame can only be painted when its track is the current one and
+    /// not muted. The screen shares do not go through this guard.
     pub fn camera_frame_allowed(&self, key: &str) -> bool {
         self.camera_tracks.lock_or_recover().is_active(key)
     }
 
-    /// Fixture graphique : installe l'état d'une caméra distante sans appel
-    /// LiveKit. N'existe que dans le binaire de développement.
+    /// Graphical fixture: installs the state of a remote camera without a
+    /// LiveKit call. Only exists in the development binary.
     #[cfg(debug_assertions)]
     pub fn preview_camera_track(&self, key: &str, sid: &str, active: bool) {
         self.camera_tracks
@@ -6804,38 +6628,28 @@ impl VoiceService {
             .preview_set(key, sid, active);
     }
 
-    /// Harnais L7b : remplace l'admission par un budget contrôlé et un
-    /// catalogue donné, puis repart d'un transport vide. Le salon est posé
-    /// pour que `set_video_view` (chemin de production de l'UI) soit accepté.
+    /// Harness: replaces the admission with a controlled budget and a given
+    /// catalogue, then starts again from an empty transport. The room is set so
+    /// that `set_video_view` (production path of the UI) is accepted.
     #[cfg(debug_assertions)]
     pub fn preview_video_reset(&self, room: &str, budget: u64, streams: Vec<(String, bool)>) {
         self.state
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
+            .lock_or_recover()
             .room = Some(room.to_owned());
-        let mut video = self
-            .video
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
+        let mut video = self.video.lock_or_recover();
         *video = VideoAdmission::with_budget(budget);
         video.replace_catalog(streams);
         *self.preview_transport.lock_or_recover() = Vec::new();
         *self.preview_last_plan.lock_or_recover() = Vec::new();
     }
 
-    /// Harnais L7b : calcule le plan réel depuis le transport factice et
-    /// l'applique à ce transport. Aucun appel SFU : seule la séquence de
-    /// commandes et le snapshot d'admission sont exercés.
+    /// Harness: computes the real plan from the fake transport and applies it
+    /// to this transport. No SFU call: only the sequence of commands and the
+    /// admission snapshot are exercised.
     #[cfg(debug_assertions)]
     pub fn preview_video_step(&self) -> (Vec<StreamInfo>, Vec<SubscriptionCommand>) {
-        let video = self
-            .video
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
-        let mut transport = self
-            .preview_transport
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
+        let video = self.video.lock_or_recover();
+        let mut transport = self.preview_transport.lock_or_recover();
         let plan = video.plan(&transport);
         for command in &plan {
             match command {
@@ -6855,13 +6669,13 @@ impl VoiceService {
         (video.snapshot(), plan)
     }
 
-    /// Harnais L7b : budget effectif de l'admission.
+    /// Harness: effective budget of the admission.
     #[cfg(debug_assertions)]
     pub fn preview_video_budget(&self) -> u64 {
         self.video.lock_or_recover().budget()
     }
 
-    /// Harnais L7b : transport et dernier plan, pour le rapport JSON.
+    /// Harness: transport and last plan, for the JSON report.
     #[cfg(debug_assertions)]
     pub fn preview_video_state(&self) -> (Vec<String>, Vec<SubscriptionCommand>) {
         (
@@ -6892,9 +6706,9 @@ impl VoiceService {
         self.camera_tracks.lock_or_recover().forget(key);
     }
 
-    /// Qualité de réception Tauri : une caméra distante simulcast reste en
-    /// couche moyenne 640×360, même dans un grand mode. Aucun appel de qualité
-    /// sur une piste non simulcast (le SDK sélectionnerait une couche absente).
+    /// Reception quality: a remote simulcast camera stays in the medium 640×360
+    /// layer, even in a large mode. No quality call on a non-simulcast track
+    /// (the SDK would select a missing layer).
     fn apply_camera_receive_quality(publication: &RemoteTrackPublication) {
         if publication.simulcasted() {
             publication.set_video_quality(VideoQuality::Medium);
@@ -6902,9 +6716,9 @@ impl VoiceService {
         }
     }
 
-    /// Tauri demande la couche haute pour un partage. Le budget borne la
-    /// définition demandée : 1920×1080 pour une vignette, 2560×1440 pour le
-    /// flux focalisé (plein écran/PiP), sans admission illimitée.
+    /// High layer for a share. The budget bounds the requested definition:
+    /// 1920×1080 for a thumbnail, 2560×1440 for the focused stream (full
+    /// screen/PiP), without an unlimited admission.
     fn apply_screen_receive_quality(publication: &RemoteTrackPublication, focus: bool) {
         if publication.simulcasted() {
             publication.set_video_quality(VideoQuality::High);
@@ -6917,12 +6731,12 @@ impl VoiceService {
         }
     }
 
-    /// Ouvre la voie publique locale **seulement** quand la piste est publiée :
-    /// les images post-effets de l'aperçu privé sont converties et poussées
-    /// dans `FrameMailbox` sous `PREVIEW_KEY`. Le consommateur s'abonne au
-    /// réveil coalescé, lit une première fois, puis attend chaque nouvelle
-    /// copie ; il revalide après la conversion (tentative, session, effets,
-    /// slot) pour qu'une frame tardive ne rouvre jamais la voie publique.
+    /// Opens the local public track **only** when the track is published: the
+    /// post-effect pictures of the private preview are converted and pushed to
+    /// `FrameMailbox` under `PREVIEW_KEY`. The consumer subscribes to the
+    /// coalesced wake-up, reads a first time, then waits for each new copy; it
+    /// checks again after the conversion (attempt, session, effects, slot) so
+    /// that a late frame never opens the public track again.
     fn spawn_camera_loopback(self: &Arc<Self>, attempt: u64, session: u64) {
         let service = self.clone();
         self.runtime.spawn(async move {
@@ -6964,11 +6778,12 @@ impl VoiceService {
                     {
                         break;
                     }
-                    // Une reconfiguration d'effets ou une copie plus récente
-                    // pendant la conversion ne rend pas cette image obsolète :
-                    // seule une autre tentative/révision ou un slot vidé la
-                    // disqualifie. Le slot peut avoir avancé (source plus
-                    // rapide que la conversion) sans affamer la tuile locale.
+                    // A reconfiguration of the effects or a more recent copy
+                    // during the conversion does not make this picture
+                    // obsolete: only another attempt/revision or an emptied
+                    // slot disqualifies it. The slot may have moved on (source
+                    // faster than the conversion) without starving the local
+                    // tile.
                     if service.camera_preview_is(attempt, seq, revision, last_pushed) {
                         service.frames.push(crate::camera::PREVIEW_KEY.into(), image);
                         last_pushed = seq;
@@ -6984,14 +6799,14 @@ impl VoiceService {
         });
     }
 
-    /// Nouveau jeton de tentative ; invalide tous les retours en vol.
+    /// New attempt token; invalidates all the returns in flight.
     fn next_camera_attempt(&self) -> u64 {
         self.camera_attempt.fetch_add(1, Ordering::AcqRel) + 1
     }
 
-    /// La tentative est-elle encore celle qui peut agir ? Vérifie le jeton, la
-    /// génération de session et la machine : un résultat tardif ne publie ni
-    /// ne rouvre jamais un état.
+    /// Is the attempt still the one that can act? Checks the token, the session
+    /// generation and the machine: a late result never publishes nor opens a
+    /// state again.
     fn camera_attempt_is(&self, attempt: u64, session: u64) -> bool {
         self.camera_attempt.load(Ordering::Acquire) == attempt
             && self.generation.load(Ordering::Acquire) == session
@@ -7007,12 +6822,12 @@ impl VoiceService {
         .await;
     }
 
-    /// Retire la capture et la piste, sans toucher à la machine : l'appelant
-    /// décide s'il s'agit d'un arrêt (Idle) ou d'un échec (Error conservé).
-    /// `expected` est le jeton de la tentative à libérer : un teardown tardif
-    /// ne retire jamais une capture plus récente. Caméra et Room sont lus sous
-    /// le **même** verrou de session, puis la caméra est libérée hors verrou
-    /// (les fils de capture sont joints) et la piste retirée au mieux.
+    /// Removes the capture and the track, without touching the machine: the
+    /// caller decides whether this is a stop (Idle) or a failure (Error kept).
+    /// `expected` is the token of the attempt to free: a late teardown never
+    /// removes a more recent capture. Camera and Room are read under the
+    /// **same** session lock, then the camera is freed outside the lock (the
+    /// capture threads are joined) and the track removed as well as possible.
     async fn teardown_camera(&self, expected: Option<u64>) {
         let (camera, room) = {
             let mut guard = self.session.lock().await;
@@ -7047,18 +6862,17 @@ impl VoiceService {
             )
             .await;
         }
-        // Aucune image d'aperçu ne doit rester derrière la fermeture, même si
-        // le retrait réseau a échoué.
+        // No preview picture must stay behind the closing, even when the
+        // network removal failed.
         self.emit(VoiceEvent::RemoveVideo(
             crate::camera::PREVIEW_KEY.into(),
         ))
         .await;
     }
 
-    /// Démarre la tentative réservée par `camera_preview_intent`. Toute
-    /// vérification est refaite après chaque attente : un arrêt ou un
-    /// remplacement survenu pendant l'ouverture du périphérique libère la
-    /// capture au lieu de l'installer.
+    /// Starts the attempt reserved by `camera_preview_intent`. Every check is
+    /// made again after each wait: a stop or a replacement that happened during
+    /// the opening of the device frees the capture instead of installing it.
     async fn camera_preview_start(
         self: &Arc<Self>,
         device: Option<String>,
@@ -7074,17 +6888,17 @@ impl VoiceService {
                 "gpui.ui.join_a_voice_channel_before_enabling_the_camera",
             ))?;
         }
-        // La tentative a déjà été réservée et l'ancienne capture invalidée par
-        // `camera_preview_intent` (arrêt immédiat + teardown jetonné).
+        // The attempt was already reserved and the old capture invalidated by
+        // `camera_preview_intent` (immediate stop + teardown with a token).
         let preferences = self.preferences.lock_or_recover().clone();
         let requested = device.or_else(|| {
             (!preferences.camera_device.is_empty()).then(|| preferences.camera_device.clone())
         });
-        // Les effets viennent de l'autorité mémoire, jamais d'une relecture
-        // des préférences caméra : un ancien choix persisté (fond Aurore)
-        // ne peut plus écraser un réglage accepté après le démarrage. Le
-        // premier besoin amorce depuis les préférences, les applications
-        // versionnées et cet amorçage partagent le même verrou.
+        // The effects come from the in-memory authority, never from another
+        // reading of the camera preferences: an older persisted choice can no
+        // longer overwrite a setting accepted after the start. The first need
+        // seeds it from the preferences; the versioned applications and this
+        // seeding share the same lock.
         let authority = self.camera_effects.clone();
         let control = crate::camera_effects::control();
         let prepared_effects = tokio::task::spawn_blocking(move || {
@@ -7096,8 +6910,8 @@ impl VoiceService {
         match prepared_effects {
             Ok(Ok(_)) => {}
             Ok(Err(error)) => {
-                // Fond local absent, etc. : l'erreur est conservée, aucune
-                // capture brute n'est démarrée en secours.
+                // Missing local background, etc.: the error is kept, no raw
+                // capture is started as a fallback.
                 if self.camera_attempt_is(attempt, session_generation) {
                     self.camera_fail(attempt, session_generation, error).await;
                 }
@@ -7120,8 +6934,8 @@ impl VoiceService {
         );
         let track =
             LocalVideoTrack::create_video_track("camera", livekit::webrtc::video_source::RtcVideoSource::Native(source.clone()));
-        // Le fil de traitement signale chaque copie conforme sans verrou
-        // asynchrone : l'UI est réveillée au rythme réel de la source.
+        // The processing thread reports each valid copy without an asynchronous
+        // lock: the UI is woken at the real rate of the source.
         let preview_wake = self.camera_preview_wake.clone();
         let notify: crate::camera::PreviewNotify = Arc::new(move || {
             preview_wake.send_modify(|version| *version = version.wrapping_add(1));
@@ -7160,7 +6974,7 @@ impl VoiceService {
             }
         };
         if !self.camera_attempt_is(attempt, session_generation) {
-            // Annulée ou remplacée pendant le démarrage : libérer la capture.
+            // Cancelled or replaced during the start: free the capture.
             let _ = tokio::task::spawn_blocking(move || drop(capture)).await;
             return Ok(());
         }
@@ -7188,8 +7002,8 @@ impl VoiceService {
             }
         }
         if let Some(previous) = rejected {
-            // Une capture remplacée peut avoir été publiée entre-temps : sa
-            // piste est retirée au mieux, puis la capture est libérée.
+            // A replaced capture may have been published in the meantime: its
+            // track is removed as well as possible, then the capture is freed.
             let sid = previous.sid.clone();
             previous.capture.request_stop();
             let _ = tokio::task::spawn_blocking(move || drop(previous)).await;
@@ -7208,11 +7022,11 @@ impl VoiceService {
             }
             return Ok(());
         }
-        // Les deux entrées ne sont posées qu'après l'installation réussie.
+        // Both entries are only set after the successful installation.
         *self.camera_preview.lock_or_recover() = Some((attempt, preview));
         *self.camera_stop.lock_or_recover() = Some((attempt, stopping));
-        // La première copie a pu être produite avant l'installation du slot :
-        // une annonce rend la disponibilité visible sans attendre la suivante.
+        // The first copy may have been produced before the slot was installed:
+        // an announcement makes it visible without waiting for the next one.
         self.notify_camera_preview();
         self.spawn_camera_monitor(attempt, session_generation);
         log::info!(
@@ -7221,9 +7035,9 @@ impl VoiceService {
         Ok(())
     }
 
-    /// Sonde de la capture courante : publie l'état « prête » dès la première
-    /// image utilisable, échoue explicitement après 12 s sans image ou dès
-    /// qu'une erreur de capture/effets apparaît (comme `CameraLifecycle`).
+    /// Probe of the current capture: publishes the "ready" state at the first
+    /// usable picture, fails explicitly after 12 s without a picture or as soon
+    /// as a capture/effect error appears.
     fn spawn_camera_monitor(self: &Arc<Self>, attempt: u64, session: u64) {
         let service = self.clone();
         self.runtime.spawn(async move {
@@ -7275,8 +7089,8 @@ impl VoiceService {
                     }
                 } else {
                     if was_ready {
-                        // Les effets repartent en préparation (reconfiguration
-                        // en cours d'appel) : nouveau délai borné.
+                        // The effects are being prepared again (reconfiguration
+                        // during a call): new bounded delay.
                         was_ready = false;
                         not_ready_since = std::time::Instant::now();
                     }
@@ -7299,16 +7113,16 @@ impl VoiceService {
         });
     }
 
-    /// Publie explicitement la tentative que l'UI a vue. Le couple
-    /// `(attempt, session)` est vérifié à l'entrée puis **relu après le vol
-    /// réseau** : un arrêt, un remplacement ou un départ survenu pendant
-    /// l'attente fait retirer la piste qui vient d'aboutir. Le verrou de
-    /// session ne couvre jamais `publish_track`, et son attente est bornée.
+    /// Explicitly publishes the attempt that the UI saw. The `(attempt,
+    /// session)` pair is checked at the entry then **read again after the
+    /// network flight**: a stop, a replacement or a departure during the wait
+    /// makes the track that has just succeeded be removed. The session lock
+    /// never covers `publish_track`, and its wait is bounded.
     async fn camera_publish(self: &Arc<Self>, attempt: u64, session: u64) -> Result<()> {
         if self.camera_attempt.load(Ordering::Acquire) != attempt
             || self.generation.load(Ordering::Acquire) != session
         {
-            // Intention périmée : aucune capture de cette génération.
+            // Outdated intention: no capture of this generation.
             return Ok(());
         }
         let prepared = {
@@ -7328,8 +7142,8 @@ impl VoiceService {
             } else if !camera.capture.ready.load(Ordering::Acquire) {
                 Some(Err(t("camera.waiting").to_owned()))
             } else {
-                // Le statut d'effets est relu au moment de publier : une
-                // reconfiguration concurrente qui repasse en préparation refuse.
+                // The effect status is read again when publishing: a concurrent
+                // reconfiguration that goes back to the preparation refuses.
                 let (ready, error) = {
                     let control = crate::camera_effects::control();
                     let status = control.status.lock_or_recover();
@@ -7353,11 +7167,12 @@ impl VoiceService {
         let (room, track) = match prepared {
             Some(Ok(prepared)) => prepared,
             Some(Err(error)) => {
-                // Refus lu avant l'envoi réseau : l'erreur appartient à la
-                // tentative que l'UI attend (« Activer » l'a mise en attente).
-                // Un `VoiceEvent::Error` global ne libérerait pas cette
-                // attente ; on normalise donc le retour en Ready + erreur,
-                // réessayable, sans toucher la capture ni arrêter l'aperçu.
+                // Refusal read before the network sending: the error belongs to
+                // the attempt that the UI waits for ("Enable" made it wait). A
+                // global `VoiceEvent::Error` would not free this wait; the
+                // return is therefore normalised to Ready + error, which can be
+                // retried, without touching the capture nor stopping the
+                // preview.
                 let changed = {
                     let mut machine = self.camera.lock_or_recover();
                     machine.publish_refused(attempt, session, error)
@@ -7369,9 +7184,7 @@ impl VoiceService {
             }
             None => return Ok(()),
         };
-        match self
-            .camera
-            .lock_or_recover()
+        match self.camera.lock_or_recover()
             .request_publish(attempt, session)
         {
             crate::camera_state::PublishRequest::Begin => {}
@@ -7391,8 +7204,8 @@ impl VoiceService {
         .await;
         let publication = match publication {
             Ok(Ok(publication)) => Ok(publication),
-            Ok(Err(error)) => Err(format!("Activation caméra : {error}")),
-            Err(_) => Err("Activation caméra : délai réseau dépassé.".to_string()),
+            Ok(Err(error)) => Err(crate::i18n::args("gpui.errors.cameraFailed", &[("error", error.to_string())])),
+            Err(_) => Err(crate::i18n::t("gpui.errors.cameraTimeout").to_owned()),
         };
         match publication {
             Ok(publication) => {
@@ -7427,15 +7240,15 @@ impl VoiceService {
                         "[Sion][caméra] publication codec=vp8 débit=1500000 fps=30 simulcast=true"
                     );
                     self.emit_camera(self.camera_status()).await;
-                    // La piste est publiée : la tuile locale peut lire les
-                    // images post-effets par la voie publique. La tâche
-                    // s'arrête d'elle-même dès que la tentative ne publie
-                    // plus ; un arrêt net émet aussi RemoveVideo.
+                    // The track is published: the local tile can read the
+                    // post-effect pictures through the public track. The task
+                    // stops by itself as soon as the attempt no longer
+                    // publishes; a clean stop also sends RemoveVideo.
                     self.spawn_camera_loopback(attempt, session);
                 } else {
-                    // Publication demandée puis abandonnée (arrêt, remplacement,
-                    // départ) : retirer la piste qui vient d'aboutir, même si
-                    // la capture locale a déjà été libérée.
+                    // Publication requested then given up (stop, replacement,
+                    // departure): remove the track that has just succeeded, even
+                    // when the local capture was already freed.
                     let _ = tokio::time::timeout(
                         Duration::from_secs(3),
                         room.local_participant().unpublish_track(&publication.sid()),
@@ -7457,8 +7270,8 @@ impl VoiceService {
         Ok(())
     }
 
-    /// Échec explicite de la capture courante : l'état garde l'erreur, la
-    /// caméra et la piste sont libérées, et la tentative est invalidée.
+    /// Explicit failure of the current capture: the state keeps the error, the
+    /// camera and the track are freed, and the attempt is invalidated.
     async fn camera_fail(&self, attempt: u64, session: u64, message: String) {
         let changed = {
             let mut machine = self.camera.lock_or_recover();
@@ -7502,18 +7315,18 @@ impl VoiceService {
         Ok(())
     }
 
-    /// Réveil coalescé de l'aperçu privé : le GUI s'y abonne, lit une première
-    /// fois avec [`Self::camera_preview_frame`], puis attend `changed()`. Le
-    /// compteur ne porte pas la frame ; le slot « dernière copie » reste la
-    /// seule source, donc une rafale ne crée jamais de file.
+    /// Coalesced wake-up of the private preview: the GUI subscribes to it,
+    /// reads a first time with [`Self::camera_preview_frame`], then waits for
+    /// `changed()`. The counter does not carry the frame; the "last copy" slot
+    /// stays the only source, so a burst never creates a queue.
     pub fn camera_preview_updates(&self) -> tokio::sync::watch::Receiver<u64> {
         self.camera_preview_wake.subscribe()
     }
 
-    /// Dernière image utilisable de l'aperçu privé (I420, effets appliqués)
-    /// avec le jeton de la tentative qui l'a produite. L'UI la convertit
-    /// elle-même en `RenderImage` : aucune clé caméra n'entre dans `videos`,
-    /// donc ni panneau partagé ni PiP ne l'affichent.
+    /// Last usable picture of the private preview (I420, effects applied) with
+    /// the token of the attempt that produced it. The UI converts it to a
+    /// `RenderImage` by itself: no camera key enters `videos`, so neither the
+    /// shared panel nor the PiP shows it.
     pub fn camera_preview_frame(
         &self,
     ) -> Option<(u64, crate::camera::PreviewFrame)> {
@@ -7521,10 +7334,10 @@ impl VoiceService {
         if !status.phase.active() {
             return None;
         }
-        // Une reconfiguration d'effets rend immédiatement l'ancienne copie
-        // inutilisable : le fil de capture ne vide son slot qu'à l'itération
-        // suivante, et une caméra lente peut tarder. Aucun consommateur ne
-        // doit convertir ni afficher une image d'une révision périmée.
+        // A reconfiguration of the effects makes the old copy unusable at once:
+        // the capture thread only empties its slot at the next round, and a
+        // slow camera may take time. No consumer must convert nor show a
+        // picture of an outdated revision.
         let control = crate::camera_effects::control();
         if control.applying() {
             return None;
@@ -7545,13 +7358,13 @@ impl VoiceService {
             .map(|frame| (*attempt, frame))
     }
 
-    /// Vérifie, sans cloner les plans I420, qu'une copie convertie reste
-    /// adoptable : tentative courante et phase active (readiness), effets
-    /// stables et de la même révision, slot encore installé pour cette
-    /// tentative/révision, et séquence postérieure à `last_seq`. La séquence
-    /// du slot peut avoir avancé : l'égalité avec la dernière copie du
-    /// producteur n'est pas exigée, sinon une conversion plus lente que la
-    /// source (33 ms) serait rejetée à chaque image.
+    /// Checks, without cloning the I420 planes, that a converted copy can still
+    /// be adopted: current attempt and active phase (readiness), stable effects
+    /// of the same revision, slot still installed for this attempt/revision,
+    /// and sequence later than `last_seq`. The sequence of the slot may have
+    /// moved on: equality with the last copy of the producer is not required,
+    /// otherwise a conversion slower than the source (33 ms) would be rejected
+    /// at each picture.
     pub(crate) fn camera_preview_is(
         &self,
         attempt: u64,
@@ -7589,23 +7402,24 @@ impl VoiceService {
         )
     }
 
-    /// Origine d'un pointeur émis. Le réglage « ma souris est partagée » ne
-    /// gouverne que les surfaces de partage ; le PiP garde sa propre option.
+    /// Origin of a pointer that is sent. The "my mouse is shared" setting only
+    /// governs the share surfaces; the PiP keeps its own option.
     fn cursor_allowed(&self, source: CursorSource) -> bool {
         source == CursorSource::Pip || self.share_cursor.load(Ordering::Acquire)
     }
 
-    /// Applique le réglage « ma souris est partagée ». Au passage OFF, chaque
-    /// cible déjà vue reçoit un `expire` ciblé — le protocole Tauri, seul
-    /// nettoyage possible pour un pointeur distant. Un PiP activé séparément
-    /// n'est pas expiré ici, et rester OFF n'émet plus rien.
+    /// Applies the "my mouse is shared" setting. When turned OFF, each target
+    /// already seen receives a targeted `expire`, the only possible cleaning of
+    /// a remote pointer. A PiP enabled separately is not expired here, and
+    /// staying OFF sends nothing more.
     pub fn set_share_cursor(self: &Arc<Self>, enabled: bool) {
         let previous = self.share_cursor.swap(enabled, Ordering::AcqRel);
         if enabled || !previous {
             return;
         }
-        // Les paquets déjà enfilés sous cette génération sont jetés au dernier
-        // point avant publication, même si le réglage est réactivé aussitôt.
+        // The packets already queued under this generation are thrown away at
+        // the last point before the publication, even when the setting is
+        // turned on again at once.
         self.cursor_generation.fetch_add(1, Ordering::AcqRel);
         let pip = self.pip_cursor_targets.lock_or_recover();
         let targets: Vec<String> = {
@@ -7632,14 +7446,14 @@ impl VoiceService {
         });
     }
 
-    /// Signale que le pointeur quitte le partage : sans ça l'hôte garde la
-    /// flèche affichée jusqu'à l'expiration de cinq secondes. La cible reste
-    /// marquée « déjà vue » pour que le passage OFF puisse l'expirer aussi.
+    /// Reports that the pointer leaves the share: without it the host keeps the
+    /// arrow displayed until the five second expiry. The target stays marked
+    /// "already seen" so that turning the setting OFF can expire it too.
     pub fn publish_cursor_hide(self: &Arc<Self>, target: String) {
         self.hide_cursor_from(CursorSource::Share, target);
     }
 
-    /// Même chose pour l'incrustation système, qui a sa propre option.
+    /// Same thing for the system overlay, which has its own option.
     pub fn publish_pip_cursor_hide(self: &Arc<Self>, target: String) {
         self.hide_cursor_from(CursorSource::Pip, target);
     }
@@ -7661,15 +7475,15 @@ impl VoiceService {
         });
     }
 
-    /// Publie la position du pointeur local sur un partage, sur le même canal
-    /// que le client Tauri (`sion-cursor`, coordonnées normalisées [0, 1]).
-    /// Fire-and-forget : une position ratée est remplacée par la suivante.
+    /// Publishes the position of the local pointer over a share (`sion-cursor`
+    /// channel, normalised coordinates [0, 1]). Fire and forget: a missed
+    /// position is replaced by the next one.
     pub fn publish_cursor(self: &Arc<Self>, target: String, name: String, x: f32, y: f32) {
         self.publish_cursor_from(CursorSource::Share, target, name, x, y);
     }
 
-    /// Pointeur de l'incrustation système : sa propre option s'applique déjà
-    /// dans la vue PiP, la garde du panneau ne doit pas la contredire.
+    /// Pointer of the system overlay: its own option already applies in the PiP
+    /// view, the guard of the panel must not contradict it.
     pub fn publish_pip_cursor(self: &Arc<Self>, target: String, name: String, x: f32, y: f32) {
         self.publish_cursor_from(CursorSource::Pip, target, name, x, y);
     }
@@ -7685,15 +7499,15 @@ impl VoiceService {
         if !self.cursor_allowed(source) {
             return;
         }
-        // Marquer dès la mise en file : un départ immédiat de la tuile doit
-        // encore pouvoir expirer ce pointeur, comme avant la garde.
+        // Mark it when queued: an immediate departure from the tile must still
+        // be able to expire this pointer.
         self.track_cursor(source, &target);
         let generation = self.cursor_generation.load(Ordering::Acquire);
         let service = self.clone();
         self.runtime.spawn(async move {
-            // Premier filtre : un OFF déjà survenu au moment du spawn évite
-            // même de construire le paquet. La barrière réelle est sous le
-            // verrou de session, dans `publish_cursor_packet`.
+            // First filter: an OFF that already happened at the time of the
+            // spawn even avoids building the packet. The real barrier is under
+            // the session lock, in `publish_cursor_packet`.
             if !cursor_emission_allowed(
                 source,
                 service.share_cursor.load(Ordering::Acquire),
@@ -7717,9 +7531,9 @@ impl VoiceService {
                 .await
             {
                 Ok(LockedEmission::Dropped) => {
-                    // En file derrière une publication : le verrou a été
-                    // obtenu après le passage OFF, `publish_data` n'a pas été
-                    // appelé. Rien à expirer, rien n'est parti.
+                    // Queued behind a publication: the lock was obtained after
+                    // the OFF, `publish_data` was not called. Nothing to
+                    // expire, nothing left.
                     #[cfg(debug_assertions)]
                     service.record_preview_cursor(json!({
                         "kind": "dropped",
@@ -7741,15 +7555,16 @@ impl VoiceService {
                     if source == CursorSource::Share
                         && service.cursor_generation.load(Ordering::Acquire) != generation
                     {
-                        // Le réglage s'est coupé pendant l'envoi : cet `expire`
-                        // arrive après la position. On ne peut pas retirer un
-                        // clic déjà reçu, mais une position se nettoie ainsi.
+                        // The setting was turned off during the sending: this
+                        // `expire` arrives after the position. A click already
+                        // received cannot be taken back, but a position is
+                        // cleaned this way.
                         service.emit_cursor_expire(CursorSource::Share, &target).await;
                     }
                 }
                 Ok(LockedEmission::NoSession) => {
-                    // Harnais sans appel : l'intention a franchi la garde,
-                    // aucun paquet réel n'existe.
+                    // Harness without a call: the intention went through the
+                    // guard, no real packet exists.
                     #[cfg(debug_assertions)]
                     service.record_preview_cursor(json!({
                         "kind": "position",
@@ -7765,10 +7580,10 @@ impl VoiceService {
         });
     }
 
-    /// Publie un clic souris sur un partage (canal `sion-cursor-click`).
-    /// Le format est compatible avec le client Tauri : champ `click: true`,
-    /// pas de `b` (bouton), cible dans `t`. Aucun `expire` ne peut retirer un
-    /// clic déjà reçu : la garde doit donc le refuser avant l'envoi.
+    /// Publishes a mouse click over a share (`sion-cursor-click` channel):
+    /// `click: true` field, no `b` (button), target in `t`. No `expire` can
+    /// take back a click already received: the guard must therefore refuse it
+    /// before the sending.
     pub fn publish_click(
         self: &Arc<Self>,
         target: String,
@@ -7865,8 +7680,8 @@ impl VoiceService {
         let _ = self.publish("sion-cursor", payload).await;
     }
 
-    /// Une trace par seconde au plus, après la garde : de quoi prouver dans le
-    /// journal que les paquets partent réellement sans noyer la sortie.
+    /// One trace per second at most, after the guard: enough to prove in the
+    /// log that the packets really leave without flooding the output.
     fn log_cursor_publication(&self, target: &str, x: f32, y: f32, name: &str) {
         static DERNIERE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let maintenant = std::time::SystemTime::now()
@@ -7905,9 +7720,9 @@ impl VoiceService {
         self.own_identity.lock_or_recover().clone()
     }
 
-    /// Pose le badge d'un participant et réarme son expiration. La génération
-    /// est vérifiée avant toute écriture : un paquet reçu pendant un
-    /// changement de salon ne peut pas ressusciter un badge ailleurs.
+    /// Sets the badge of a participant and arms its expiry again. The
+    /// generation is checked before any writing: a packet received during a
+    /// change of room cannot bring a badge back elsewhere.
     async fn show_sound_badge(
         self: &Arc<Self>,
         identity: &str,
@@ -7928,9 +7743,9 @@ impl VoiceService {
         }
     }
 
-    /// Une tâche bornée par badge, comme `spawn_badge_expiry` de Tauri : elle
-    /// se réveille à l'échéance, la relit sous verrou (un autre son a pu la
-    /// prolonger) et sort dès que le badge a disparu ou que la session change.
+    /// A bounded task per badge: it wakes up at the deadline, reads it again
+    /// under the lock (another sound may have extended it) and exits as soon as
+    /// the badge disappeared or the session changes.
     fn spawn_badge_expiry(self: &Arc<Self>, identity: String, generation: u64) {
         let service = self.clone();
         self.runtime.spawn(async move {
@@ -7972,8 +7787,8 @@ impl VoiceService {
         Ok(())
     }
 
-    /// Chemin unique de publication/E2EE : la clé est posée juste avant
-    /// `publish_data`, comme avant l'extraction.
+    /// Single publication/E2EE path: the key is set right before
+    /// `publish_data`.
     async fn publish_session(&self, session: &Session, topic: &str, payload: Value) -> Result<()> {
         if let Some(key) = self.own_key.lock_or_recover().as_ref() {
             self.keys.set_key(
@@ -7995,10 +7810,10 @@ impl VoiceService {
         Ok(())
     }
 
-    /// Publication d'un pointeur ou d'un clic : le verrou de session est pris
-    /// d'abord, puis la garde est revalidée juste avant `publish_data`. Un
-    /// paquet qui attendait une publication en cours est ainsi refusé après
-    /// un passage OFF, alors qu'un paquet déjà soumis ne peut plus l'être.
+    /// Publication of a pointer or a click: the session lock is taken first,
+    /// then the guard is checked again right before `publish_data`. A packet
+    /// that was waiting for a publication in progress is therefore refused
+    /// after an OFF, whereas a packet already submitted can no longer be.
     async fn publish_cursor_packet(
         &self,
         topic: &str,
@@ -8054,12 +7869,10 @@ impl VoiceService {
         Ok(path)
     }
 
-    /// Joue un son de board et rend sa durée réellement lue (ms) : `play_clip`
-    /// mesure le PCM qu'il met en lecture — les métadonnées Matrix comme la
-    /// durée du conteneur peuvent manquer ou mentir, comme le note
-    /// `soundboardService.ts` (`playSoundLocal` rend la durée mesurée).
-    /// `None` : rien n'a été joué (sourdine, board coupé, budget de clips
-    /// épuisé).
+    /// Plays a sound of a board and returns its duration really read (ms):
+    /// `play_clip` measures the PCM that it plays — the Matrix metadata and the
+    /// duration of the container may be missing or wrong. `None`: nothing was
+    /// played (deafened, muted board, clip budget used up).
     async fn play_sound(&self, mxc: &str, gain: f32) -> Result<Option<u64>> {
         let preferences = self.preferences.lock_or_recover().clone();
         let Some(gain) = preferences.board_gain(false, gain) else {
@@ -8100,9 +7913,7 @@ impl VoiceService {
             let _ = tokio::fs::remove_file(path).await;
             return Ok(());
         }
-        let gain = self
-            .preferences
-            .lock_or_recover()
+        let gain = self.preferences.lock_or_recover()
             .board_gain(true, gain)
             .unwrap_or(0.)
             .clamp(0., 3.);
@@ -8134,11 +7945,11 @@ impl VoiceService {
         true
     }
 
-    /// Applique une intention de participation venue de l'UI. `room` et
-    /// `armed` sont ceux de l'intention, revérifiés maintenant : un menu
-    /// resté ouvert pendant un changement de salon n'agit pas sur le nouveau.
-    /// Aucune activation n'est décidée ici au rendu ; cette méthode est
-    /// appelée sur clic ou sur adoption d'une session.
+    /// Applies an intention to take part that comes from the UI. `room` and
+    /// `armed` are those of the intention, checked again now: a menu left open
+    /// during a change of room does not act on the new one. No activation is
+    /// decided here at the render; this method is called on a click or when a
+    /// session is adopted.
     async fn set_transcription(
         self: &Arc<Self>,
         room: String,
@@ -8160,8 +7971,8 @@ impl VoiceService {
         self.change(|state| state.transcription_armed = armed).await;
         let peers = self.state.lock_or_recover().armed_peers.len();
         log::info!("[Sion][transcribe] intention locale : armé={armed}, pairs={peers}");
-        // `setLocalArmed` de Tauri est best-effort : un paquet perdu ne doit
-        // pas empêcher notre propre moteur de tourner.
+        // Best effort: a lost packet must not keep the local engine from
+        // running.
         if self
             .publish("sion-transcribe-arm", json!({ "armed": armed }))
             .await
@@ -8169,58 +7980,47 @@ impl VoiceService {
         {
             log::warn!("[Sion][transcribe] annonce d'armement non publiée");
         }
-        // Le calcul du moteur est détaché de la boucle de commandes : un
-        // chargement de modèle peut durer plusieurs secondes, et un arrêt,
-        // un changement de salon ou un mute doivent pouvoir s'appliquer
-        // immédiatement. `update_transcription` sérialise les démarrages et
-        // `start_is_current` abandonne celui qui n'est plus justifié.
-        #[cfg(feature = "local-inference")]
-        {
-            let service = self.clone();
-            let recovery_room = room.clone();
-            self.runtime.spawn(async move {
-                if armed {
-                    // Une session démarrée par un pair avant notre arrivée ne
-                    // revient pas en direct : elle est dans l'historique.
-                    service
-                        .recover_transcript_session(&recovery_room, generation)
-                        .await;
-                } else {
-                    service.transcript_proposed.store(false, Ordering::Release);
-                }
-                if let Err(error) = service.update_transcription().await {
-                    service
-                        .emit(VoiceEvent::Error(format!("{error:#}")))
-                        .await;
-                }
-            });
-            Ok(())
-        }
-        #[cfg(not(feature = "local-inference"))]
-        {
-            self.update_transcription().await
-        }
+        // The computation of the engine is detached from the command loop:
+        // loading a model may take several seconds, and a stop, a change of
+        // room or a mute must be able to apply at once. `update_transcription`
+        // serialises the starts and `start_is_current` gives up the one that is
+        // no longer justified.
+        let service = self.clone();
+        let recovery_room = room.clone();
+        self.runtime.spawn(async move {
+            if armed {
+                // A session started by a peer before this client arrived does
+                // not come back live: it is in the history.
+                service
+                    .recover_transcript_session(&recovery_room, generation)
+                    .await;
+            } else {
+                service.transcript_proposed.store(false, Ordering::Release);
+            }
+            if let Err(error) = service.update_transcription().await {
+                service
+                    .emit(VoiceEvent::Error(format!("{error:#}")))
+                    .await;
+            }
+        });
+        Ok(())
     }
 
-    /// Reconstruit la session active à partir de l'historique du salon, une
-    /// fois par armement. Les événements sont absorbés dans l'ordre
-    /// chronologique, avec les mêmes règles que le direct (start le plus
-    /// ancien, ids terminés, fraîcheur 12 h) ; un start périmé ou terminé ne
-    /// peut donc pas ressusciter.
-    #[cfg(feature = "local-inference")]
+    /// Rebuilds the active session from the history of the room, once per
+    /// arming. The events are absorbed in chronological order, with the same
+    /// rules as live (oldest start, ended ids, 12 h freshness); an outdated or
+    /// ended start can therefore not come back.
     async fn recover_transcript_session(self: &Arc<Self>, room: &str, generation: u64) {
-        // Déjà une session adoptée en direct : ne pas rejouer l'historique et
-        // risquer de remplacer la session courante par une plus ancienne.
-        if self
-            .transcript_sessions
-            .lock_or_recover()
+        // A session already adopted live: do not replay the history and risk
+        // replacing the current session with an older one.
+        if self.transcript_sessions.lock_or_recover()
             .current()
             .is_some()
         {
             return;
         }
-        // Un lien v2 déjà connu du direct fait foi : l'historique ne doit pas
-        // le remplacer par un lien plus ancien encore présent côté serveur.
+        // A v2 link already known live is authoritative: the history must not
+        // replace it with an older link still present on the server.
         if self.v2_sessions.lock_or_recover().link().is_some() {
             return;
         }
@@ -8236,8 +8036,8 @@ impl VoiceService {
             .await
         {
             Ok(history) => history,
-            // L'historique est un confort : le direct et le paquet d'armement
-            // restent les sources normales.
+            // The history is a comfort: the live events and the arming packet
+            // stay the normal sources.
             Err(_) => return,
         };
         let remote_armed = {
@@ -8248,8 +8048,9 @@ impl VoiceService {
             {
                 return;
             }
-            // Les armés se ré-annoncent sur `ParticipantActive` : la liste est
-            // fiable pour distinguer une session encore couverte d'un résidu.
+            // The armed peers announce themselves again on `ParticipantActive`:
+            // the list is reliable to tell a session still covered from a
+            // remnant.
             !state.armed_peers.is_empty()
         };
         let mut events: Vec<&sion_matrix::EvenementSion> = history.iter().collect();
@@ -8257,32 +8058,26 @@ impl VoiceService {
             let ts = |event: &sion_matrix::EvenementSion| {
                 event.content["ts"].as_i64().unwrap_or(event.ts)
             };
-            ts(*a).cmp(&ts(*b)).then_with(|| a.event_id.cmp(&b.event_id))
+            ts(a).cmp(&ts(b)).then_with(|| a.event_id.cmp(&b.event_id))
         });
         let now = chrono::Utc::now().timestamp_millis();
         {
-            let mut v2 = self
-                .v2_sessions
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
+            let mut v2 = self.v2_sessions.lock_or_recover();
             for event in &events {
-                if event.type_ == crate::transcription::V2_MARKER_EVENT_TYPE {
-                    if let Some(marker) = crate::transcription::parse_v2_marker(event) {
+                if event.type_ == crate::transcription::V2_MARKER_EVENT_TYPE
+                    && let Some(marker) = crate::transcription::parse_v2_marker(event) {
                         v2.absorb(&marker, (event.ts, event.event_id.clone()));
                     }
-                }
             }
-            // Un vieux start jamais terminé ne doit pas rester bloquant.
+            // An old start never ended must not keep blocking.
             v2.prune_stale_starts(now);
         }
-        // Un `link` retrouvé seulement dans l'historique n'est repris que s'il
-        // est vivant. Sinon la session a survécu à la fin de l'appel (tout le
-        // monde est parti sans terminer) : on publie sa fin `stale` dans le
-        // vocal et on l'oublie localement, sans désarmer le clic en cours,
-        // puis la proposition normale repart sur une session neuve.
-        let stale_link = self
-            .v2_sessions
-            .lock_or_recover()
+        // A `link` found only in the history is only taken over when it is
+        // alive. Otherwise the session outlived the end of the call (everyone
+        // left without ending it): its `stale` end is published in the voice
+        // room and it is forgotten locally, without disarming the click in
+        // progress, then the normal proposal starts a new session.
+        let stale_link = self.v2_sessions.lock_or_recover()
             .link()
             .filter(|link| {
                 crate::transcription::recovered_link_decision(link.order.0, now, remote_armed, false)
@@ -8290,79 +8085,36 @@ impl VoiceService {
             })
             .cloned();
         let mut stale_ended = false;
-        if let Some(link) = stale_link {
-            if let Err(error) = self
-                .core
-                .envoyer_evenement(
-                    room,
-                    crate::transcription::V2_MARKER_EVENT_TYPE,
-                    crate::transcription::v2_end_payload(
-                        &link.id,
-                        Some(&link.room),
-                        crate::transcription::V2_END_REASON_STALE,
-                        now,
-                    ),
-                )
-                .await
-            {
-                log::warn!("[Sion][transcribe] fin stale non publiée : {error}");
-            }
-            let marker = crate::transcription::V2Marker {
-                action: crate::transcription::V2Action::End,
-                id: link.id.clone(),
-                room: Some(link.room.clone()),
-                parent: Some(link.parent.clone()),
-                ts: now,
-                reason: Some(crate::transcription::V2_END_REASON_STALE.into()),
-            };
-            let ended = {
-                let mut v2 = self
-                    .v2_sessions
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner());
-                if v2.link().is_some_and(|current| current.id == link.id) {
-                    v2.absorb(&marker, (now, format!("$local-v2-stale-{}", link.id)))
-                } else {
-                    crate::transcription::V2Change::Ignored
-                }
-            };
-            if ended == crate::transcription::V2Change::Ended {
+        if let Some(link) = stale_link
+            && self.end_stale_link(room, &link, now).await {
                 stale_ended = true;
-                self.on_v2_session_ended(&link.id, false).await;
                 log::info!(
                     "[Sion][transcribe] ancien lien v2 terminé (stale) : session {}",
                     link.id
                 );
             }
-        }
-        // Le legacy reste lisible, mais un `start` v1 n'est absorbé que sans
-        // lien v2 : sinon il ferait basculer le moteur dans le salon vocal.
-        // Une session v2 terminée `stale` garde la même autorité : ses vieux
-        // marqueurs v1 ne doivent pas ressusciter dans le vocal.
+        // The legacy stays readable, but a v1 `start` is only absorbed without
+        // a v2 link: otherwise it would move the engine to the voice room. A v2
+        // session ended as `stale` keeps the same authority: its old v1 markers
+        // must not come back in the voice room.
         let legacy_allowed = !stale_ended
             && crate::transcription::legacy_session_allowed(
-                &self
-                    .v2_sessions
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner()),
+                &self.v2_sessions.lock_or_recover(),
             );
         if legacy_allowed {
             let mut sessions = self.transcript_sessions.lock_or_recover();
             for event in events {
-                if event.type_ == "com.sion.transcript.session" {
-                    if let Some(parsed) = transcript_session_event(event) {
+                if event.type_ == "com.sion.transcript.session"
+                    && let Some(parsed) = transcript_session_event(event) {
                         sessions.absorb(&parsed, now);
                     }
-                }
             }
         }
-        // État puis sessions : même ordre que l'annonce et `update`, pour
-        // qu'aucun chemin ne prenne les deux verrous en sens inverse.
+        // State then sessions: same order as the announcement and `update`, so
+        // that no path takes both locks in the opposite order.
         let armed = self.state.lock_or_recover().transcription_armed;
         let current = self.v2_sessions.lock_or_recover().link().is_some()
-            || self
-                .transcript_sessions
-                .lock_or_recover()
+            || self.transcript_sessions.lock_or_recover()
                 .current()
                 .is_some();
         log::info!(
@@ -8370,10 +8122,9 @@ impl VoiceService {
         );
     }
 
-    /// Échec de démarrage (modèle, moteur) : couper l'intention locale et
-    /// l'annoncer, comme `disarmTranscription` de Tauri. L'erreur remonte à
-    /// l'UI une seule fois ; un recompute ne relance pas une boucle.
-    #[cfg(feature = "local-inference")]
+    /// Failed start (model, engine): cut the local intention and announce it.
+    /// The error is reported to the UI only once; a new computation does not
+    /// start a loop.
     async fn disarm_transcription_failure(&self) {
         self.change(|state| state.transcription_armed = false)
             .await;
@@ -8387,10 +8138,10 @@ impl VoiceService {
         self.transcript_proposed.store(false, Ordering::Release);
     }
 
-    /// Publie au plus une proposition de session par armement. Le moteur ne
-    /// démarre pas ici : il attend l'écho Matrix (ou le `start` du pair), donc
-    /// une annonce ou un clic ne peut pas lancer l'ASR sur un état non durable.
-    #[cfg(feature = "local-inference")]
+    /// Publishes at most one session proposal per arming. The engine does not
+    /// start here: it waits for the Matrix echo (or the `start` of the peer),
+    /// so an announcement or a click cannot start the ASR on a state that is
+    /// not durable.
     async fn propose_transcript_session(self: &Arc<Self>, room: &str, generation: u64) -> Result<()> {
         if self.transcript_proposed.swap(true, Ordering::AcqRel) {
             return Ok(());
@@ -8416,14 +8167,13 @@ impl VoiceService {
             )
             .await;
         if published.is_err() {
-            // Tauri remet `sessionProposed = false` et continue : une
-            // proposition ratée reste retentable au prochain recompute.
+            // A failed proposal can be retried at the next computation.
             self.transcript_proposed.store(false, Ordering::Release);
             log::warn!("[Sion][transcribe] proposition v2 non publiée");
             return Ok(());
         }
-        // Le start v2 seul ne démarre pas le moteur : l'élection puis le
-        // `link` décident du salon de session (plan 4.1).
+        // The v2 start alone does not start the engine: the election then the
+        // `link` decide the session room.
         {
             let marker = crate::transcription::V2Marker {
                 action: crate::transcription::V2Action::Start,
@@ -8448,12 +8198,11 @@ impl VoiceService {
         Ok(())
     }
 
-    /// Fenêtre d'élection : ~1,5 s puis relecture des marqueurs v2 du salon
-    /// vocal. Le plus ancien `start` (ordre serveur) crée le salon et publie
-    /// le `link` ; les autres attendent. Repli à ~20 s sans lien : la
-    /// proposition restante crée à son tour, le premier `link` tranche. Un
-    /// `link` réel a déjà mis 11 s à arriver, d'où la marge large.
-    #[cfg(feature = "local-inference")]
+    /// Election window: ~1.5 s then the v2 markers of the voice room are read
+    /// again. The oldest `start` (server order) creates the room and publishes
+    /// the `link`; the others wait. Fallback after ~20 s without a link: the
+    /// remaining proposal creates in turn, the first `link` settles it. A real
+    /// `link` once took 11 s to arrive, hence the wide margin.
     async fn run_v2_election(
         self: Arc<Self>,
         voice_room: String,
@@ -8475,8 +8224,9 @@ impl VoiceService {
                 self.publish_superseded(&voice_room, &id).await;
             }
             crate::transcription::ElectionDecision::Wait => {
-                // Repli : sans `link` après ~20 s au total, cette proposition
-                // crée à son tour ; le premier lien publié restera autoritaire.
+                // Fallback: without a `link` after ~20 s in all, this proposal
+                // creates in turn; the first published link will stay
+                // authoritative.
                 tokio::time::sleep(Duration::from_millis(18_500)).await;
                 if self.generation.load(Ordering::Acquire) != generation {
                     return;
@@ -8490,8 +8240,8 @@ impl VoiceService {
         }
     }
 
-    /// Relit les marqueurs v2 du salon vocal et décide pour notre proposition.
-    #[cfg(feature = "local-inference")]
+    /// Reads the v2 markers of the voice room again and decides for this
+    /// client's proposal.
     async fn refresh_v2_decision(
         &self,
         voice_room: &str,
@@ -8510,8 +8260,8 @@ impl VoiceService {
             markers.iter().collect();
         events.sort_by(|a, b| a.ts.cmp(&b.ts).then_with(|| a.event_id.cmp(&b.event_id)));
         let mut v2 = self.v2_sessions.lock_or_recover();
-        // Notre écho peut manquer dans la fenêtre courte : l'ordre local
-        // (horodatage d'envoi) reste un candidat, jamais une adoption.
+        // This client's echo may be missing in the short window: the local
+        // order (sending timestamp) stays a candidate, never an adoption.
         let local = crate::transcription::V2Marker {
             action: crate::transcription::V2Action::Start,
             id: id.to_owned(),
@@ -8526,15 +8276,14 @@ impl VoiceService {
                 v2.absorb(&marker, (event.ts, event.event_id.clone()));
             }
         }
-        // Un start jamais terminé (crash, jour précédent) ne doit pas gagner
-        // l'élection ni faire attendre 20 s pour rien.
+        // A start never ended (crash, previous day) must neither win the
+        // election nor cause a 20 s wait for nothing.
         v2.prune_stale_starts(chrono::Utc::now().timestamp_millis());
         crate::transcription::election_decision(&v2, id)
     }
 
-    /// Publie `end superseded` pour notre proposition perdante et libère la
-    /// place pour une future proposition.
-    #[cfg(feature = "local-inference")]
+    /// Publishes `end superseded` for this client's losing proposal and frees
+    /// the place for a future one.
     async fn publish_superseded(&self, voice_room: &str, id: &str) {
         let now = chrono::Utc::now().timestamp_millis();
         let payload = crate::transcription::v2_end_payload(id, None, "superseded", now);
@@ -8553,9 +8302,9 @@ impl VoiceService {
         log::info!("[Sion][transcribe] proposition v2 perdante retirée ({id})");
     }
 
-    /// Crée le salon de session puis publie le `link`. Le moteur n'est ouvert
-    /// qu'après adoption locale du lien, donc jamais avant un salon chiffré.
-    #[cfg(feature = "local-inference")]
+    /// Creates the session room then publishes the `link`. The engine only
+    /// opens after the local adoption of the link, so never before an encrypted
+    /// room.
     async fn create_linked_session(
         self: &Arc<Self>,
         voice_room: String,
@@ -8616,18 +8365,16 @@ impl VoiceService {
             ts: now,
             reason: None,
         };
-        let change = self
-            .v2_sessions
-            .lock_or_recover()
+        let change = self.v2_sessions.lock_or_recover()
             .absorb(&marker, (now, format!("$local-link-{id}")));
         if change == crate::transcription::V2Change::Linked {
-            // Lien autoritaire posé par nous : ce salon peut recevoir des
-            // segments, il ne sera plus abandonné comme un perdant.
+            // Authoritative link set by this client: this room may receive
+            // segments, it will no longer be abandoned like a losing one.
             self.v2_created_linked.store(true, Ordering::Release);
         }
         log::info!("[Sion][transcribe] lien v2 publié : session {id} -> {room}");
-        // Recalcul hors de cette pile asynchrone : `update` -> `propose` ->
-        // élection -> `create` formerait sinon un cycle de type opaque.
+        // Computed outside this asynchronous stack: `update` -> `propose` ->
+        // election -> `create` would otherwise form a cycle of opaque types.
         let service = self.clone();
         tokio::spawn(async move {
             let _ = service.update_transcription().await;
@@ -8639,8 +8386,8 @@ impl VoiceService {
     ) -> futures_util::future::BoxFuture<'a, Result<()>> {
         // An event loop can be aborted while ASR is starting. The owned task
         // finishes registration under the mutex so leave can always stop it.
-        // Futur boxé : `update` <-> élection <-> création forment un cycle
-        // autrement (types opaques des `async fn`).
+        // Boxed future: `update` <-> election <-> creation would otherwise form
+        // a cycle (opaque types of the `async fn`).
         let service = self.clone();
         let inner = self.clone();
         let generation = self.generation.load(Ordering::Acquire);
@@ -8653,7 +8400,6 @@ impl VoiceService {
     }
 
     async fn update_transcription_inner(self: &Arc<Self>, _generation: u64) -> Result<()> {
-        #[cfg(feature = "local-inference")]
         {
             let mut running = self.transcription.lock().await;
             if self.generation.load(Ordering::Acquire) != _generation {
@@ -8666,9 +8412,8 @@ impl VoiceService {
             } else {
                 None
             };
-            // Lien et adhésion affichés même quand le micro n'est pas armé :
-            // c'est la bannière « Rejoindre / En attente » et l'heure de
-            // jonction du lot 2.
+            // Link and membership displayed even when the microphone is not
+            // armed: this is the "Join / Waiting" banner and the joining time.
             let lien_affiche = self.v2_sessions.lock_or_recover().link().cloned();
             let membre = match lien_affiche.as_ref() {
                 Some(lien) => self.core.est_membre(&lien.room).await.unwrap_or(false),
@@ -8692,9 +8437,9 @@ impl VoiceService {
             } else {
                 None
             };
-            // Destination figée : jamais le salon vocal pour une session v2.
-            // Un lien dont nous ne sommes pas membre n'ouvre pas le moteur ;
-            // l'auto-acceptation (lot 2) le rejoint puis recalcule.
+            // Frozen destination: never the voice room for a v2 session. A link
+            // of which the user is not a member does not open the engine; the
+            // auto-acceptance joins it then computes again.
             let origin = if let Some(link) = linked.as_ref() {
                 if membre {
                     state.room.clone().map(|voice_room| crate::transcription::SegmentOrigin {
@@ -8703,9 +8448,9 @@ impl VoiceService {
                         session: link.id.clone(),
                     })
                 } else {
-                    // Armé mais pas encore membre : le clic Démarrer vaut
-                    // consentement. Une seule demande par session, puis
-                    // l'UI affiche « En attente » sans spammer ce log.
+                    // Armed but not a member yet: the Start click is a consent.
+                    // A single request per session, then the UI shows "Waiting"
+                    // without spamming this log.
                     if let Some(voice_room) = state.room.as_deref() {
                         self.maybe_request_transcript_join(voice_room, &link.id);
                     }
@@ -8728,27 +8473,25 @@ impl VoiceService {
                 .map(|origin| origin.session_room.as_str());
             let should_run =
                 crate::transcription::engine_should_run(armed, linked_room, legacy.as_ref());
-            // Un lien adopté remplace le legacy : le moteur doit repartir avec
-            // la nouvelle destination, jamais continuer dans le salon vocal.
+            // An adopted link replaces the legacy: the engine must start again
+            // with the new destination, never go on in the voice room.
             if running
                 .as_ref()
                 .is_some_and(|(_, current)| origin.as_ref() != Some(current))
-            {
-                if let Some((previous, _)) = running.take() {
+                && let Some((previous, _)) = running.take() {
                     let _ = tokio::task::spawn_blocking(move || previous.stop()).await;
                     log::info!("[Sion][transcribe] moteur arrêté (destination changée)");
                 }
-            }
             if should_run {
                 if running.is_none() {
                     let Some(origin) = origin.clone() else {
                         return Ok(());
                     };
                     let preferences = self.preferences.lock_or_recover().clone();
-                    // Même résolution qu'`inference_status` : le choix
-                    // explicite ne vaut que si son fichier existe encore et
-                    // que le preset correspond ; sinon on retombe sur un
-                    // modèle installé du preset. Aucun téléchargement caché.
+                    // Same resolution as `inference_status`: the explicit
+                    // choice only holds when its file still exists and the
+                    // preset matches; otherwise an installed model of the
+                    // preset is used. No hidden download.
                     let context = crate::model_storage::context(self.directory.clone(), |_, _| {});
                     let model = match crate::model_storage::asr_path(
                         &context,
@@ -8757,9 +8500,9 @@ impl VoiceService {
                     ) {
                         Some(model) => model,
                         None => {
-                            // Même contrat que Tauri : un démarrage sans
-                            // modèle désarme proprement, sinon chaque
-                            // recompute réémettrait la même erreur.
+                            // A start without a model disarms cleanly,
+                            // otherwise each computation would report the same
+                            // error again.
                             self.disarm_transcription_failure().await;
                             log::warn!(
                                 "[Sion][transcribe] aucun modèle installé pour le preset"
@@ -8784,18 +8527,18 @@ impl VoiceService {
                     let started = match started {
                         Ok(started) => started,
                         Err(error) => {
-                            // Échec de démarrage : désarmer proprement pour
-                            // que l'UI ne montre pas « en cours » et qu'aucun
-                            // recompute ne relance en boucle.
+                            // Failed start: disarm cleanly so that the UI does
+                            // not show "in progress" and no computation starts
+                            // it again in a loop.
                             self.disarm_transcription_failure().await;
                             log::warn!("[Sion][transcribe] démarrage du moteur échoué");
                             return Err(error);
                         }
                     };
-                    // Le modèle peut charger pendant plusieurs secondes : le
-                    // salon, la génération, le consentement ou la session ont
-                    // pu changer. Ne jamais installer un moteur qui n'est plus
-                    // justifié, ni ouvrir sa publication sous une autre session.
+                    // The model may load for several seconds: the room, the
+                    // generation, the consent or the session may have changed.
+                    // Never install an engine that is no longer justified, nor
+                    // open its publication under another session.
                     let (armed_now, room_now) = {
                         let state = self.state.lock_or_recover();
                         (state.transcription_armed, state.room.clone())
@@ -8819,9 +8562,10 @@ impl VoiceService {
                         log::info!("[Sion][transcribe] démarrage abandonné (état changé)");
                         return Ok(());
                     }
-                    // Le tap a été créé fermé : réapplique mute/PTT courants
-                    // avant d'ouvrir la publication, puis seulement installer
-                    // le moteur. Un segment lu avant cette porte est jeté.
+                    // The tap was created closed: apply the current mute/PTT
+                    // again before opening the publication, and only then
+                    // install the engine. A segment read before this gate is
+                    // thrown away.
                     self.refresh_capture_gate();
                     started.allow_publication();
                     *running = Some((started, origin.clone()));
@@ -8833,17 +8577,16 @@ impl VoiceService {
                     self.change(|state| state.transcribing = true).await;
                 }
             } else {
-                if let Some((session, _)) = running.take() {
-                    if tokio::task::spawn_blocking(move || session.stop())
+                if let Some((session, _)) = running.take()
+                    && tokio::task::spawn_blocking(move || session.stop())
                         .await
                         .is_ok()
                     {
                         log::info!("[Sion][transcribe] moteur arrêté");
                     }
-                }
                 self.change(|state| state.transcribing = false).await;
-                // Un `start` de pair déjà actif : attendre son `link` plutôt
-                // que d'ajouter une seconde proposition concurrente.
+                // A `start` of a peer already active: wait for its `link`
+                // rather than add a second concurrent proposal.
                 let foreign_start = {
                     let created = self.v2_created.lock_or_recover().clone();
                     let now = chrono::Utc::now().timestamp_millis();
@@ -8858,13 +8601,12 @@ impl VoiceService {
                     distinct_remote_users(state.local_identity.as_deref(), &state.armed_peers),
                     self.transcript_proposed.load(Ordering::Acquire),
                     foreign_start,
-                ) {
-                    if let Some(room) = state.room.as_deref() {
-                        // Une proposition ratée est déjà retentable : ne pas
-                        // transformer un paquet d'armement en erreur d'UI.
+                )
+                    && let Some(room) = state.room.as_deref() {
+                        // A failed proposal can already be retried: do not turn
+                        // an arming packet into a UI error.
                         self.propose_transcript_session(room, _generation).await?;
                     }
-                }
             }
         }
         Ok(())
@@ -8879,8 +8621,8 @@ fn configure_processing(preferences: &Preferences) {
         mix: preferences.noise_mix,
     });
     webrtc_sys::sion_audio::ffi::configure_capture_processing();
-    // Une ligne lisible à chaque (re)configuration : RNNoise est bien utilisé
-    // via `sion_native_audio::configure`, mais rien ne le montrait.
+    // A readable line at each (re)configuration: it shows that RNNoise is
+    // really used through `sion_native_audio::configure`.
     log::info!(
         "[Sion][audio] traitement : annulation d'écho={} gain auto={} RNNoise={} mix={:.2}",
         preferences.echo_cancellation,
@@ -8922,10 +8664,10 @@ fn choose_audio_device<T>(
     (index < devices.len()).then(|| (devices.swap_remove(index), renamed))
 }
 
-/// Applique le micro et la sortie choisis, sauf ceux déjà appliqués d'après
-/// `previous`. Renvoie la sélection à mémoriser : les identifiants demandés,
-/// remplacés par le nouvel identifiant d'un périphérique retrouvé par son nom
-/// (l'interface l'enregistre ensuite, sans nouveau changement d'ADM).
+/// Applies the chosen microphone and output, except those already applied
+/// according to `previous`. Returns the selection to remember: the requested
+/// identifiers, replaced with the new identifier of a device found by its name
+/// (the interface then saves it, without another ADM change).
 fn configure_devices(
     audio: &PlatformAudio,
     preferences: &Preferences,
@@ -8949,7 +8691,7 @@ fn configure_devices(
             .switch_recording_device(&input.id)
             .map_err(|e| anyhow::anyhow!(e.to_string()))
             .with_context(|| {
-                crate::i18n::args("gpui.deviceMicrophone", &[("name", input.name.to_owned())])
+                crate::i18n::args("gpui.deviceMicrophone", &[("name", input.name.clone())])
             })?;
         if renamed {
             selection[0] = input.id.as_str().to_owned();
@@ -8969,7 +8711,7 @@ fn configure_devices(
             .switch_playout_device(&output.id)
             .map_err(|e| anyhow::anyhow!(e.to_string()))
             .with_context(|| {
-                crate::i18n::args("gpui.deviceOutput", &[("name", output.name.to_owned())])
+                crate::i18n::args("gpui.deviceOutput", &[("name", output.name.clone())])
             })?;
         if renamed {
             selection[1] = output.id.as_str().to_owned();
@@ -8978,7 +8720,7 @@ fn configure_devices(
     Ok(selection)
 }
 
-/// Micros et sorties tels que les réglages les listent (`VoiceEvent::Devices`).
+/// Microphones and outputs as the settings list them (`VoiceEvent::Devices`).
 fn audio_device_list(audio: &PlatformAudio) -> Value {
     let inputs: Vec<_> = audio
         .recording_devices()
@@ -8995,21 +8737,21 @@ fn audio_device_list(audio: &PlatformAudio) -> Value {
     json!({ "input": inputs, "output": outputs })
 }
 
-/// Prépare l'ADM et les périphériques pour une jonction, sans démarrer la
+/// Prepares the ADM and the devices for a joining, without starting the
 /// capture.
 ///
-/// WebRTC n'initialise le moteur vocal qu'à la première PeerConnection
-/// (`ConnectionContext::AddRefMediaEngine`) : `adm_helpers::Init` y appelle
-/// `SetRecordingDevice(0)`, que l'ADM PulseAudio refuse (-1) tant que
-/// `_recIsInitialized` est vrai. Démarrer le micro avant `Room::connect`
-/// produisait donc « Unable to set recording device » et remettait la
-/// sélection sur le périphérique par défaut. On choisit les périphériques ici
-/// (l'énumération ADM fonctionne sans capture), puis `activate_audio` reprend
-/// la main après la création de la PeerConnection.
+/// WebRTC only initialises the voice engine at the first PeerConnection
+/// (`ConnectionContext::AddRefMediaEngine`): `adm_helpers::Init` then calls
+/// `SetRecordingDevice(0)`, which the PulseAudio ADM refuses (-1) as long as
+/// `_recIsInitialized` is true. Starting the microphone before `Room::connect`
+/// would therefore produce "Unable to set recording device" and set the
+/// selection back to the default device. The devices are chosen here (the ADM
+/// enumeration works without a capture), then `activate_audio` takes over after
+/// the creation of the PeerConnection.
 fn prepare_audio(preferences: &Preferences) -> Result<PlatformAudio> {
     let audio = ouvrir_audio()?;
-    // Une capture résiduelle (compteur des réglages, tentative précédente)
-    // ferait échouer la reprise de l'ADM par le moteur vocal.
+    // A leftover capture (meter of the settings, previous attempt) would make
+    // the voice engine fail to take the ADM over.
     if audio.is_recording_initialized() {
         audio
             .stop_recording()
@@ -9030,10 +8772,10 @@ fn prepare_audio(preferences: &Preferences) -> Result<PlatformAudio> {
     }
 }
 
-/// Réapplique les périphériques choisis une fois la première PeerConnection
-/// créée (le moteur vocal vient de remettre les périphériques par défaut via
-/// `adm_helpers::Init`), puis démarre la capture avant la publication du micro.
-/// Renvoie aussi la sélection appliquée (`configure_devices`).
+/// Applies the chosen devices again once the first PeerConnection is created
+/// (the voice engine has just set the default devices again through
+/// `adm_helpers::Init`), then starts the capture before the publication of the
+/// microphone. Also returns the applied selection (`configure_devices`).
 fn activate_audio(
     audio: PlatformAudio,
     preferences: &Preferences,
@@ -9071,24 +8813,22 @@ fn initialize_audio(preferences: &Preferences) -> Result<PlatformAudio> {
     }
 }
 
-/// Sonde du portail ScreenCast sans session Matrix ni publication : crée un
-/// `DesktopCapturer` écran, démarre la capture et rapporte, pendant `timeout`,
-/// les jalons `[webrtc]` atteints, les images reçues et les erreurs
-/// temporaires/permanentes. Sert à prouver si la requête portail part, si le
-/// sélecteur répond, et ce que change la boucle GLib privée
-/// (`SION_CAPTURE_NO_GLIB_LOOP=1` pour la désactiver côté libwebrtc).
+/// Probe of the ScreenCast portal without a Matrix session nor a publication:
+/// creates a screen `DesktopCapturer`, starts the capture and reports, for
+/// `timeout`, the `[webrtc]` milestones reached, the pictures received and the
+/// temporary/permanent errors. Serves to prove whether the portal request
+/// leaves, whether the picker answers, and what the private GLib loop changes
+/// (`SION_CAPTURE_NO_GLIB_LOOP=1` to disable it on the libwebrtc side).
 ///
-/// `SION_PORTAL_PROBE_THREADS=1` reproduit le découpage de l'application :
-/// capturer créé sur un fil de blocage Tokio, puis `start_capture` et
-/// `capture_frame` sur un fil de capture dédié.
-/// `SION_PORTAL_NO_GLIB_LOOP=1` coupe la boucle du contexte global (correctif)
-/// et `SION_PORTAL_PROBE_LOG=1` installe le journal GPUI pour voir les lignes
-/// `[webrtc]`.
+/// `SION_PORTAL_PROBE_THREADS=1` reproduces the split of the application:
+/// capturer created on a Tokio blocking thread, then `start_capture` and
+/// `capture_frame` on a dedicated capture thread. `SION_PORTAL_NO_GLIB_LOOP=1`
+/// cuts the loop of the global context (the fix) and `SION_PORTAL_PROBE_LOG=1`
+/// installs the GPUI log to see the `[webrtc]` lines.
 ///
-/// Le sélecteur KDE peut s'ouvrir sur l'écran de l'utilisateur : le
-/// `DesktopCapturer` est détruit avant de rendre la main, ce qui ferme la
-/// session portail et le dialogue.
-#[cfg(all(debug_assertions, feature = "native-voice", target_os = "linux"))]
+/// The KDE picker may open on the screen of the user: the `DesktopCapturer` is
+/// destroyed before returning, which closes the portal session and the dialog.
+#[cfg(all(debug_assertions, target_os = "linux"))]
 pub fn check_portal_screencast(timeout: Duration) -> Result<Value> {
     use livekit::webrtc::desktop_capturer::{
         DesktopCaptureSourceType, DesktopCapturerOptions,
@@ -9104,8 +8844,9 @@ pub fn check_portal_screencast(timeout: Duration) -> Result<Value> {
         premiere_taille: Option<(i32, i32)>,
     }
 
-    // Le capturer naît, démarre et produit ses images sur un seul fil : c'est
-    // la contrainte de libwebrtc, et le fil d'appel doit rester le même.
+    // The capturer is born, starts and produces its pictures on a single
+    // thread: this is the constraint of libwebrtc, and the calling thread must
+    // stay the same.
     fn sonde_capture(
         mut capturer: DesktopCapturer,
         source: CaptureSource,
@@ -9166,8 +8907,8 @@ pub fn check_portal_screencast(timeout: Duration) -> Result<Value> {
         let start_demande = jalons
             .iter()
             .any(|message| message.contains("Starting the portal session"));
-        // Détruire le capturer ferme la session portail : le dialogue KDE
-        // encore ouvert doit disparaître sans intervention.
+        // Destroying the capturer closes the portal session: a KDE dialog still
+        // open must disappear without an intervention.
         drop(capturer);
         json!({
             "demandes_capture": demandes,
@@ -9180,9 +8921,9 @@ pub fn check_portal_screencast(timeout: Duration) -> Result<Value> {
     }
 
     let debut = std::time::Instant::now();
-    // La boucle du contexte global est le correctif testé : on permet de la
-    // couper (`SION_PORTAL_NO_GLIB_LOOP=1`) pour montrer où la séquence
-    // s'arrêtait sans elle.
+    // The loop of the global context is the tested fix: it can be cut
+    // (`SION_PORTAL_NO_GLIB_LOOP=1`) to show where the sequence stops without
+    // it.
     let boucle_globale = std::env::var_os("SION_PORTAL_NO_GLIB_LOOP").is_none();
     if boucle_globale {
         crate::portal_glib::ensure();
@@ -9197,8 +8938,8 @@ pub fn check_portal_screencast(timeout: Duration) -> Result<Value> {
         Ok((capturer, sources))
     };
     let (capturer, sources) = if threaded {
-        // Même découpage que l'application : `prepare_share_capture` tourne
-        // dans un fil de blocage Tokio, le fil de capture est un fil std.
+        // Same split as the application: `prepare_share_capture` runs on a
+        // Tokio blocking thread, the capture thread is a std thread.
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
@@ -9265,14 +9006,14 @@ struct ShareSetup {
     capturer: DesktopCapturer,
     source: CaptureSource,
     video: NativeVideoSource,
-    /// Après le capturer (ordre de destruction des champs) : rend la mémoire
-    /// graphique que libwebrtc laisse à la fin d'un partage Wayland.
+    /// After the capturer (destruction order of the fields): gives back the
+    /// graphics memory that libwebrtc leaves at the end of a Wayland share.
     egl: crate::capture_egl::Garde,
 }
 
-/// Prépare la capture hors verrou : `DesktopCapturer::new` et
-/// `get_source_list` peuvent bloquer sur le portail Wayland (sélection
-/// d'écran jusqu'à 60 s).
+/// Prepares the capture outside the lock: `DesktopCapturer::new` and
+/// `get_source_list` may block on the Wayland portal (screen choice up to 60
+/// s).
 fn prepare_share_capture(
     config: ScreenShareConfig,
     include_cursor: bool,
@@ -9284,8 +9025,8 @@ fn prepare_share_capture(
     };
     let mut options = DesktopCapturerOptions::new(DesktopCaptureSourceType::Screen);
     options.set_include_cursor(include_cursor);
-    // Avant le capturer : sa libération attend la fin de celle d'un partage
-    // précédent, et il survit au capturer.
+    // Before the capturer: its release waits for the end of that of a previous
+    // share, and it outlives the capturer.
     let egl = crate::capture_egl::Garde::new();
     let capturer = DesktopCapturer::new(options)
         .ok_or_else(|| t("gpui.ui.screen_capture_unavailable").to_string())?;
@@ -9300,9 +9041,9 @@ fn prepare_share_capture(
             listed.display_id()
         );
     }
-    // Tauri ne propose le choix de l'écran que sur Windows ; ailleurs le
-    // portail (Linux) ou le picker système (macOS) décide, et l'index
-    // mémorisé est ignoré.
+    // The choice of the screen only exists on Windows; elsewhere the portal
+    // (Linux) or the system picker (macOS) decides, and the remembered index is
+    // ignored.
     let chosen = choose_share_source(sources.len(), source_index, std::env::consts::OS);
     let source = sources
         .into_iter()
@@ -9313,12 +9054,10 @@ fn prepare_share_capture(
         source.id(),
         source.title()
     );
-    // Sous Windows, l'overlay des curseurs des spectateurs se place sur ce
-    // moniteur (`moniteur_par_index`) ; sans lui, il couvre tout le bureau
-    // virtuel et, avec deux écrans, les pointeurs tombent à côté. Même
-    // identifiant que Tauri (`voice_engine.rs`), annoncé avant l'ouverture
-    // de l'overlay, qui suit la première image.
-    #[cfg(all(feature = "native-voice", not(target_os = "android")))]
+    // On Windows, the overlay of the cursors of the viewers goes on this
+    // monitor (`moniteur_par_index`); without it, it covers the whole virtual
+    // desktop and, with two screens, the pointers miss their place. Announced
+    // before the opening of the overlay, which follows the first picture.
     crate::cursor_overlay::cursor_overlay_set_shared_screen(Some(source.id()));
     let video = NativeVideoSource::new(
         VideoResolution {
@@ -9335,9 +9074,9 @@ fn prepare_share_capture(
     })
 }
 
-/// Boucle de capture sur horloge fixe : la prochaine échéance est
-/// `précédente + période`, jamais `maintenant + période`, donc pas de dérive.
-/// En retard, les échéances manquées sont sautées (aucune rafale).
+/// Capture loop on a fixed clock: the next deadline is `previous + period`,
+/// never `now + period`, so there is no drift. When late, the missed deadlines
+/// are skipped (no burst).
 #[allow(clippy::too_many_arguments)]
 fn run_local_share_capture(
     mut capturer: DesktopCapturer,
@@ -9351,21 +9090,21 @@ fn run_local_share_capture(
 ) {
     use livekit::webrtc::video_frame::{I420Buffer, VideoFrame, VideoRotation};
     let demarrage = std::time::Instant::now();
-    // Fil dédié : sa priorité ne touche rien d'autre ; la classe GPU du
-    // processus revient à la fin du partage, quand la garde tombe.
+    // Dedicated thread: its priority touches nothing else; the GPU class of the
+    // process comes back at the end of the share, when the guard is dropped.
     let _priorite = crate::share_priority::pendant_le_partage();
-    // Temps de conversion et d'envoi d'une image, dans le rappel : le reste
-    // de `capture_frame` est l'attente de la capture elle-même (copie depuis
-    // la carte graphique sous Windows).
+    // Time to convert and send a picture, in the callback: the rest of
+    // `capture_frame` is the wait for the capture itself (copy from the
+    // graphics card on Windows).
     let conversion_ns = Arc::new(AtomicU64::new(0));
     let conversion_callback = Arc::clone(&conversion_ns);
-    // Le sélecteur a jusqu'à 120 s pour répondre. La piste de partage n'est
-    // publiée qu'à la première image (voir `publish_share_after_first_frame`) :
-    // un portail muet ne montre donc jamais de partage fantôme chez les pairs.
-    // Au-delà du délai, ou sur erreur permanente, la capture s'arrête et l'UI
-    // reçoit un message localisé. Sans ce délai, un portail muet produirait
-    // des erreurs temporaires à l'infini et la capture resterait en attente
-    // sans jamais rien envoyer.
+    // The picker has up to 120 s to answer. The share track is only published
+    // at the first picture (see `publish_share_after_first_frame`): a silent
+    // portal therefore never shows a ghost share to the peers. Beyond the
+    // delay, or on a permanent error, the capture stops and the UI receives a
+    // localised message. Without this delay, a silent portal would produce
+    // temporary errors endlessly and the capture would keep waiting without
+    // ever sending anything.
     const DELAI_PREMIERE_IMAGE: Duration = Duration::from_secs(120);
     let poussees = Arc::new(std::sync::atomic::AtomicU64::new(0));
     let poussees_callback = Arc::clone(&poussees);
@@ -9383,7 +9122,7 @@ fn run_local_share_capture(
                 Ok(frame) => frame,
                 Err(CaptureError::Temporary) if !sans_reponse => {
                     erreurs_temporaires += 1;
-                    if erreurs_temporaires == 1 || erreurs_temporaires % 150 == 0 {
+                    if erreurs_temporaires == 1 || erreurs_temporaires.is_multiple_of(150) {
                         log::info!(
                             "[Sion][partage] capture écran en attente de première image ({} erreurs temporaires)",
                             erreurs_temporaires
@@ -9411,16 +9150,15 @@ fn run_local_share_capture(
             let premiere = !premiere_image;
             premiere_image = true;
             if premiere {
-                // Publication différée : le sélecteur vient de répondre, la
-                // piste vidéo peut être publiée sur cette première image.
+                // Deferred publication: the picker has just answered, the video
+                // track can be published on this first picture.
                 if let Some(service) = service.upgrade() {
                     service.dispatch(VoiceCommand::ShareFirstFrame(id));
                 }
             }
-            // Géométrie de l'écran réellement partagé : sur Wayland, c'est le
-            // portail qui choisit l'écran, et l'overlay des curseurs doit se
-            // placer sur le même (même règle que `run_share_capture` Tauri).
-            #[cfg(all(feature = "native-voice", not(target_os = "android")))]
+            // Geometry of the screen really shared: on Wayland, the portal
+            // chooses the screen, and the overlay of the cursors must go on the
+            // same one.
             {
                 let geometrie = (frame.left(), frame.top(), frame.width(), frame.height());
                 if geometrie_annoncee != Some(geometrie) {
@@ -9475,7 +9213,7 @@ fn run_local_share_capture(
             stop_callback.store(true, Ordering::Release);
         }
     });
-    // Première image immédiate : l'échéance initiale est une période en arrière.
+    // Immediate first picture: the initial deadline is one period back.
     let mut periode = Duration::from_millis(1000 / u64::from(limits.framerate.load(Ordering::Acquire).max(1)));
     let mut echeance = std::time::Instant::now()
         .checked_sub(periode)
@@ -9486,8 +9224,8 @@ fn run_local_share_capture(
     let mut capture_fenetre = Duration::ZERO;
     let mut conversion_fenetre = 0u64;
     while !stop.load(Ordering::Acquire) {
-        // « Appliquer » peut changer la cadence en cours de partage : la
-        // période est relue à chaque tour, sans interrompre la capture.
+        // "Apply" may change the frame rate during a share: the period is read
+        // again at each round, without interrupting the capture.
         let cadence = limits.framerate.load(Ordering::Acquire).max(1);
         periode = Duration::from_millis(1000 / u64::from(cadence));
         echeance = prochaine_echeance(echeance, periode, std::time::Instant::now());
@@ -9524,16 +9262,16 @@ fn run_local_share_capture(
         }
     }
     log::info!("[Sion][partage] capture terminée");
-    // Le capturer d'abord (libwebrtc arrête PipeWire et détruit son contexte
-    // GL), puis l'affichage EGL qu'il laisse initialisé.
+    // The capturer first (libwebrtc stops PipeWire and destroys its GL
+    // context), then the EGL display that it leaves initialised.
     drop(capturer);
     drop(egl);
 }
 
-/// Index de la source écran à capturer. Tauri ne laisse choisir l'écran que
-/// sur Windows (identifiant `screen:N:0`) ; sous Linux le portail ScreenCast
-/// choisit lui-même et sous macOS le picker système aussi : l'index mémorisé
-/// n'y a aucun sens, la première source énumérée reste la bonne réponse.
+/// Index of the screen source to capture. The screen can only be chosen on
+/// Windows (identifier `screen:N:0`); on Linux the ScreenCast portal chooses by
+/// itself and so does the system picker on macOS: the remembered index makes no
+/// sense there, the first listed source stays the right answer.
 fn choose_share_source(sources: usize, saved: u32, platform: &str) -> usize {
     if platform != "windows" || sources == 0 {
         return 0;
@@ -9542,9 +9280,9 @@ fn choose_share_source(sources: usize, saved: u32, platform: &str) -> usize {
     if saved < sources { saved } else { 0 }
 }
 
-/// Échéance suivante d'une horloge à période fixe. Si la boucle est en retard,
-/// les échéances dépassées sont sautées en une fois : une seule image est
-/// demandée, jamais une rafale de rattrapage.
+/// Next deadline of a fixed-period clock. When the loop is late, the deadlines
+/// already passed are skipped at once: a single picture is requested, never a
+/// burst to catch up.
 fn prochaine_echeance(
     precedente: std::time::Instant,
     periode: Duration,
@@ -9571,10 +9309,10 @@ enum ShareIntent {
     Cancel,
 }
 
-/// Priorité d'un clic sur « partager » : un partage publié s'arrête, sinon un
-/// démarrage en cours s'annule, sinon on démarre. Un démarrage qui vient de
-/// publier (capture présente, état encore « démarrage ») est donc arrêté par
-/// un second clic, jamais laissé orphelin.
+/// Priority of a click on "share": a published share stops, otherwise a start
+/// in progress is cancelled, otherwise a share starts. A start that has just
+/// published (capture present, state still "starting") is therefore stopped by
+/// a second click, never left orphan.
 fn share_intent(starting: bool, has_capture: bool) -> ShareIntent {
     if has_capture {
         ShareIntent::Stop
@@ -9585,9 +9323,9 @@ fn share_intent(starting: bool, has_capture: bool) -> ShareIntent {
     }
 }
 
-/// Réglages lus au moment de publier la piste de partage. Le curseur fait
-/// toujours partie du flux, comme Tauri : `layout.share_cursor` ne pilote plus
-/// que l'envoi de MA position quand je regarde un partage, jamais la capture.
+/// Settings read when publishing the share track. The cursor is always part of
+/// the stream: `layout.share_cursor` only drives the sending of the user's OWN
+/// position when they watch a share, never the capture.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct PartageCapturePrefs {
     quality_mode: String,
@@ -9596,8 +9334,8 @@ struct PartageCapturePrefs {
     codec: String,
     with_audio: bool,
     include_cursor: bool,
-    /// Écran choisi (Windows seulement). Changer d'écran exige une nouvelle
-    /// capture : c'est le seul réglage qui relance le partage.
+    /// Chosen screen (Windows only). Changing the screen requires a new
+    /// capture: it is the only setting that restarts the share.
     source_index: u32,
 }
 
@@ -9613,10 +9351,10 @@ fn partage_capture_prefs(preferences: &Preferences) -> PartageCapturePrefs {
     }
 }
 
-/// Plafonds vivants d'une capture en cours. Le fil de capture relit ces
-/// valeurs à chaque image et à chaque tour de boucle : « Appliquer » change la
-/// définition et la cadence sans rouvrir de sélecteur et sans rejouer le
-/// portail Wayland (Tauri, lui, arrête et relance le partage).
+/// Live limits of a capture in progress. The capture thread reads these values
+/// again at each picture and at each round of the loop: "Apply" changes the
+/// definition and the frame rate without opening a picker and without replaying
+/// the Wayland portal.
 #[derive(Debug)]
 struct ShareLimits {
     max_width: AtomicU32,
@@ -9653,23 +9391,21 @@ impl ShareLimits {
     }
 }
 
-/// Ce qu'un « Appliquer » doit refaire à la capture en cours : rien, seulement
-/// les réglages vivants (son du partage), ou la piste vidéo (qualité, codec,
-/// résolution, cadence). Fonction pure, testée sans LiveKit.
+/// What "Apply" must do again to the capture in progress: nothing, only the
+/// live settings (sound of the share), or the video track (quality, codec,
+/// resolution, frame rate). Pure function, tested without LiveKit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ShareApply {
     Nothing,
     Live,
     Republish,
-    /// Nouvel écran : la source change, il faut une nouvelle capture (Tauri
-    /// arrête puis relance le partage dans ce cas).
+    /// New screen: the source changes, a new capture is needed.
     Restart,
 }
 
-/// Décide de l'effet d'« Appliquer ». Une résolution ou une cadence qui se
-/// résolvent sur le même profil qu'avant (auto → 1440p/30, ou deux modes qui
-/// donnent le même plafond) ne republient pas : seule la piste réellement
-/// configurée compte.
+/// Decides the effect of "Apply". A resolution or a frame rate that resolve to
+/// the same profile as before (auto → 1440p/30, or two modes that give the same
+/// limit) do not publish again: only the track really configured counts.
 fn share_apply_decision(applied: &PartageCapturePrefs, next: &PartageCapturePrefs) -> ShareApply {
     if applied.source_index != next.source_index {
         return ShareApply::Restart;
@@ -9687,24 +9423,23 @@ fn share_apply_decision(applied: &PartageCapturePrefs, next: &PartageCapturePref
     }
 }
 
-/// Fin d'un partage, quel qu'en soit le chemin (arrêt demandé, abandon du
-/// démarrage, échec du fil de capture) : plus de partage en cours, donc plus de
-/// badge « Sans son » — Tauri l'éteint avec la piste audio qui disparaît. Un
-/// seul endroit décide, pour qu'aucune des sorties n'oublie le badge.
+/// End of a share, whatever its path (requested stop, start given up, failure
+/// of the capture thread): no share in progress, so no "No sound" badge. A
+/// single place decides, so that no exit forgets the badge.
 fn close_share(state: &mut VoiceSnapshot) {
     state.sharing = false;
     state.share_starting = false;
     state.share_audio_missing = false;
 }
 
-/// L'overlay des curseurs des spectateurs n'est visible que si le réglage est
-/// actif ET qu'un partage tourne : jamais de fenêtre permanente.
+/// The overlay of the cursors of the viewers is only visible when the setting
+/// is enabled AND a share is running: never a permanent window.
 fn overlay_visible(enabled: bool, sharing: bool) -> bool {
     enabled && sharing
 }
 
-/// Applique un paquet `sion-afk` à la liste des identités AFK. Retourne vrai
-/// si la liste a changé (l'appelant n'émet alors qu'un état modifié).
+/// Applies a `sion-afk` packet to the list of the AFK identities. Returns true
+/// when the list changed (the caller then only sends a modified state).
 fn appliquer_afk(afk: &mut Vec<String>, identity: &str, deafened: bool) -> bool {
     let present = afk.iter().any(|id| id == identity);
     match (deafened, present) {
@@ -9720,15 +9455,14 @@ fn appliquer_afk(afk: &mut Vec<String>, identity: &str, deafened: bool) -> bool 
     }
 }
 
-/// L'AFK coupe le SON : les pistes audio ne sont plus reçues (voix comme son
-/// du partage), la vidéo continue. Jamais l'inverse.
+/// The AFK state cuts the SOUND: the audio tracks are no longer received (voice
+/// and sound of the share), the video goes on. Never the opposite.
 fn abonner_audio_apres_afk(deafened: bool) -> bool {
     !deafened
 }
 
-/// Traduit les préférences en plafonds de capture. `auto` reproduit le front
-/// Tauri (`useAppStore.ts` ~255) : plafond 1440p/30, la définition native
-/// restant conservée en dessous par `fit_screenshare_dimensions`.
+/// Turns the preferences into capture limits. `auto`: 1440p/30 limit, the
+/// native definition being kept below it by `fit_screenshare_dimensions`.
 fn screenshare_config_for(
     mode: &str,
     resolution: u32,
@@ -9742,8 +9476,8 @@ fn screenshare_config_for(
         1440 => "1440p",
         _ => "1080p",
     };
-    // Le menu Tauri ne propose que 5/15/30/60 : un profil édité à la main est
-    // ramené à la valeur la plus proche au lieu de faire échouer le partage.
+    // The menu only offers 5/15/30/60: a profile edited by hand is brought back
+    // to the closest value instead of making the share fail.
     let framerate = match framerate {
         5 | 15 | 30 | 60 => framerate,
         fps if fps < 10 => 5,
@@ -9762,9 +9496,8 @@ fn video_key(identity: &str, source: TrackSource) -> String {
     }
 }
 
-/// Identité LiveKit (`@user:serveur` ou `@user:serveur:APPAREIL`) ramenée au
-/// user id Matrix, comme `matrixUserIdOf` côté Tauri. Toute autre chaîne est
-/// rendue telle quelle.
+/// LiveKit identity (`@user:server` or `@user:server:DEVICE`) reduced to the
+/// Matrix user id. Any other string is returned as it is.
 pub(crate) fn matrix_user_id_of(identity: &str) -> &str {
     let Some(rest) = identity.strip_prefix('@') else {
         return identity;
@@ -9783,8 +9516,8 @@ pub(crate) fn matrix_user_id_of(identity: &str) -> &str {
     }
 }
 
-/// Vrai si le nom est lui-même un identifiant Matrix : un pseudo de ce genre
-/// vient d'un repli et ne doit jamais masquer un vrai nom.
+/// True when the name is itself a Matrix identifier: such a name comes from a
+/// fallback and must never hide a real one.
 fn looks_like_matrix_id(name: &str) -> bool {
     let Some(rest) = name.strip_prefix('@') else {
         return false;
@@ -9801,8 +9534,8 @@ fn looks_like_matrix_id(name: &str) -> bool {
     }
 }
 
-/// Résolution du pseudo, dans l'ordre du client Tauri : nom du salon, nom
-/// LiveKit, puis partie locale du user id Matrix.
+/// Resolution of the name, in this order: name in the room, LiveKit name, then
+/// local part of the Matrix user id.
 fn resolve_display_name(
     names: &HashMap<String, String>,
     identity: &str,
@@ -9831,11 +9564,11 @@ fn resolve_display_name(
     }
 }
 
-/// Ouvre le moteur audio de la plateforme. S'il ne s'ouvre pas, c'est que le
-/// service audio du système refuse la connexion (PipeWire saturé chez un
-/// membre, 20/12 : « Failed to initialize platform audio » toutes les 5 s).
-/// Le message dit quoi faire sans donner de commande, et le refus est
-/// définitif : la reprise ne réessaie pas en boucle.
+/// Opens the audio engine of the platform. When it does not open, the audio
+/// service of the system refuses the connection (saturated PipeWire: "Failed to
+/// initialize platform audio" every 5 s). The message says what to do without
+/// giving a command, and the refusal is final: the resumption does not retry in
+/// a loop.
 fn ouvrir_audio() -> Result<PlatformAudio> {
     PlatformAudio::new().map_err(|error| {
         log::warn!("[Sion][vocal] moteur audio indisponible : {error}");
@@ -9846,7 +9579,8 @@ fn ouvrir_audio() -> Result<PlatformAudio> {
     })
 }
 
-/// Refus qu'une reprise ne lèvera pas : jeton refusé, service audio absent…
+/// Refusal that a resumption will not lift: refused token, missing audio
+/// service…
 fn echec_connexion_definitif(error: &anyhow::Error) -> bool {
     error
         .downcast_ref::<EchecConnexion>()
@@ -9854,18 +9588,18 @@ fn echec_connexion_definitif(error: &anyhow::Error) -> bool {
         || echec_definitif(&format!("{error:#}"))
 }
 
-/// Silence du micro au-delà duquel le moteur audio est tenu pour coupé.
+/// Silence of the microphone beyond which the audio engine is considered cut.
 const SILENCE_CAPTURE: Duration = Duration::from_secs(8);
-/// Pauses entre reconstructions du moteur audio, en secondes. Après la
-/// dernière, on attend que le micro livre de nouveau des trames.
+/// Pauses between two rebuildings of the audio engine, in seconds. After the
+/// last one, wait for the microphone to deliver frames again.
 const PAUSES_RECONSTRUCTION_S: [u64; 5] = [10, 30, 60, 120, 300];
 
-/// Garde du micro en plein appel. Le serveur audio peut couper la connexion
-/// du moteur audio (PipeWire saturé chez un membre, 19/12) : plus aucune
-/// trame, ni micro ni son de l'appel, jusqu'à quitter l'appel. Après des trames
-/// reçues, un silence de `SILENCE_CAPTURE` demande une reconstruction, puis
-/// d'autres de plus en plus espacées. Micro coupé, WebRTC ne mesure plus rien :
-/// ce silence-là est normal (`micro_coupe`).
+/// Guard of the microphone during a call. The audio server may cut the
+/// connection of the audio engine (saturated PipeWire): no frame any more,
+/// neither microphone nor sound of the call, until the call is left. After
+/// frames were received, a silence of `SILENCE_CAPTURE` asks for a rebuilding,
+/// then for others further and further apart. When the microphone is muted,
+/// WebRTC measures nothing any more: that silence is normal (`micro_coupe`).
 struct GardeCapture {
     derniere_trame: Instant,
     trames_vues: bool,
@@ -9890,14 +9624,15 @@ impl GardeCapture {
         self.prochain_essai = None;
     }
 
-    /// Le compte du silence repart de zéro quand le micro est rouvert.
+    /// The count of the silence starts again from zero when the microphone
+    /// opens again.
     fn micro_coupe(&mut self, maintenant: Instant) {
         self.derniere_trame = maintenant;
         self.essais = 0;
         self.prochain_essai = None;
     }
 
-    /// Numéro de la reconstruction à lancer maintenant, s'il en faut une.
+    /// Number of the rebuilding to start now, if one is needed.
     fn reconstruire(&mut self, maintenant: Instant, interrompu: bool) -> Option<usize> {
         if !self.trames_vues
             || interrompu
@@ -9934,9 +9669,9 @@ mod garde_capture_tests {
         let reouvert = debut + Duration::from_secs(600);
         garde.micro_coupe(reouvert);
         assert_eq!(garde.reconstruire(reouvert, false), None);
-        // Rouvert et toujours sans trame : la panne est réelle.
+        // Open again and still without a frame: the failure is real.
         assert_eq!(garde.reconstruire(reouvert + SILENCE_CAPTURE, false), Some(1));
-        // Coupé avant toute trame, un micro absent ne déclenche rien non plus.
+        // Muted before any frame, a missing microphone triggers nothing either.
         let mut absent = GardeCapture::new(debut);
         absent.micro_coupe(debut);
         assert_eq!(absent.reconstruire(reouvert, false), None);
@@ -9949,7 +9684,7 @@ mod garde_capture_tests {
         garde.trame(debut);
         let silence = debut + SILENCE_CAPTURE;
         assert_eq!(garde.reconstruire(silence - Duration::from_millis(50), false), None);
-        // Un périphérique signalé interrompu a son propre chemin.
+        // A device reported as interrupted has its own path.
         assert_eq!(garde.reconstruire(silence, true), None);
         assert_eq!(garde.reconstruire(silence, false), Some(1));
         assert_eq!(garde.reconstruire(silence, false), None);
@@ -9964,18 +9699,18 @@ mod garde_capture_tests {
             );
             assert_eq!(garde.reconstruire(instant, false), Some(index + 1));
         }
-        // Plafond atteint : plus rien tant que le micro reste muet.
+        // Limit reached: nothing more as long as the microphone stays silent.
         assert_eq!(garde.reconstruire(instant + Duration::from_secs(3600), false), None);
-        // Des trames qui reviennent remettent la garde à zéro.
+        // Frames that come back reset the guard.
         let reprise = instant + Duration::from_secs(3600);
         garde.trame(reprise);
         assert_eq!(garde.reconstruire(reprise + SILENCE_CAPTURE, false), Some(1));
     }
 }
 
-/// Pauses entre essais de reprise, en secondes ; la dernière se répète.
+/// Pauses between two resumption attempts, in seconds; the last one repeats.
 const PAUSES_REPRISE_S: [u64; 5] = [3, 5, 10, 20, 30];
-/// Au-delà, on cesse de retenter (comme `reconnexionVocale.ts`).
+/// Beyond it, no more retries.
 const DUREE_MAX_REPRISE: Duration = Duration::from_secs(30 * 60);
 
 fn pause_reprise(essai: u32) -> Duration {
@@ -9987,8 +9722,8 @@ fn reprise_encore_utile(ecoule: Duration) -> bool {
     ecoule <= DUREE_MAX_REPRISE
 }
 
-/// Une coupure subie se reprend ; un départ voulu, une modération, une
-/// identité dupliquée ou un salon supprimé ne se reprennent jamais.
+/// An accidental cut is resumed; a deliberate departure, a moderation, a
+/// duplicated identity or a deleted room never are.
 fn session_a_reprendre(raison: livekit::DisconnectReason) -> bool {
     use livekit::DisconnectReason as R;
     !matches!(
@@ -10002,7 +9737,7 @@ fn session_a_reprendre(raison: livekit::DisconnectReason) -> bool {
     )
 }
 
-/// Refus définitif (permission) : inutile de marteler le serveur.
+/// Final refusal (permission): no point in hammering the server.
 fn echec_definitif(message: &str) -> bool {
     let message = message.to_lowercase();
     [
@@ -10017,8 +9752,8 @@ fn echec_definitif(message: &str) -> bool {
     .any(|motif| message.contains(motif))
 }
 
-/// Échec de connexion déjà localisé pour l'UI, avec le détail technique
-/// réservé au journal et un marqueur de refus définitif pour la reprise.
+/// Connection failure already localised for the UI, with the technical detail
+/// kept for the log and a final refusal marker for the resumption.
 #[derive(Debug)]
 struct EchecConnexion {
     message: String,
@@ -10046,7 +9781,6 @@ mod tests {
         reset_sound_badges, resolve_display_name, sane_badge_ms, screenshare_config_for,
         session_a_reprendre, share_apply_decision, share_intent, video_key,
     };
-    #[cfg(feature = "local-inference")]
     use super::transcript_session_event;
     use std::collections::HashMap;
     use std::sync::{
@@ -10103,14 +9837,14 @@ mod tests {
 
     #[test]
     fn le_pointeur_partage_ne_part_pas_quand_le_reglage_est_off_ou_la_file_perimee() {
-        // ON : la position et le clic peuvent partir.
+        // ON: the position and the click can leave.
         assert!(cursor_emission_allowed(CursorSource::Share, true, 7, 7));
-        // OFF : rien ne part, même pour un paquet déjà enfilé.
+        // OFF: nothing leaves, even for a packet already queued.
         assert!(!cursor_emission_allowed(CursorSource::Share, false, 7, 7));
-        // OFF puis ON rapide : la génération a changé, le paquet d'avant le
-        // passage OFF ne réapparaît pas dans la nouvelle période.
+        // OFF then quickly ON: the generation changed, the packet from before
+        // the OFF does not come back in the new period.
         assert!(!cursor_emission_allowed(CursorSource::Share, true, 7, 8));
-        // Le PiP a sa propre option : la garde du panneau ne le coupe pas.
+        // The PiP has its own option: the guard of the panel does not cut it.
         assert!(cursor_emission_allowed(CursorSource::Pip, false, 7, 8));
     }
 
@@ -10129,7 +9863,7 @@ mod tests {
         );
         let mut waiter = std::pin::pin!(waiter);
         let mut cx = Context::from_waker(Waker::noop());
-        // Le paquet est maintenant en file derrière le verrou.
+        // The packet is now queued behind the lock.
         assert!(matches!(waiter.as_mut().poll(&mut cx), Poll::Pending));
         allowed.store(false, Ordering::Release);
         drop(guard);
@@ -10173,8 +9907,8 @@ mod tests {
         drop(session);
         assert_eq!(gate, LockedGate::Open);
         assert_eq!(emitted.load(Ordering::Acquire), 1, "un seul publish_data");
-        // Le callback qui modélise `publish_data` n'est pas rappelé : la
-        // garde est déjà franchie, seul un `expire` ciblé peut nettoyer la
+        // The callback that models `publish_data` is not called again: the
+        // guard was already passed, only a targeted `expire` can clean the
         // position.
         allowed.store(false, Ordering::Release);
         assert_eq!(emitted.load(Ordering::Acquire), 1);
@@ -10185,20 +9919,20 @@ mod tests {
         assert_eq!(share_intent(false, false), ShareIntent::Start);
         assert_eq!(share_intent(true, false), ShareIntent::Cancel);
         assert_eq!(share_intent(false, true), ShareIntent::Stop);
-        // Une capture qui vient d'être publiée gagne sur l'état « démarrage » :
-        // le second clic arrête au lieu de laisser la piste orpheline.
+        // A capture that has just been published wins over the "starting"
+        // state: the second click stops it instead of leaving the track orphan.
         assert_eq!(share_intent(true, true), ShareIntent::Stop);
     }
 
     #[test]
     fn le_curseur_est_toujours_dans_le_flux_decouple_de_la_souris_partagee() {
         let mut preferences = Preferences::default();
-        // « Souris : partagée » ne concerne que l'envoi de MA position quand je
-        // regarde un partage : le curseur reste dans la capture, comme Tauri.
+        // "Mouse: shared" only concerns the sending of the user's OWN position
+        // when they watch a share: the cursor stays in the capture.
         preferences.layout.share_cursor = false;
         let capture = partage_capture_prefs(&preferences);
         assert!(capture.include_cursor);
-        // Défauts Tauri du reste du bloc de réglages.
+        // Defaults of the rest of the block of settings.
         assert!(capture.with_audio);
         assert_eq!(capture.quality_mode, "auto");
         assert_eq!(capture.codec, "auto");
@@ -10222,13 +9956,15 @@ mod tests {
     #[test]
     fn appliquer_decide_rien_sans_relance_ou_republication() {
         let base = partage_capture_prefs(&Preferences::default());
-        // Aucun changement : rien à refaire.
+        // No change: nothing to do again.
         assert_eq!(share_apply_decision(&base, &base), ShareApply::Nothing);
-        // Le son du partage se bascule sans relancer ni republier.
+        // The sound of the share is toggled without a restart nor a new
+        // publication.
         let mut son = base.clone();
         son.with_audio = false;
         assert_eq!(share_apply_decision(&base, &son), ShareApply::Live);
-        // Qualité, codec, résolution ou cadence : republication de la piste.
+        // Quality, codec, resolution or frame rate: the track is published
+        // again.
         let mut personnalise = base.clone();
         personnalise.quality_mode = "custom".into();
         personnalise.resolution = 720;
@@ -10240,8 +9976,8 @@ mod tests {
         let mut codec = base.clone();
         codec.codec = "vp9".into();
         assert_eq!(share_apply_decision(&base, &codec), ShareApply::Republish);
-        // Deux modes qui se résolvent sur le même profil ne republient pas :
-        // seuls les plafonds réellement appliqués comptent.
+        // Two modes that resolve to the same profile do not publish again: only
+        // the limits really applied count.
         let mut auto_equivalent = base.clone();
         auto_equivalent.quality_mode = "custom".into();
         auto_equivalent.resolution = 1440;
@@ -10250,7 +9986,7 @@ mod tests {
             share_apply_decision(&base, &auto_equivalent),
             ShareApply::Nothing
         );
-        // Changer d'écran exige une nouvelle capture, comme Tauri.
+        // Changing the screen requires a new capture.
         let mut ecran = base.clone();
         ecran.source_index = 2;
         assert_eq!(share_apply_decision(&base, &ecran), ShareApply::Restart);
@@ -10258,8 +9994,8 @@ mod tests {
 
     #[test]
     fn les_plafonds_vivants_suivent_appliquer_sans_rejouer_la_capture() {
-        // Le fil de capture relit ces valeurs : une republication doit voir la
-        // définition et la cadence neuves immédiatement.
+        // The capture thread reads these values again: a new publication must
+        // see the new definition and frame rate at once.
         let initial = screenshare_config_for("auto", 1080, 15).unwrap();
         let limits = ShareLimits::new(initial);
         assert_eq!(limits.config(), initial);
@@ -10271,8 +10007,8 @@ mod tests {
 
     #[test]
     fn l_ecran_choisi_ne_s_applique_que_sur_windows() {
-        // Tauri ne liste les moniteurs que sur Windows ; sous Linux c'est le
-        // portail qui choisit, sous macOS le picker système.
+        // The monitors are only listed on Windows; on Linux the portal chooses,
+        // on macOS the system picker does.
         assert_eq!(choose_share_source(3, 2, "windows"), 2);
         assert_eq!(choose_share_source(3, 0, "windows"), 0);
         assert_eq!(choose_share_source(3, 5, "windows"), 0);
@@ -10283,9 +10019,9 @@ mod tests {
 
     #[test]
     fn fin_du_partage_eteint_le_badge_sans_son_sans_toucher_la_voix() {
-        // Partage en cours dont le son n'a pas pu être publié (badge « Sans
-        // son »), puis arrêt : l'état de partage retombe entièrement, et la
-        // sourdine de l'appel n'est pas emportée.
+        // Share in progress whose sound could not be published ("No sound"
+        // badge), then a stop: the share state falls back entirely, and the
+        // deafened state of the call is not taken away.
         let mut state = VoiceSnapshot {
             sharing: true,
             share_audio_missing: true,
@@ -10299,8 +10035,8 @@ mod tests {
         assert!(!state.share_audio_missing);
         assert!(state.muted);
         assert!(state.deafened);
-        // Abandon d'un démarrage qui n'a jamais publié : même sortie, badge
-        // éteint pour le prochain partage.
+        // A start given up that never published: same exit, badge off for the
+        // next share.
         let mut starting = VoiceSnapshot {
             share_starting: true,
             share_audio_missing: true,
@@ -10309,14 +10045,15 @@ mod tests {
         close_share(&mut starting);
         assert!(!starting.share_starting);
         assert!(!starting.share_audio_missing);
-        // Sortie d'appel/déconnexion : `leave_inner` remplace l'état par un
-        // défaut en gardant mute/sourdine ; le badge ne doit pas y survivre.
+        // End of the call/disconnection: `leave_inner` replaces the state with
+        // a default one while keeping mute/deafened; the badge must not survive
+        // it.
         assert!(!VoiceSnapshot::default().share_audio_missing);
     }
 
     #[test]
     fn overlay_des_curseurs_seulement_pendant_un_partage() {
-        // Jamais de fenêtre permanente : il faut le réglage ET un partage.
+        // Never a permanent window: it takes the setting AND a share.
         assert!(!overlay_visible(false, false));
         assert!(!overlay_visible(true, false));
         assert!(!overlay_visible(false, true));
@@ -10328,7 +10065,7 @@ mod tests {
         let mut afk = Vec::new();
         assert!(appliquer_afk(&mut afk, "@picsou:sion.fr:PC", true));
         assert_eq!(afk, vec!["@picsou:sion.fr:PC"]);
-        // Battement identique : aucun nouvel état à émettre.
+        // Identical heartbeat: no new state to send.
         assert!(!appliquer_afk(&mut afk, "@picsou:sion.fr:PC", true));
         assert!(appliquer_afk(&mut afk, "@picsou:sion.fr:PC", false));
         assert!(afk.is_empty());
@@ -10337,48 +10074,49 @@ mod tests {
 
     #[test]
     fn afk_coupe_le_son_sans_toucher_la_video() {
-        // Sourdine : les pistes audio ne sont plus reçues, gain effectif nul.
+        // Deafened: the audio tracks are no longer received, effective gain of
+        // zero.
         assert!(!abonner_audio_apres_afk(true));
         assert!(abonner_audio_apres_afk(false));
-        // La branche vidéo de `TrackSubscribed` ne consulte pas la sourdine :
-        // un partage AFK continue d'être publié, reçu et affiché.
+        // The video branch of `TrackSubscribed` does not read the deafened
+        // state: an AFK share is still published, received and displayed.
     }
 
     #[test]
     fn echeancier_cadence_ne_derive_pas_et_ne_rattrape_pas_en_rafale() {
         let base = Instant::now();
         let periode = Duration::from_millis(100);
-        // À l'heure : la prochaine échéance suit la précédente, pas l'instant
-        // où la boucle se réveille.
+        // On time: the next deadline follows the previous one, not the time
+        // when the loop wakes up.
         assert_eq!(
             prochaine_echeance(base, periode, base + Duration::from_millis(10)),
             base + periode
         );
-        // En retard de 350 ms : les échéances 100/200/300 sont sautées, une
-        // seule image sera demandée à 400 ms.
+        // 350 ms late: the 100/200/300 deadlines are skipped, a single picture
+        // will be requested at 400 ms.
         assert_eq!(
             prochaine_echeance(base, periode, base + Duration::from_millis(350)),
             base + Duration::from_millis(400)
         );
-        // Pile sur une échéance : on passe à la suivante sans image en double.
+        // Right on a deadline: go to the next one without a duplicate picture.
         assert_eq!(
             prochaine_echeance(base, periode, base + periode),
             base + periode * 2
         );
-        // Période nulle (profil absurde) : pas de division par zéro.
+        // Zero period (absurd profile): no division by zero.
         assert_eq!(prochaine_echeance(base, Duration::ZERO, base), base);
     }
 
     #[test]
     fn preferences_partage_auto_et_custom() {
-        // auto : plafond Tauri 1440p/30, quelles que soient les valeurs stockées.
+        // auto: 1440p/30 limit, whatever the stored values.
         let auto = screenshare_config_for("auto", 720, 5).unwrap();
         assert_eq!(
             (auto.max_width, auto.max_height, auto.framerate),
             (2560, 1440, 30)
         );
         assert_eq!(auto.max_bitrate, 16_000_000);
-        // custom : la résolution et la cadence choisies décident du débit.
+        // custom: the chosen resolution and frame rate decide the bitrate.
         let custom = screenshare_config_for("custom", 1080, 15).unwrap();
         assert_eq!(
             (custom.max_width, custom.max_height, custom.framerate),
@@ -10387,7 +10125,7 @@ mod tests {
         assert_eq!(custom.max_bitrate, 6_000_000);
         let small = screenshare_config_for("custom", 720, 5).unwrap();
         assert_eq!(small.max_bitrate, 1_500_000);
-        // Une cadence hors menu est ramenée au palier le plus proche.
+        // A frame rate outside the menu is brought back to the closest step.
         assert_eq!(
             screenshare_config_for("custom", 1080, 24)
                 .unwrap()
@@ -10412,8 +10150,8 @@ mod tests {
     #[test]
     fn les_cles_de_flux_separent_la_camera_du_partage() {
         use livekit::prelude::TrackSource;
-        // La caméra garde l'identité complète, suffixe d'appareil compris :
-        // c'est la clé du flux et de son SID.
+        // The camera keeps the complete identity, device suffix included: it is
+        // the key of the stream and of its SID.
         assert_eq!(
             video_key("@a:b.fr:DEVICE", TrackSource::Camera),
             "camera:@a:b.fr:DEVICE"
@@ -10422,7 +10160,7 @@ mod tests {
             video_key("@a:b.fr:DEVICE", TrackSource::Camera),
             crate::camera::PREVIEW_KEY
         );
-        // Un partage (écran et son du partage) garde l'identité brute.
+        // A share (screen and sound of the share) keeps the raw identity.
         assert_eq!(
             video_key("@a:b.fr", TrackSource::Screenshare),
             "@a:b.fr"
@@ -10435,7 +10173,7 @@ mod tests {
 
     #[test]
     fn duree_de_badge_normalisee_comme_tauri() {
-        // `sane_badge_ms` (voice_native.rs) et `resolveBadgeDurationMs`.
+        // 0 → 3 s, beyond 60 s → 60 s.
         assert_eq!(sane_badge_ms(0), 3_000);
         assert_eq!(sane_badge_ms(500), 500);
         assert_eq!(sane_badge_ms(MEME_BADGE_MAX_MS), 10_000);
@@ -10445,18 +10183,19 @@ mod tests {
 
     #[test]
     fn la_duree_annoncee_prefere_la_mesure_de_lecture_a_la_metadonnee() {
-        // `measuredMs ?? s.duration` puis `resolveBadgeDurationMs` : la mesure
-        // du PCM réellement joué gagne, y compris contre une métadonnée fausse.
+        // The measure of the PCM really played wins, even against a wrong
+        // metadata.
         assert_eq!(announced_sound_badge_ms(Some(12_000), 3_000), 12_000);
         assert_eq!(announced_sound_badge_ms(Some(12_000), 0), 12_000);
-        // Sonde muette (0 ms, ancien chemin ou clip vide) : repli métadonnée.
+        // Silent probe (0 ms, older path or empty clip): metadata fallback.
         assert_eq!(announced_sound_badge_ms(Some(0), 8_000), 8_000);
-        // Rien n'a été joué (sourdine, board coupé, budget épuisé) : repli aussi.
+        // Nothing was played (deafened, muted board, budget used up): fallback
+        // too.
         assert_eq!(announced_sound_badge_ms(None, 8_000), 8_000);
-        // Ni mesure ni métadonnée : repli Tauri de 3 s.
+        // Neither a measure nor a metadata: 3 s fallback.
         assert_eq!(announced_sound_badge_ms(None, 0), 3_000);
         assert_eq!(announced_sound_badge_ms(Some(0), 0), 3_000);
-        // Plafond de sécurité, mesure comme métadonnée.
+        // Safety limit, for the measure as for the metadata.
         assert_eq!(
             announced_sound_badge_ms(Some(90_000), 0),
             BADGE_MAX_MS
@@ -10474,8 +10213,8 @@ mod tests {
         assert!(apply_sound_badge(&mut badges, "@a:b.fr", "🎉", 5_000, start));
         let deadline = start + Duration::from_millis(5_000);
         assert_eq!(badges[0].until, deadline);
-        // Un second son plus court, reçu plus tard, ne raccourcit pas le badge
-        // en cours ; l'emoji suit le dernier son comme `apply_soundboard_badge`.
+        // A second, shorter sound received later does not shorten the badge in
+        // progress; the emoji follows the last sound.
         assert!(!apply_sound_badge(
             &mut badges,
             "@a:b.fr",
@@ -10485,7 +10224,8 @@ mod tests {
         ));
         assert_eq!(badges[0].until, deadline);
         assert_eq!(badges[0].emoji, "🎬");
-        // Plus long : l'échéance avance, donc l'expiration doit être réarmée.
+        // Longer: the deadline moves forward, so the expiry must be armed
+        // again.
         assert!(apply_sound_badge(
             &mut badges,
             "@a:b.fr",
@@ -10502,8 +10242,8 @@ mod tests {
         let mut badges = Vec::new();
         apply_sound_badge(&mut badges, "@a:b.fr", "🎉", 4_000, start);
         apply_sound_badge(&mut badges, "@b:b.fr", "🎬", 8_000, start);
-        // Alice a été prolongée après le réveil de son premier minuteur : il ne
-        // doit rien effacer, et le badge de Bob reste intact.
+        // Alice was extended after her first timer woke up: it must erase
+        // nothing, and Bob's badge stays intact.
         apply_sound_badge(
             &mut badges,
             "@a:b.fr",
@@ -10517,7 +10257,7 @@ mod tests {
             start + Duration::from_millis(5_000)
         ));
         assert_eq!(badges.len(), 2);
-        // Le minuteur de Bob n'enlève que Bob.
+        // Bob's timer only removes Bob.
         assert!(expire_sound_badge(
             &mut badges,
             "@b:b.fr",
@@ -10548,9 +10288,9 @@ mod tests {
                 until: now + Duration::from_millis(1_000),
             },
         ];
-        // Deux appareils du même compte : le badge qui vit le plus longtemps.
+        // Two devices of the same account: the badge that lives the longest.
         assert_eq!(badge_emoji_at(&badges, "@a:b.fr", now), Some("🎬"));
-        // Un badge échu ne peint plus, même avant sa purge.
+        // An expired badge no longer paints, even before it is purged.
         assert_eq!(badge_emoji_at(&badges, "@c:b.fr", now), Some("🔊"));
         assert_eq!(
             badge_emoji_at(&badges, "@c:b.fr", now + Duration::from_millis(1_001)),
@@ -10570,14 +10310,14 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(state.sound_emoji("@a:b.fr"), Some("🎉"));
-        // Même sortie que `Disconnected` et `leave_inner` : rien ne survit.
+        // Same exit as `Disconnected` and `leave_inner`: nothing survives.
         reset_sound_badges(&mut state);
         assert!(state.sound_badges.is_empty());
         assert_eq!(state.sound_emoji("@a:b.fr"), None);
     }
 
-    /// Deux appareils du même compte : le badge de l'un ne doit jamais
-    /// s'afficher sur la ligne de l'autre (19/11).
+    /// Two devices of the same account: the badge of one must never show on the
+    /// line of the other.
     #[test]
     fn le_badge_de_son_est_lu_par_identite_exacte() {
         let now = Instant::now();
@@ -10592,7 +10332,7 @@ mod tests {
         assert_eq!(state.sound_emoji_exact("@a:b.fr:PC"), Some("🎉"));
         assert_eq!(state.sound_emoji_exact("@a:b.fr:TEL"), None);
         assert_eq!(state.sound_emoji_exact("@a:b.fr"), None);
-        // La lecture agrégée reste celle du compte hors appel.
+        // The aggregated reading stays that of the account outside a call.
         assert_eq!(state.sound_emoji("@a:b.fr"), Some("🎉"));
     }
 
@@ -10615,23 +10355,23 @@ mod tests {
             resolve_display_name(&names, "@a:b.fr:DEVICE", "@a:b.fr"),
             "Alice"
         );
-        // Un pseudo de la map qui est un identifiant ne masque pas le nom LiveKit.
+        // A name of the map that is an identifier does not hide the LiveKit name.
         names.insert("@c:d.fr".to_owned(), "@c:d.fr".to_owned());
         assert_eq!(
             resolve_display_name(&names, "@c:d.fr", "Carol"),
             "Carol"
         );
-        // Nom LiveKit réduit à l'identifiant : repli sur la partie locale.
+        // LiveKit name reduced to the identifier: fallback to the local part.
         assert_eq!(
             resolve_display_name(&HashMap::new(), "@narkow:sionchat.fr:APPAREIL", "@narkow:sionchat.fr"),
             "narkow"
         );
-        // Sans aucune source de nom, l'identité non Matrix reste lisible.
+        // Without any source of a name, the non-Matrix identity stays readable.
         assert_eq!(
             resolve_display_name(&HashMap::new(), "participant-1", ""),
             "participant-1"
         );
-        // Un nom LiveKit exploitable est retenu quand la map est vide.
+        // A usable LiveKit name is kept when the map is empty.
         assert_eq!(
             resolve_display_name(&HashMap::new(), "@d:e.fr", "  Dave  "),
             "Dave"
@@ -10651,7 +10391,7 @@ mod tests {
         assert_eq!(choose("headset", "Casque"), Some((devices[2], false)));
         assert_eq!(choose("unplugged", "Casque Bluetooth"), Some((devices[1], false)));
         assert_eq!(choose("", ""), Some((devices[1], false)));
-        // Identifiant changé (Windows) : le casque est retrouvé par son nom.
+        // Changed identifier (Windows): the headset is found by its name.
         assert_eq!(choose("old-headset-id", "Casque"), Some((devices[2], true)));
         assert_eq!(
             super::choose_audio_device([("", "")].into_iter(), "", "", |d| (d.0, d.1)),
@@ -10662,7 +10402,7 @@ mod tests {
     #[test]
     fn prepare_audio_laisse_la_capture_arretee_pour_le_moteur_vocal() {
         use crate::config::Preferences;
-        // Pas d'ADM (CI sans PulseAudio) : rien à prouver ici.
+        // No ADM (CI without PulseAudio): nothing to prove here.
         let Ok(audio) = super::PlatformAudio::new() else {
             return;
         };
@@ -10675,19 +10415,19 @@ mod tests {
             return;
         }
         let audio = super::prepare_audio(&Preferences::default()).expect("préparation audio");
-        // La première PeerConnection appelle adm_helpers::Init ->
-        // SetRecordingDevice(0), refusé par l'ADM PulseAudio si la capture est
-        // déjà initialisée : prepare_audio ne doit donc pas la démarrer.
+        // The first PeerConnection calls adm_helpers::Init ->
+        // SetRecordingDevice(0), refused by the PulseAudio ADM when the capture
+        // is already initialised: prepare_audio must therefore not start it.
         assert!(!audio.is_recording_initialized());
-        // Et la capture doit rester démarrable juste après.
+        // And the capture must still be able to start right after.
         assert!(audio.start_recording().is_ok());
         let _ = audio.stop_recording();
     }
 
-    /// Fuite de connexions vers le serveur audio (PipeWire saturé chez un
-    /// membre, 20/12) : ouvrir, reconstruire puis libérer le moteur audio ne
-    /// doit pas accumuler de connexions. Serveur audio réel, à lancer seul :
-    /// `run-gpui.sh --test moteur_audio_sans_fuite -- --ignored`.
+    /// Connections leaked to the audio server (saturated PipeWire): opening,
+    /// rebuilding then freeing the audio engine must not pile up connections.
+    /// Real audio server, to be run alone: `run-gpui.sh --test
+    /// moteur_audio_sans_fuite -- --ignored`.
     #[cfg(target_os = "linux")]
     #[test]
     #[ignore = "serveur audio réel, à lancer seul"]
@@ -10709,7 +10449,7 @@ mod tests {
                     ouvert,
                     "cycle {cycle}, reconstruction {essai} : connexion en trop"
                 );
-                // Une vraie reconstruction : nouvelle connexion, ancienne fermée.
+                // A real rebuilding: new connection, old one closed.
                 assert!(
                     avant.iter().all(|id| !apres.contains(id)),
                     "cycle {cycle}, reconstruction {essai} : connexion inchangée {avant:?}"
@@ -10728,9 +10468,9 @@ mod tests {
         );
     }
 
-    /// Reproduit la condition exacte de « Unable to set recording device » :
-    /// l'ADM PulseAudio refuse SetRecordingDevice tant que la capture est
-    /// initialisée (audio_device_pulse_linux.cc renvoie -1).
+    /// Reproduces the exact condition of "Unable to set recording device": the
+    /// PulseAudio ADM refuses SetRecordingDevice as long as the capture is
+    /// initialised (audio_device_pulse_linux.cc returns -1).
     #[cfg(target_os = "linux")]
     #[test]
     fn l_adm_refuse_un_changement_de_micro_pendant_la_capture() {
@@ -10760,17 +10500,10 @@ mod tests {
     #[test]
     fn repeated_speaker_updates_only_emit_changed_identities() {
         use crate::{
-            backend::{Backend, Event},
-            config::Preferences,
+            backend::Event,
         };
-        use std::sync::Arc;
         let directory = tempfile::tempdir().unwrap();
-        let (backend, receiver) = Backend::with_vault(
-            directory.path().into(),
-            &Preferences::default(),
-            Arc::new(sion_matrix::CoffreMemoire::refusant()),
-        )
-        .unwrap();
+        let (backend, receiver) = crate::test_support::backend(directory.path());
         // VoiceService publishes its initial capture-gate state during new().
         while receiver.try_recv().is_ok() {}
         backend.runtime.block_on(async {
@@ -10798,19 +10531,14 @@ mod tests {
     #[test]
     fn reconnect_and_leave_close_capture_before_the_command_worker_runs() {
         use super::VoiceCommand;
-        use crate::{backend::Backend, config::Preferences};
-        use std::sync::{Arc, atomic::Ordering};
+        use crate::config::Preferences;
+        use std::sync::atomic::Ordering;
         let directory = tempfile::tempdir().unwrap();
         let preferences = Preferences {
             push_to_talk: true,
             ..Default::default()
         };
-        let (backend, _) = Backend::with_vault(
-            directory.path().into(),
-            &preferences,
-            Arc::new(sion_matrix::CoffreMemoire::refusant()),
-        )
-        .unwrap();
+        let (backend, _) = crate::test_support::backend_with(directory.path(), &preferences);
         backend.runtime.block_on(async {
             backend.voice.generation.store(1, Ordering::Release);
             backend.voice.capture_generation.store(1, Ordering::Release);
@@ -10835,16 +10563,10 @@ mod tests {
     #[test]
     fn meme_cancellation_applies_before_commands_or_downloads_finish() {
         use super::VoiceCommand;
-        use crate::{backend::Backend, config::Preferences, meme_overlay::Requete};
-        use std::sync::Arc;
+        use crate::{config::Preferences, meme_overlay::Requete};
         let directory = tempfile::tempdir().unwrap();
         let preferences = Preferences::default();
-        let (backend, _) = Backend::with_vault(
-            directory.path().into(),
-            &preferences,
-            Arc::new(sion_matrix::CoffreMemoire::refusant()),
-        )
-        .unwrap();
+        let (backend, _) = crate::test_support::backend_with(directory.path(), &preferences);
         let voice = &backend.voice;
         backend.runtime.block_on(async {
             let request = Requete::prendre().unwrap();
@@ -10928,10 +10650,9 @@ mod tests {
             .unwrap();
     }
 
-    /// Construit le contenu réel d'un `com.sion.transcript.session` pour le
-    /// test : aucune donnée de salon, seulement la forme attendue par le
-    /// routeur de `backend.rs`.
-    #[cfg(feature = "local-inference")]
+    /// Builds the real content of a `com.sion.transcript.session` for the test:
+    /// no data of a room, only the shape expected by the router of
+    /// `backend.rs`.
     fn session_event(
         action: &str,
         id: &str,
@@ -10947,10 +10668,9 @@ mod tests {
         }
     }
 
-    /// Le cas rapporté : un pair est transcrit (sa session et ses segments
-    /// arrivent par Matrix) mais aucun paquet `sion-transcribe-arm` n'a été
-    /// reçu. Le `start` adopté doit suffire à démarrer NOTRE moteur.
-    #[cfg(feature = "local-inference")]
+    /// A peer is transcribed (their session and segments arrive through Matrix)
+    /// but no `sion-transcribe-arm` packet was received. The adopted `start`
+    /// must be enough to start the LOCAL engine.
     #[test]
     fn une_session_adoptee_suffit_sans_pair_arme() {
         use crate::transcription::{SessionChange, Sessions, engine_should_run};
@@ -10962,13 +10682,12 @@ mod tests {
             SessionChange::Started
         );
         assert!(engine_should_run(true, None, sessions.current()));
-        // Sans consentement local, la session seule ne démarre rien.
+        // Without a local consent, the session alone starts nothing.
         assert!(!engine_should_run(false, None, sessions.current()));
     }
 
-    /// Un marqueur v2 a le même contenu utile mais un type distinct : le
-    /// moteur v1 ne doit jamais l'adopter (plan 3.1, coexistence).
-    #[cfg(feature = "local-inference")]
+    /// A v2 marker has the same useful content but a distinct type: the v1
+    /// engine must never adopt it.
     #[test]
     fn un_marqueur_v2_n_est_pas_adopte_par_le_moteur_v1() {
         use crate::transcription::{Sessions, engine_should_run};
@@ -10980,7 +10699,6 @@ mod tests {
         assert!(!engine_should_run(true, None, sessions.current()));
     }
 
-    #[cfg(feature = "local-inference")]
     #[test]
     fn un_end_puis_un_start_rejoue_ne_relance_pas_le_moteur() {
         use crate::transcription::{SessionChange, Sessions, engine_should_run};
@@ -10989,13 +10707,12 @@ mod tests {
         let end = transcript_session_event(&session_event("end", "session-a", 5_000)).unwrap();
         assert_eq!(sessions.absorb(&start, 6_000), SessionChange::Started);
         assert_eq!(sessions.absorb(&end, 6_000), SessionChange::Ended);
-        // Écho tardif / rejeu d'historique : ne ressuscite pas.
+        // Late echo / replay of the history: does not bring it back.
         assert_eq!(sessions.absorb(&start, 6_000), SessionChange::Ignored);
         assert!(sessions.current().is_none());
         assert!(!engine_should_run(true, None, sessions.current()));
     }
 
-    #[cfg(feature = "local-inference")]
     #[test]
     fn un_start_perime_ou_incomplet_ne_cree_aucune_session() {
         use crate::transcription::{SessionChange, Sessions};
@@ -11030,8 +10747,8 @@ mod tests {
             &mut peers
         ));
         assert_eq!(peers, vec!["@bob:sion.test:PC".to_owned()]);
-        // Un autre appareil du même compte reste un pair : Tauri indexe
-        // `armedTranscribers` par identité LiveKit complète.
+        // Another device of the same account stays a peer: the armed peers are
+        // indexed by complete LiveKit identity.
         assert!(note_remote_arm(
             Some("@me:sion.test:PC"),
             "@me:sion.test:PORTABLE",
@@ -11039,14 +10756,15 @@ mod tests {
             &mut peers
         ));
         assert_eq!(peers.len(), 2);
-        // Paquet répété : aucun changement, donc aucun recompute.
+        // Repeated packet: no change, so no computation.
         assert!(!note_remote_arm(
             Some("@me:sion.test:PC"),
             "@me:sion.test:PORTABLE",
             true,
             &mut peers
         ));
-        // Désarmement d'un pair, puis d'un inconnu : seul le premier change.
+        // A peer is disarmed, then an unknown one: only the first changes
+        // anything.
         assert!(note_remote_arm(
             Some("@me:sion.test:PC"),
             "@me:sion.test:PORTABLE",
@@ -11070,14 +10788,14 @@ mod tests {
             0,
             "même compte, autre appareil : même consentement"
         );
-        // Deux comptes distincts, même si l'un a deux appareils.
+        // Two distinct accounts, even when one has two devices.
         let peers = vec![
             "@me:sion.test:PORTABLE".to_owned(),
             "@bob:sion.test:PC".to_owned(),
             "@bob:sion.test:PORTABLE".to_owned(),
         ];
         assert_eq!(distinct_remote_users(Some("@me:sion.test:PC"), &peers), 1);
-        // Deux comptes différents : le second participant est là.
+        // Two different accounts: the second participant is there.
         let peers = vec![
             "@bob:sion.test:PC".to_owned(),
             "@carol:sion.test:PC".to_owned(),

@@ -2,12 +2,11 @@ import { useEffect } from "react";
 import { useLayoutStore } from "../stores/useLayoutStore";
 
 /**
- * Raccourcis de la fenêtre : Ctrl+B replie la barre latérale, Ctrl+Maj+P
- * bascule le partage d'écran entre intégré et flottant. Les champs de saisie
- * les ignorent.
+ * Shortcuts of the window: Ctrl+B folds the sidebar, Ctrl+Shift+P switches the
+ * screen share between inline and floating. The text fields ignore them.
  *
- * Les raccourcis globaux (couper le micro, la sortie, jouer un son hors de
- * Sion) appartiennent au client bureau (GPUI) ; l'APK n'en a pas.
+ * The global shortcuts (mute the microphone or the output, play a sound outside
+ * Sion) belong to the desktop client (GPUI); the APK has none.
  */
 export function useKeyboardShortcuts() {
   useEffect(() => {

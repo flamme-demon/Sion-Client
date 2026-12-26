@@ -1,12 +1,12 @@
-//! Choix du navigateur et de son profil quand un site demande une connexion
-//! (Instagram, TikTok, Facebook, X), commun à l'import vidéo du chat et à
-//! l'import d'un lien dans un board, et mémoire du profil par site.
+//! Choice of the browser and of its profile when a site requires a sign-in
+//! (Instagram, TikTok, Facebook, X), shared by the video import of the chat and
+//! by the import of a link into a board, and memory of the profile per site.
 //!
-//! Un navigateur à un seul profil (ou dont aucun profil n'est lisible) part
-//! d'un clic, comme avant ; à plusieurs profils, la liste s'affiche, le
-//! dernier utilisé pour ce site en tête. Le profil qui a marché est retenu
-//! pour ce site seulement ; « Toujours » le réutilise d'office aux liens
-//! suivants du même site. Rien de cela ne quitte l'appareil.
+//! A browser with a single profile (or without any readable one) starts with
+//! one click; with several profiles, the list shows, the last one used for this
+//! site first. The profile that worked is remembered for this site only;
+//! "Always" reuses it at once for the next links of the same site. None of this
+//! leaves the device.
 use super::settings_kit::KitButton;
 use super::*;
 use crate::{
@@ -46,33 +46,34 @@ impl BrowserFlow {
     }
 }
 
-/// Ce que donne un clic sur un navigateur.
+/// What a click on a browser gives.
 pub(super) enum BrowserPick {
-    /// Relance aussitôt avec cette source.
+    /// Retries at once with this source.
     Launch(BrowserAccess),
-    /// Plusieurs profils : la liste s'affiche, rien ne part.
+    /// Several profiles: the list shows, nothing leaves.
     List,
 }
 
-/// Tout ce que le panneau affiche ; chaque import le remplit depuis son état.
+/// Everything that the panel shows; each import fills it from its state.
 pub(super) struct BrowserPanel {
     pub flow: BrowserFlow,
     pub site: Site,
     pub browsers: Vec<PresentBrowser>,
     pub selected: Option<Browser>,
-    /// Source de la sonde en cours (ligne « Lecture de la connexion… »).
+    /// Source of the probe in progress ("Reading the sign-in…" line).
     pub trying: Option<BrowserAccess>,
     pub busy: bool,
     pub error: Option<String>,
     pub advanced: bool,
-    /// Champ « Autre profil », construit par l'import (son propre état).
+    /// "Other profile" field, built by the import (its own state).
     pub field: Option<AnyElement>,
     pub always: bool,
-    /// Refus muet de X : tweet réservé aux comptes connectés, ou sans vidéo.
+    /// Silent refusal of X: post reserved to the signed-in accounts, or without
+    /// a video.
     pub hidden: bool,
 }
 
-/// « Firefox · Perso », ou « Firefox » sans profil désigné.
+/// "Firefox · Perso", or "Firefox" without a designated profile.
 pub(super) fn access_label(access: &BrowserAccess) -> String {
     match profile_name(access) {
         Some(name) => format!("{} · {name}", access.browser().label()),
@@ -80,8 +81,9 @@ pub(super) fn access_label(access: &BrowserAccess) -> String {
     }
 }
 
-/// Nom affiché du profil d'une source : celui du navigateur pour un dossier
-/// trouvé, sinon le nom saisi ou le dernier composant du dossier.
+/// Displayed name of the profile of a source: that of the browser for a folder
+/// that was found, otherwise the typed name or the last component of the
+/// folder.
 fn profile_name(access: &BrowserAccess) -> Option<String> {
     if let Some(dir) = access.dir() {
         return Some(match browser_profiles::find(access.browser(), dir) {
@@ -95,18 +97,18 @@ fn profile_name(access: &BrowserAccess) -> Option<String> {
     access.profile().map(str::to_owned)
 }
 
-/// Source d'une ligne de la liste : le dossier d'un profil trouvé, ou le nom
-/// (ou dossier) saisi à la main et retenu.
+/// Source of a line of the list: the folder of a profile that was found, or the
+/// name (or folder) typed by hand and remembered.
 fn profile_access(site: Site, profile: &BrowserProfile) -> Option<BrowserAccess> {
     if profile.dir.is_absolute() {
-        // Dossier exact, sans rognage : c'est un chemin, pas une saisie.
+        // Exact folder, without trimming: it is a path, not a typed text.
         BrowserAccess::with_dir(site, profile.browser, &profile.dir).ok()
     } else {
         BrowserAccess::new(site, profile.browser, Some(profile.dir.to_str()?)).ok()
     }
 }
 
-/// « Ouvert aujourd'hui à 09:41 », « hier à 18:40 », « le 03/12 ».
+/// "Opened today at 09:41", "yesterday at 18:40", "on 03/12".
 fn used_label(used: i64, now: i64) -> Option<String> {
     let local = |ms: i64| {
         chrono::DateTime::from_timestamp_millis(ms).map(|date| date.with_timezone(&chrono::Local))
@@ -120,8 +122,7 @@ fn used_label(used: i64, now: i64) -> Option<String> {
     })
 }
 
-/// Ligne secondaire d'un profil : compte ou « par défaut », puis dernière
-/// utilisation.
+/// Secondary line of a profile: account or "by default", then last use.
 fn profile_detail(profile: &BrowserProfile, now: i64) -> String {
     let used = profile.used.and_then(|used| used_label(used, now));
     let first = match &profile.account {
@@ -132,7 +133,7 @@ fn profile_detail(profile: &BrowserProfile, now: i64) -> String {
     match (first, used) {
         (Some(first), Some(used)) => format!("{first} · {used}"),
         (Some(first), None) => first,
-        // Seule, la date ouvre la ligne : première lettre en capitale.
+        // Alone, the date opens the line: capital first letter.
         (None, Some(used)) => {
             let mut chars = used.chars();
             chars
@@ -145,9 +146,9 @@ fn profile_detail(profile: &BrowserProfile, now: i64) -> String {
 }
 
 impl SionApp {
-    /// Clic sur un navigateur. Un profil saisi sous « Autre profil » l'emporte ;
-    /// sinon un seul profil (ou aucun de lisible) part aussitôt, et plusieurs
-    /// affichent la liste.
+    /// Click on a browser. A profile typed under "Other profile" wins; otherwise
+    /// a single profile (or none readable) starts at once, and several show the
+    /// list.
     pub(super) fn browser_pick(
         &self,
         site: Site,
@@ -171,9 +172,9 @@ impl SionApp {
         }
     }
 
-    /// Profils proposés pour ce navigateur : ceux trouvés, plus, en tête, le
-    /// profil retenu pour ce site quand il a été saisi à la main (nom, ou
-    /// dossier hors des emplacements connus), pour qu'il reste proposé.
+    /// Profiles offered for this browser: those that were found, plus, first,
+    /// the profile remembered for this site when it was typed by hand (name, or
+    /// folder outside the known places), so that it stays offered.
     fn panel_profiles(&self, site: Site, browser: Browser) -> Vec<BrowserProfile> {
         let mut profiles = browser_profiles::list(browser);
         let custom = self
@@ -201,8 +202,8 @@ impl SionApp {
         profiles
     }
 
-    /// Clic sur une ligne de la liste : le dossier doit toujours faire partie
-    /// des profils trouvés.
+    /// Click on a line of the list: the folder must still be among the profiles
+    /// that were found.
     pub(super) fn browser_profile_access(
         &self,
         site: Site,
@@ -217,8 +218,8 @@ impl SionApp {
         self.preferences.video_sites.get(site.id())
     }
 
-    /// Profil retenu pour ce site, s'il est toujours utilisable : navigateur
-    /// présent, dossier toujours là.
+    /// Profile remembered for this site, when it can still be used: browser
+    /// present, folder still there.
     pub(super) fn remembered_access(&self, site: Site) -> Option<BrowserAccess> {
         let memory = self.remembered(site)?;
         let browser = Browser::from_id(&memory.browser)?;
@@ -234,26 +235,25 @@ impl SionApp {
             memory.profile.as_ref().map(|profile| profile.0.as_str()),
         )
         .ok()?;
-        if let Some(dir) = access.dir() {
-            if browser_profiles::find(browser, dir).is_none() && !dir.is_dir() {
+        if let Some(dir) = access.dir()
+            && browser_profiles::find(browser, dir).is_none() && !dir.is_dir() {
                 return None;
             }
-        }
         Some(access)
     }
 
-    /// Navigateur à présélectionner à l'ouverture du panneau.
+    /// Browser to preselect when the panel opens.
     pub(super) fn remembered_browser(&self, site: Site) -> Option<Browser> {
         self.remembered_access(site).map(|access| access.browser())
     }
 
-    /// Case « Toujours » à l'ouverture du panneau : l'état retenu pour ce site.
+    /// "Always" box when the panel opens: the state remembered for this site.
     pub(super) fn remembered_always(&self, site: Site) -> bool {
         self.remembered(site).is_some_and(|memory| memory.always)
     }
 
-    /// Lien d'un site dont le profil est retenu avec « Toujours » : l'URL
-    /// canonique et la source à utiliser d'office.
+    /// Link of a site whose profile is remembered with "Always": the canonical
+    /// URL and the source to use at once.
     pub(super) fn always_access(&self, url: &str) -> Option<(String, BrowserAccess)> {
         let (site, address) = crate::video_browser::site_video_url(url).ok()?;
         if !self.remembered_always(site) {
@@ -262,8 +262,8 @@ impl SionApp {
         Some((address, self.remembered_access(site)?))
     }
 
-    /// Une sonde avec ce profil a abouti : il devient le dernier utilisé pour
-    /// son site, avec l'état de la case « Toujours ».
+    /// A probe with this profile succeeded: it becomes the last one used for
+    /// its site, with the state of the "Always" box.
     pub(super) fn remember_video_site(&mut self, access: &BrowserAccess, always: bool) {
         let memory = VideoSiteProfile {
             browser: access.browser().id().to_owned(),
@@ -291,8 +291,8 @@ impl SionApp {
         }
     }
 
-    /// Tuile d'un navigateur présent : son icône système (ou son initiale),
-    /// son nom et, dessous, le nombre de ses profils ou le nom du seul.
+    /// Tile of a browser that is present: its system icon (or its initial), its
+    /// name and, below, the number of its profiles or the name of the only one.
     fn browser_tile(
         &self,
         flow: BrowserFlow,
@@ -374,7 +374,7 @@ impl SionApp {
             .when(on, |d| d.child(Icon::new(IconName::Check).size(px(11.)).text_color(p.on_accent)))
     }
 
-    /// Panneau « {site} demande une connexion ».
+    /// "{site} requires a sign-in" panel.
     pub(super) fn render_browser_choice(&self, panel: BrowserPanel, cx: &mut Context<Self>) -> Div {
         let p = self.palette;
         let flow = panel.flow;
@@ -431,8 +431,8 @@ impl SionApp {
             .child(div().text_size(px(12.)).child(t_args("gpui.videoSites.pick", &site_label)))
             .child(tiles);
 
-        // Plusieurs profils pour le navigateur choisi : la liste, le profil
-        // retenu pour ce site en tête, puis le plus récent.
+        // Several profiles for the chosen browser: the list, the profile
+        // remembered for this site first, then the most recent.
         let selected = panel.selected;
         let mut listed = false;
         if let Some(browser) = selected {
@@ -443,12 +443,11 @@ impl SionApp {
                     .as_ref()
                     .filter(|access| access.browser() == browser)
                     .and_then(|access| access.profile().map(PathBuf::from));
-                if let Some(dir) = &remembered_dir {
-                    if let Some(index) = profiles.iter().position(|profile| &profile.dir == dir) {
+                if let Some(dir) = &remembered_dir
+                    && let Some(index) = profiles.iter().position(|profile| &profile.dir == dir) {
                         let first = profiles.remove(index);
                         profiles.insert(0, first);
                     }
-                }
                 let trying_dir = panel
                     .trying
                     .as_ref()
@@ -555,7 +554,7 @@ impl SionApp {
                                     .child(if trying {
                                         t("gpui.videoSites.reading")
                                     } else {
-                                        t("gpui.videoSites.use")
+                                        t("cropper.confirm")
                                     }),
                             )
                             .child(self.record_bounds(&id)),
@@ -686,8 +685,8 @@ impl SionApp {
         body.child(self.record_bounds(&format!("{prefix}-panel")))
     }
 
-    /// « Connexion Instagram : Firefox · Perso », et « Changer » pour rouvrir
-    /// le choix. Affiché pendant une sonde lancée d'office et sous l'analyse.
+    /// "Instagram sign-in: Firefox · Perso", and "Change" to open the choice
+    /// again. Displayed during a probe started at once and under the analysis.
     pub(super) fn render_browser_using(
         &self,
         flow: BrowserFlow,
@@ -744,14 +743,13 @@ impl SionApp {
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(p.text)
                 .when(busy, |d| d.opacity(0.5))
-                .child(t("gpui.videoSites.change"))
+                .child(t("common.change"))
                 .child(self.record_bounds(&change)),
             )
             .child(self.record_bounds(id))
     }
 
-    /// Paramètres → Outils : profil retenu par site, « Toujours » et
-    /// « Oublier ».
+    /// Settings → Tools: profile remembered per site, "Always" and "Forget".
     pub(super) fn render_video_sites_settings(&self, cx: &mut Context<Self>) -> Div {
         let p = self.palette;
         let mut rows = Vec::new();

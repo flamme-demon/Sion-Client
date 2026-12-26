@@ -8,8 +8,10 @@ interface EtatEspaces {
   espaceActif: string | null;
   fenetre: VueEspaces;
   rubrique: RubriqueEspace;
-  /** Ouverte par « Inviter quelqu'un sans compte » : Membres commence par
-   *  « Pas encore de compte ? ». */
+  /**
+   * Opened by "Invite someone without an account": Members starts with "No
+   * account yet?".
+   */
   nouveauVenu: boolean;
   derniersSalons: Record<string, string>;
   salonsQuittes: string[];
@@ -43,7 +45,7 @@ export const useEspacesStore = create<EtatEspaces>((set, get) => ({
     try {
       const departs: unknown = utilisateur ? JSON.parse(localStorage.getItem(cleDeparts(utilisateur)) ?? "[]") : [];
       if (Array.isArray(departs)) salonsQuittes = departs.filter((id): id is string => typeof id === "string");
-    } catch { /* stockage indisponible ou ancien contenu invalide */ }
+    } catch { /* storage not available or invalid old content */ }
     try {
       const donnees: unknown = utilisateur ? JSON.parse(localStorage.getItem(cleHierarchies(utilisateur)) ?? "{}") : {};
       if (donnees && typeof donnees === "object" && !Array.isArray(donnees)) {
@@ -87,7 +89,7 @@ export const useEspacesStore = create<EtatEspaces>((set, get) => ({
     const autres = Object.entries(get().hierarchies).filter(([id]) => id !== espace);
     const hierarchies = Object.fromEntries([...autres.slice(-127), [espace, enfants]]);
     const utilisateur = get().utilisateur;
-    try { if (utilisateur) localStorage.setItem(cleHierarchies(utilisateur), JSON.stringify(hierarchies)); } catch { /* cache de session */ }
+    try { if (utilisateur) localStorage.setItem(cleHierarchies(utilisateur), JSON.stringify(hierarchies)); } catch { /* session cache */ }
     set({ hierarchies });
   },
 }));

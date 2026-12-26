@@ -1,14 +1,14 @@
-//! Détection du client Tauri ouvert.
+//! Detects an open Tauri client.
 //!
-//! La reprise déplace la session : elle n'est permise que si Sion (Tauri) est
-//! fermé, sinon le moteur Tauri pourrait réécrire la base pendant la copie,
-//! ou se retrouver avec deux magasins de chiffrement divergents.
+//! The import moves the session: it is only allowed when Sion (Tauri) is
+//! closed, otherwise the Tauri engine could rewrite the database during the
+//! copy, or end up with two diverging encryption stores.
 //!
-//! Noms observés : `sion-client` (Linux, AppImage et binaire de développement)
-//! et `Sion Client.exe` (Windows, `productName` de `tauri.conf.json`). GPUI
-//! s'appelle `sion-gpui` et ne doit évidemment pas se détecter lui-même.
+//! Observed names: `sion-client` (Linux, AppImage and development binary) and
+//! `Sion Client.exe` (Windows, `productName` of `tauri.conf.json`). GPUI is
+//! called `sion-gpui` and must of course not detect itself.
 
-/// Vrai si un processus du client Tauri tourne sur cette machine.
+/// True when a process of the Tauri client runs on this machine.
 pub fn tauri_est_ouvert() -> bool {
     processus_taurais().iter().any(|nom| est_client_tauri(nom))
 }
@@ -79,8 +79,8 @@ fn processus_taurais() -> Vec<String> {
 
 #[cfg(not(any(target_os = "linux", windows)))]
 fn processus_taurais() -> Vec<String> {
-    // macOS : la détection de processus n'est pas implémentée ici ; la reprise
-    // manuelle reste protégée par les vérifications de fichiers.
+    // macOS: the process detection is not implemented here; the manual import
+    // stays protected by the file checks.
     Vec::new()
 }
 

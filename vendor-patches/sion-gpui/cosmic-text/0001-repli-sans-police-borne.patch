@@ -6,15 +6,15 @@ index 7ee9a6f..af650db 100644
      other_i: usize,
      end: bool,
      ideal_weight: fontdb::Weight,
-+    /// Sion : toutes les grappes manquantes sont connues sans police, le
-+    /// balayage complet de la base est sauté.
++    /// Sion: all the missing clusters are known to have
++    /// no font, the full scan of the database is skipped.
 +    pub(crate) skip_exhaustive: bool,
-+    /// Sion : position dans `FontSystem::exhaustive_hits`.
++    /// Sion: position in `FontSystem::exhaustive_hits`.
 +    hit_i: usize,
-+    /// Sion : polices proposées par le balayage complet, et si elles ont été
-+    /// chargées pour lui (`true`) ou l'étaient déjà.
++    /// Sion: fonts offered by the full scan, and whether
++    /// they were loaded for it (`true`) or already were.
 +    exhaustive_tried: Vec<(fontdb::ID, bool)>,
-+    /// Sion : le balayage complet est allé au bout sans être sauté.
++    /// Sion: the full scan went to the end without being skipped.
 +    exhaustive_done: bool,
  }
  
@@ -30,18 +30,18 @@ index 7ee9a6f..af650db 100644
 +        }
 +    }
 +
-+    /// Sion : aucune police de la base n'a dessiné `cluster` au dernier balayage.
++    /// Sion: no font of the database drew `cluster` at the last scan.
 +    pub(crate) fn has_no_font(&self, cluster: &str) -> bool {
 +        self.font_system.no_font_clusters.contains(cluster)
 +    }
 +
-+    /// Sion : après la mise en forme d'un passage, retient les grappes restées
-+    /// sans police si le balayage complet est allé au bout, garde en tête de
-+    /// liste les polices qu'il a trouvées, puis libère celles qu'il a chargées
-+    /// sans qu'elles dessinent quoi que ce soit.
-+    /// Sans cela, chaque police du système reste chargée (fichier projeté et
-+    /// tables de mise en forme) jusqu'à la fin du processus, et chaque nouvelle
-+    /// mise en page de la grappe les essaie toutes à nouveau.
++    /// Sion: after a run is shaped, remembers the clusters left
++    /// without a font when the full scan went to the end, keeps
++    /// the fonts that it found at the top of the list, then frees
++    /// those that it loaded without them drawing anything.
++    /// Without this, each font of the system stays loaded (mapped
++    /// file and shaping tables) until the end of the process, and
++    /// each new layout of the cluster tries them all again.
 +    pub(crate) fn finish_exhaustive<'c>(
 +        &mut self,
 +        useful: &[fontdb::ID],
@@ -70,11 +70,11 @@ index 7ee9a6f..af650db 100644
          //TODO: do not evaluate fonts more than once!
          let forbidden_families = fallbacks.forbidden_fallback();
 +        if self.skip_exhaustive {
-+            // Sion : grappes déjà cherchées dans toute la base, en vain.
++            // Sion: clusters already searched in the whole database, in vain.
 +            self.end = true;
 +            return None;
 +        }
-+        // Sion : d'abord les polices déjà trouvées par un balayage complet.
++        // Sion: first the fonts already found by a full scan.
 +        while self.hit_i < self.font_system.exhaustive_hits.len() {
 +            let id = self.font_system.exhaustive_hits[self.hit_i];
 +            self.hit_i += 1;
@@ -113,15 +113,15 @@ index 6542289..d6560dc 100644
      /// Cache for loaded fonts from the database.
      font_cache: HashMap<(fontdb::ID, fontdb::Weight), Option<Arc<Font>>>,
  
-+    /// Sion : grappes de texte qu'aucune police n'a pu dessiner au dernier
-+    /// balayage complet de la base. Les revoir ne relance pas ce balayage.
++    /// Sion: text clusters that no font could draw at the last full scan
++    /// of the database. Seeing them again does not start this scan again.
 +    pub(crate) no_font_clusters: BTreeSet<String>,
 +
-+    /// Sion : polices que le balayage complet a trouvées pour une grappe. Elles
-+    /// sont essayées en premier ensuite, sans recharger celles d'avant.
++    /// Sion: fonts that the full scan found for a cluster. They are
++    /// then tried first, without loading the ones before them again.
 +    pub(crate) exhaustive_hits: Vec<fontdb::ID>,
 +
-+    /// Sion : polices chargées depuis la création, pour les contrôles.
++    /// Sion: fonts loaded since the creation, for the checks.
 +    font_loads: usize,
 +
      /// Sorted unique ID's of all Monospace fonts in DB
@@ -141,7 +141,7 @@ index 6542289..d6560dc 100644
      /// Get a mutable reference to the database.
      pub fn db_mut(&mut self) -> &mut fontdb::Database {
          self.font_matches_cache.clear();
-+        // Sion : une police ajoutée peut dessiner une grappe jusque-là sans police.
++        // Sion: an added font may draw a cluster that had no font until now.
 +        self.no_font_clusters.clear();
 +        self.exhaustive_hits.clear();
          &mut self.db
@@ -159,13 +159,13 @@ index 6542289..d6560dc 100644
              .clone()
      }
  
-+    /// Sion : la police est déjà chargée (ou son échec déjà connu).
++    /// Sion: the font is already loaded (or its failure already known).
 +    pub(crate) fn is_font_loaded(&self, id: fontdb::ID, weight: fontdb::Weight) -> bool {
 +        self.font_cache.contains_key(&(id, weight))
 +    }
 +
-+    /// Sion : oublie une police chargée pour rien par le balayage complet, et
-+    /// ferme la projection de son fichier si plus aucune graisse ne l'utilise.
++    /// Sion: forgets a font loaded for nothing by the full scan, and
++    /// closes the mapping of its file when no weight uses it any more.
 +    pub(crate) fn release_font(&mut self, id: fontdb::ID, weight: fontdb::Weight) {
 +        self.font_cache.remove(&(id, weight));
 +        #[cfg(feature = "std")]
@@ -174,12 +174,12 @@ index 6542289..d6560dc 100644
 +        }
 +    }
 +
-+    /// Sion : nombre de polices chargées, pour les contrôles mémoire.
++    /// Sion: number of loaded fonts, for the memory checks.
 +    pub fn loaded_font_count(&self) -> usize {
 +        self.font_cache.values().filter(|font| font.is_some()).count()
 +    }
 +
-+    /// Sion : nombre de chargements de police depuis la création.
++    /// Sion: number of font loadings since the creation.
 +    pub fn font_load_count(&self) -> usize {
 +        self.font_loads
 +    }
@@ -195,8 +195,8 @@ index ec98963..d58bd5a 100644
      missing
  }
  
-+/// Sion : texte de la grappe qui commence à `start` : jusqu'au début de grappe
-+/// suivant dans le passage, quel que soit le sens d'écriture.
++/// Sion: text of the cluster that starts at `start`: up to the start
++/// of the next cluster in the run, whatever the writing direction.
 +fn missing_cluster<'l>(glyphs: &[ShapeGlyph], line: &'l str, start: usize, end_run: usize) -> &'l str {
 +    let end = glyphs
 +        .iter()
@@ -214,13 +214,13 @@ index ec98963..d58bd5a 100644
          )
      };
  
-+    // Sion : polices qui ont dessiné au moins une grappe manquante.
++    // Sion: fonts that drew at least one missing cluster.
 +    let mut useful_fonts = Vec::new();
 +
      //TODO: improve performance!
      while !missing.is_empty() {
-+        // Sion : si chaque grappe manquante a déjà été cherchée en vain dans
-+        // toute la base, le balayage complet n'est pas relancé.
++        // Sion: when each missing cluster was already searched in vain
++        // in the whole database, the full scan is not started again.
 +        font_iter.skip_exhaustive = missing.iter().all(|&start| {
 +            font_iter.has_no_font(missing_cluster(&glyphs[glyph_start..], line, start, end_run))
 +        });
@@ -243,8 +243,8 @@ index ec98963..d58bd5a 100644
      // Debug missing font fallbacks
      font_iter.check_missing(&line[start_run..end_run]);
  
-+    // Sion : retient les grappes restées sans police et libère les polices
-+    // chargées pour rien par le balayage complet.
++    // Sion: remembers the clusters left without a font and
++    // frees the fonts loaded for nothing by the full scan.
 +    font_iter.finish_exhaustive(
 +        &useful_fonts,
 +        missing

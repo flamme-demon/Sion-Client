@@ -1,12 +1,8 @@
-//! Signed desktop updates and staged Android APK downloads. Only this repo's
+//! Staged APK downloads. Only this repo's
 //! published releases may be downloaded; no arbitrary installer paths/URLs.
 use serde::{Deserialize, Serialize};
 use std::{
-    path::PathBuf,
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Mutex,
-    },
+    sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
 };
 use tauri::{Emitter, Manager};
@@ -17,10 +13,6 @@ const MAX_APK_SIZE: u64 = 512 * 1024 * 1024;
 #[derive(Default)]
 pub struct UpdateState {
     busy: AtomicBool,
-    pending: Mutex<Option<Pending>>,
-}
-struct Pending {
-    path: PathBuf,
 }
 struct Busy<'a>(&'a AtomicBool);
 impl Drop for Busy<'_> {
@@ -86,19 +78,13 @@ fn check_asset_url(tag: &str, asset: &Asset) -> Result<reqwest::Url, String> {
 }
 
 #[tauri::command]
-pub fn update_platform() -> String {
-    format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH)
-}
-
-#[tauri::command]
 pub async fn update_download(
     app: tauri::AppHandle,
     state: tauri::State<'_, UpdateState>,
     tag: String,
 ) -> Result<String, String> {
     let _busy = state.begin()?;
-    let version = validate_tag(&tag, &app.package_info().version)?;
-    let _ = version;
+    validate_tag(&tag, &app.package_info().version)?;
     let client = reqwest::Client::builder()
         .user_agent("Sion-Client-updater")
         .connect_timeout(Duration::from_secs(20))
@@ -144,7 +130,7 @@ pub async fn update_download(
             last_event = Instant::now();
         }
     };
-    let pending = {
+    let path = {
         use std::io::Write;
         if std::env::consts::ARCH != "aarch64" {
             return Err("Aucun APK compatible avec cette architecture.".into());
@@ -192,10 +178,8 @@ pub async fn update_download(
         }
         let path = folder.join("package.apk");
         std::fs::rename(&part, &path).map_err(|e| e.to_string())?;
-        Pending { path }
+        path
     };
-    let path = pending.path.to_string_lossy().into_owned();
-    *state.pending.lock().map_err(|e| e.to_string())? = Some(pending);
     let _ = app.emit(
         "sion-update-progress",
         Progress {
@@ -204,7 +188,7 @@ pub async fn update_download(
             total: Some(downloaded),
         },
     );
-    Ok(path)
+    Ok(path.to_string_lossy().into_owned())
 }
 
 

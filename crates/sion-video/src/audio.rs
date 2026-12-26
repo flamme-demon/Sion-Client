@@ -9,14 +9,13 @@
 //! `libopus` only opens with packed `s16` or `flt` (measured, plan annex C.4),
 //! so every conversion goes through `swresample`.
 use crate::abi::*;
+use crate::shared::*;
 use anyhow::{Context, Result};
 use ffmpeg_next as ffmpeg;
 use ffmpeg_next::{ChannelLayout, Rational, Rescale};
 use std::{
     ffi::c_void,
-    fs,
-    path::{Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
+    path::Path,
 };
 
 const OPUS_RATE: u32 = 48_000;
@@ -24,20 +23,6 @@ const PCM: ffmpeg::format::Sample =
     ffmpeg::format::Sample::I16(ffmpeg::format::sample::Type::Packed);
 
 type Resampler = ffmpeg::software::resampling::Context;
-
-unsafe extern "C" fn never_cancel(_: *mut c_void) -> i32 {
-    0
-}
-
-fn start_time(input: &ffmpeg::format::context::Input) -> i64 {
-    // SAFETY: the input context is open for the duration of this synchronous call.
-    let value = unsafe { (*input.as_ptr()).start_time };
-    if value == ffmpeg::ffi::AV_NOPTS_VALUE {
-        0
-    } else {
-        value
-    }
-}
 
 fn frame_time_us(frame: &ffmpeg::frame::Audio, time_base: Rational) -> Option<i64> {
     frame
@@ -84,7 +69,7 @@ fn resample(
     Ok(output)
 }
 
-fn pcm<'a>(frame: &'a ffmpeg::frame::Audio, channels: usize) -> Result<&'a [i16]> {
+fn pcm(frame: &ffmpeg::frame::Audio, channels: usize) -> Result<&[i16]> {
     // SAFETY: `frame` is alive and constrained to packed s16 by this module.
     let raw = unsafe { &*frame.as_ptr() };
     anyhow::ensure!(
@@ -145,12 +130,11 @@ impl PcmSink {
 
     fn frame(&mut self, frame: &mut ffmpeg::frame::Audio) -> Result<bool> {
         let mut skip = 0usize;
-        if let Some(time_us) = frame_time_us(frame, self.time_base) {
-            if time_us < self.target_us {
+        if let Some(time_us) = frame_time_us(frame, self.time_base)
+            && time_us < self.target_us {
                 skip = (((self.target_us - time_us) as f64 * f64::from(self.rate)) / 1_000_000.)
                     .round() as usize;
             }
-        }
         if self.resampler.is_none() {
             anyhow::ensure!(
                 frame.format() != ffmpeg::format::Sample::None,
@@ -216,13 +200,9 @@ pub fn decode(
     anyhow::ensure!(offset_ms <= 24 * 60 * 60 * 1000, "Invalid PCM start offset");
     // A null function pointer is not callable; callers may pass it when they
     // never cancel, so normalise it to the no-op poll.
-    let cancel = if (cancel as usize) == 0 {
-        never_cancel
-    } else {
-        cancel
-    };
+    let cancel = cancel_or_never(cancel);
     let mut input = crate::decode::open_input(path, cancel, user)?;
-    let target_us = start_time(&input).saturating_add(
+    let target_us = input_start(&input).saturating_add(
         i64::try_from(offset_ms)
             .unwrap_or(i64::MAX)
             .saturating_mul(1_000),
@@ -263,18 +243,11 @@ pub fn decode(
     let mut drain = |decoder: &mut ffmpeg::decoder::Opened| -> Result<bool> {
         let mut frame = ffmpeg::frame::Audio::empty();
         loop {
-            if unsafe { cancel(user) != 0 } {
+            if stopped(cancel, user) {
                 return Ok(false);
             }
-            match decoder.receive_frame(&mut frame) {
-                Err(ffmpeg::Error::Eof) => return Ok(true),
-                Err(ffmpeg::Error::Other { errno }) if errno == ffmpeg::error::EAGAIN => {
-                    return Ok(true);
-                }
-                Err(error) => {
-                    return Err(anyhow::Error::from(error).context("Receive decoded frame"));
-                }
-                Ok(()) => {}
+            if !receive(decoder, &mut frame)? {
+                return Ok(true);
             }
             if !sink.frame(&mut frame)? {
                 return Ok(false);
@@ -282,15 +255,12 @@ pub fn decode(
         }
     };
     loop {
-        if unsafe { cancel(user) != 0 } {
+        if stopped(cancel, user) {
             return Ok(());
         }
-        let mut packet = ffmpeg::Packet::empty();
-        match packet.read(&mut input) {
-            Err(ffmpeg::Error::Eof) => break,
-            Err(error) => return Err(anyhow::Error::from(error).context("Read packet")),
-            Ok(()) => {}
-        }
+        let Some(packet) = read_packet(&mut input)? else {
+            break;
+        };
         if packet.stream() != index {
             continue;
         }
@@ -307,19 +277,6 @@ pub fn decode(
     }
     sink.flush()?;
     Ok(())
-}
-
-fn sibling_temporary(output: &Path) -> PathBuf {
-    static COUNTER: AtomicU64 = AtomicU64::new(0);
-    let name = output
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or("audio");
-    output.with_file_name(format!(
-        ".{name}.{}.{}.part",
-        std::process::id(),
-        COUNTER.fetch_add(1, Ordering::Relaxed)
-    ))
 }
 
 struct OpusSink {
@@ -403,12 +360,11 @@ impl OpusSink {
         resampler: Option<&mut Resampler>,
     ) -> Result<bool> {
         let mut skip = 0usize;
-        if let Some(time_us) = frame_time_us(frame, self.time_base) {
-            if time_us < self.target_us {
+        if let Some(time_us) = frame_time_us(frame, self.time_base)
+            && time_us < self.target_us {
                 skip = (((self.target_us - time_us) as f64 * f64::from(OPUS_RATE)) / 1_000_000.)
                     .round() as usize;
             }
-        }
         let room = self
             .limit
             .map(|limit| limit.saturating_sub(self.emitted + self.buffer.len() / self.channels))
@@ -453,7 +409,7 @@ fn encode_into(
     user: *mut c_void,
 ) -> Result<bool> {
     let mut input_context = crate::decode::open_input(input, cancel, user)?;
-    let target_us = start_time(&input_context).saturating_add(
+    let target_us = input_start(&input_context).saturating_add(
         i64::try_from(start_ms)
             .unwrap_or(i64::MAX)
             .saturating_mul(1_000),
@@ -503,7 +459,6 @@ fn encode_into(
     let encoder = encoder.open().context("Open Opus encoder")?;
     output_stream.set_parameters(&encoder);
     let stream_index = output_stream.index();
-    drop(output_stream);
     let frame_size = encoder.frame_size() as usize;
     anyhow::ensure!(frame_size > 0, "Opus encoder frame size unavailable");
     output_context.write_header().context("Write Ogg header")?;
@@ -531,18 +486,11 @@ fn encode_into(
     let mut drain = |decoder: &mut ffmpeg::decoder::audio::Audio| -> Result<bool> {
         let mut frame = ffmpeg::frame::Audio::empty();
         loop {
-            if unsafe { cancel(user) != 0 } {
+            if stopped(cancel, user) {
                 return Ok(false);
             }
-            match decoder.receive_frame(&mut frame) {
-                Err(ffmpeg::Error::Eof) => return Ok(true),
-                Err(ffmpeg::Error::Other { errno }) if errno == ffmpeg::error::EAGAIN => {
-                    return Ok(true);
-                }
-                Err(error) => {
-                    return Err(anyhow::Error::from(error).context("Receive decoded frame"));
-                }
-                Ok(()) => {}
+            if !receive(decoder, &mut frame)? {
+                return Ok(true);
             }
             if resampler.is_none() {
                 anyhow::ensure!(
@@ -565,15 +513,12 @@ fn encode_into(
     };
     let mut limit_reached = false;
     loop {
-        if unsafe { cancel(user) != 0 } {
+        if stopped(cancel, user) {
             return Ok(false);
         }
-        let mut packet = ffmpeg::Packet::empty();
-        match packet.read(&mut input_context) {
-            Err(ffmpeg::Error::Eof) => break,
-            Err(error) => return Err(anyhow::Error::from(error).context("Read packet")),
-            Ok(()) => {}
-        }
+        let Some(packet) = read_packet(&mut input_context)? else {
+            break;
+        };
         if packet.stream() != index {
             continue;
         }
@@ -581,7 +526,7 @@ fn encode_into(
             .send_packet(&packet)
             .context("Send decoder packet")?;
         if !drain(&mut decoder)? {
-            if unsafe { cancel(user) != 0 } {
+            if stopped(cancel, user) {
                 return Ok(false);
             }
             limit_reached = true;
@@ -591,14 +536,14 @@ fn encode_into(
     if !limit_reached {
         decoder.send_eof().context("Finish decoder")?;
         if !drain(&mut decoder)? {
-            if unsafe { cancel(user) != 0 } {
+            if stopped(cancel, user) {
                 return Ok(false);
             }
             limit_reached = true;
         }
     }
-    if !limit_reached {
-        if let Some(resampler) = &mut resampler {
+    if !limit_reached
+        && let Some(resampler) = &mut resampler {
             for _ in 0..4096 {
                 let mut output = ffmpeg::frame::Audio::new(PCM, 4096, layout);
                 output.set_rate(OPUS_RATE);
@@ -617,7 +562,6 @@ fn encode_into(
                 }
             }
         }
-    }
     sink.finish()?;
     Ok(true)
 }
@@ -649,82 +593,26 @@ pub fn encode(
         start_ms <= 24 * 60 * 60 * 1000 && duration_ms <= 24 * 60 * 60 * 1000,
         "Invalid audio range"
     );
-    if let (Ok(source), Ok(target)) = (fs::canonicalize(input), fs::canonicalize(output)) {
-        anyhow::ensure!(source != target, "Input and output must differ");
-    }
-    let cancel = if (cancel as usize) == 0 {
-        never_cancel
-    } else {
-        cancel
-    };
-    let temporary = sibling_temporary(output);
-    let completed = encode_into(
-        input,
-        &temporary,
-        bitrate_kbps,
-        start_ms,
-        duration_ms,
-        cancel,
-        user,
-    );
-    let completed = match completed {
-        Ok(value) => value,
-        Err(error) => {
-            let _ = fs::remove_file(&temporary);
-            return Err(error);
-        }
-    };
-    if !completed {
-        let _ = fs::remove_file(&temporary);
-        return Ok(());
-    }
-    fs::rename(&temporary, output).with_context(|| {
-        format!(
-            "Publish encoded audio {} -> {}",
-            temporary.display(),
-            output.display()
+    distinct(input, output)?;
+    let cancel = cancel_or_never(cancel);
+    publish(output, cancel, user, |temporary| {
+        encode_into(
+            input,
+            temporary,
+            bitrate_kbps,
+            start_ms,
+            duration_ms,
+            cancel,
+            user,
         )
-    })?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(output, fs::Permissions::from_mode(0o600))
-            .context("Restrict encoded audio permissions")?;
-    }
-    Ok(())
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Mutex;
-
-    /// Minimal unique scratch directory; `TMPDIR` points at the build scratch
-    /// directory on this machine, and the guard removes it after the test.
-    struct Scratch(PathBuf);
-
-    impl Scratch {
-        fn new() -> Self {
-            static COUNTER: AtomicU64 = AtomicU64::new(0);
-            let path = std::env::temp_dir().join(format!(
-                "sion-audio-test-{}-{}",
-                std::process::id(),
-                COUNTER.fetch_add(1, Ordering::Relaxed)
-            ));
-            fs::create_dir_all(&path).unwrap();
-            Self(path)
-        }
-
-        fn path(&self) -> &Path {
-            &self.0
-        }
-    }
-
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
+    use std::fs;
+    use crate::shared::testing::{Scratch, collect};
 
     fn wav(path: &Path, rate: u32, channels: u16, seconds: f64, sample: impl Fn(f64) -> Vec<f64>) {
         let frames = (f64::from(rate) * seconds).round() as usize;
@@ -768,7 +656,7 @@ mod tests {
     }
 
     fn decode_all(path: &Path, max_ms: u32, channels: u32, rate: u32) -> Vec<i16> {
-        let samples = Mutex::new(Vec::new());
+        let mut samples = Vec::<i16>::new();
         decode(
             path,
             0,
@@ -777,18 +665,10 @@ mod tests {
             rate,
             collect,
             never_cancel,
-            (&samples as *const Mutex<Vec<i16>>).cast_mut().cast(),
+            (&raw mut samples).cast(),
         )
         .unwrap();
-        samples.into_inner().unwrap()
-    }
-
-    unsafe extern "C" fn collect(user: *mut c_void, frame: *const AudioFrame) -> i32 {
-        let samples = unsafe { &*(user.cast::<Mutex<Vec<i16>>>()) };
-        let frame = unsafe { &*frame };
-        let data = unsafe { std::slice::from_raw_parts(frame.data, frame.samples) };
-        samples.lock().unwrap().extend_from_slice(data);
-        1
+        samples
     }
 
     fn encode_file(input: &Path, output: &Path, start_ms: u64, duration_ms: u64) {

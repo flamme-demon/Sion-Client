@@ -1,11 +1,11 @@
-//! Règles pures de réception des caméras distantes.
+//! Pure rules for receiving the remote cameras.
 //!
-//! Une caméra distante est identifiée par sa clé `camera:<identité>` **et**
-//! par le SID de sa piste courante. Le SID est indispensable : après un
-//! remplacement de piste (mute/unmute, republication LiveKit, réabonnement),
-//! un `TrackUnsubscribed` ou un `TrackMuted` tardif porte l'ancien SID et ne
-//! doit ni retirer la nouvelle image, ni rouvrir une tuile masquée. Ce module
-//! ne connaît ni LiveKit ni GPUI : `voice.rs` exécute, l'UI lit `is_active`.
+//! A remote camera is identified by its key `camera:<identity>` **and** by the
+//! SID of its current track. The SID is essential: after a track was replaced
+//! (mute/unmute, LiveKit republication, new subscription), a late
+//! `TrackUnsubscribed` or `TrackMuted` carries the old SID and must neither
+//! remove the new picture nor reopen a hidden tile. This module knows neither
+//! LiveKit nor GPUI: `voice.rs` executes, the UI reads `is_active`.
 use std::collections::HashMap;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -14,14 +14,15 @@ struct CameraTrack {
     active: bool,
 }
 
-/// Ce que le moteur doit faire de la surface après un événement.
+/// What the engine must do with the surface after an event.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CameraUpdate {
-    /// Rien ne change (événement idempotent ou SID périmé).
+    /// Nothing changes (idempotent event or stale SID).
     None,
-    /// La caméra redevient visible : le prochain frame courant peut être peint.
+    /// The camera becomes visible again: the next current frame can be painted.
     Show,
-    /// La caméra ne doit plus être peinte : image, mailbox et PiP sont retirés.
+    /// The camera must no longer be painted: picture, mailbox and PiP are
+    /// removed.
     Hide,
 }
 
@@ -31,9 +32,9 @@ pub struct CameraTracks {
 }
 
 impl CameraTracks {
-    /// Abonnement (ou réabonnement) d'une caméra. `active` reflète l'état mute
-    /// initial de la publication : une caméra déjà coupée n'affiche rien et
-    /// ne démarre pas de pompe tant qu'aucun `TrackUnmuted` n'est arrivé.
+    /// Subscription (or new subscription) to a camera. `active` reflects the
+    /// initial mute state of the publication: a camera already off shows
+    /// nothing and starts no pump until a `TrackUnmuted` arrives.
     pub fn subscribed(&mut self, key: &str, sid: &str, active: bool) -> CameraUpdate {
         match self.tracks.get(key) {
             Some(track) if track.sid == sid => {
@@ -84,7 +85,7 @@ impl CameraTracks {
         }
     }
 
-    /// Coupure annoncée pour ce SID. Un mute d'une piste remplacée est ignoré.
+    /// Mute announced for this SID. A mute of a replaced track is ignored.
     pub fn muted(&mut self, key: &str, sid: &str) -> CameraUpdate {
         match self.tracks.get_mut(key) {
             Some(track) if track.sid == sid && track.active => {
@@ -95,8 +96,8 @@ impl CameraTracks {
         }
     }
 
-    /// Démutage de ce SID. Un démutage d'une piste remplacée est ignoré : il
-    /// ne doit pas réafficher la nouvelle caméra sans frame courante.
+    /// Unmute of this SID. An unmute of a replaced track is ignored: it must
+    /// not show the new camera again without a current frame.
     pub fn unmuted(&mut self, key: &str, sid: &str) -> CameraUpdate {
         match self.tracks.get_mut(key) {
             Some(track) if track.sid == sid && !track.active => {
@@ -107,9 +108,9 @@ impl CameraTracks {
         }
     }
 
-    /// Désabonnement de ce SID. Retourne `Hide` seulement si la piste retirée
-    /// était la piste courante et visible ; un désabonnement tardif de
-    /// l'ancienne piste ne touche pas la nouvelle.
+    /// End of the subscription to this SID. Returns `Hide` only when the
+    /// removed track was the current and visible one; a late end of
+    /// subscription of the old track does not touch the new one.
     pub fn unsubscribed(&mut self, key: &str, sid: &str) -> CameraUpdate {
         match self.tracks.get(key) {
             Some(track) if track.sid == sid => {
@@ -125,32 +126,19 @@ impl CameraTracks {
         }
     }
 
-    /// LiveKit a republié la piste avec un nouveau SID après une reconnexion.
-    /// Seule la piste courante est mise à jour ; l'ancien SID devient périmé.
-    #[allow(dead_code)] // Règle pure testée ; le republish local passe par `Camera.sid`.
-    pub fn republished(&mut self, key: &str, previous_sid: &str, new_sid: &str) -> bool {
-        match self.tracks.get_mut(key) {
-            Some(track) if track.sid == previous_sid => {
-                track.sid = new_sid.to_owned();
-                true
-            }
-            _ => false,
-        }
-    }
-
-    /// Fin de session : aucune caméra ne survit au départ.
+    /// End of the session: no camera survives the departure.
     pub fn forget_all(&mut self) {
         self.tracks.clear();
     }
 
-    /// Pair déconnecté : oublie sa caméra, même masquée.
+    /// Peer disconnected: forget their camera, even when hidden.
     pub fn forget(&mut self, key: &str) -> bool {
         self.tracks.remove(key).is_some()
     }
 
-    /// Vrai si une frame de cette caméra peut encore être peinte : la piste
-    /// courante est abonnée et non coupée. Une frame restée dans la mailbox ou
-    /// en transit sur l'UI/PiP au moment du mute est ainsi rejetée.
+    /// True when a frame of this camera can still be painted: the current track
+    /// is subscribed and not muted. A frame left in the mailbox or in transit
+    /// to the UI/PiP at the time of the mute is thus rejected.
     pub fn is_active(&self, key: &str) -> bool {
         self.tracks.get(key).is_some_and(|track| track.active)
     }
@@ -160,8 +148,8 @@ impl CameraTracks {
         self.tracks.get(key).map(|track| track.sid.as_str())
     }
 
-    /// Fixture graphique uniquement : installe un SID et son état mute sans
-    /// passer par un transport LiveKit (aucun compte ni appel réel).
+    /// Graphical fixture only: installs a SID and its mute state without going
+    /// through a LiveKit transport (no account or real call).
     #[cfg(debug_assertions)]
     pub fn preview_set(&mut self, key: &str, sid: &str, active: bool) {
         self.tracks.insert(
@@ -197,7 +185,7 @@ mod tests {
     fn un_mute_tardif_d_une_ancienne_piste_ne_masque_pas_la_nouvelle() {
         let mut tracks = CameraTracks::default();
         assert_eq!(tracks.subscribed(KEY, "sid-1", true), CameraUpdate::Show);
-        // Remplacement de piste : le nouveau SID devient le courant.
+        // Replaced track: the new SID becomes the current one.
         assert_eq!(tracks.subscribed(KEY, "sid-2", true), CameraUpdate::Show);
         assert_eq!(tracks.current_sid(KEY), Some("sid-2"));
         assert_eq!(
@@ -254,21 +242,6 @@ mod tests {
             CameraUpdate::None,
             "un second retrait est idempotent"
         );
-    }
-
-    #[test]
-    fn une_republication_remplace_le_sid_sans_rouvrir_une_camera_coupee() {
-        let mut tracks = CameraTracks::default();
-        tracks.subscribed(KEY, "sid-1", false);
-        assert!(tracks.republished(KEY, "sid-1", "sid-2"));
-        assert_eq!(tracks.current_sid(KEY), Some("sid-2"));
-        // L'ancien mute/unsubscribe est désormais périmé.
-        assert_eq!(tracks.muted(KEY, "sid-1"), CameraUpdate::None);
-        assert_eq!(tracks.unsubscribed(KEY, "sid-1"), CameraUpdate::None);
-        // La piste republiée reste coupée tant qu'aucun démutage courant.
-        assert!(!tracks.is_active(KEY));
-        assert_eq!(tracks.unmuted(KEY, "sid-2"), CameraUpdate::Show);
-        assert!(!tracks.republished(KEY, "sid-1", "sid-3"));
     }
 
     #[test]

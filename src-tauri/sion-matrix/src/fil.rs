@@ -1,11 +1,10 @@
-//! Fils de messages : un abonnement au cache d'événements de matrix-sdk par
-//! salon, traduit en `ChatMessage` par le port pur (`messages.rs`).
+//! Message threads: one subscription to the matrix-sdk event cache per room,
+//! turned into `ChatMessage` by the pure part (`messages.rs`).
 //!
-//! Le cache d'événements garde le fil en SQLite d'un lancement à l'autre et
-//! re-déchiffre lui-même (« R2D2 ») un message dont la clé arrive en retard —
-//! par to-device ou par la sauvegarde : sa mise à jour déclenche ici une
-//! nouvelle publication. Les messages de TOUS les salons sont publiés,
-//! comme le moteur JS : l'interface en tire les badges de non-lus.
+//! The event cache keeps the thread in SQLite between starts and decrypts again
+//! by itself ("R2D2") a message whose key arrives late, by to-device or from
+//! the backup: its update triggers a new publication here. The messages of ALL
+//! rooms are published: the interface derives the unread badges from them.
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
@@ -75,30 +74,30 @@ impl CacheProfils {
     fn vider(&self) { self.salons.lock().unwrap().clear(); }
 }
 
-/// Au-delà, on ne pagine plus (`MAX_HISTORY_PER_ROOM` du moteur JS).
+/// Beyond this, no more pages are loaded.
 pub(crate) const MAX_HISTORIQUE: usize = 300;
-/// Chaque remontée ajoute ~30 messages affichables (`MESSAGES_PER_CALL`)…
+/// Each step back adds ~30 displayable messages…
 const MESSAGES_PAR_CRAN: usize = 30;
-/// …par pages courtes de 30 événements…
+/// …in short pages of 30 events…
 const TAILLE_PAGE: u16 = 30;
-/// …et au plus 50 pages : un salon vocal peut empiler des milliers
-/// d'événements de signalisation entre deux messages (`MAX_ITERATIONS`).
+/// …and at most 50 pages: a voice room can pile up thousands of signalling
+/// events between two messages.
 const PAGES_MAX: usize = 50;
 
-/// Les messages d'un salon, tels que publiés à l'interface.
+/// The messages of a room, as published to the interface.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FilSalon {
     pub salon: String,
     pub messages: Vec<Message>,
-    /// Reste-t-il de l'historique à charger (`roomHasMore`) ?
+    /// Is there more history to load?
     pub a_plus: bool,
-    /// Identifiants des messages épinglés (`getPinnedEventIds`). Un
-    /// changement d'épinglage arrive par le fil, qui est alors republié.
+    /// Identifiers of the pinned messages. A change of pinning arrives through
+    /// the thread, which is then published again.
     pub epingles: Vec<String>,
 }
 
-/// Un membre tel que l'interface l'affiche (nom et avatar du salon).
+/// A member as displayed by the interface (name and avatar in the room).
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Personne {
     pub id: String,
@@ -107,15 +106,15 @@ pub struct Personne {
     pub avatar: Option<String>,
 }
 
-/// « Vu par » d'un salon : pour chaque message affiché, les membres dont la
-/// lecture s'arrête là (voir `lectures::placer`).
+/// "Seen by" of a room: for each displayed message, the members whose reading
+/// stops there (see `lectures::placer`).
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct LecturesSalon {
     pub salon: String,
     pub lectures: BTreeMap<String, Vec<Personne>>,
 }
 
-/// Qui est en train d'écrire dans un salon (moi et les ignorés exceptés).
+/// Who is typing in a room (except this account and the ignored ones).
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Frappe {
     pub salon: String,
@@ -133,16 +132,15 @@ pub(crate) struct Fils {
     diffusion_frappes: broadcast::Sender<Frappe>,
 }
 
-/// Un événement du cache, en entrée du port pur. Un échec de déchiffrement
-/// devient un `m.room.message` en échec, comme le présente matrix-js-sdk.
+/// An event of the cache, as input of the pure part. A decryption failure
+/// becomes a failed `m.room.message`.
 pub(crate) fn brut(ev: &TimelineEvent) -> Option<EvenementBrut> {
     let json: Value = serde_json::from_str(ev.raw().json().get()).ok()?;
     Some(depuis_json(&json, matches!(ev.kind, TimelineEventKind::UnableToDecrypt { .. })))
 }
 
-/// L'édition groupée par le serveur (`unsigned.m.relations.m.replace`) est
-/// lue comme un événement à part ; matrix-sdk l'a déjà déchiffrée s'il le
-/// pouvait.
+/// The edit bundled by the server (`unsigned.m.relations.m.replace`) is read as
+/// a separate event; matrix-sdk already decrypted it when it could.
 fn depuis_json(json: &Value, echec: bool) -> EvenementBrut {
     let chaine = |cle: &str| json.get(cle).and_then(Value::as_str).unwrap_or("").to_owned();
     EvenementBrut {
@@ -275,8 +273,8 @@ impl Fils {
         self.profils.lire(salon.room_id().as_str(), profils(salon, &self.medias)).await.unwrap_or_else(|_| Arc::default())
     }
 
-    /// Les messages affichables ; ceux des utilisateurs ignorés sont écartés
-    /// (le cache peut encore en contenir, reçus avant qu'on les ignore).
+    /// The displayable messages; those of ignored accounts are dropped (the
+    /// cache may still hold some, received before they were ignored).
     async fn construire(&self, salon: &Room, evenements: &[TimelineEvent]) -> Vec<Message> {
         if evenements.is_empty() { return Vec::new(); }
         let membres = self.profils_du_salon(salon).await;
@@ -287,7 +285,8 @@ impl Fils {
         messages::extraire(&bruts, &Contexte { profil: &profil, url: &url })
     }
 
-    /// Reconstruit et publie les messages d'un salon, s'ils ont changé.
+    /// Builds the messages of a room again and publishes them when they
+    /// changed.
     async fn publier(&self, salon: &Room, evenements: &[TimelineEvent], a_plus: Option<bool>) {
         let messages = self.construire(salon, evenements).await;
         let id = salon.room_id().to_string();
@@ -309,8 +308,8 @@ impl Fils {
         let _ = self.diffusion.send(fil);
     }
 
-    /// Suit un salon jusqu'à ce que la tâche soit arrêtée : son fil, ses
-    /// accusés de lecture, qui y écrit, et la liste des ignorés.
+    /// Follows a room until the task is stopped: its thread, its read receipts,
+    /// who is typing, and the ignore list.
     pub async fn suivre(self, salon: Room) {
         let (cache, _poignees) = match cache_du_salon(&salon).await {
             Ok(c) => c,
@@ -347,7 +346,7 @@ impl Fils {
                     },
                     Ok(RoomEventCacheUpdate::AddReadReceiptEvent { .. }) => Quoi::Lectures,
                     Ok(_) => Quoi::Rien,
-                    // En retard sur les mises à jour : on relit simplement tout.
+                    // Behind on the updates: simply read everything again.
                     Err(RecvError::Lagged(_)) => {
                         self.profils.oublier(salon.room_id().as_str());
                         Quoi::Fil
@@ -362,9 +361,9 @@ impl Fils {
                     }
                     Quoi::Rien
                 },
-                // Un utilisateur ignoré (ou qui ne l'est plus) : ses messages
-                // disparaissent (ou reviennent) ; matrix-sdk vide aussi son cache
-                // d'événements, qui revient ici vide (voir plus bas).
+                // An account ignored (or no longer): its messages disappear (or
+                // come back); matrix-sdk also empties its event cache, which
+                // comes back empty here (see below).
                 Some(_) = liste_ignores.next() => Quoi::Fil,
             };
             // A sync/pagination batch can queue thousands of receipt/member
@@ -402,11 +401,11 @@ impl Fils {
                     let Ok(mut evenements) = cache.events().await else { continue };
                     let deja = self.nombre_de_messages(salon.room_id().as_str());
                     if evenements.is_empty() && deja > 0 {
-                        // Cache vidé par matrix-sdk (liste des ignorés changée,
-                        // ici ou sur un autre appareil) : le fil est rechargé
-                        // AVANT d'être republié, sans quoi l'interface verrait
-                        // le salon se vider puis ses messages revenir comme
-                        // nouveaux (et sonner).
+                        // Cache emptied by matrix-sdk (ignore list changed,
+                        // here or on another device): the thread is loaded
+                        // again BEFORE being published, or the interface would
+                        // see the room empty itself and its messages come back
+                        // as new ones (and ring).
                         match self.recharger(&salon, &cache, deja).await {
                             Some(e) => evenements = e,
                             None => continue,
@@ -419,8 +418,8 @@ impl Fils {
         }
     }
 
-    /// Recharge un fil vidé jusqu'à `cible` messages affichables (ou le début
-    /// du salon), sans rien publier en route.
+    /// Loads an emptied thread again up to `cible` displayable messages (or the
+    /// start of the room), without publishing anything on the way.
     async fn recharger(&self, salon: &Room, cache: &RoomEventCache, cible: usize) -> Option<Vec<TimelineEvent>> {
         log::info!("[Sion][matrix] fil de {} vidé par le cache : rechargement", salon.room_id());
         for _ in 0..PAGES_MAX {
@@ -439,7 +438,7 @@ impl Fils {
         cache.events().await.ok()
     }
 
-    /// « Vu par » du salon, republié s'il a changé.
+    /// "Seen by" of the room, published again when it changed.
     async fn publier_lectures(&self, salon: &Room, evenements: &[TimelineEvent]) {
         let id = salon.room_id().to_string();
         let affiches: Vec<String> = match self.instantane.lock().unwrap().get(&id) {
@@ -517,10 +516,9 @@ impl Fils {
         let _ = self.diffusion_frappes.send(Frappe { salon: salon.room_id().to_string(), personnes });
     }
 
-    /// Remonte l'historique comme `loadRoomHistory` : ~30 messages
-    /// affichables de plus, par pages de 30 événements, au plus 50 pages,
-    /// jusqu'à 300 messages chargés. Envoie aussi l'accusé de lecture, comme
-    /// le JS à l'ouverture d'un salon. Renvoie « il en reste ».
+    /// Loads older messages: ~30 more displayable ones, in pages of 30 events,
+    /// at most 50 pages, up to 300 loaded messages. Also sends the read
+    /// receipt. Returns whether some remain.
     pub async fn charger_historique(&self, salon: &Room) -> Resultat<bool> {
         let id = salon.room_id().to_string();
         if self.nombre_de_messages(&id) >= MAX_HISTORIQUE {
@@ -552,9 +550,9 @@ impl Fils {
     }
 }
 
-/// Vue du cache d'événements sur un salon. matrix-sdk 0.20 a retiré
-/// `Room::event_cache` : le cache du client est toujours actif, et le
-/// re-déchiffreur démarre de lui-même après l'authentification.
+/// View of the event cache on a room. matrix-sdk 0.20 removed
+/// `Room::event_cache`: the cache of the client is always active, and
+/// decryption retries start by themselves after authentication.
 pub(crate) async fn cache_du_salon(
     salon: &Room,
 ) -> Resultat<(RoomEventCache, std::sync::Arc<matrix_sdk::event_cache::EventCacheDropHandles>)> {
@@ -565,9 +563,9 @@ pub(crate) async fn cache_du_salon(
     cache.room(salon.room_id()).await.map_err(|e| Erreur::Autre(e.to_string()))
 }
 
-/// Racine du fil où doit aller une réponse à `cible` (voir
-/// `messages::racine_de_reponse`). Hors du cache, l'événement visé est lu
-/// seul : son propre fil se voit, pas les réponses qu'il aurait reçues.
+/// Root of the thread a reply to `cible` must go to (see
+/// `messages::racine_de_reponse`). Outside the cache, the event is read alone:
+/// its own thread is visible, not the replies it may have received.
 pub(crate) async fn racine_de_reponse(salon: &Room, cible: &EventId) -> Option<String> {
     if let Ok((cache, _poignees)) = cache_du_salon(salon).await {
         if let Ok(evenements) = cache.events().await {
@@ -581,8 +579,8 @@ pub(crate) async fn racine_de_reponse(salon: &Room, cible: &EventId) -> Option<S
     messages::racine_de_reponse(&[brut(&ev)?], cible.as_str())
 }
 
-/// Message que cite en repli un envoi au fil `racine` : sa dernière réponse
-/// dans le cache du salon, sinon la racine elle-même (nouveau fil).
+/// Message quoted as a fallback by a message sent to the thread `racine`: its
+/// last reply in the cache of the room, else the root itself (new thread).
 pub(crate) async fn cible_de_repli(salon: &Room, racine: &str) -> String {
     if let Ok((cache, _poignees)) = cache_du_salon(salon).await {
         if let Ok(evenements) = cache.events().await {
@@ -595,7 +593,7 @@ pub(crate) async fn cible_de_repli(salon: &Room, racine: &str) -> String {
     racine.to_owned()
 }
 
-/// Utilisateurs ignorés du compte (`m.ignored_user_list`).
+/// Accounts ignored by this one (`m.ignored_user_list`).
 fn ignores(salon: &Room) -> HashSet<String> {
     salon.client().subscribe_to_ignore_user_list_changes().get().iter().map(ToString::to_string).collect()
 }
@@ -606,7 +604,7 @@ fn personne(profils: &HashMap<String, (Option<String>, Option<String>)>, id: &st
     Personne { id: id.to_owned(), nom, avatar }
 }
 
-/// Nom affiché et avatar (URL `sion-media`) de chaque membre.
+/// Display name and avatar (`sion-media` URL) of each member.
 async fn profils(salon: &Room, medias: &Medias) -> matrix_sdk::Result<Profils> {
     let tous = salon.members_no_sync(RoomMemberships::all()).await?;
     let mut noms = membres::noms_du_salon(&tous);
@@ -621,9 +619,9 @@ async fn profils(salon: &Room, medias: &Medias) -> matrix_sdk::Result<Profils> {
 }
 
 impl Fils {
-    /// Un message précis, même hors du fil chargé — demandé au serveur et
-    /// déchiffré s'il le faut : l'aperçu d'un épinglé ou d'une réponse trop
-    /// ancienne pour être atteinte en remontant (plafond de `MAX_HISTORIQUE`).
+    /// One message, even outside the loaded thread, asked to the server and
+    /// decrypted when needed: the preview of a pinned message or of a reply too
+    /// old to be reached by loading older pages (limit of `MAX_HISTORIQUE`).
     pub async fn message(&self, salon: &Room, id: &EventId) -> Option<Message> {
         let ev = match salon.load_or_fetch_event(id, None).await {
             Ok(ev) => ev,
@@ -641,9 +639,9 @@ impl Fils {
             .find(|m| m.event_id == id.as_str())
     }
 
-    /// Résumés des épinglés, du plus récent au plus ancien. Un épinglé hors
-    /// du fil chargé est lu dans le cache ou demandé au serveur ; illisible
-    /// ou supprimé, il est omis sans faire échouer la liste.
+    /// Summaries of the pinned messages, newest first. A pinned message outside
+    /// the loaded thread is read from the cache or asked to the server;
+    /// unreadable or deleted, it is left out without failing the list.
     pub async fn epingles(&self, salon: &Room) -> Vec<ResumeEpingle> {
         let ids = salon.pinned_event_ids().unwrap_or_default();
         if ids.is_empty() {
@@ -677,7 +675,7 @@ impl Fils {
     }
 }
 
-/// Accusé de lecture sur le dernier événement du fil (`markRoomAsRead`).
+/// Read receipt on the last event of the thread.
 pub(crate) async fn marquer_lu(salon: &Room) {
     let Ok((cache, _)) = cache_du_salon(salon).await else { return };
     let Ok(evenements) = cache.events().await else { return };

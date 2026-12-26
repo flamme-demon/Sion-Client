@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-// Le magasin de l'appli lit localStorage dès son chargement : remplacé avant
-// tout import (vi.hoisted passe avant eux).
+// The store of the app reads localStorage as soon as it loads: replaced before
+// any import (vi.hoisted runs before them).
 vi.hoisted(() => {
   const donnees: Record<string, string> = {};
   Object.defineProperty(globalThis, "localStorage", {
@@ -33,7 +33,7 @@ const SALON = "!vocal:hs";
 const niveaux: Record<string, number> = { "@modo:hs": 50, "@moi:hs": 0, "@narkow:hs": 0 };
 const ctx = (asynchrone = false): ContexteSion => ({
   moi: () => "@moi:hs",
-  // Le moteur Rust répond de façon asynchrone (détails du salon rechargés).
+  // The core answers asynchronously (details of the room loaded again).
   niveau: (_s, u) => (asynchrone ? Promise.resolve(niveaux[u] ?? 0) : (niveaux[u] ?? 0)),
   nom: (_s, u) => (u === "@modo:hs" ? "Modo" : undefined),
 });
@@ -73,7 +73,7 @@ describe("éjection du vocal (com.sion.voice_kick)", () => {
     await traiterEvenementSion(ejection("@moi:hs", "@modo:hs", Date.now() - 120_000), ctx());
     expect(voix.cleanupVoiceOnKick).not.toHaveBeenCalled();
     await traiterEvenementSion(ejection("@moi:hs"), ctx());
-    await traiterEvenementSion(ejection("@moi:hs"), ctx()); // écho local puis serveur
+    await traiterEvenementSion(ejection("@moi:hs"), ctx()); // local echo then server
     expect(voix.cleanupVoiceOnKick).toHaveBeenCalledOnce();
   });
 });

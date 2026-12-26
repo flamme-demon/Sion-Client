@@ -147,7 +147,7 @@ impl Diagnostic {
         let local = regular_files(&self.directory.join("CrashDumps"), "dmp")?;
         #[cfg(target_os = "linux")]
         let system = crate::diagnostic_linux::lister();
-        // Complété plus bas par l'état de la capture système (Linux).
+        // Completed below with the state of the system capture (Linux).
         #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
         let mut state = serde_json::json!({
             "actif": self.expiry(now()) != 0, "expire_a": self.expiry(now()),
@@ -276,7 +276,7 @@ impl Diagnostic {
         #[cfg(target_os = "linux")]
         {
             let diagnostic = Arc::downgrade(self);
-            // Chasse mémoire : profils du tas Rust (voir `jemalloc_heap`).
+            // Memory hunt: profiles of the Rust heap (see `jemalloc_heap`).
             let heap_profiles = std::env::var_os("SION_HEAP_PROFILE")
                 .map(std::path::PathBuf::from)
                 .filter(|dir| std::fs::create_dir_all(dir).is_ok());
@@ -320,9 +320,9 @@ impl Diagnostic {
                             std::thread::sleep(std::time::Duration::from_secs(60));
                             continue;
                         };
-                        // Chasse mémoire : créer `<dossier>/demande` avec un nom
-                        // dedans donne tout de suite un relevé et un profil,
-                        // pour comparer avant et après un geste.
+                        // Memory hunt: creating `<folder>/demande` with a name
+                        // inside gives a report and a profile at once, to
+                        // compare before and after an action.
                         let request = dir.join("demande");
                         for _ in 0..60 {
                             std::thread::sleep(std::time::Duration::from_secs(1));
@@ -355,24 +355,18 @@ struct Logger {
     stderr: env_logger::Logger,
 }
 
-/// Une ligne du pont `log` de libwebrtc (cible exacte `libwebrtc`, posée par
-/// `ensure_log_sink` du vendor) double le relais `sion_gpui::webrtc_log` : on
-/// la laisse à ce dernier. Les cibles `libwebrtc::native::*` sont les
-/// diagnostics Rust du vendor, pas des copies, et restent filtrées normalement.
+/// A line of the `log` bridge of libwebrtc (exact target `libwebrtc`, set by
+/// `ensure_log_sink` of the vendored crate) doubles the `sion_gpui::webrtc_log`
+/// relay: it is left to the latter. The `libwebrtc::native::*` targets are the
+/// Rust diagnostics of the vendored crate, not copies, and stay filtered
+/// normally.
 fn duplicate_webrtc_record(target: &str, relay_active: bool) -> bool {
     relay_active && target == "libwebrtc"
 }
 
-/// Vrai quand `webrtc_log::install()` relaie déjà les messages libwebrtc.
+/// True when `webrtc_log::install()` already relays the libwebrtc messages.
 fn webrtc_relay_active() -> bool {
-    #[cfg(feature = "native-voice")]
-    {
-        crate::webrtc_log::installed()
-    }
-    #[cfg(not(feature = "native-voice"))]
-    {
-        false
-    }
+    crate::webrtc_log::installed()
 }
 
 impl log::Log for Logger {
@@ -519,9 +513,10 @@ mod webrtc_filter_tests {
     #[test]
     fn le_doublon_du_pont_libwebrtc_est_ecarte_quand_le_relais_est_actif() {
         assert!(duplicate_webrtc_record("libwebrtc", true));
-        // Sans relais actif, rien ne justifie de perdre la ligne.
+        // Without an active relay, nothing justifies losing the line.
         assert!(!duplicate_webrtc_record("libwebrtc", false));
-        // Le relais Sion et les diagnostics Rust du vendor ne sont pas des copies.
+        // The Sion relay and the Rust diagnostics of the vendored crate are not
+        // copies.
         assert!(!duplicate_webrtc_record("sion_gpui::webrtc_log", true));
         assert!(!duplicate_webrtc_record(
             "libwebrtc::native::desktop_capturer",

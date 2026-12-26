@@ -10,12 +10,12 @@ license = "MIT OR Apache-2.0"
 
 [dependencies]
 anyhow = "1"
-# Mot de passe gardé le temps de l'assistant d'accueil, effacé ensuite
-# (déjà tiré par les dépendances de chiffrement).
+# Password kept during the welcome assistant, erased afterwards (already pulled
+# in by the encryption dependencies).
 zeroize = "1"
 ab_glyph = "0.2"
-# Presse-papiers image (bouton « Copier l'image », menu contextuel) : GPUI ne
-# publie que du texte sous Linux, arboard sert de repli X11 après wl-clipboard-rs.
+# Picture clipboard ("Copy the picture" button, context menu): GPUI only publishes
+# text on Linux, arboard is the X11 fallback after wl-clipboard-rs.
 arboard = { version = "3", features = ["wayland-data-control"] }
 async-channel = "2"
 base64 = "0.23"
@@ -25,10 +25,9 @@ directories = "6"
 ego-tree = "0.11"
 env_logger = "0.11"
 futures-util = "0.3"
-# Mise à jour en place (updater.rs) : signature minisign des paquets, versions SemVer.
+# In-place update (updater.rs): minisign signature of the packages, SemVer versions.
 minisign-verify = "0.3"
 semver = "1"
-ffmpeg-next = { version = "=9.1.0", default-features = false, features = ["format", "codec", "software-scaling", "software-resampling"], optional = true }
 gpui = { package = "gpui-pre", version = "=0.3.15" }
 gpui_platform = { package = "gpui-pre-platform", version = "=0.3.15", features = ["wayland", "x11", "font-kit"] }
 gpui-component = { version = "=0.12.0", default-features = false, features = ["gpui-pre"] }
@@ -38,23 +37,22 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 keyring = { version = "3", features = ["linux-native-sync-persistent", "windows-native", "apple-native"] }
 log = "0.4"
 libloading = "=0.9.1"
-# Coloration des blocs de code (ui/code_colors.rs) : grammaires de bat, regex en
-# Rust pur. Sans la fonction `syntect` de gpui-component, qui les garde en
-# mémoire jusqu'à la fermeture.
+# Colouring of the code blocks (ui/code_colors.rs): bat grammars, regular
+# expressions in pure Rust. Without the `syntect` feature of gpui-component,
+# which keeps them in memory until the application closes.
 syntect = { version = "5.3", default-features = false, features = ["parsing", "default-syntaxes", "regex-fancy"] }
 two-face = { version = "0.4.5", default-features = false, features = ["syntect-fancy"] }
-# Reprise du profil Tauri : lecture du localStorage WebKitGTK (SQLite) sur une
-# copie. Même version que celle déjà tirée par matrix-sdk-sqlite (Cargo.lock).
+# Tauri profile import: reads the WebKitGTK localStorage (SQLite) from a copy.
+# Same version as the one already pulled in by matrix-sdk-sqlite (Cargo.lock).
 rusqlite = { version = "=0.41.1", default-features = false, features = ["bundled"] }
-# Reprise du profil Tauri : lecture pure Rust du LevelDB WebView2 sur une
-# copie (aucun lien C++, aucun LOCK sur le dossier d'origine).
+# Tauri profile import: reads the WebView2 LevelDB in pure Rust from a copy (no
+# C++ link, no LOCK in the original folder).
 rusty-leveldb = "=4.0.2"
-# Vérification hors ligne de la session déplacée : ouverture du magasin de
-# chiffrement avec sa phrase de passe, sans aucun appel réseau. Même version
-# que sion-matrix.
+# Offline check of the moved session: opens the encryption store with its
+# passphrase, without any network call. Same version as sion-matrix.
 matrix-sdk-sqlite = { version = "=0.20.0", default-features = false, features = ["crypto-store"] }
-# Fermeture explicite des connexions du magasin avant renommage/suppression
-# du dossier (trait `CryptoStore::close`, API de matrix-sdk-sqlite).
+# Explicitly closes the connections of the store before its folder is
+# renamed/deleted (`CryptoStore::close` trait, matrix-sdk-sqlite API).
 matrix-sdk-crypto = { version = "=0.20.0", default-features = false }
 material-colors = "=0.5.0"
 mime_guess = "2"
@@ -74,55 +72,45 @@ svgtypes = "=0.16.2"
 sys-locale = "0.3.2"
 sion-matrix = { path = "../src-tauri/sion-matrix" }
 sion-native-audio = { path = "../src-tauri/native-audio" }
-sion-asr = { path = "../crates/sion-asr", optional = true }
+sion-asr = { path = "../crates/sion-asr" }
 sion-inference = { path = "../crates/sion-inference" }
-sion-camera-effects = { path = "../src-tauri/camera-effects", optional = true }
+sion-camera-effects = { path = "../src-tauri/camera-effects" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "process", "fs", "io-util", "net"] }
 tempfile = "3"
 tiny-skia = "0.12"
 uuid = { version = "1", features = ["v4"] }
 zip = { version = "9.8.2", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
-[features]
-default = ["native-voice", "local-inference"]
-native-voice = ["dep:livekit", "dep:webrtc-sys", "dep:sion-camera-effects"]
-local-inference = ["dep:sion-asr"]
-# Developer-only reproduction of the direct FFmpeg/LiveKit symbol conflict.
-# Normal playback loads sion-video separately; never enable this in a release.
-video-integration-probe = ["dep:ffmpeg-next"]
-
 [dependencies.livekit]
 version = "0.13.0"
 default-features = false
 features = ["tokio", "rustls-tls-webpki-roots", "glib-main-loop"]
-optional = true
 
 [dependencies.webrtc-sys]
 version = "=0.4.0"
 features = ["sion-audio"]
-optional = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
-# Allocateur global sous Linux (voir main.rs) : rend à l'OS les arènes des
-# threads de décodage vidéo que la glibc malloc laisse réservées.
+# Global allocator on Linux (see main.rs): gives back to the system the arenas
+# of the video decoding threads that the glibc malloc keeps reserved.
 tikv-jemallocator = "0.8"
-# Statistiques du `[resources]` et profil du tas à la demande
-# (voir src/jemalloc_heap.rs). Le profilage reste éteint sans
+# Statistics of the `[resources]` lines and heap profile on demand (see
+# src/jemalloc_heap.rs). Profiling stays off without
 # `_RJEM_MALLOC_CONF=prof:true`.
 tikv-jemalloc-sys = { version = "0.8.0", features = ["stats", "profiling"] }
-# Portail xdg ScreenCast : libwebrtc attache la seconde moitié de ses appels
-# D-Bus au contexte GLib global (aucun thread-default pendant les rappels de
-# signal). GPUI n'ayant pas de boucle GTK, on itère ce contexte sur un fil
-# dédié (voir src/portal_glib.rs). Même version que celle de libwebrtc.
+# xdg ScreenCast portal: libwebrtc attaches the second half of its D-Bus calls
+# to the global GLib context (no thread default during the signal callbacks).
+# GPUI has no GTK loop, so this context is iterated on a dedicated thread (see
+# src/portal_glib.rs). Same version as that of libwebrtc.
 glib = "0.21"
 ashpd = { version = "0.13", default-features = false, features = ["async-io", "global_shortcuts"] }
-# async-io, comme ashpd (imposé par GPUI Kit) : avec `tokio`, l'unification
-# des features faisait exiger un runtime Tokio à tout zbus, et la lecture des
-# réglages du portail par gpui-pre-linux paniquait au démarrage.
+# async-io, like ashpd (imposed by GPUI Kit): with `tokio`, the unification of
+# the features made every zbus require a Tokio runtime, and gpui-pre-linux
+# panicked at startup when reading the settings of the portal.
 zbus = { version = "5", default-features = false, features = ["async-io"] }
 wayland-client = { version = "0.31", features = ["system"] }
 wayland-protocols-wlr = { version = "0.3", features = ["client"] }
-# Copie d'image sur Wayland (wlr-data-control) : même crate que Tauri.
+# Picture copy on Wayland (wlr-data-control).
 wl-clipboard-rs = "0.9"
 x11rb = { version = "0.14", features = ["shm", "shape", "randr"] }
 rustix = { version = "1", features = ["shm", "mm", "fs"] }
@@ -130,34 +118,35 @@ rustix = { version = "1", features = ["shm", "mm", "fs"] }
 [target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dev-dependencies]
 # Exercise the exact wgpu used by GPUI in the opt-in staging regression test.
 gpui_wgpu = { package = "gpui-pre-wgpu", version = "=0.3.15" }
-# Même cosmic-text que GPUI (patché) : test du repli de polices.
+# Same cosmic-text as GPUI (patched): test of the font fallback.
 cosmic-text = "=0.19.0"
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging", "Win32_Media_Audio", "Win32_Media_KernelStreaming", "Win32_Media_Multimedia", "Win32_Security", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Threading", "Win32_System_Variant", "Win32_System_SystemInformation", "Win32_System_LibraryLoader", "Win32_System_ProcessStatus", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Power", "Win32_System_RemoteDesktop"] }
-# Fenêtre de Sion masquée sur un autre bureau virtuel (screen_state.rs).
+# Sion window hidden on another virtual desktop (screen_state.rs).
 raw-window-handle = "0.6"
 windows-core = "0.62"
 
 [patch.crates-io]
-# Copie locale de livekit 0.13.0 : unpublish_track doit arrêter le transceiver (fuite d'encodeurs/VRAM au partage d'écran).
+# Local copy of livekit 0.13.0: unpublish_track must stop the transceiver (leak of encoders/VRAM
+# when sharing the screen).
 livekit = { path = "vendor/livekit" }
-# Copies locales 0.4.0 / 0.5.0 : correctifs Sion encore absents de l'amont
-# (sion-audio, ADM, NVDEC, SPS VAAPI, SDP, statistiques, GLib du portail).
+# Local copies 0.4.0 / 0.5.0: Sion fixes still missing upstream (sion-audio,
+# ADM, NVDEC, VAAPI SPS, SDP, statistics, GLib of the portal).
 webrtc-sys = { path = "vendor/webrtc-sys" }
 libwebrtc = { path = "vendor/libwebrtc" }
-# gpui-pre 0.3.15 + gpui-pre-wgpu 0.3.15 depuis crates.io, patchés par
-# vendor-patches/ : réutilisation des tuiles d'atlas pour la vidéo et envois GPU
-# bornés quand la fenêtre ne dessine plus.
+# gpui-pre 0.3.15 + gpui-pre-wgpu 0.3.15 from crates.io, patched by
+# vendor-patches/: atlas tiles reused for video and bounded GPU submissions when
+# the window no longer draws.
 gpui-pre = { path = "vendor/gpui-pre" }
 gpui-pre-wgpu = { path = "vendor/gpui-pre-wgpu" }
-# Les couches de validation Vulkan anciennes retiennent les noms du staging.
+# The old Vulkan validation layers keep the names of the staging buffers.
 wgpu-core = { path = "vendor/wgpu-core" }
-# gpui-pre-linux : coller des fichiers copiés depuis un gestionnaire de fichiers
-# (Wayland et X11 lisent la liste d'URI avant la vignette ou le texte).
+# gpui-pre-linux: pasting files copied from a file manager (Wayland and X11 read
+# the list of URIs before the thumbnail or the text).
 gpui-pre-linux = { path = "vendor/gpui-pre-linux" }
-# cosmic-text : un caractère absent de toutes les polices ne fait plus charger,
-# puis garder, chaque police du système à chaque mise en page.
+# cosmic-text: a character missing from all the fonts no longer loads, then
+# keeps, every font of the system at each layout.
 cosmic-text = { path = "vendor/cosmic-text" }
 
 [profile.dev]
@@ -176,13 +165,13 @@ opt-level = 2
 [profile.dev.package.sion-native-audio]
 opt-level = 3
 
-# Matrix et D-Bus : optimisés pour la taille. Leur code est volumineux (la
-# désérialisation serde est instanciée pour chaque type d'événement) et ne
-# tourne pas en continu : la synchro attend le réseau, le chiffrement lourd est
-# dans vodozemac et ses primitives, qui restent optimisés pour la vitesse.
-# Mesuré le 2026-12-17 : .text de 151,5 à 126,8 Mo, autant de code en moins à
-# charger en mémoire au lancement. Le code générique est compilé dans le crate
-# qui l'instancie : la liste couvre donc aussi sion-matrix.
+# Matrix and D-Bus: optimised for size. Their code is large (the serde
+# deserialisation is instantiated for each event type) and does not run
+# continuously: the synchronisation waits for the network, the heavy encryption
+# is in vodozemac and its primitives, which stay optimised for speed. Measured:
+# .text from 151.5 to 126.8 MB, as much code not loaded into memory at startup.
+# Generic code is compiled in the crate that instantiates it: the list therefore
+# also covers sion-matrix.
 [profile.dev.package.matrix-sdk]
 opt-level = "s"
 
@@ -238,7 +227,7 @@ lto = "thin"
 codegen-units = 8
 strip = "debuginfo"
 
-# Même liste que pour le profil dev, même raison.
+# Same list as for the dev profile, same reason.
 [profile.release.package.matrix-sdk]
 opt-level = "s"
 

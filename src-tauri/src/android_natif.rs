@@ -1,15 +1,14 @@
-//! Initialisations Java d'Android, appelées par `SionNatif.initialiser`
-//! (Kotlin) au tout début de `MainActivity.onCreate`, avant que Tauri ne
-//! démarre quoi que ce soit (docs/plan-android-2.1.md, étapes A0 et A2).
+//! Java initialisations of Android, called by `SionNatif.initialiser` (Kotlin)
+//! at the very start of `MainActivity.onCreate`, before Tauri starts anything.
 //!
-//! - **TLS** : `matrix-sdk` (reqwest 0.13) vérifie les certificats avec le
-//!   magasin du système par `rustls-platform-verifier`, qui passe par un petit
-//!   composant Kotlin (dépendance Gradle `org.rustls:rustls-platform-verifier`)
-//!   et doit être initialisé avant la première requête : sans lui, aucune
-//!   connexion au serveur Matrix n'aboutit.
-//! - **WebRTC** : micro et haut-parleur passent par les classes Java de
-//!   libwebrtc (`libwebrtc.jar`), qui veulent la JavaVM et le Context de
-//!   l'appli.
+//! - **TLS**: `matrix-sdk` (reqwest 0.13) checks certificates with the store of
+//!   the system through `rustls-platform-verifier`, which goes through a small
+//!   Kotlin component (Gradle dependency `org.rustls:rustls-platform-verifier`)
+//!   and must be initialised before the first request: without it, no
+//!   connection to the Matrix server succeeds.
+//! - **WebRTC**: microphone and speaker go through the Java classes of
+//!   libwebrtc (`libwebrtc.jar`), which need the JavaVM and the Context of the
+//!   application.
 
 use std::sync::Mutex;
 static AUDIO_VM: std::sync::OnceLock<jni::JavaVM> = std::sync::OnceLock::new();
@@ -29,19 +28,64 @@ pub(crate) fn verifier_permission_micro() -> Result<(), String> {
     if status == 0 { Ok(()) } else { Err("autorisation du micro refusée".into()) }
 }
 
-use jni::objects::{JClass, JObject};
+use jni::objects::{GlobalRef, JClass, JObject, JString, JValue};
 use jni::JNIEnv;
 
-/// L'initialisation précède le journal de Tauri : ses messages attendent ici
-/// que `journaliser_initialisation` les écrive.
+/// `SionNatif`, kept because `find_class` does not see the application classes
+/// from a native thread.
+static NATIVE_CLASS: std::sync::OnceLock<GlobalRef> = std::sync::OnceLock::new();
+
+/// Calls a static method of `SionNatif` taking the context and two strings.
+fn call_native(method: &str, signature: &str, first: &str, second: &str) -> Result<String, String> {
+    let vm = audio_vm().ok_or("Android bridge unavailable")?;
+    let context = AUDIO_CONTEXT.get().ok_or("Android context unavailable")?;
+    let class: &JClass = NATIVE_CLASS.get().ok_or("Android bridge unavailable")?.as_obj().into();
+    let mut env = vm.attach_current_thread().map_err(|e| e.to_string())?;
+    let mut call = || -> jni::errors::Result<String> {
+        let first = env.new_string(first)?;
+        let second = env.new_string(second)?;
+        let result = env.call_static_method(class, method, signature, &[
+            JValue::Object(context.as_obj()), JValue::Object(&first), JValue::Object(&second),
+        ])?;
+        match result.l() {
+            Ok(text) if !text.is_null() => Ok(env.get_string(&JString::from(text))?.into()),
+            _ => Ok(String::new()),
+        }
+    };
+    let result = call().map_err(|e| format!("{method}: {e}"));
+    if env.exception_check().unwrap_or(false) {
+        // Logs the Java exception, then clears it: this thread goes back to its pool.
+        let _ = env.exception_describe();
+        let _ = env.exception_clear();
+    }
+    result
+}
+
+/// Copies a file to the phone's Downloads folder; returns its content URI.
+pub(crate) fn save_to_downloads(path: &str, name: &str) -> Result<String, String> {
+    call_native(
+        "saveToDownloads",
+        "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
+        path,
+        name,
+    )
+}
+
+/// Opens a content URI or a cached file with its default application.
+pub(crate) fn open_file(source: &str, name: &str) -> Result<(), String> {
+    call_native("openFile", "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;)V", source, name).map(|_| ())
+}
+
+/// The initialisation comes before the log of Tauri: its messages wait here
+/// until `journaliser_initialisation` writes them.
 static RAPPORT: Mutex<Vec<(log::Level, String)>> = Mutex::new(Vec::new());
 
 fn noter(niveau: log::Level, message: String) {
     RAPPORT.lock().unwrap_or_else(|e| e.into_inner()).push((niveau, message));
 }
 
-/// Écrit dans le journal ce que l'initialisation a noté (appelé une fois le
-/// journal de Tauri installé).
+/// Writes to the log what the initialisation recorded (called once the log of
+/// Tauri is installed).
 pub fn journaliser_initialisation() {
     for (niveau, message) in RAPPORT.lock().unwrap_or_else(|e| e.into_inner()).drain(..) {
         log::log!(niveau, "{message}");
@@ -51,27 +95,26 @@ pub fn journaliser_initialisation() {
 #[no_mangle]
 pub extern "system" fn Java_com_sion_client_SionNatif_initialiser<'local>(
     mut env: JNIEnv<'local>,
-    _classe: JClass<'local>,
+    classe: JClass<'local>,
     contexte: JObject<'local>,
 ) {
     if let Ok(vm) = env.get_java_vm() { let _ = AUDIO_VM.set(vm); }
+    if let Ok(class) = env.new_global_ref(&classe) { let _ = NATIVE_CLASS.set(class); }
     // Keep only the application context for process-wide permission checks.
     if let Ok(context) = env.call_method(&contexte, "getApplicationContext", "()Landroid/content/Context;", &[])
         .and_then(|v| v.l()).and_then(|context| env.new_global_ref(context)) {
         let _ = AUDIO_CONTEXT.set(context);
     }
     initialiser_tls(&env, &contexte);
-    #[cfg(feature = "native-voice")]
     initialiser_webrtc(&env, &contexte);
-    #[cfg(feature = "native-voice")]
     if let Err(error) = crate::camera_capture::initialiser_android(&mut env) {
         noter(log::Level::Error, format!("[Sion][android] caméra : {error}"));
     }
 }
 
 fn initialiser_tls(env: &JNIEnv, contexte: &JObject) {
-    // `rustls-platform-verifier` parle jni 0.22, Tauri et libwebrtc jni 0.21 :
-    // le même JNIEnv, repris par son pointeur brut.
+    // `rustls-platform-verifier` speaks jni 0.22, Tauri and libwebrtc jni 0.21:
+    // the same JNIEnv, taken again through its raw pointer.
     let mut env22 = unsafe { jni22::EnvUnowned::from_raw(env.get_raw().cast()) };
     let brut = contexte.as_raw();
     let issue = env22
@@ -87,7 +130,6 @@ fn initialiser_tls(env: &JNIEnv, contexte: &JObject) {
     }
 }
 
-#[cfg(feature = "native-voice")]
 fn initialiser_webrtc(env: &JNIEnv, contexte: &JObject) {
     let vm = match env.get_java_vm() {
         Ok(vm) => vm,
@@ -103,15 +145,14 @@ fn initialiser_webrtc(env: &JNIEnv, contexte: &JObject) {
     }
 }
 
-/// Appli tuée (tâche retirée des récentes) : `VoiceCallService.onTaskRemoved`
-/// appelle ceci avant de s'arrêter. Sans ça, la voix continuait sans
-/// interface — « Quitter » de la notification ne répondait plus — et les
-/// autres voyaient un participant fantôme (29/09).
+/// Application killed (swiped from the recent ones):
+/// `VoiceCallService.onTaskRemoved` calls this before stopping. Otherwise the
+/// voice went on without an interface and the others saw a ghost participant.
 #[no_mangle]
 pub extern "system" fn Java_com_sion_client_SionNatif_quitterVoix<'local>(_env: JNIEnv<'local>, _classe: JClass<'local>) {
     log::info!("[Sion][android] appli fermée : départ de l'appel");
-    // D'abord l'appartenance MatrixRTC (les autres ne nous voient plus),
-    // puis la session LiveKit (départ propre au SFU).
+    // First the MatrixRTC membership (the others no longer see us), then the
+    // LiveKit session (proper departure from the SFU).
     crate::matrix_pont::quitter_voix_bloquant(std::time::Duration::from_millis(1500));
     crate::voice_native::couper_voix_native();
     crate::audio_playback::shutdown();

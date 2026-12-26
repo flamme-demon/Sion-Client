@@ -1,22 +1,22 @@
-//! Retrouver le micro ou la sortie audio choisis par l'utilisateur.
+//! Finds the microphone or the audio output chosen by the user.
 //!
-//! L'identifiant que donne WebRTC (sous Windows, celui du point de
-//! terminaison Core Audio) est censé être stable, mais il change parfois :
-//! pilote mis à jour, casque USB branché sur un autre port, appareil
-//! Bluetooth réappairé, périphérique virtuel recréé au démarrage. On garde
-//! donc aussi son nom, et on cherche dans cet ordre :
-//! 1. le même identifiant ;
-//! 2. sinon le même nom, s'il n'y a qu'un périphérique qui le porte ;
-//! 3. sinon le même nom sans le numéro que Windows ajoute aux doublons
-//!    (« Casque (2- HyperX) »), là encore s'il n'y en a qu'un.
+//! The identifier given by WebRTC (on Windows, that of the Core Audio endpoint)
+//! is supposed to be stable, but it sometimes changes: updated driver, USB
+//! headset plugged into another port, Bluetooth device paired again, virtual
+//! device created again at startup. Its name is therefore kept too, and the
+//! search goes in this order:
+//! 1. the same identifier;
+//! 2. otherwise the same name, if only one device carries it;
+//! 3. otherwise the same name without the number that Windows adds to
+//!    duplicates ("Headset (2- HyperX)"), again only if there is a single one.
 //!
-//! Sans résultat, l'appelant garde le périphérique par défaut.
+//! Without a result, the caller keeps the default device.
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Found {
-    /// Même identifiant qu'à l'enregistrement.
+    /// Same identifier as when it was saved.
     Id(usize),
-    /// Identifiant changé, retrouvé par son nom.
+    /// Changed identifier, found by its name.
     Name(usize),
 }
 
@@ -28,8 +28,8 @@ impl Found {
     }
 }
 
-/// Position du périphérique enregistré (`id`, `name`) dans `devices`.
-/// Un identifiant vide désigne le périphérique par défaut : rien à chercher.
+/// Position of the saved device (`id`, `name`) in `devices`. An empty
+/// identifier means the default device: nothing to look for.
 pub fn find<T>(
     devices: &[T],
     id: &str,
@@ -52,9 +52,9 @@ pub fn find<T>(
         .map(Found::Name)
 }
 
-/// Tient à jour le périphérique enregistré d'après la liste `(id, nom)` reçue :
-/// son nouvel identifiant s'il n'est retrouvé que par son nom, et son nom
-/// actuel. Renvoie vrai si l'un des deux a changé.
+/// Updates the saved device from the received `(id, name)` list: its new
+/// identifier when it is only found by its name, and its current name. Returns
+/// true when one of them has changed.
 pub fn refresh(listed: &[(String, String)], id: &mut String, name: &mut String) -> bool {
     let Some(found) = find(listed, id, name, |d| (d.0.as_str(), d.1.as_str())) else {
         return false;
@@ -71,8 +71,8 @@ pub fn refresh(listed: &[(String, String)], id: &mut String, name: &mut String) 
     changed
 }
 
-/// Seul périphérique qui répond à `matches` : deux casques du même modèle
-/// sont indiscernables par leur nom, mieux vaut alors le défaut qu'un pari.
+/// The only device that answers `matches`: two headsets of the same model
+/// cannot be told apart by their name, so the default is better than a guess.
 fn unique<T>(devices: &[T], matches: impl Fn(&T) -> bool) -> Option<usize> {
     let mut found = devices
         .iter()
@@ -83,9 +83,9 @@ fn unique<T>(devices: &[T], matches: impl Fn(&T) -> bool) -> Option<usize> {
     found.next().is_none().then_some(first)
 }
 
-/// « Microphone (2- USB Audio) » devient « microphone (usb audio) » : Windows
-/// numérote les périphériques de même nom, et ce numéro suit l'ordre de
-/// branchement, pas le périphérique.
+/// "Microphone (2- USB Audio)" becomes "microphone (usb audio)": Windows
+/// numbers the devices of the same name, and this number follows the order in
+/// which they were plugged in, not the device.
 fn base_name(name: &str) -> String {
     let name = name.trim().to_lowercase();
     let mut out = String::with_capacity(name.len());
@@ -164,7 +164,7 @@ mod tests {
 
     #[test]
     fn two_headsets_of_the_same_model_are_not_guessed() {
-        // Le nom exact départage encore les deux casques...
+        // The exact name still tells the two headsets apart...
         let devices = [
             ("{0.0.1}.{ddd}", "Casque (HyperX Cloud)"),
             ("{0.0.1}.{eee}", "Casque (2- HyperX Cloud)"),
@@ -173,7 +173,7 @@ mod tests {
             find_in(&devices, "{0.0.1}.{bbb}", "Casque (2- HyperX Cloud)"),
             Some(Found::Name(1))
         );
-        // ... mais sans numéro exact, on ne choisit pas au hasard.
+        // ... but without an exact number, no random choice.
         assert_eq!(
             find_in(&devices, "{0.0.1}.{bbb}", "Casque (3- HyperX Cloud)"),
             None
@@ -198,7 +198,7 @@ mod tests {
                 .map(|(i, n)| (i.to_string(), n.to_string()))
                 .collect()
         };
-        // Choix fait avant l'enregistrement du nom : le nom est complété.
+        // Choice made before names were saved: the name is completed.
         let (mut id, mut name) = ("{bbb}".to_owned(), String::new());
         assert!(refresh(
             &listed(&[("{bbb}", "Casque (HyperX)")]),
@@ -206,7 +206,7 @@ mod tests {
             &mut name
         ));
         assert_eq!((id.as_str(), name.as_str()), ("{bbb}", "Casque (HyperX)"));
-        // Identifiant changé au redémarrage : le nouveau est enregistré.
+        // Identifier changed at restart: the new one is saved.
         assert!(refresh(
             &listed(&[("{ccc}", "Casque (2- HyperX)")]),
             &mut id,
@@ -216,20 +216,20 @@ mod tests {
             (id.as_str(), name.as_str()),
             ("{ccc}", "Casque (2- HyperX)")
         );
-        // Rien de neuf : rien à enregistrer.
+        // Nothing new: nothing to save.
         assert!(!refresh(
             &listed(&[("{ccc}", "Casque (2- HyperX)")]),
             &mut id,
             &mut name
         ));
-        // Casque débranché : le choix est gardé pour son retour.
+        // Headset unplugged: the choice is kept for its return.
         assert!(!refresh(
             &listed(&[("{aaa}", "Realtek")]),
             &mut id,
             &mut name
         ));
         assert_eq!(id, "{ccc}");
-        // Défaut : rien n'est rattaché.
+        // Default: nothing is attached.
         let (mut id, mut name) = (String::new(), String::new());
         assert!(!refresh(
             &listed(&[("{aaa}", "Realtek")]),

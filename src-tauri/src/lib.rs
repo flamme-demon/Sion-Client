@@ -1,6 +1,6 @@
-// L'APK est la seule cible : sur l'hôte, seuls les tests compilent, sans le
-// code JNI qui appelle une partie du moteur. Le code mort se juge sur la
-// compilation Android.
+// The APK is the only target: on the host only the tests compile, without the
+// JNI code that calls part of the engine. Dead code is judged on the Android
+// build.
 #![cfg_attr(not(target_os = "android"), allow(dead_code, unused_imports))]
 
 use tauri::Manager;
@@ -16,37 +16,50 @@ mod media_cache;
 mod media_server;
 mod mises_a_jour;
 mod diagnostic;
-#[cfg(all(test, feature = "native-voice"))]
+#[cfg(test)]
 mod native_audio_tests;
-#[cfg(feature = "native-voice")]
 mod camera_capture;
-#[cfg(feature = "native-voice")]
 mod camera_effects;
 mod native_video_transport;
-// Native LiveKit engine, enabled by the native-voice feature.
-#[cfg(feature = "native-voice")]
+// Native LiveKit engine.
 mod voice_engine;
-// Réglages purs du partage d'écran, inclus aussi par `sion-gpui` via #[path].
-// L'APK ne partage pas son écran : il n'en prend que les réglages du micro et
-// de la réception.
-#[cfg(feature = "native-voice")]
-#[allow(dead_code)]
-mod screenshare_options;
+// Publication settings of the microphone and camera, shared with `sion-gpui`.
+mod publish_options;
 mod link_preview_fetch;
 use std::hash::{Hash, Hasher};
 
 pub(crate) type TauriRuntime = tauri::Wry;
 
-/// Aperçus de liens : le client les télécharge lui-même (voir le module
-/// partagé `link_preview_fetch`, également inclus par `sion-gpui`).
+/// Link previews: the client downloads them itself (see the shared module
+/// `link_preview_fetch`, also included by `sion-gpui`).
 #[tauri::command]
 async fn fetch_link_preview(url: String) -> Result<link_preview_fetch::LinkPreview, String> {
-    let mut preview = link_preview_fetch::fetch_link_preview(&url).await?;
-    // La WebView applique COEP/CORS : l'image doit voyager en data URI.
+    let mut preview = link_preview_fetch::fetch_link_preview_allowing_private(&url, false).await?;
+    // The WebView applies CORS to remote images: send the image as a data URI.
     if let Some(image) = preview.image.take() {
-        preview.image = link_preview_fetch::image_to_data_uri(link_preview_fetch::client(), &image).await;
+        preview.image = image_to_data_uri(&image).await;
     }
     Ok(preview)
+}
+
+/// Downloads a preview image (2 MiB at most). The shared client validates
+/// redirections and the resolved addresses.
+async fn image_to_data_uri(image_url: &str) -> Option<String> {
+    use base64::Engine;
+    link_preview_fetch::validate_preview_url_with(image_url, false).ok()?;
+    let response = link_preview_fetch::client().get(image_url).send().await.ok()?;
+    if !response.status().is_success() {
+        return None;
+    }
+    let content_type = response
+        .headers()
+        .get("content-type")
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("image/jpeg")
+        .to_owned();
+    let bytes = read_response_limited(response, 2 * 1024 * 1024).await.ok()?;
+    let encoded = base64::engine::general_purpose::STANDARD.encode(&bytes);
+    Some(format!("data:{content_type};base64,{encoded}"))
 }
 
 async fn read_response_limited(
@@ -111,72 +124,57 @@ mod security_tests {
         let _ = std::fs::remove_file(path);
         let _ = std::fs::remove_dir(directory);
     }
-
 }
 
-#[tauri::command]
-fn open_url(url: String) -> Result<(), String> {
-    open::that(&url).map_err(|e| format!("Failed to open URL: {}", e))
-}
-
-/// Download a file to a temp directory and open it with the system default application.
-#[tauri::command]
-async fn open_file_default(url: String, filename: String) -> Result<String, String> {
-    let temp_dir = std::env::temp_dir().join("sion-files");
-    std::fs::create_dir_all(&temp_dir).map_err(|e| format!("mkdir: {e}"))?;
-    let filename = sanitize_download_filename(&filename)?;
-    let path = temp_dir.join(&filename);
-
-    let bytes = octets_a_telecharger(url).await?;
-    std::fs::write(&path, &bytes).map_err(|e| format!("write: {e}"))?;
-
-    open::that(&path).map_err(|e| format!("open: {e}"))?;
-    Ok(path.to_string_lossy().to_string())
-}
-
-/// Download a file and save it to the user's Downloads folder.
+/// Copies an attachment to the phone's Downloads folder; returns its content URI.
 #[tauri::command]
 async fn download_file(url: String, filename: String) -> Result<String, String> {
-    let downloads = dirs::download_dir()
-        .or_else(|| dirs::home_dir().map(|h| h.join("Downloads")))
-        .ok_or_else(|| "Cannot find Downloads directory".to_string())?;
-    std::fs::create_dir_all(&downloads).map_err(|e| format!("mkdir: {e}"))?;
-
-    let filename = sanitize_download_filename(&filename)?;
-    // Avoid overwriting: append (1), (2), etc. if file already exists
-    let base = std::path::Path::new(&filename);
-    let stem = base
-        .file_stem()
-        .unwrap_or_default()
-        .to_string_lossy()
-        .to_string();
-    let ext = base
-        .extension()
-        .map(|e| format!(".{}", e.to_string_lossy()))
-        .unwrap_or_default();
-    let mut path = downloads.join(&filename);
-    let mut counter = 1u32;
-    while path.exists() {
-        path = downloads.join(format!("{stem} ({counter}){ext}"));
-        counter += 1;
-    }
-
-    let bytes = octets_a_telecharger(url).await?;
-    std::fs::write(&path, &bytes).map_err(|e| format!("write: {e}"))?;
-
-    Ok(path.to_string_lossy().to_string())
+    let name = sanitize_download_filename(&filename)?;
+    let path = attachment_file(url, &name).await?;
+    tauri::async_runtime::spawn_blocking(move || android_files::save(&path, &name))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
-/// Read attachments from the Rust media store when the URL is sion-media or mxc.
-/// These are decrypted local media references, not ordinary HTTP download URLs.
-async fn octets_a_telecharger(url: String) -> Result<Vec<u8>, String> {
+/// Opens an attachment, or a download returned by `download_file`, with its
+/// default application.
+#[tauri::command]
+async fn open_file(source: String, filename: String) -> Result<(), String> {
+    let name = sanitize_download_filename(&filename)?;
+    let source = if source.starts_with("content://") {
+        source
+    } else {
+        attachment_file(source, &name).await?
+    };
+    tauri::async_runtime::spawn_blocking(move || android_files::open(&source, &name))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[cfg(target_os = "android")]
+mod android_files {
+    pub(crate) use crate::android_natif::{open_file as open, save_to_downloads as save};
+}
+#[cfg(not(target_os = "android"))]
+mod android_files {
+    pub fn open(_source: &str, _name: &str) -> Result<(), String> {
+        Err("Android only".into())
+    }
+    pub fn save(_path: &str, _name: &str) -> Result<String, String> {
+        Err("Android only".into())
+    }
+}
+
+/// Local file of an attachment: decrypted by the Rust media store for a
+/// sion-media or mxc URL, downloaded to the cache for an ordinary one.
+async fn attachment_file(url: String, name: &str) -> Result<String, String> {
     let source = url.clone();
-    let depot =
+    let stored =
         tauri::async_runtime::spawn_blocking(move || matrix_pont::fichier_media_matrix(&source))
             .await
             .map_err(|e| format!("média : {e}"))?;
-    if let Some(fichier) = depot {
-        return std::fs::read(fichier?).map_err(|e| format!("lecture : {e}"));
+    if let Some(path) = stored {
+        return path;
     }
     let resp = reqwest::Client::new()
         .get(&url)
@@ -186,7 +184,10 @@ async fn octets_a_telecharger(url: String) -> Result<Vec<u8>, String> {
     if !resp.status().is_success() {
         return Err(format!("HTTP {}", resp.status()));
     }
-    read_response_limited(resp, 512 * 1024 * 1024).await
+    let bytes = read_response_limited(resp, 512 * 1024 * 1024).await?;
+    let path = sion_media_dir().join(format!("download-{name}"));
+    std::fs::write(&path, &bytes).map_err(|e| format!("write: {e}"))?;
+    Ok(path.to_string_lossy().into_owned())
 }
 
 fn sanitize_download_filename(raw: &str) -> Result<String, String> {
@@ -204,24 +205,6 @@ fn sanitize_download_filename(raw: &str) -> Result<String, String> {
         return Err("Chemin de fichier absolu interdit".into());
     }
     Ok(name.chars().take(240).collect())
-}
-
-#[tauri::command]
-fn open_local_file(path: String) -> Result<(), String> {
-    open::that(&path).map_err(|e| format!("open file: {e}"))?;
-    Ok(())
-}
-
-#[tauri::command]
-fn show_in_folder(path: String) -> Result<(), String> {
-    let p = std::path::Path::new(&path);
-    let dir = if p.is_dir() {
-        p
-    } else {
-        p.parent().unwrap_or(p)
-    };
-    open::that(dir).map_err(|e| format!("open folder: {e}"))?;
-    Ok(())
 }
 
 #[tauri::command]
@@ -280,7 +263,7 @@ fn write_private_file_atomic(path: &std::path::Path, contents: &[u8]) -> Result<
 fn persist_session(app: tauri::AppHandle<TauriRuntime>, json: String) -> Result<(), String> {
     let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    // Android garde la session complète dans son fichier privé (0600).
+    // Android keeps the whole session in its private file (0600).
     let path = dir.join("session.json");
     write_private_file_atomic(&path, json.as_bytes())
 }
@@ -369,31 +352,22 @@ async fn purger_caches_medias() -> Result<usize, String> {
         .map_err(|e| e.to_string())
 }
 
-/// Octets d'une requête. Sous Android, Tauri ne transmet pas de corps
-/// binaire : ils arrivent en base64 dans `base64`.
-pub(crate) fn corps_binaire(corps: &tauri::ipc::InvokeBody) -> Result<std::borrow::Cow<'_, [u8]>, String> {
+/// Bytes of a request. Tauri carries no binary body on Android: they come as
+/// base64 in the `base64` field.
+pub(crate) fn body_bytes(body: &tauri::ipc::InvokeBody) -> Result<Vec<u8>, String> {
     use base64::Engine as _;
-    match corps {
-        tauri::ipc::InvokeBody::Raw(octets) => Ok(octets.into()),
-        tauri::ipc::InvokeBody::Json(valeur) => {
-            let texte = valeur.get("base64").and_then(|v| v.as_str()).ok_or("corps binaire attendu")?;
-            base64::engine::general_purpose::STANDARD
-                .decode(texte)
-                .map(Into::into)
-                .map_err(|e| e.to_string())
-        }
-    }
+    let text = body_field(body, "base64").ok_or("base64 field expected")?;
+    base64::engine::general_purpose::STANDARD.decode(text).map_err(|e| e.to_string())
 }
 
-/// Dépôt que ce morceau continue, s'il n'est pas le premier.
-fn suite_de_depot(corps: &tauri::ipc::InvokeBody) -> Option<&str> {
-    match corps {
-        tauri::ipc::InvokeBody::Json(valeur) => valeur.get("suite").and_then(|v| v.as_str()),
+fn body_field<'a>(body: &'a tauri::ipc::InvokeBody, name: &str) -> Option<&'a str> {
+    match body {
+        tauri::ipc::InvokeBody::Json(value) => value.get(name)?.as_str(),
         tauri::ipc::InvokeBody::Raw(_) => None,
     }
 }
 
-/// N'accepte que le chemin d'un dépôt fait par `stage_media`.
+/// Only accepts the path of a file left by `stage_media`.
 fn depot_en_cours(chemin: &str) -> Result<std::path::PathBuf, String> {
     let nom = std::path::Path::new(chemin).file_name().and_then(|n| n.to_str()).unwrap_or_default();
     let attendu = sion_media_dir().join(nom);
@@ -406,17 +380,17 @@ fn depot_en_cours(chemin: &str) -> Result<std::path::PathBuf, String> {
 
 #[cfg(test)]
 mod depot_tests {
-    use super::{corps_binaire, depot_en_cours, sion_media_dir, suite_de_depot};
+    use super::{body_bytes, body_field, depot_en_cours, sion_media_dir};
     use tauri::ipc::InvokeBody;
 
     #[test]
-    fn lit_les_octets_bruts_ou_en_base64() {
-        assert_eq!(corps_binaire(&InvokeBody::Raw(vec![1, 2])).unwrap().as_ref(), [1, 2]);
-        let corps = InvokeBody::Json(serde_json::json!({ "base64": "AQI=", "suite": "/x" }));
-        assert_eq!(corps_binaire(&corps).unwrap().as_ref(), [1, 2]);
-        assert_eq!(suite_de_depot(&corps), Some("/x"));
-        assert_eq!(suite_de_depot(&InvokeBody::Json(serde_json::json!({ "base64": "", "suite": null }))), None);
-        assert!(corps_binaire(&InvokeBody::Json(serde_json::json!([1, 2]))).is_err());
+    fn reads_base64_bytes_and_the_upload_to_continue() {
+        let body = InvokeBody::Json(serde_json::json!({ "base64": "AQI=", "suite": "/x" }));
+        assert_eq!(body_bytes(&body).unwrap(), [1, 2]);
+        assert_eq!(body_field(&body, "suite"), Some("/x"));
+        assert_eq!(body_field(&InvokeBody::Json(serde_json::json!({ "base64": "", "suite": null })), "suite"), None);
+        assert!(body_bytes(&InvokeBody::Json(serde_json::json!([1, 2]))).is_err());
+        assert!(body_bytes(&InvokeBody::Raw(vec![1, 2])).is_err());
     }
 
     #[test]
@@ -429,12 +403,11 @@ mod depot_tests {
     }
 }
 
-/// Stage raw binary request bytes in a temporary file and return its path.
-/// Avoid the legacy base64 round trip and its large intermediate webview strings.
+/// Stores the bytes of a request in a temporary file and returns its path.
 #[tauri::command]
 fn stage_media(request: tauri::ipc::Request<'_>) -> Result<String, String> {
-    let bytes = corps_binaire(request.body())?;
-    if let Some(suite) = suite_de_depot(request.body()) {
+    let bytes = body_bytes(request.body())?;
+    if let Some(suite) = body_field(request.body(), "suite") {
         let path = depot_en_cours(suite)?;
         let _reader = media_cache::retain_path(&path);
         use std::io::Write as _;
@@ -456,7 +429,7 @@ fn stage_media(request: tauri::ipc::Request<'_>) -> Result<String, String> {
         })
         .filter(|v| !v.is_empty() && v.len() <= 8)
         .unwrap_or_else(|| "bin".to_string());
-    // Purge des intermédiaires de plus de 24 h avant d'en déposer un nouveau.
+    // Deletes the intermediate files older than 24 h before leaving a new one.
     media_cache::global().prune(media_cache::MAX_AGE, media_cache::MAX_BYTES);
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     bytes.len().hash(&mut hasher);
@@ -477,28 +450,19 @@ fn media_server_port() -> u16 {
     media_server::port()
 }
 
-// ─────────────────────────────────────────────────────────────────────────
-// yt-dlp: download external-media audio (YouTube, etc.) for the soundboard
-// and voice-channel cues. Mirrors the ffmpeg model: a self-contained binary
-// downloaded on demand into <app-data>/bin, resolved at call time.
-// ─────────────────────────────────────────────────────────────────────────
-
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // Install Ring explicitly: Matrix and LiveKit enable different TLS providers.
     // rustls 0.23.48 deprecates `ring::default_provider` (no post-quantum key
     // exchange). GPUI installs aws-lc-rs; switching this build to it too needs
     // the LiveKit and Matrix connections tested on Android first.
-    #[cfg(feature = "moteur-matrix-rust")]
     #[allow(deprecated)]
     let _ = rustls::crypto::ring::default_provider().install_default();
 
     let builder = tauri::Builder::<TauriRuntime>::default();
 
     let builder = builder.invoke_handler(tauri::generate_handler![
-        mises_a_jour::update_platform,
         mises_a_jour::update_download,
-        matrix_pont::matrix_moteur,
         matrix_pont::commandes::matrix_etat,
         matrix_pont::commandes::matrix_connecter,
         matrix_pont::commandes::matrix_reprendre,
@@ -507,7 +471,6 @@ pub fn run() {
         matrix_pont::commandes::matrix_ecart_horloge,
         matrix_pont::commandes::matrix_fils,
         matrix_pont::commandes::matrix_charger_historique,
-        matrix_pont::commandes::matrix_marquer_lu,
         matrix_pont::commandes::matrix_epingles,
         matrix_pont::commandes::matrix_message,
         matrix_pont::commandes::matrix_envoyer_texte,
@@ -558,7 +521,6 @@ pub fn run() {
         matrix_pont::commandes::matrix_demander_acces,
         matrix_pont::commandes::matrix_ecrire,
         matrix_pont::commandes::matrix_connecter_jeton,
-        matrix_pont::commandes::matrix_jeton_connexion,
         matrix_pont::commandes::matrix_verification_emojis,
         matrix_pont::commandes::matrix_verification_scanner,
         matrix_pont::commandes::matrix_verification_confirmer_qr,
@@ -604,14 +566,12 @@ pub fn run() {
         matrix_pont::commandes::matrix_refuser_emojis,
         matrix_pont::commandes::matrix_annuler_verification,
         matrix_pont::commandes::matrix_appareil_verifie,
-        matrix_pont::commandes::matrix_messages_indechiffrables,
         matrix_pont::commandes::matrix_restaurer_par_cle,
         matrix_pont::commandes::matrix_restaurer_automatiquement,
         matrix_pont::commandes::matrix_a_besoin_amorcage,
         matrix_pont::commandes::matrix_amorcer,
         matrix_pont::commandes::matrix_nouvelle_cle_recuperation,
         matrix_pont::commandes::matrix_salon_soundboard,
-        matrix_pont::commandes::matrix_creer_ou_synchroniser_soundboard,
         matrix_pont::commandes::matrix_sons,
         matrix_pont::commandes::matrix_memes,
         matrix_pont::commandes::matrix_ajouter_son,
@@ -627,19 +587,14 @@ pub fn run() {
         matrix_pont::commandes::matrix_rafraichir_nom_appareil,
         matrix_pont::commandes::matrix_historique_filtre,
         matrix_pont::commandes::matrix_url_media,
-        matrix_pont::commandes::matrix_definir_pousseur,
-        matrix_pont::commandes::matrix_supprimer_regle_push,
         matrix_pont::commandes::matrix_definir_regle_push,
         matrix_pont::commandes::matrix_rejoindre_voix,
         matrix_pont::commandes::matrix_quitter_voix,
         matrix_pont::commandes::matrix_etat_voix,
         matrix_pont::commandes::matrix_republier_voix,
         matrix_pont::commandes::matrix_rejouer_cles_voix,
-        open_url,
-        open_file_default,
         download_file,
-        open_local_file,
-        show_in_folder,
+        open_file,
         fetch_link_preview,
         stage_media,
         media_server_port,
@@ -660,38 +615,28 @@ pub fn run() {
         voice_native::voice_native_debug,
         voice_native::voice_native_connect,
         voice_native::voice_native_disconnect,
-        voice_native::voice_native_play_soundboard,
         audio_playback::audio_native_open,
         audio_playback::audio_native_push,
-        audio_playback::audio_native_pause,
         audio_playback::audio_native_volume,
         audio_playback::audio_native_status,
         audio_playback::audio_native_stop,
         voice_native::voice_native_set_muted,
         voice_native::voice_native_set_deafened,
-        voice_native::voice_native_set_e2ee_key,
         voice_native::voice_native_publish_data,
         voice_native::voice_native_extend_soundboard_badge,
-        voice_native::voice_media_caps,
         voice_native::voice_native_set_screenshare_audio_muted,
         voice_native::voice_native_set_screenshare_audio_volume,
         voice_native::voice_native_set_participant_volume,
         voice_native::voice_native_latence,
         voice_native::voice_native_get_screenshare_audio_state,
-        voice_native::voice_native_video_port,
-        voice_native::voice_native_set_screensharing,
         voice_native::voice_native_camera_available,
         voice_native::voice_native_camera_devices,
         voice_native::voice_native_camera_preview,
         voice_native::voice_native_camera_set_enabled,
         voice_native::voice_native_camera_state,
-        #[cfg(feature = "native-voice")]
         camera_effects::voice_native_camera_effects_available,
-        #[cfg(feature = "native-voice")]
         camera_effects::voice_native_camera_effects_status,
-        #[cfg(feature = "native-voice")]
         camera_effects::voice_native_camera_effects_set,
-        #[cfg(feature = "native-voice")]
         camera_effects::voice_native_camera_background_import,
         voice_native::voice_native_capture_maintenue,
         voice_native::voice_native_set_screenshare_video_visible,
@@ -700,8 +645,7 @@ pub fn run() {
     let builder = builder.manage(mises_a_jour::UpdateState::default());
 
     let builder = matrix_pont::enregistrer_protocole(builder);
-    // Android polls received share frames because its WebView cannot connect
-    // to the local WebSocket; see native_video_transport::images_depuis.
+    // The page polls received share frames; see native_video_transport.
     let builder = builder.register_uri_scheme_protocol("sion-video", |_ctx, requete| {
         let vu = requete
             .uri()
@@ -713,7 +657,7 @@ pub fn run() {
             .header("Content-Type", "application/octet-stream")
             .header("Access-Control-Allow-Origin", "*")
             .header("Cache-Control", "no-store")
-            .body(native_video_transport::images_depuis(vu))
+            .body(native_video_transport::frames_since(vu))
             .unwrap_or_default()
     });
 
@@ -731,8 +675,8 @@ pub fn run() {
                     // rotate away relevant diagnostics within seconds during a share.
                     .max_file_size(20 * 1024 * 1024)
                     .rotation_strategy(tauri_plugin_log::RotationStrategy::KeepSome(3))
-                    // Les erreurs du runtime restent dans le fichier : les
-                    // renvoyer vers une webview défaillante relance la même erreur.
+                    // Runtime errors stay in the file: sending them to a failing
+                    // webview raises the same error again.
                     .target(
                         tauri_plugin_log::Target::new(tauri_plugin_log::TargetKind::Webview)
                             .filter(diagnostic::vers_console),
@@ -775,7 +719,6 @@ pub fn run() {
             matrix_pont::initialiser(app.handle());
 
             // Install a WebRTC log sink to expose capture and portal failures.
-            #[cfg(feature = "native-voice")]
             crate::voice_engine::install_webrtc_log_sink();
 
             Ok(())

@@ -4,14 +4,9 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { ChatInput } from "./ChatInput";
 import { useAppStore } from "../../stores/useAppStore";
 import { useMatrixStore } from "../../stores/useMatrixStore";
-const contexte = vi.hoisted(() => ({ mobile: false, autorise: true, android: false }));
-vi.mock("../../i18n", () => ({ default: { t: (key: string) => key, changeLanguage: vi.fn() } }));
+const contexte = vi.hoisted(() => ({ mobile: false, autorise: true }));
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 vi.mock("../../hooks/useIsMobile", () => ({ useIsMobile: () => contexte.mobile }));
-vi.mock("../../utils/plateforme", async (importOriginal) => ({
-  ...await importOriginal<typeof import("../../utils/plateforme")>(),
-  get SUR_ANDROID() { return contexte.android; },
-}));
 vi.mock("../../services/frappe", () => ({ jEcris: vi.fn(), jArrete: vi.fn() }));
 vi.mock("../../services/matrixService", () => ({ canSendMessage: () => contexte.autorise, getRoomMembers: () => [{ userId: "@bob:sion", displayName: "Bob", avatarUrl: null }] }));
 vi.mock("./FilePreview", () => ({ FilePreview: () => null }));
@@ -24,7 +19,7 @@ const joindre = vi.fn();
 const envoyerFichier = vi.fn().mockResolvedValue(undefined);
 const editer = vi.fn().mockResolvedValue(undefined);
 beforeEach(() => {
-  contexte.mobile = false; contexte.autorise = true; contexte.android = false; envoyer.mockReset().mockResolvedValue(undefined); joindre.mockClear();
+  contexte.mobile = false; contexte.autorise = true; envoyer.mockReset().mockResolvedValue(undefined); joindre.mockClear();
   envoyerFichier.mockClear();
   editer.mockReset().mockResolvedValue(undefined);
   vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => window.setTimeout(() => cb(0), 0));
@@ -44,7 +39,7 @@ it("keeps a caption edit and its draft when the original message cannot be read"
   useAppStore.setState({ editingMessage: { eventId: "$photo", text: "old caption" } });
   await vue.render(<ChatInput />);
   await saisir("Quel fumier ce chat !");
-  await vue.click('[aria-label="chat.send"]');
+  await vue.click('[aria-label="common.send"]');
   expect(editer).toHaveBeenCalledWith("!salon", "$photo", "Quel fumier ce chat !");
   expect(vue.container.querySelector("textarea")!.value).toBe("Quel fumier ce chat !");
   expect(useAppStore.getState().editingMessage?.eventId).toBe("$photo");
@@ -55,7 +50,7 @@ it("does not send duplicate edits while loading the original attachment", async 
   editer.mockImplementation(() => new Promise<void>((done) => { finish = done; }));
   useAppStore.setState({ editingMessage: { eventId: "$photo", text: "caption" } });
   await vue.render(<ChatInput />);
-  await vue.click('[aria-label="chat.send"]');
+  await vue.click('[aria-label="common.send"]');
   await act(async () => {
     vue.container.querySelector("textarea")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
   });
@@ -68,7 +63,7 @@ it("la saisie précède la rangée d'actions sur deux lignes", async () => {
   const textarea = vue.container.querySelector("textarea")!;
   const actions = vue.container.querySelector(".sion-saisie-actions")!;
   expect(textarea.compareDocumentPosition(actions) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  const envoyer = actions.querySelector('[aria-label="chat.send"]')!;
+  const envoyer = actions.querySelector('[aria-label="common.send"]')!;
   expect(envoyer.textContent).toBe("");
   expect(envoyer.querySelector("svg")).not.toBeNull();
   expect(vue.container.querySelector('.sion-saisie-ligne [aria-label="chat.attachFile"]')).toBeNull();
@@ -80,10 +75,10 @@ it("la saisie précède la rangée d'actions sur deux lignes", async () => {
 });
 it("Envoyer est désactivé à vide, envoie le texte puis revient à vide", async () => {
   await vue.render(<ChatInput />);
-  expect(vue.container.querySelector<HTMLButtonElement>('[aria-label="chat.send"]')!.disabled).toBe(true);
+  expect(vue.container.querySelector<HTMLButtonElement>('[aria-label="common.send"]')!.disabled).toBe(true);
   await saisir("Bonjour");
-  expect(vue.container.querySelector<HTMLButtonElement>('[aria-label="chat.send"]')!.disabled).toBe(false);
-  await vue.click('[aria-label="chat.send"]');
+  expect(vue.container.querySelector<HTMLButtonElement>('[aria-label="common.send"]')!.disabled).toBe(false);
+  await vue.click('[aria-label="common.send"]');
   expect(envoyer).toHaveBeenCalledWith("!salon", "Bonjour");
   expect(vue.container.querySelector("textarea")!.value).toBe("");
 });
@@ -92,8 +87,8 @@ it("un envoi lent bloque les doubles envois et conserve le nouveau brouillon", a
   envoyer.mockImplementation(() => new Promise<void>((resolve) => { confirmer = resolve; }));
   await vue.render(<ChatInput />);
   await saisir("https://store.steampowered.com/app/4536610/City_Masterplan/");
-  await vue.click('[aria-label="chat.send"]');
-  expect(vue.container.querySelector<HTMLButtonElement>('[aria-label="chat.send"]')!.disabled).toBe(true);
+  await vue.click('[aria-label="common.send"]');
+  expect(vue.container.querySelector<HTMLButtonElement>('[aria-label="common.send"]')!.disabled).toBe(true);
   await act(async () => {
     vue.container.querySelector("textarea")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
   });
@@ -101,16 +96,16 @@ it("un envoi lent bloque les doubles envois et conserve le nouveau brouillon", a
   await saisir("Mon message suivant");
   await act(async () => confirmer());
   expect(vue.container.querySelector("textarea")!.value).toBe("Mon message suivant");
-  expect(vue.container.querySelector<HTMLButtonElement>('[aria-label="chat.send"]')!.disabled).toBe(false);
+  expect(vue.container.querySelector<HTMLButtonElement>('[aria-label="common.send"]')!.disabled).toBe(false);
 });
 it("un envoi échoué affiche l'erreur et garde le texte pour réessayer", async () => {
   envoyer.mockRejectedValue(new Error("hors ligne"));
   await vue.render(<ChatInput />);
   await saisir("Lien à réessayer");
-  await vue.click('[aria-label="chat.send"]');
+  await vue.click('[aria-label="common.send"]');
   expect(vue.container.querySelector("textarea")!.value).toBe("Lien à réessayer");
   expect(vue.container.textContent).toContain("hors ligne");
-  expect(vue.container.querySelector<HTMLButtonElement>('[aria-label="chat.send"]')!.disabled).toBe(false);
+  expect(vue.container.querySelector<HTMLButtonElement>('[aria-label="common.send"]')!.disabled).toBe(false);
 });
 it("une reprise ne renvoie pas un fichier déjà transmis avant l'échec du texte", async () => {
   const file = new File(["image"], "photo.png", { type: "image/png" });
@@ -120,12 +115,12 @@ it("une reprise ne renvoie pas un fichier déjà transmis avant l'échec du text
   useMatrixStore.setState({ sendReply: repondre });
   await vue.render(<ChatInput />);
   await saisir("Mon texte");
-  await vue.click('[aria-label="chat.send"]');
+  await vue.click('[aria-label="common.send"]');
   expect(envoyerFichier).toHaveBeenCalledOnce();
   expect(useAppStore.getState().pendingFiles).toEqual([]);
   expect(vue.container.querySelector("textarea")!.value).toBe("Mon texte");
   repondre.mockResolvedValue(undefined);
-  await vue.click('[aria-label="chat.send"]');
+  await vue.click('[aria-label="common.send"]');
   expect(envoyerFichier).toHaveBeenCalledOnce();
 });
 it("ajuste la hauteur aux retours à la ligne, la plafonne puis la réduit sans relire scrollHeight", async () => {
@@ -178,7 +173,7 @@ it("le trombone ouvre directement le sélecteur de fichiers", async () => {
   const ouvrir = vi.spyOn(input, "click");
   await vue.click('[aria-label="chat.attachFile"]');
   expect(ouvrir).toHaveBeenCalledOnce();
-  expect(vue.container.textContent).not.toContain("chat.attachFileItem");
+  expect(vue.container.textContent).not.toContain("common.file");
 });
 it("un salon en lecture seule désactive la saisie et les nouvelles actions", async () => {
   contexte.autorise = false;
@@ -201,9 +196,9 @@ it("le téléphone conserve la saisie sur une ligne", async () => {
   await vue.render(<ChatInput />);
   expect(vue.container.querySelector(".sion-saisie-actions")).toBeNull();
   expect(vue.container.querySelector("textarea")).not.toBeNull();
-  expect(vue.container.querySelector('[aria-label="chat.send"]')?.textContent).toBe("");
+  expect(vue.container.querySelector('[aria-label="common.send"]')?.textContent).toBe("");
   await vue.click('[aria-label="chat.attachFile"]');
-  expect(vue.container.textContent).toContain("chat.attachFileItem");
+  expect(vue.container.textContent).toContain("common.file");
   expect(vue.container.textContent).toContain("poll.menuItem");
 });
 
@@ -239,7 +234,7 @@ it.each([1, 3])("envoie le texte comme légende de la première pièce jointe, s
   useAppStore.setState({ pendingFiles: files.map((file, i) => ({ id: String(i), file, name: file.name, size: file.size, mimeType: file.type })) });
   await vue.render(<ChatInput />);
   await saisir("Pour avoir la bêta !");
-  await vue.click('[aria-label="chat.send"]');
+  await vue.click('[aria-label="common.send"]');
   expect(envoyerFichier.mock.calls).toEqual(files.map((file, i) => i === 0 ? ["!salon", file, "Pour avoir la bêta !"] : ["!salon", file]));
   expect(envoyer).not.toHaveBeenCalled();
   expect(useAppStore.getState().pendingFiles).toHaveLength(0);

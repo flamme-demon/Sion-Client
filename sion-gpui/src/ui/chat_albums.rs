@@ -45,10 +45,9 @@ impl SionApp {
         self.render_album(messages, previous, range.start == 0, window, cx)
     }
 
-    /// Une mosaïque d'images : `previous` est le message affiché juste
-    /// avant (auteur, heure), pour la suite d'un même auteur et la date.
-    /// Le fil ouvert s'en sert aussi : ses réponses ne se suivent pas dans
-    /// le salon.
+    /// A mosaic of pictures: `previous` is the message displayed right before
+    /// (author, time), for the run of the same author and the date. The open
+    /// thread also uses it: its replies do not follow each other in the room.
     pub(super) fn render_album(
         &mut self,
         messages: Vec<Message>,
@@ -70,7 +69,7 @@ impl SionApp {
         };
         let day = date(first.ts);
         let previous_day = previous.as_ref().and_then(|(_, ts)| date(*ts));
-        // Même règle que les messages (`chat.rs`) : même auteur, même jour.
+        // Same rule as the messages (`chat.rs`): same author, same day.
         let grouped = previous
             .as_ref()
             .is_some_and(|(sender, _)| *sender == first.sender_id && previous_day == day);
@@ -214,7 +213,8 @@ impl SionApp {
                     .to_string()
             })
             .unwrap_or_default();
-        // Même coche que sous mes bulles : un album affiché vient du serveur.
+        // Same tick as under the user's own bubbles: a displayed album comes
+        // from the server.
         let timestamp = div()
             .absolute()
             .bottom(px(4.))
@@ -295,7 +295,7 @@ impl SionApp {
                 cx,
             ));
         }
-        // Conversation : le nom du fil au-dessus, comme pour une bulle.
+        // Conversation: the name of the thread above, as for a bubble.
         if let Some(thread) = first
             .thread
             .as_ref()

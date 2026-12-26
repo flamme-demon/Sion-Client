@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Regénère les ressources à partir du dossier de visuels fourni pour Sion.
+# Generates the resources again from the folder of visuals provided for Sion.
 set -euo pipefail
 if [ "$#" -ne 1 ]; then
     echo "Usage : $0 <dossier-des-visuels>" >&2
@@ -18,9 +18,9 @@ cat > "$TEMP_IDENTITE/icones.json" <<'EOF'
 {"default":"logo.png","bg_color":"#050907","android_bg":"fond.svg","android_fg":"logo.png","android_fg_scale":85}
 EOF
 bun run tauri icon "$TEMP_IDENTITE/icones.json" --output "$TEMP_IDENTITE/icones"
-# Tauri n'applique android_fg_scale qu'aux icônes classiques. Le premier plan
-# adaptatif doit garder sa propre marge : 64 % place toute la tête, oreilles
-# comprises, dans le cercle protégé de 66 dp sur une couche de 108 dp.
+# Tauri only applies android_fg_scale to the classic icons. The adaptive
+# foreground must keep its own margin: 64 % puts the whole head, ears included,
+# in the protected 66 dp circle of a 108 dp layer.
 for PREMIER_PLAN in "$TEMP_IDENTITE"/icones/android/mipmap-*/ic_launcher_foreground.png; do
     TAILLE=$(ffprobe -v error -select_streams v:0 -show_entries stream=width -of csv=p=0 "$PREMIER_PLAN")
     ffmpeg -nostdin -y -hide_banner -loglevel error -i "$PREMIER_PLAN" \
@@ -28,15 +28,16 @@ for PREMIER_PLAN in "$TEMP_IDENTITE"/icones/android/mipmap-*/ic_launcher_foregro
         -frames:v 1 "$TEMP_IDENTITE/premier-plan.png"
     mv "$TEMP_IDENTITE/premier-plan.png" "$PREMIER_PLAN"
 done
-mkdir -p "$TEMP_IDENTITE/icones/android/values"
-cat > "$TEMP_IDENTITE/icones/android/values/ic_launcher_background.xml" <<'EOF'
-<?xml version="1.0" encoding="utf-8"?>
-<resources><color name="ic_launcher_background">#050907</color></resources>
-EOF
-cp -R "$TEMP_IDENTITE/icones/." src-tauri/icons/
+# Only what the application, the packages and the README use is kept.
+for ICONE in 32x32.png 128x128.png 128x128@2x.png icon.png icon.ico; do
+    cp "$TEMP_IDENTITE/icones/$ICONE" src-tauri/icons/
+done
 mkdir -p public/branding
 cp src-tauri/icons/32x32.png public/branding/favicon.png
-cp -R src-tauri/icons/android/. src-tauri/gen/android/app/src/main/res/
+RESSOURCES=src-tauri/gen/android/app/src/main/res
+for DOSSIER in "$TEMP_IDENTITE"/icones/android/mipmap-*; do
+    cp "$DOSSIER"/ic_launcher{.xml,_background.png,_foreground.png} "$RESSOURCES/$(basename "$DOSSIER")/" 2>/dev/null || true
+done
 for FORMAT in mobile desktop; do
     if [ "$FORMAT" = mobile ]; then
         SOURCE_VIDEO="$VISUELS/splash-screen-mobile-couleur-anime.mp4"

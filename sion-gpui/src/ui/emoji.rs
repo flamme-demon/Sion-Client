@@ -18,7 +18,7 @@ pub(super) enum EmojiTarget {
         event: String,
     },
     BoardField,
-    /// Champ du formulaire de sondage : 0 = question, 1+ = réponse.
+    /// Field of the poll form: 0 = question, 1+ = answer.
     PollField(usize),
 }
 
@@ -577,15 +577,15 @@ impl SionApp {
                 .border_color(p.border)
                 .flex_shrink_0();
             for (id, glyph, label) in [
-                (0, "😀", "gpui.emojiGroups.smileys"),
-                (1, "👋", "gpui.emojiGroups.people"),
-                (3, "🐱", "gpui.emojiGroups.animals"),
-                (4, "🍔", "gpui.emojiGroups.food"),
-                (5, "✈️", "gpui.emojiGroups.travel"),
-                (6, "⚽", "gpui.emojiGroups.activities"),
-                (7, "💡", "gpui.emojiGroups.objects"),
-                (8, "❤️", "gpui.emojiGroups.symbols"),
-                (9, "🏳️", "gpui.emojiGroups.flags"),
+                (0, "😀", "chat.emojiGroups.smileys"),
+                (1, "👋", "chat.emojiGroups.people"),
+                (3, "🐱", "chat.emojiGroups.animals"),
+                (4, "🍔", "chat.emojiGroups.food"),
+                (5, "✈️", "chat.emojiGroups.travel"),
+                (6, "⚽", "chat.emojiGroups.activities"),
+                (7, "💡", "chat.emojiGroups.objects"),
+                (8, "❤️", "chat.emojiGroups.symbols"),
+                (9, "🏳️", "chat.emojiGroups.flags"),
             ] {
                 let image = self.color_emoji(glyph, 14., window);
                 let key = format!("emoji-group-{id}");
@@ -695,7 +695,7 @@ impl SionApp {
                 div()
                     .flex_1()
                     .p(px(20.))
-                    .child(self.caption(t("chat.loading"))),
+                    .child(self.caption(t("common.loading"))),
             );
         } else if let Some(error) = &picker.gif_error {
             body = body.child(
@@ -706,7 +706,7 @@ impl SionApp {
                     .flex_col()
                     .gap(px(8.))
                     .child(self.caption(error.clone()))
-                    .child(self.button("gif-retry", t("chat.videoRetry"), UiAction::RetryGifs, cx)),
+                    .child(self.button("gif-retry", t("common.retry"), UiAction::RetryGifs, cx)),
             );
         } else if picker.gifs.is_empty() {
             body = body.child(

@@ -1,23 +1,22 @@
 #!/usr/bin/env python3
-"""Centre de téléchargements de GPUI : pastille, panneau et enregistrement réel.
+"""Download centre of GPUI: badge, panel and real saving.
 
-`downloads` et `downloads-en` : panneau ouvert sur la mise à jour proposée et
-un exemple de chaque état (en cours, terminé, échec, fichier disparu).
-Échap le ferme, la pastille le rouvre, les filtres trient les lignes.
+`downloads` and `downloads-en`: panel open on the offered update and one example of each
+state (running, done, failed, missing file). Escape closes it, the badge opens it again, the
+filters sort the lines.
 
-`update-announce` (et `-en`, `-left`, `-top`, `-right`, `-bottom`) : une version
-proposée ouvre d'elle-même la bulle d'annonce à côté du bouton, sans le
-panneau. Elle ne chevauche pas la barre des espaces, s'aligne sur le bouton
-dans les quatre positions, garde sa place sous les nouveautés ; sa croix ou
-l'ouverture du panneau la referment pour la session, le point reste.
+`update-announce` (and `-en`, `-left`, `-top`, `-right`, `-bottom`): an offered version
+opens the announcement bubble by itself next to the button, without the panel. It does not
+overlap the bar of the spaces, is aligned with the button in the four positions, keeps its
+place under the release notes; its close button or the opening of the panel closes it for
+the session, the dot stays.
 
-`parity-chat-attachments` : une image du chat, servie en local, ouverte puis
-« Enregistrer » deux fois. Les deux fichiers arrivent dans le dossier imposé
-(`SION_GPUI_DOWNLOAD_DIR`), le second sans écraser le premier, la pastille
-passe à la coche et le panneau liste les deux lignes terminées.
+`parity-chat-attachments`: a chat picture, served locally, opened then "Save" twice. Both
+files arrive in the imposed folder (`SION_GPUI_DOWNLOAD_DIR`), the second without
+overwriting the first, the badge becomes a tick and the panel lists both finished lines.
 
-À lancer sous Xvfb privé :
-    python3 build-scripts/run-gpui-headless.py python3 build-scripts/check-gpui-downloads.py
+To run under a private Xvfb: python3 build-scripts/run-gpui-headless.py python3
+build-scripts/check-gpui-downloads.py
 """
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import importlib.util
@@ -102,7 +101,7 @@ def harness(window, process, log, destination):
 
 
 def fixture(window, process, log, destination):
-    """Panneau d'aperçu : états, fermeture, réouverture et filtres."""
+    """Preview panel: states, closing, reopening and filters."""
     scenario = destination.name
     profile, layout, wait, click, key, capture, entries = harness(window, process, log, destination)
     wait(lambda: "downloads-panel" in layout() and len(entries()) == 7, "panneau ou lignes absents")
@@ -133,7 +132,7 @@ def fixture(window, process, log, destination):
     click("downloads-filter-all")
     wait(lambda: len(entries()) == 7, "Tout ne rend pas toutes les lignes")
 
-    # Retirer une ligne en échec : elle disparaît, les autres restent.
+    # Removing a failed line: it disappears, the others stay.
     failed = next(iter(entries("failed"))).removeprefix("download-entry-").removesuffix("-failed")
     click(f"download-{failed}-remove")
     wait(lambda: len(entries()) == 6 and not entries("failed"), "la ligne en échec n'est pas retirée")
@@ -142,7 +141,7 @@ def fixture(window, process, log, destination):
 
 
 def announce(window, process, log, destination):
-    """Bulle d'annonce : seule, ancrée au bouton, refermée pour la session."""
+    """Announcement bubble: alone, anchored to the button, closed for the session."""
     scenario = destination.name
     profile, layout, wait, click, key, capture, entries = harness(window, process, log, destination)
     wait(lambda: "update-bubble" in layout(), "la bulle d'annonce n'apparaît pas")
@@ -156,11 +155,11 @@ def announce(window, process, log, destination):
              or bubble[1] >= rail[1] + rail[3] or rail[1] >= bubble[1] + bubble[3])
     assert apart, ("bulle posée sur la barre des espaces", bubble, rail)
     if rail[2] > rail[3]:
-        # Barre horizontale : la bulle déborde sous (ou sur) le bouton.
+        # Horizontal bar: the bubble overflows under (or over) the button.
         assert bubble[0] < button[0] + button[2] and button[0] < bubble[0] + bubble[2], (bubble, button)
         gap = bubble[1] - (rail[1] + rail[3]) if bubble[1] > rail[1] else rail[1] - (bubble[1] + bubble[3])
     else:
-        # Barre verticale : bord bas aligné sur celui du bouton.
+        # Vertical bar: bottom edge aligned with that of the button.
         assert abs(bubble[1] + bubble[3] - (button[1] + button[3])) <= 1, (bubble, button)
         gap = bubble[0] - (rail[0] + rail[2]) if bubble[0] > rail[0] else rail[0] - (bubble[0] + bubble[2])
     assert 4 <= gap <= 12, ("bulle décollée de la barre", gap, bubble, rail)
@@ -193,7 +192,7 @@ def announce(window, process, log, destination):
 
 
 def save(window, process, log, destination):
-    """Enregistrer une image du chat, deux fois, dans le dossier imposé."""
+    """Saves a chat picture twice in the imposed folder."""
     profile, layout, wait, click, key, capture, entries = harness(window, process, log, destination)
     folder = Path(os.environ["SION_GPUI_DOWNLOAD_DIR"])
     wait(lambda: any(k.startswith("attachment-") for k in layout()), "aucune image dans le fil", 20)

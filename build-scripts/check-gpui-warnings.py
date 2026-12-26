@@ -1,27 +1,26 @@
 #!/usr/bin/env python3
-"""Refuse les avertissements de compilation de NOS crates GPUI.
+"""Refuses the compilation warnings of OUR GPUI crates.
 
-`run-gpui.sh --check` (debug) et `--test` passent par ici, et tout profil
-release (`--check`, `--test`, `--build-only`, paquet) active la même garde :
-la sortie cargo est relue et tout `warning` attribuable à `sion-gpui`,
-`sion-matrix` ou `sion-video` fait échouer la commande. Le build de
-développement (`run-gpui.sh` sans option) reste permissif : un `unused`
-transitoire ne doit pas interrompre une édition.
+`run-gpui.sh --check` (debug) and `--test` go through here, and every release
+profile (`--check`, `--test`, `--build-only`, package) turns on the same guard:
+the cargo output is read again and any `warning` that belongs to `sion-gpui`,
+`sion-matrix` or `sion-video` makes the command fail. The development build
+(`run-gpui.sh` without an option) stays permissive: a passing `unused` must not
+interrupt an edit.
 
-Ce qui est ignoré, volontairement :
-- le code vendoré (`vendor/`, `sion-gpui/vendor/`, `src-tauri/vendor/`) ;
-- les avertissements de build scripts (`warning: webrtc-sys@0.3.49: ...`) et
-  les rapports de compatibilité future de cargo, qui n'ont pas de `-->` ;
-- CUDA_HOME (inoffensif, documenté) et `proc-macro-error2` (dépendance tierce).
+Ignored on purpose:
+- the vendored code (`vendor/`, `sion-gpui/vendor/`, `src-tauri/vendor/`);
+- the warnings of build scripts (`warning: webrtc-sys@0.3.49: ...`) and the
+  future compatibility reports of cargo, which have no `-->`;
+- CUDA_HOME (harmless, documented) and `proc-macro-error2` (third-party
+  dependency).
 
-La sortie est lue en couleur ou non : en CI cargo colore (`warning` entouré de
-codes ANSI), ce qui rendait la garde aveugle jusqu'à la 2.1.0-beta.4. Les
-en-têtes avec code (`warning[E0133]: ...`) comptent comme les autres.
+The output is read with or without colours: in CI cargo colours it (`warning`
+surrounded by ANSI codes). The headers with a code (`warning[E0133]: ...`) count
+like the others.
 
-Usage :
-    python3 build-scripts/check-gpui-warnings.py --log /tmp/cargo.log
-Sortie : 0 si propre, 1 si un avertissement nous appartient, 2 si la log est
-illisible.
+Usage: python3 build-scripts/check-gpui-warnings.py --log /tmp/cargo.log Exit
+code: 0 when clean, 1 when a warning is ours, 2 when the log cannot be read.
 """
 import argparse
 import re
@@ -31,13 +30,13 @@ from pathlib import Path
 OURS = ("sion-gpui", "sion-matrix", "sion-video")
 SUMMARY = re.compile(r"^warning: `(?P<crate>[A-Za-z0-9_-]+)` .*generated (?P<count>\d+) warnings?")
 HEADER = re.compile(r"^warning(\[[A-Za-z0-9_]+\])?: ")
-# Séquences de couleur (CSI) et liens OSC 8 que cargo émet avec
-# `CARGO_TERM_COLOR=always`, comme sur les runners GitHub.
+# Colour sequences (CSI) and OSC 8 links that cargo emits with
+# `CARGO_TERM_COLOR=always`, as on the GitHub runners.
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\]8;[^\x1b\x07]*(?:\x1b\\|\x07)")
 
 
 def blocks(lines):
-    """Découpe la sortie cargo en blocs d'avertissement (en-tête + corps)."""
+    """Cuts the cargo output into warning blocks (header + body)."""
     current = None
     for line in lines:
         if HEADER.match(line) or line.startswith("error"):
@@ -54,7 +53,7 @@ def blocks(lines):
 
 
 def attribute(path):
-    """Crate propriétaire d'un chemin de diagnostic, None si vendoré/tiers."""
+    """Crate that owns a diagnostic path, None when vendored or third-party."""
     path = path.replace("\\", "/")
     if "/vendor/" in path or path.startswith("vendor/"):
         return None
@@ -62,7 +61,7 @@ def attribute(path):
         return "sion-matrix"
     if "crates/sion-video/" in path:
         return "sion-video"
-    # `src/../../src-tauri/src/*.rs` : module partagé compilé DANS sion-gpui.
+    # `src/../../src-tauri/src/*.rs`: shared module compiled INTO sion-gpui.
     if path.startswith("src/") or "/sion-gpui/src/" in path:
         return "sion-gpui"
     return None
@@ -110,11 +109,11 @@ def main():
     for crate in OURS:
         entries = found[crate]
         expected = summaries.get(crate)
-        # Filet : une ligne de résumé sans aucun bloc attribuable (avertissement
-        # sans `-->`, ou chemin inconnu) est un échec, pas un succès. On ne
-        # compare pas les comptes : cargo compte les doublons de cibles
-        # (`generated 28 warnings (16 duplicates)`) alors que la sortie
-        # n'imprime chaque bloc qu'une fois.
+        # Safety net: a summary line without any block to attribute (warning
+        # without `-->`, or unknown path) is a failure, not a success. The
+        # counts are not compared: cargo counts the duplicates of the targets
+        # (`generated 28 warnings (16 duplicates)`) while the output prints each
+        # block only once.
         if expected is not None and not entries:
             unattributed[crate] = expected
         total += len(entries) + unattributed[crate]

@@ -15,7 +15,7 @@ log = "0.4"
 thiserror = "2"
 getrandom = "0.4"
 base64 = "0.23"
-# `CollectStrategy`, que matrix-sdk ne réexporte pas (même version que lui).
+# `CollectStrategy`, which matrix-sdk does not re-export (same version).
 matrix-sdk-crypto = { version = "=0.20.0", default-features = false }
 httpdate = "1"
 futures-util = "0.3"

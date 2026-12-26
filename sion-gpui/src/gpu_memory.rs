@@ -18,15 +18,16 @@ pub struct Sample {
     jemalloc_heap: Option<crate::jemalloc_heap::Heap>,
     drm_clients: Vec<Client>,
     system_cards: Vec<Card>,
-    /// Connexions de Sion aux serveurs audio du système.
+    /// Connections of Sion to the audio servers of the system.
     audio_server_connections: AudioConnections,
-    /// Images de l'interface et atlas de GPUI (debug), relevés par la fenêtre.
+    /// Pictures of the interface and GPUI atlas (debug), reported by the
+    /// window.
     #[cfg(debug_assertions)]
     #[serde(skip_serializing_if = "Option::is_none")]
     ui: Option<Ui>,
 }
-/// Occupation des images : l'atlas de GPUI (textures en VRAM, tuiles vivantes)
-/// et les caches d'images décodées de l'interface (RAM).
+/// Memory taken by the pictures: the GPUI atlas (textures in VRAM, living
+/// tiles) and the caches of decoded pictures of the interface (RAM).
 #[cfg(debug_assertions)]
 #[derive(Clone, Default, Serialize)]
 pub struct Ui {
@@ -43,7 +44,7 @@ pub struct Ui {
 static UI: std::sync::Mutex<Option<Ui>> = std::sync::Mutex::new(None);
 #[cfg(debug_assertions)]
 static UI_WATCH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-/// Vrai une seule fois : la première fenêtre lance le relevé périodique.
+/// True only once: the first window starts the periodic report.
 #[cfg(debug_assertions)]
 pub fn start_ui_watch() -> bool {
     !UI_WATCH.swap(true, std::sync::atomic::Ordering::AcqRel)
@@ -109,10 +110,10 @@ fn drm_client(text: &str) -> Option<Client> {
             .collect(),
     })
 }
-/// Connexions ouvertes par Sion vers les serveurs audio. Le serveur
-/// PulseAudio de PipeWire n'en accepte que 64 pour toute la session : des
-/// connexions oubliées finissent par couper le son de toute la machine
-/// (PipeWire saturé chez un membre, 20/12). Le relevé dit si Sion en accumule.
+/// Connections opened by Sion to the audio servers. The PulseAudio server of
+/// PipeWire only accepts 64 of them for the whole session: forgotten
+/// connections end up cutting the sound of the whole machine. The report tells
+/// whether Sion accumulates them.
 #[derive(Debug, Default, PartialEq, Serialize)]
 pub(crate) struct AudioConnections {
     pub(crate) pulse: u32,
@@ -125,8 +126,8 @@ enum AudioServer {
     PipeWire,
 }
 
-/// Serveur audio d'après le chemin de sa socket : `…/pulse/native` pour
-/// PulseAudio (ou son équivalent PipeWire), `…/pipewire-0` pour PipeWire.
+/// Audio server from the path of its socket: `…/pulse/native` for PulseAudio
+/// (or its PipeWire equivalent), `…/pipewire-0` for PipeWire.
 fn audio_server(path: &Path) -> Option<AudioServer> {
     if path.ends_with("pulse/native") {
         return Some(AudioServer::Pulse);
@@ -137,8 +138,8 @@ fn audio_server(path: &Path) -> Option<AudioServer> {
         .then_some(AudioServer::PipeWire)
 }
 
-/// Sockets ouvertes par Sion vers un serveur audio : identifiant
-/// (`socket:[inode]`) et serveur.
+/// Sockets opened by Sion to an audio server: identifier (`socket:[inode]`) and
+/// server.
 fn audio_sockets() -> Vec<(String, AudioServer)> {
     use std::mem::ManuallyDrop;
     use std::os::unix::{io::FromRawFd, net::UnixStream};
@@ -164,9 +165,9 @@ fn audio_sockets() -> Vec<(String, AudioServer)> {
         else {
             continue;
         };
-        // SAFETY: on ne prend jamais possession du descripteur : ManuallyDrop
-        // ne le ferme pas, et seul `getpeername` est appelé. Fermé et réutilisé
-        // entre-temps, il répond au pire une erreur ou une autre adresse.
+        // SAFETY: the descriptor is never owned here: ManuallyDrop does not
+        // close it, and only `getpeername` is called. Closed and reused in the
+        // meantime, it answers at worst an error or another address.
         let stream = ManuallyDrop::new(unsafe { UnixStream::from_raw_fd(fd) });
         let Ok(peer) = stream.peer_addr() else {
             continue;
@@ -189,8 +190,8 @@ pub(crate) fn audio_connections() -> AudioConnections {
     connections
 }
 
-/// Identifiants des sockets PulseAudio de Sion : une reconstruction du moteur
-/// audio doit en changer, pas en ajouter.
+/// Identifiers of the PulseAudio sockets of Sion: rebuilding the audio engine
+/// must change them, not add some.
 #[cfg(test)]
 pub(crate) fn pulse_socket_ids() -> Vec<String> {
     audio_sockets()
@@ -292,7 +293,7 @@ mod tests {
         let (_serveur_pulse, _) = pulse.accept().unwrap();
         let (_serveur_pipewire, _) = pipewire.accept().unwrap();
         let pendant = audio_connections();
-        // D'autres tests du processus peuvent ouvrir leurs propres sockets.
+        // Other tests of the process may open their own sockets.
         assert!(pendant.pulse > avant.pulse, "{avant:?} -> {pendant:?}");
         assert!(pendant.pipewire > avant.pipewire, "{avant:?} -> {pendant:?}");
         drop((client_pulse, client_pipewire));

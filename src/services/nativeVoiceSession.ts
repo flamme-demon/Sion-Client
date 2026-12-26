@@ -16,10 +16,11 @@ interface SessionOptions {
   onParticipants: (participants: ParticipantInfo[], isCurrent: () => boolean) => void;
   onData: (data: native.VoiceNativeData, isCurrent: () => boolean) => void;
   onE2ee: (state: native.VoiceNativeE2eeState) => void;
-  onLocalScreenShareFailed: (reason: string) => void | Promise<void>;
   onClosed: () => void | Promise<void>;
-  /** Session perdue sans qu'on l'ait quittée ; `reprendre` : perte subie,
-   *  à rejoindre de soi-même. */
+  /**
+   * Session lost without having been left; `reprendre`: unwanted loss, to be
+   * joined again automatically.
+   */
   onDisconnected: (reprendre: boolean) => Promise<void>;
 }
 
@@ -30,7 +31,7 @@ interface Session {
   setup: Promise<native.VoiceNativeStatus>;
   closing?: Promise<void>;
   options: SessionOptions;
-  /** Dernière perte annoncée par le moteur : à reprendre ? */
+  /** Last loss announced by the engine: should it be resumed? */
   reprendre?: boolean;
 }
 
@@ -48,9 +49,6 @@ export async function disconnectNativeSession(unexpected = false): Promise<void>
   session.closed = true;
   for (const unlisten of session.unlisten.splice(0)) unlisten();
   useLiveKitStore.getState().disconnect();
-  void import("../stores/useMediaCapsStore").then(({ useMediaCapsStore }) => {
-    useMediaCapsStore.getState().clear();
-  }).catch(() => {});
   session.closing = (async () => {
     // Stop timers and overlays immediately, including while connect is pending.
     try {
@@ -116,8 +114,8 @@ export async function connectNativeSession(options: SessionOptions): Promise<nat
     await register(native.onVoiceNativeSessionPerdue((ev) => {
       if (isCurrent()) session.reprendre = ev.reprendre;
     }));
-    // Raison d'un départ (arrive juste avant la liste qui l'annonce) : le son
-    // de départ ou de connexion perdue en dépend.
+    // Reason of a departure (arrives just before the list that announces it):
+    // it decides between the departure and the lost connection sound.
     await register(native.onVoiceNativeParticipantLeft((ev) => {
       if (isCurrent()) noteRaisonDepart(ev.identity, ev.perdu);
     }));
@@ -130,9 +128,6 @@ export async function connectNativeSession(options: SessionOptions): Promise<nat
     await register(native.onVoiceNativeE2eeState((state) => {
       if (isCurrent()) options.onE2ee(state);
     }));
-    await register(native.onVoiceNativeLocalShareFailed((event) => {
-      if (isCurrent()) void options.onLocalScreenShareFailed(event.reason);
-    }));
     session.attempted = true;
     const status = await native.voiceNativeConnect(
       options.url, options.token, options.room, options.displayName, options.encrypted,
@@ -142,11 +137,6 @@ export async function connectNativeSession(options: SessionOptions): Promise<nat
       throw new Error("Connexion vocale interrompue");
     }
     useLiveKitStore.getState().connect(options.room);
-    // Capacités média : sonde ma machine et les annonce aux autres (choix du
-    // codec de partage, matériel d'abord). Silencieux en cas d'échec.
-    void import("../stores/useMediaCapsStore").then(({ useMediaCapsStore }) => {
-      void useMediaCapsStore.getState().refreshAndPublish();
-    }).catch(() => {});
     const state = (latestStatus as native.VoiceNativeStatus | null)?.state ?? status.state;
     if (state === "reconnecting") useLiveKitStore.getState().setConnectionState(state);
     ready = true;

@@ -1,42 +1,40 @@
-//! Entrée dans un Espace : ses salons communs sont rejoints d'office.
+//! Entry into a space: its common rooms are joined at once.
 //!
-//! Inviter quelqu'un dans un Espace, c'est lui ouvrir les salons réservés à
-//! ses membres. Quelle que soit la porte (invitation acceptée, « Ajouter un
-//! Espace », lien ou annuaire, demande d'accès acceptée), Sion lit la
-//! hiérarchie puis rejoint les salons communs : publics, ou restreints à cet
-//! Espace (bibliothèque soundboard/memeboard comprise). Les salons privés et
-//! les sous-Espaces n'en font pas partie.
+//! Inviting someone to a space opens the rooms reserved to its members to them.
+//! Whatever the door (accepted invitation, "Add a space", link or directory,
+//! accepted request to join), Sion reads the hierarchy then joins the common
+//! rooms: public ones, or restricted to this space (soundboard/memeboard
+//! library included). The private rooms and the sub-spaces are not among them.
 //!
-//! « Choisir des salons » ne s'ouvre ensuite que s'il reste quelque chose à
-//! faire : un salon sur demande (bouton « Demander à rejoindre ») ou une
-//! adhésion en échec (à relancer). Sinon, une notice dit combien de salons
-//! ont été rejoints.
+//! "Choose rooms" then only opens when something is left to do: a room on
+//! request ("Ask to join" button) or a failed joining (to retry). Otherwise, a
+//! notice says how many rooms were joined.
 //!
-//! L'entrée n'a lieu qu'au moment où l'on rejoint l'Espace : un salon commun
-//! quitté plus tard n'est jamais rejoint à nouveau en douce.
+//! The entry only happens when the space is joined: a common room left later is
+//! never joined again silently.
 //!
-//! En aperçu, la hiérarchie vient de `space_browse_fixture` et les adhésions
-//! sont consignées dans `preview-space-entry.json` pour le harnais.
+//! In preview mode, the hierarchy comes from `space_browse_fixture` and the
+//! joinings are recorded in `preview-space-entry.json` for the harness.
 
 use super::desktop::{choose_rooms, ChooseRoom, JoinRequest, RoomAccess};
 use super::*;
 
-/// Une entrée en cours : hiérarchie demandée, puis adhésions groupées.
+/// An entry in progress: hierarchy requested, then grouped joinings.
 pub(super) struct SpaceEntry {
     space: String,
     hierarchy_request: Option<u64>,
     join_request: Option<u64>,
     hierarchy: Option<Value>,
-    /// Salons sur demande encore à demander, relevés avec la hiérarchie.
+    /// Rooms on request still to ask for, listed with the hierarchy.
     on_request: usize,
 }
 
-/// Ce que l'entrée fera, d'après la hiérarchie et les salons déjà rejoints.
+/// What the entry will do, from the hierarchy and the rooms already joined.
 #[derive(Debug, PartialEq)]
 pub(super) struct EntryPlan {
-    /// Salons communs à rejoindre d'office, avec leurs serveurs `via`.
+    /// Common rooms to join at once, with their `via` servers.
     pub to_join: Vec<JoinRequest>,
-    /// Salons sur demande, ni rejoints ni déjà demandés.
+    /// Rooms on request, neither joined nor already asked for.
     pub on_request: Vec<String>,
 }
 
@@ -68,7 +66,7 @@ pub(super) fn entry_plan(
     }
 }
 
-/// Échecs rendus par `Mutation::JoinSelection` : salon, nom, message.
+/// Failures returned by `Mutation::JoinSelection`: room, name, message.
 fn join_failures(data: &Value) -> Vec<(String, String, String)> {
     data.get("failures")
         .and_then(Value::as_array)
@@ -84,7 +82,7 @@ fn join_failures(data: &Value) -> Vec<(String, String, String)> {
 }
 
 impl SionApp {
-    /// Salons que je fréquente déjà : rejoints, pas seulement invités.
+    /// Rooms already joined, not only on invitation.
     fn joined_room_ids(&self) -> HashSet<String> {
         self.rooms
             .iter()
@@ -93,12 +91,12 @@ impl SionApp {
             .collect()
     }
 
-    /// Je viens de rejoindre `space` : ses salons communs suivent.
+    /// `space` has just been joined: its common rooms follow.
     pub(super) fn start_space_entry(&mut self, space: String, cx: &mut Context<Self>) {
         if space.is_empty() || self.space_entries.iter().any(|entry| entry.space == space) {
             return;
         }
-        // Hors aperçu, la fenêtre n'est pas sollicitée ici.
+        // Outside the preview, the window is not used here.
         #[cfg(not(debug_assertions))]
         let _ = cx;
         #[cfg(debug_assertions)]
@@ -141,13 +139,11 @@ impl SionApp {
         });
     }
 
-    /// Réponses de l'entrée, et adhésions à un Espace qui la déclenchent.
-    /// Une adhésion surveillée n'est qu'observée : sa fenêtre la traite aussi.
+    /// Answers of the entry, and joinings of a space that trigger it. A watched
+    /// joining is only observed: its window handles it too.
     pub(super) fn space_entry_event(&mut self, event: &Event, cx: &mut Context<Self>) -> bool {
-        let (id, data, error) = match event {
-            Event::Completed { id, data } => (*id, Some(data), None),
-            Event::Failed { id: Some(id), message } => (*id, None, Some(message.clone())),
-            _ => return false,
+        let Some((id, data, error)) = event.reply() else {
+            return false;
         };
         if let Some(space) = self.space_entry_after.remove(&id) {
             if data.is_some() {
@@ -158,7 +154,7 @@ impl SionApp {
         if let Some(room) = self.space_knock_requests.remove(&id) {
             match error {
                 None => self.remember_knock(&room),
-                Some(message) => self.space_join_error = Some(message),
+                Some(message) => self.space_join_error = Some(message.to_owned()),
             }
             cx.notify();
             return true;
@@ -170,8 +166,8 @@ impl SionApp {
         };
         if self.space_entries[index].hierarchy_request == Some(id) {
             let Some(hierarchy) = data.cloned() else {
-                // Hiérarchie illisible : rien à rejoindre d'office, la liste
-                // reste accessible par « Parcourir les salons ».
+                // Unreadable hierarchy: nothing to join at once, the list stays
+                // reachable through "Browse the rooms".
                 log::warn!(
                     "[Sion][espaces] entrée dans {} : hiérarchie illisible ({})",
                     self.space_entries[index].space,
@@ -227,15 +223,15 @@ impl SionApp {
                 self.finish_space_entry(entry, joined, failures, cx);
             }
             (None, error) => {
-                let failure = (String::new(), String::new(), error.unwrap_or_default());
+                let failure = (String::new(), String::new(), error.unwrap_or_default().to_owned());
                 self.finish_space_entry(entry, Vec::new(), vec![failure], cx);
             }
         }
         true
     }
 
-    /// Notice des salons rejoints ; la liste ne s'ouvre que s'il reste une
-    /// demande à faire ou une adhésion à relancer.
+    /// Notice of the joined rooms; the list only opens when a request is left
+    /// to make or a joining to retry.
     fn finish_space_entry(
         &mut self,
         entry: SpaceEntry,
@@ -296,8 +292,8 @@ impl SionApp {
         cx.notify();
     }
 
-    /// « Demander à rejoindre » dans « Choisir des salons » : même demande
-    /// que l'annuaire, avec les serveurs `via` du lien de l'Espace.
+    /// "Ask to join" in "Choose rooms": same request as the directory, with the
+    /// `via` servers of the link of the space.
     pub(super) fn browse_knock(&mut self, room: String, via: Vec<String>, cx: &mut Context<Self>) {
         if self.space_knock_requests.values().any(|r| *r == room) {
             return;
@@ -328,8 +324,8 @@ impl SionApp {
 
 #[cfg(test)]
 mod tests {
-    // Pas de `super::*` : `gpui::*` y apporte `gpui::test`, qui masquerait
-    // l'attribut `#[test]`.
+    // No `super::*`: `gpui::*` brings `gpui::test`, which would hide the
+    // `#[test]` attribute.
     use super::super::desktop::{choose_rooms, selected_join_requests, RoomAccess};
     use super::entry_plan;
     use serde_json::{json, Value};
@@ -386,7 +382,7 @@ mod tests {
         rejoints.sort();
         assert_eq!(rejoints, ["!membres:hs", "!mixte:hs", "!public:hs"]);
         assert!(plan.to_join.iter().all(|r| r.via == ["hs"]));
-        // Le salon déjà demandé n'est plus « à demander ».
+        // The room already asked for is no longer "to ask for".
         assert_eq!(plan.on_request, ["!demande:hs"]);
     }
 
@@ -401,7 +397,7 @@ mod tests {
         let acces = |id: &str| rooms.iter().find(|r| r.id == id).map(|r| (r.access, r.common));
         assert_eq!(acces("!demande:hs"), Some((RoomAccess::OnRequest, false)));
         assert_eq!(acces("!prive:hs"), Some((RoomAccess::InviteOnly, false)));
-        // Sans règle connue : sélectionnable comme avant, jamais d'office.
+        // Without a known rule: can be selected, never joined at once.
         assert_eq!(acces("!ancien:hs"), Some((RoomAccess::Open, false)));
         let tout: HashSet<String> = rooms.iter().map(|r| r.id.clone()).collect();
         let demandes = selected_join_requests(

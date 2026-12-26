@@ -6,7 +6,6 @@ import { useState, useEffect, useCallback, useMemo } from "react";
 import { espaceSuggere, marquerAdmis } from "../../services/invitationsEmises";
 import { useTranslation } from "react-i18next";
 import { checkUserSuspended, suspendUser, getRoomsList, clearDeactivatedCache } from "../../services/adminService";
-import { getMatrixClient } from "../../services/matrixService";
 import { sendAdminCommand, findAdminRoom, forcerEntree } from "../../services/adminCommandService";
 import {
   usePendingUsersStore,
@@ -14,7 +13,6 @@ import {
   isInAnyPublicRoom,
 } from "../../stores/usePendingUsersStore";
 import * as cacheRust from "../../services/cacheRust";
-import { moteurRust } from "../../services/moteur";
 import { annoncerValidation } from "../../services/matrixCore";
 
 interface UserEntry {
@@ -37,7 +35,7 @@ function usePendingUsers() {
     // Compute the public-room set once per pass instead of walking the
     // room graph for every user.
     const publicRoomIds = getPublicRoomIds();
-    if (moteurRust()) await Promise.all(publicRoomIds.map((id) => cacheRust.detailsFrais(id).catch(() => null)));
+    await Promise.all(publicRoomIds.map((id) => cacheRust.detailsFrais(id).catch(() => null)));
     const pending: UserEntry[] = [];
     const active: UserEntry[] = [];
 
@@ -85,7 +83,10 @@ function usePendingUsers() {
     queueMicrotask(() => { void checkAll(); });
   }, [checkAll]);
 
-  /** Validé : il quitte la liste sans attendre la relecture des comptes. */
+  /**
+   * Approved: leaves the list without waiting for the accounts to be read
+   * again.
+   */
   const retirer = useCallback((userId: string) => setPendingUsers((liste) => liste.filter((u) => u.userId !== userId)), []);
 
   return { pendingUsers, activeUsers, loading, refresh, retirer };
@@ -97,7 +98,7 @@ export function PendingUsers() {
   const espaceActif = useEspacesStore((s) => s.espaceActif);
   const channels = useMatrixStore((s) => s.channels);
   const espacesRejoints = useMemo(() => channels.filter((c) => c.isSpace && c.membership !== "invite"), [channels]);
-  // Une invitation pour un espace vient de servir : la validation le propose.
+  // An invitation for a space has just been used: the approval offers it.
   const suggestion = useMemo(() => espaceSuggere(espacesRejoints.map((c) => c.id)), [espacesRejoints]);
   const [espaceChoisi, setEspaceChoisi] = useState<string | null>(null);
   const espaceAdmission = espaceChoisi ?? suggestion ?? espaceActif;
@@ -105,11 +106,12 @@ export function PendingUsers() {
   const [actionLoading, setActionLoading] = useState<string | null>(null);
   const refreshPendingCount = usePendingUsersStore((s) => s.refresh);
 
-  /** Comme un poke : son téléphone est prévenu, même Sion fermé. Un échec
-   *  n'annule pas la validation. */
+  /**
+   * Like a poke: their phone is notified, even with Sion closed. A failure does
+   * not cancel the approval.
+   */
   const prevenir = async (userId: string) => {
     retirer(userId);
-    if (!moteurRust()) return;
     await annoncerValidation(userId, t("admin.pending.approvedMessage"))
       .catch((e) => console.warn("[Sion][admin] compte validé, pas prévenu :", e));
   };
@@ -123,7 +125,7 @@ export function PendingUsers() {
       // 1. Unsuspend
       await suspendUser(userId, false);
 
-      // L'admission dans l'équipe suit la validation du compte. Aucun autre Espace n'est parcouru.
+      // The admission to the team follows the approval of the account. No other space is browsed.
       if (espaceAdmission) {
         const rooms = getPublicRoomIds(espaceAdmission);
         const echecs: string[] = [];
@@ -139,7 +141,7 @@ export function PendingUsers() {
         if (echecs.length) throw new Error(t("spaces.approvalPartial", { count: echecs.length }));
         return;
       }
-      // Avant la création du premier Espace, conserver l'admission historique.
+      // Before the first space is created, keep the historical admission.
       const adminRoomId = findAdminRoom();
       let roomIds: string[] = [];
       try {
@@ -151,44 +153,26 @@ export function PendingUsers() {
           roomIds = res as string[];
         }
       } catch {
-        // Fallback : rooms visibles par le client
-        const client = getMatrixClient();
-        if (client) roomIds = client.getRooms().map((r) => r.roomId);
-        if (moteurRust()) roomIds = cacheRust.salonsConnus().map((c) => c.id);
+        // Fallback: rooms visible to the client
+        roomIds = cacheRust.salonsConnus().map((c) => c.id);
       }
 
-      // 3. Joindre toutes les rooms sauf l'admin room et les DM
-      const client = getMatrixClient();
-      // Collecter les room IDs qui sont des DM
-      const dmRoomIds = new Set<string>(moteurRust() ? cacheRust.salonsConnus().filter((c) => c.isDM).map((c) => c.id) : []);
-      try {
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const directEvent = client?.getAccountData("m.direct" as any);
-        const directContent = (directEvent?.getContent() || {}) as Record<string, string[]>;
-        for (const ids of Object.values(directContent)) {
-          for (const id of ids) dmRoomIds.add(id);
-        }
-      } catch { /* ignore */ }
-
+      // 3. Join all the rooms except the admin room and the direct messages
+      // Collect the ids of the rooms that are direct messages
+      const dmRoomIds = new Set<string>(cacheRust.salonsConnus().filter((c) => c.isDM).map((c) => c.id));
       for (const roomId of roomIds) {
         if (roomId === adminRoomId) continue;
         if (dmRoomIds.has(roomId)) continue;
 
-        // Exclure aussi les rooms sans nom ni type (probablement des DM non taggés)
-        const room = client?.getRoom(roomId);
-        if (room && !room.name && room.getJoinedMemberCount() <= 2) continue;
         try {
           // Only auto-join PUBLIC channels. Private (invite-only) rooms
           // must stay invite-only — a newly approved user shouldn't be
           // force-joined into a private channel they were never invited to.
-          const joinRuleEvent = room?.currentState.getStateEvents("m.room.join_rules", "");
-          const joinRule = moteurRust()
-            ? (await cacheRust.detailsFrais(roomId).catch(() => null))?.regleAcces
-            : joinRuleEvent?.getContent?.()?.join_rule;
+          const joinRule = (await cacheRust.detailsFrais(roomId).catch(() => null))?.regleAcces;
           if (joinRule !== "public") continue;
           await forcerEntree(userId, roomId);
         } catch {
-          // Ignorer les erreurs individuelles
+          // Ignore individual errors
         }
       }
 
@@ -290,7 +274,7 @@ export function PendingUsers() {
               borderRadius: 8,
               opacity: loading ? 0.4 : 0.7,
             }}
-            title={t("admin.pending.refresh")}
+            title={t("common.refresh")}
           >
             ↻
           </button>

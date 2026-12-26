@@ -17,7 +17,7 @@ export function AdminPanel() {
   const toggleAdmin = useAppStore((s) => s.toggleAdmin);
   const panelRef = useRef<HTMLDivElement>(null);
   const [dialogueOuvert, setDialogueOuvert] = useState(false);
-  // Une invitation créée relit la liste des tokens.
+  // A created invitation reads the list of the tokens again.
   const [relectureTokens, setRelectureTokens] = useState(0);
   // Click-outside-to-close — disabled on mobile (full-screen overlay, has its own back button)
   useClickOutside(panelRef, toggleAdmin, !isMobile && !dialogueOuvert);

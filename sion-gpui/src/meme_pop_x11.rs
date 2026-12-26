@@ -1,13 +1,13 @@
-//! Fenêtre d'un meme sous X11 — le repli quand le compositeur n'offre pas
-//! layer-shell (session X11 pure, GNOME sous Wayland via XWayland).
+//! Window of a meme on X11: the fallback when the compositor does not offer
+//! layer-shell (pure X11 session, GNOME on Wayland through XWayland).
 //!
-//! Une fenêtre ARGB en `override_redirect` : le gestionnaire de fenêtres ne
-//! la gère pas, donc ne la décore pas, ne lui donne pas le focus et ne la
-//! repousse pas sous une autre. La région d'entrée est vidée par l'extension
-//! SHAPE : le clic traverse, comme pour l'overlay des curseurs.
+//! An ARGB window in `override_redirect`: the window manager does not handle
+//! it, so it neither decorates it, nor focuses it, nor pushes it under another
+//! one. The input region is emptied by the SHAPE extension: the click goes
+//! through, as for the cursor overlay.
 //!
-//! Limite connue : sous XWayland, une fenêtre X11 ne passe pas au-dessus d'un
-//! jeu Wayland natif en plein écran. Seul l'hôte layer-shell le peut.
+//! Known limit: under XWayland, an X11 window does not go above a native
+//! Wayland game in full screen. Only the layer-shell host can.
 
 use x11rb::connection::{Connection, RequestConnection};
 use x11rb::protocol::shape::{self, ConnectionExt as _};
@@ -15,9 +15,9 @@ use x11rb::protocol::xproto::{
     AtomEnum, ClipOrdering, ColormapAlloc, ConnectionExt as _, CreateGCAux, CreateWindowAux, ImageFormat,
     PropMode, VisualClass, Window, WindowClass,
 };
+use crate::cursor_overlay::x11_host::primary_monitor;
 use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
-use x11rb::protocol::randr::{self, ConnectionExt as _};
 
 pub(super) struct FenetreX11 {
     conn: RustConnection,
@@ -49,8 +49,8 @@ impl FenetreX11 {
                     .map(|v| (v.visual_id, d.depth))
             })
             .ok_or("aucun visuel ARGB 32 bits")?;
-        // L'écran principal, comme l'overlay des curseurs ; l'écran entier
-        // si RANDR ne répond pas.
+        // The main screen, like the cursor overlay; the whole screen when RANDR
+        // does not answer.
         let (mx, my, ml, mh) = primary_monitor(&conn, racine)
             .unwrap_or((0, 0, ecran.width_in_pixels, ecran.height_in_pixels));
         let (x, y) = placer(ml as u32, mh as u32);
@@ -116,7 +116,7 @@ impl FenetreX11 {
         })
     }
 
-    /// `bgra` : en petit-boutiste, c'est l'ARGB 32 bits du visuel.
+    /// `bgra`: in little-endian, it is the 32-bit ARGB of the visual.
     pub(super) fn presenter(&mut self, bgra: &[u8]) -> Result<(), String> {
         self.conn
             .put_image(
@@ -143,38 +143,4 @@ impl Drop for FenetreX11 {
         let _ = self.conn.free_colormap(self.palette);
         let _ = self.conn.flush();
     }
-}
-
-fn primary_monitor(conn: &RustConnection, root: Window) -> Option<(i16, i16, u16, u16)> {
-    let primary = conn
-        .randr_get_output_primary(root)
-        .ok()?
-        .reply()
-        .ok()?
-        .output;
-    if primary == x11rb::NONE {
-        return None;
-    }
-    let res = conn
-        .randr_get_screen_resources_current(root)
-        .ok()?
-        .reply()
-        .ok()?;
-    let info = conn
-        .randr_get_output_info(primary, res.config_timestamp)
-        .ok()?
-        .reply()
-        .ok()?;
-    if info.crtc == 0 || info.connection != randr::Connection::CONNECTED {
-        return None;
-    }
-    let crtc = conn
-        .randr_get_crtc_info(info.crtc, res.config_timestamp)
-        .ok()?
-        .reply()
-        .ok()?;
-    if crtc.width == 0 || crtc.height == 0 {
-        return None;
-    }
-    Some((crtc.x, crtc.y, crtc.width, crtc.height))
 }

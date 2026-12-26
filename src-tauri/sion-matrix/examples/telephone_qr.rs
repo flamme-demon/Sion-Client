@@ -1,6 +1,6 @@
-//! Le téléphone de `build-scripts/check-gpui-qr-login.py`, contre un serveur
-//! JETABLE : crée un compte et ses clés, reçoit en hexadécimal le QR code lu
-//! à l'écran de l'ordinateur, puis annonce le code et la page à accepter.
+//! The phone of `build-scripts/check-gpui-qr-login.py`, against a DISPOSABLE
+//! server: creates an account and its keys, receives in hexadecimal the QR code
+//! read on the computer screen, then prints the code and the page to accept.
 #![recursion_limit = "256"]
 use std::sync::Arc;
 use std::time::Duration;

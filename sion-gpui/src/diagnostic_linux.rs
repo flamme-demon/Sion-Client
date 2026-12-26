@@ -1,5 +1,5 @@
-//! Lecture des rapports de notre utilisateur conservés par systemd-coredump.
-//! Aucun balayage en arrière-plan ni changement de la politique du système.
+//! Reads the reports of the current user kept by systemd-coredump. No
+//! background scan nor change of the system policy.
 use std::fs;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::PathBuf;
@@ -24,8 +24,8 @@ fn commande(arguments: &[&str]) -> Option<std::process::Command> {
     let mut cmd = crate::hidden_command(chemin);
     cmd.env("LC_ALL", "C")
         .env("SYSTEMD_COLORS", "0")
-        // L'AppImage embarque ses bibliothèques ; coredumpctl doit charger
-        // celles de son système, sans hériter de ces chemins de chargement.
+        // The AppImage ships its libraries; coredumpctl must load those of its
+        // system, without inheriting these loading paths.
         .env_remove("LD_LIBRARY_PATH")
         .env_remove("LD_PRELOAD")
         .args(["--no-pager", "--since=-14days"])
@@ -78,7 +78,7 @@ pub fn lister() -> RapportsSysteme {
                         }
                     }
                 }
-                Err(e) => resultat.erreur = Some(format!("Réponse de coredumpctl illisible : {e}")),
+                Err(e) => resultat.erreur = Some(crate::i18n::args("gpui.errors.systemReportUnreadable", &[("error", e.to_string())])),
             }
         }
         Ok(out) => {
@@ -123,16 +123,16 @@ pub fn extraire() -> Result<Copies, String> {
     for rapport in rapports.rapports {
         let fichier = copies.0.join(format!("{}-{}.core", env!("CARGO_PKG_NAME"), rapport.pid));
         let Some(mut cmd) = commande(&["dump"]) else {
-            return Err("coredumpctl n'est plus disponible.".into());
+            return Err(crate::i18n::t("gpui.errors.systemReportToolMissing").into());
         };
         cmd.arg("--output")
             .arg(&fichier)
             .arg(format!("COREDUMP_PID={}", rapport.pid));
         let out = sortie(&mut cmd, 120)?;
         if !out.status.success() {
-            return Err(format!(
-                "Extraction du rapport Linux impossible : {}",
-                String::from_utf8_lossy(&out.stderr).trim()
+            return Err(crate::i18n::args(
+                "gpui.errors.systemReportExport",
+                &[("error", String::from_utf8_lossy(&out.stderr).trim().to_owned())],
             ));
         }
     }

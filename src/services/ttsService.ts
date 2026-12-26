@@ -1,8 +1,8 @@
-// Voix générées : le clonage tourne dans le client bureau (GPUI, audio.cpp).
-// Ici, seulement les libellés des modèles, affichés sur les sons générés que
-// le salon soundboard contient (`ttsModel` d'un son).
+// Generated voices: the cloning runs in the desktop client (GPUI, audio.cpp).
+// Here, only the labels of the models, shown on the generated sounds of the
+// soundboard room (`ttsModel` of a sound).
 
-/** Libellés d'affichage — le son ne garde que l'identifiant du modèle. */
+/** Display labels: the sound only keeps the identifier of the model. */
 export const TTS_MODEL_LABELS: Record<string, string> = {
   chatterbox: "Chatterbox",
   higgs_v3: "Higgs Audio v3",

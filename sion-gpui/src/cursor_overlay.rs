@@ -494,7 +494,7 @@ pub fn cursor_overlay_open() -> bool {
         return false;
     }
     OVERLAY_OPEN.store(true, Ordering::Release);
-    let _ = handle.proxy.send(UserEvent::Show);
+    handle.proxy.send(UserEvent::Show);
     true
 }
 
@@ -506,7 +506,7 @@ pub fn cursor_overlay_close() {
     let Some(handle) = HANDLE.get() else {
         return;
     };
-    let _ = handle.proxy.send(UserEvent::Hide);
+    handle.proxy.send(UserEvent::Hide);
     if let Ok(mut state) = handle.state.lock() {
         state.cursors.clear();
         state.clicks.clear();
@@ -539,7 +539,7 @@ pub fn cursor_overlay_push(identity: String, name: String, x: f32, y: f32, expir
                 expires_at: Instant::now() + ttl,
             });
     }
-    let _ = handle.proxy.send(UserEvent::Show); // kick redraw
+    handle.proxy.send(UserEvent::Show); // kick redraw
 }
 
 pub fn cursor_overlay_clear(identity: String) {
@@ -553,7 +553,7 @@ pub fn cursor_overlay_clear(identity: String) {
         state.cursors.remove(&identity);
     }
     // Request a redraw so removal is visible even while the event loop sleeps.
-    let _ = handle.proxy.send(UserEvent::Show);
+    handle.proxy.send(UserEvent::Show);
 }
 
 pub fn cursor_overlay_push_click(identity: String, x: f32, y: f32, expires_at_ms: u64) {
@@ -574,7 +574,7 @@ pub fn cursor_overlay_push_click(identity: String, x: f32, y: f32, expires_at_ms
             expires_at: now + ttl,
         });
     }
-    let _ = handle.proxy.send(UserEvent::Show);
+    handle.proxy.send(UserEvent::Show);
 }
 
 fn now_ms() -> u64 {
@@ -643,6 +643,6 @@ mod tests {
         // Empty input must be a no-op.
         let mut empty: Vec<u32> = Vec::new();
         repack_rgba_to_bgra_parallel(&mut empty, &[]);
-        repack_rgba_to_bgra_parallel(&mut vec![0u32; 4], &[1, 2, 3]);
+        repack_rgba_to_bgra_parallel(&mut [0u32; 4], &[1, 2, 3]);
     }
 }

@@ -4,8 +4,10 @@ import i18n from "../../i18n";
 import { useAuthStore } from "../../stores/useAuthStore";
 import { Attente, CadreEntree, type Aide } from "./pieces";
 
-/** Compte suspendu à l'inscription : un admin doit l'accepter. `App` revérifie
- *  seul toutes les 30 s et au retour dans l'application. */
+/**
+ * Account suspended at sign-up: an admin must accept it. `App` checks again by
+ * itself every 30 s and when coming back to the application.
+ */
 export function AttenteValidation() {
   const { t } = useTranslation();
   const compte = useAuthStore((s) => s.credentials?.userId ?? "");
@@ -29,7 +31,7 @@ export function AttenteValidation() {
         titre={cree ? t("entry.approvalNewTitle") : t("entry.approvalTitle")}
         texte={t("entry.approvalText", { address: compte })}
         note={note}
-        action={{ nom: occupe ? t("entry.approvalChecking") : t("entry.approvalCheck"), faire: () => void verifier(), actif: !occupe }}
+        action={{ nom: occupe ? t("common.checking") : t("entry.approvalCheck"), faire: () => void verifier(), actif: !occupe }}
         autre={{ nom: t("entry.signOut"), faire: () => useAuthStore.getState().logout() }}
       />
     </CadreEntree>

@@ -1,15 +1,13 @@
-//! Déplacement de la session Matrix du moteur Rust de Tauri vers GPUI.
+//! Moves the Matrix session of the Rust engine of Tauri to GPUI.
 //!
-//! Deux clients sur le même appareil avec deux bases de chiffrement
-//! divergentes cassent l'E2EE : la session est **déplacée**, pas copiée.
-//! L'opération est réversible : le dossier Tauri est seulement renommé
-//! `matrix-rust.repris-par-gpui-<horodatage>`, et le secret du trousseau
-//! reste en place (Tauri redemandera une connexion, mais une restauration
-//! manuelle du dossier retrouve son secret).
+//! Two clients on the same device with two diverging encryption databases break
+//! the E2EE: the session is **moved**, not copied. The operation is reversible:
+//! the Tauri folder is only renamed `matrix-rust.repris-par-gpui-<timestamp>`,
+//! and the keyring secret stays in place (Tauri will ask for a sign-in, but
+//! restoring the folder by hand finds its secret again).
 //!
-//! Aucune connexion réseau : la vérification ouvre le magasin de chiffrement
-//! avec sa phrase de passe, comme le ferait `matrix-sdk` au démarrage, puis
-//! s'arrête. C'est la vérification « hors ligne » demandée par le plan.
+//! No network connection: the check opens the encryption store with its
+//! passphrase, as `matrix-sdk` would at startup, then stops.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -24,13 +22,12 @@ use super::TauriProfile;
 const FICHIER_SESSION: &str = "session.json";
 const DOSSIER_MAGASIN: &str = "magasin";
 const BASE_CHIFFREMENT: &str = "matrix-sdk-crypto.sqlite3";
-/// Dossier de travail de la reprise. GPUI ne lit que `<gpui>/matrix` : un
-/// reliquat de ce dossier est donc inoffensif et sera supprimé au prochain
-/// essai.
+/// Work folder of the import. GPUI only reads `<gpui>/matrix`: a leftover of
+/// this folder is therefore harmless and will be deleted at the next attempt.
 const DOSSIER_TRAVAIL: &str = "matrix.reprise-en-cours";
-/// Sous Windows, SQLite peut garder la base ouverte quelques instants après
-/// une ouverture ratée : la suppression est réessayée sans jamais masquer
-/// l'erreur d'origine de la reprise.
+/// On Windows, SQLite may keep the database open for a few moments after a
+/// failed opening: the deletion is tried again without ever hiding the original
+/// error of the import.
 const TENTATIVES_SUPPRESSION: u32 = 20;
 const PAUSE_SUPPRESSION: Duration = Duration::from_millis(100);
 
@@ -42,7 +39,7 @@ pub struct MoveRequest<'a> {
     pub tauri_closed: bool,
 }
 
-/// Métadonnées publiques de la session Tauri (jamais les jetons).
+/// Public metadata of the Tauri session (never the tokens).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TauriSession {
     pub serveur: String,
@@ -68,7 +65,6 @@ struct SecretsSession {
     jeton_acces: String,
     phrase_magasin: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[allow(dead_code)]
     jeton_rafraichissement: Option<String>,
 }
 
@@ -76,8 +72,8 @@ pub fn session_present(matrix_dir: &Path) -> bool {
     matrix_dir.join(FICHIER_SESSION).is_file()
 }
 
-/// Lit uniquement les métadonnées publiques de `matrix-rust/session.json`.
-/// Le champ `secrets`, s'il existe, n'est jamais matérialisé ni affiché.
+/// Only reads the public metadata of `matrix-rust/session.json`. The `secrets`
+/// field, if it exists, is never materialised nor shown.
 pub fn read_session_metadata(matrix_dir: &Path) -> Result<TauriSession> {
     let bytes = std::fs::read(matrix_dir.join(FICHIER_SESSION))
         .with_context(|| format!("session Tauri introuvable dans {}", matrix_dir.display()))?;
@@ -106,13 +102,13 @@ fn parse_secret(secret: &str) -> Result<SecretsSession> {
     Ok(secrets)
 }
 
-/// Secret de la session Tauri, sans jamais l'afficher.
+/// Secret of the Tauri session, without ever showing it.
 ///
-/// Le moteur Tauri actuel n'enregistre aucun backend `keyring-core` : son
-/// `Session::enregistrer` laisse alors les secrets dans `matrix-rust/session.json`
-/// (0600). Ce fichier est donc la source normale ; l'entrée de trousseau
-/// `com.sion.client` / `session-matrix-rust` reste un repli pour une version
-/// antérieure qui aurait réellement écrit dans le coffre.
+/// The current Tauri engine registers no `keyring-core` backend: its
+/// `Session::enregistrer` then leaves the secrets in `matrix-rust/session.json`
+/// (0600). This file is therefore the normal source; the keyring entry
+/// `com.sion.client` / `session-matrix-rust` stays a fallback for an earlier
+/// version that really wrote to the vault.
 pub fn read_tauri_secret(profile: &TauriProfile) -> Result<Option<String>> {
     if let Some(secrets) = secret_depuis_fichier(&profile.matrix_dir())? {
         return Ok(Some(
@@ -144,18 +140,18 @@ fn secret_depuis_fichier(matrix_dir: &Path) -> Result<Option<SecretsSession>> {
     Ok(Some(secrets))
 }
 
-/// Retire le champ `secrets` de la copie GPUI : le secret vit désormais dans
-/// le trousseau GPUI, jamais dans un fichier lisible.
+/// Removes the `secrets` field from the GPUI copy: the secret now lives in the
+/// GPUI keyring, never in a readable file.
 fn retirer_secrets_fichier(session_file: &Path) -> Result<()> {
     ecrire_fichier_session(session_file, |object| {
         object.remove("secrets");
     })
 }
 
-/// Coffre GPUI refusé : les secrets restent dans la copie, comme le fait
-/// `Session::enregistrer` de sion-matrix (`src-tauri/sion-matrix/src/session.rs`)
-/// quand le coffre ne répond pas. Le fichier est réécrit en privé, quel que
-/// soit le mode d'origine de la copie.
+/// GPUI vault refused: the secrets stay in the copy, as `Session::enregistrer` of
+/// sion-matrix (`src-tauri/sion-matrix/src/session.rs`) does when the vault does
+/// not answer. The file is rewritten as private, whatever the original mode of
+/// the copy.
 fn conserver_secrets_fichier(session_file: &Path, secret: &str) -> Result<()> {
     let secrets = parse_secret(secret)?;
     let valeur = serde_json::to_value(&secrets).context("sérialisation du secret de session")?;
@@ -180,9 +176,9 @@ fn ecrire_fichier_session(
     crate::config::private_write(session_file, &bytes)
 }
 
-/// Vérifie qu'un dossier `matrix-rust` repris se charge hors ligne :
-/// les fichiers de session/magasin existent, le secret est complet et la
-/// phrase de passe ouvre réellement le magasin de chiffrement.
+/// Checks that an imported `matrix-rust` folder loads offline: the
+/// session/store files exist, the secret is complete and the passphrase really
+/// opens the encryption store.
 pub async fn verify_offline(matrix_dir: &Path, secret: &str) -> Result<()> {
     let metadata = read_session_metadata(matrix_dir)?;
     anyhow::ensure!(
@@ -200,30 +196,30 @@ pub async fn verify_offline(matrix_dir: &Path, secret: &str) -> Result<()> {
     )
     .await
     .context("ouverture hors ligne du magasin de chiffrement Tauri")?;
-    // Le magasin est ouvert et son contenu privé déchiffrable : la session est
-    // utilisable. On ferme explicitement les connexions SQLite avant que
-    // l'appelant ne déplace ou supprime le dossier — sous Windows, des
-    // fichiers encore ouverts feraient échouer le renommage/suppression.
+    // The store is open and its private content can be decrypted: the session
+    // is usable. The SQLite connections are closed explicitly before the caller
+    // moves or deletes the folder: on Windows, files still open would make the
+    // rename/deletion fail.
     store
         .close()
         .await
         .context("fermeture du magasin de chiffrement Tauri")?;
-    // Aucun appel réseau n'a été fait.
+    // No network call was made.
     Ok(())
 }
 
-/// Copie le dossier de session dans un dossier de travail, vérifie hors ligne,
-/// range le secret dans le coffre GPUI (ou le laisse dans le fichier privé si
-/// le coffre refuse), puis, seulement quand tout est validé :
+/// Copies the session folder to a work folder, checks it offline, stores the
+/// secret in the GPUI vault (or leaves it in the private file when the vault
+/// refuses), then, only when everything is validated:
 ///
-/// 1. renomme le dossier de travail en `<gpui>/matrix` — le seul chemin que
-///    GPUI lit comme une session ;
-/// 2. renomme le dossier Tauri en `matrix-rust.repris-par-gpui-<horodatage>`.
+/// 1. renames the work folder to `<gpui>/matrix`, the only path GPUI reads as a
+///    session;
+/// 2. renames the Tauri folder to `matrix-rust.repris-par-gpui-<timestamp>`.
 ///
-/// En cas d'échec à n'importe quelle étape, le dossier de travail est supprimé
-/// (avec réessais), `matrix` n'est jamais laissé partiel et le dossier Tauri
-/// reste intact. Si le renommage Tauri échoue après la mise en place de
-/// `matrix`, celui-ci est retiré et l'entrée GPUI du coffre effacée.
+/// On a failure at any step, the work folder is deleted (with retries),
+/// `matrix` is never left partial and the Tauri folder stays intact. When
+/// renaming the Tauri folder fails after `matrix` was put in place, the latter
+/// is removed and the GPUI entry of the vault erased.
 pub async fn move_session(request: MoveRequest<'_>) -> Result<PathBuf> {
     anyhow::ensure!(
         request.tauri_closed,
@@ -242,9 +238,9 @@ pub async fn move_session(request: MoveRequest<'_>) -> Result<PathBuf> {
     );
     let travail = request.gpui_dir.join(DOSSIER_TRAVAIL);
 
-    // Reliquat d'une reprise interrompue (fichier verrouillé un instant sous
-    // Windows, arrêt brutal) : on le supprime avant de copier, pour ne jamais
-    // mélanger deux sessions ni prendre ce dossier pour une session GPUI.
+    // Leftover of an interrupted import (file locked for a moment on Windows,
+    // sudden stop): deleted before copying, so as never to mix two sessions nor
+    // take this folder for a GPUI session.
     supprimer_dossier(&travail)
         .await
         .with_context(|| format!("suppression du dossier de reprise résiduel {}", travail.display()))?;
@@ -259,9 +255,9 @@ pub async fn move_session(request: MoveRequest<'_>) -> Result<PathBuf> {
         return Err(error);
     }
 
-    // Le coffre GPUI est facultatif, comme à la connexion du moteur : s'il
-    // refuse, les secrets restent dans le fichier de session privé et
-    // `Session::charger` les relit de là. Aucun secret n'est journalisé.
+    // The GPUI vault is optional, as at the sign-in of the engine: when it
+    // refuses, the secrets stay in the private session file and
+    // `Session::charger` reads them from there. No secret is logged.
     let au_coffre = request.vault.ecrire(request.secret);
     if au_coffre {
         match request.vault.lire_verifie() {
@@ -274,9 +270,9 @@ pub async fn move_session(request: MoveRequest<'_>) -> Result<PathBuf> {
                 ));
             }
         }
-        // La copie GPUI ne doit plus contenir le secret en clair : le moteur
-        // le relira dans le trousseau. Le dossier Tauri renommé, lui, garde le
-        // sien pour rester réversible.
+        // The GPUI copy must no longer contain the secret in clear: the engine
+        // will read it from the keyring. The renamed Tauri folder keeps its own
+        // to stay reversible.
         if let Err(error) = retirer_secrets_fichier(&travail.join(FICHIER_SESSION)) {
             request.vault.effacer();
             nettoyer_dossier(&travail).await;
@@ -295,9 +291,9 @@ pub async fn move_session(request: MoveRequest<'_>) -> Result<PathBuf> {
         }
     }
 
-    // Toutes les vérifications sont passées : le dossier de travail devient
-    // `matrix`, l'emplacement que GPUI reconnaît comme une session. Jusqu'ici,
-    // un échec ne laissait jamais de faux `matrix` derrière lui.
+    // All the checks passed: the work folder becomes `matrix`, the location
+    // GPUI recognises as a session. Until here, a failure leaves no false
+    // `matrix` behind.
     if let Err(error) = std::fs::rename(&travail, &destination) {
         request.vault.effacer();
         nettoyer_dossier(&travail).await;
@@ -306,9 +302,9 @@ pub async fn move_session(request: MoveRequest<'_>) -> Result<PathBuf> {
 
     let renomme = chemin_renomme(&source);
     if let Err(error) = std::fs::rename(&source, &renomme) {
-        // Ne jamais laisser `matrix` derrière nous : GPUI le prendrait pour
-        // une session. On le remet en dossier de travail (renommage atomique,
-        // même volume), puis on le supprime ; à défaut, on supprime `matrix`.
+        // Never leave `matrix` behind: GPUI would take it for a session. It
+        // becomes the work folder again (atomic rename, same volume), then is
+        // deleted; failing that, `matrix` is deleted.
         request.vault.effacer();
         if std::fs::rename(&destination, &travail).is_ok() {
             nettoyer_dossier(&travail).await;
@@ -320,8 +316,8 @@ pub async fn move_session(request: MoveRequest<'_>) -> Result<PathBuf> {
     Ok(renomme)
 }
 
-/// Supprime un dossier, avec des réessais bornés : sous Windows, SQLite peut
-/// garder des fichiers ouverts un court instant après la fermeture du magasin.
+/// Deletes a folder, with bounded retries: on Windows, SQLite may keep files
+/// open for a short moment after the store was closed.
 async fn supprimer_dossier(path: &Path) -> Result<()> {
     match std::fs::symlink_metadata(path) {
         Ok(_) => {}
@@ -347,9 +343,9 @@ async fn supprimer_dossier(path: &Path) -> Result<()> {
         .context(format!("suppression de {}", path.display())))
 }
 
-/// Nettoyage d'un dossier de travail après échec : l'erreur d'origine de la
-/// reprise est renvoyée, pas celle du nettoyage. Un reliquat est inoffensif
-/// (GPUI ne lit que `matrix`) et sera repris au prochain essai.
+/// Cleans a work folder after a failure: the original error of the import is
+/// returned, not that of the cleanup. A leftover is harmless (GPUI only reads
+/// `matrix`) and will be handled at the next attempt.
 async fn nettoyer_dossier(path: &Path) {
     if let Err(error) = supprimer_dossier(path).await {
         log::warn!("[Sion][reprise] dossier de travail non supprimé ({error:#}) : il sera retiré au prochain essai");
@@ -378,10 +374,10 @@ fn copier_arbre(source: &Path, destination: &Path) -> Result<()> {
     {
         let entry = entry?;
         let chemin = entry.path();
-        // Un fichier listé puis disparu est transitoire : SQLite efface ses
-        // `-wal`/`-shm` en fermant la dernière connexion, ce qui peut croiser
-        // la copie juste après la fermeture du client 2.0. La vérification
-        // hors ligne qui suit rouvre de toute façon le magasin copié.
+        // A file listed then gone is transient: SQLite erases its `-wal`/`-shm`
+        // when it closes the last connection, which may cross the copy right
+        // after the 2.0 client closed. The offline check that follows opens the
+        // copied store again anyway.
         let metadata = match std::fs::symlink_metadata(&chemin) {
             Ok(metadata) => metadata,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
@@ -409,8 +405,8 @@ fn copier_arbre(source: &Path, destination: &Path) -> Result<()> {
                 );
             }
         }
-        // Les liens symboliques sont ignorés : une session ne doit pas faire
-        // sortir la copie de son dossier.
+        // The symbolic links are ignored: a session must not take the copy out
+        // of its folder.
     }
     Ok(())
 }
@@ -512,8 +508,8 @@ mod tests {
         .await
         .unwrap_err();
         assert!(error.to_string().contains("chiffrement"), "{error:#}");
-        // Le dossier de travail n'est jamais `matrix` : même si Windows garde
-        // un fichier verrouillé un instant, GPUI ne voit aucune session.
+        // The work folder is never `matrix`: even when Windows keeps a file
+        // locked for a moment, GPUI sees no session.
         assert!(!gpui.join("matrix").exists());
         assert!(!session_present(&gpui.join("matrix")));
         assert!(tauri.matrix_dir().join(FICHIER_SESSION).is_file());
@@ -536,7 +532,7 @@ mod tests {
         .unwrap();
         let vault = CoffreMemoire::default();
 
-        // GPUI ne lit que `<gpui>/matrix` : le reliquat n'est pas une session.
+        // GPUI only reads `<gpui>/matrix`: the leftover is not a session.
         assert!(!session_present(&gpui.join("matrix")));
 
         let renamed = move_session(MoveRequest {
@@ -579,17 +575,17 @@ mod tests {
         let fichier = gpui.join("matrix").join(FICHIER_SESSION);
         let session: serde_json::Value =
             serde_json::from_slice(&std::fs::read(&fichier).unwrap()).unwrap();
-        // Même forme que `Session::enregistrer` de sion-matrix quand le coffre
-        // refuse : les secrets restent dans le fichier de session.
+        // Same form as `Session::enregistrer` of sion-matrix when the vault
+        // refuses: the secrets stay in the session file.
         let secrets = session.get("secrets").expect("secrets conservés dans le fichier");
         assert_eq!(secrets["phrase_magasin"], "phrase-correcte");
         assert!(vault.lire().is_none());
-        // Le dossier Tauri renommé garde son secret, donc la reprise reste
-        // réversible ; la copie GPUI, elle, se suffit à elle-même.
+        // The renamed Tauri folder keeps its secret, so the import stays
+        // reversible; the GPUI copy is self-sufficient.
         assert!(renamed.join(FICHIER_SESSION).is_file());
         assert!(!tauri.matrix_dir().exists());
-        // Le secret conservé rouvre bien le magasin, et `Session::charger` lit
-        // cette même forme (`secrets` prioritaire sur le coffre).
+        // The kept secret does open the store, and `Session::charger` reads
+        // this same form (`secrets` wins over the vault).
         verify_offline(&gpui.join("matrix"), &secret("phrase-correcte"))
             .await
             .unwrap();

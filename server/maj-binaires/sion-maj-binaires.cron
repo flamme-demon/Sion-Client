@@ -1,4 +1,4 @@
-# Installé en /etc/cron.d/sion-maj-binaires (nom sans point).
-# Chaque lundi à 3 h : LiveKit et lk-jwt-service. Journal :
+# Installed as /etc/cron.d/sion-maj-binaires (name without a dot).
+# Every Monday at 3 a.m.: LiveKit and lk-jwt-service. Log:
 #   journalctl -t sion-maj-binaires
 0 3 * * 1 root /usr/local/sbin/sion-maj-binaires >/dev/null 2>&1

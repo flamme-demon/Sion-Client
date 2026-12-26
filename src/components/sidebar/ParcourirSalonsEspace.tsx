@@ -10,11 +10,11 @@ import "./GestionEspaces.css";
 import "./ParcourirSalonsEspace.css";
 
 export function ParcourirSalonsEspace({ espaceId }: { espaceId: string }) {
-  const { t, i18n } = useTranslation(undefined, { bindI18n: "languageChanged loaded" });
+  const { t } = useTranslation();
   const channels = useMatrixStore((s) => s.channels);
   const utilisateur = useMatrixStore((s) => s.currentUserId);
   const espace = channels.find((c) => c.id === espaceId);
-  const [chemin, setChemin] = useState([{ id: espaceId, nom: espace?.name ?? t("spaces.title") }]);
+  const [chemin, setChemin] = useState([{ id: espaceId, nom: espace?.name ?? t("admin.actions.sectionSpaces") }]);
   const niveau = chemin.at(-1)!;
   const [salons, setSalons] = useState<SalonDecouvrable[]>([]);
   const [selection, setSelection] = useState<Record<string, SalonDecouvrable>>({});
@@ -30,10 +30,6 @@ export function ParcourirSalonsEspace({ espaceId }: { espaceId: string }) {
   const fermerBouton = useRef<HTMLButtonElement>(null);
   const fermer = () => { if (!enCours.current) useEspacesStore.getState().ouvrir(null); };
   const rejoint = (id: string) => channels.some((c) => c.id === id && c.membership !== "invite");
-
-  useEffect(() => {
-    if (import.meta.env.DEV && i18n && !i18n.exists("spaces.chooseRooms")) void i18n.reloadResources().catch(() => {});
-  }, [i18n]);
 
   useEffect(() => {
     monte.current = true;
@@ -90,7 +86,7 @@ export function ParcourirSalonsEspace({ espaceId }: { espaceId: string }) {
       }}>
       <header><span className="sion-espaces-entete-icone" aria-hidden="true">{espace?.icon ? <img src={espace.icon} alt="" /> : <UsersIcon />}</span>
         <div className="sion-decouverte-titre"><h2 id="titre-decouverte">{t("spaces.chooseRooms")}</h2><small>{espace?.name ?? niveau.nom}</small></div>
-        <button className="sion-espaces-fermer" ref={fermerBouton} type="button" disabled={occupe} aria-label={t("chat.close")} onClick={fermer}><CloseIcon /></button></header>
+        <button className="sion-espaces-fermer" ref={fermerBouton} type="button" disabled={occupe} aria-label={t("common.close")} onClick={fermer}><CloseIcon /></button></header>
       <p>{t("spaces.chooseRoomsHelp")}</p>
       <fieldset disabled={occupe}>
         {chemin.length > 1 && <nav className="sion-decouverte-chemin" aria-label={t("spaces.subspaces")}>
@@ -99,7 +95,7 @@ export function ParcourirSalonsEspace({ espaceId }: { espaceId: string }) {
         </nav>}
         <label className="sion-decouverte-recherche">{t("spaces.searchRooms")}<input type="search" value={recherche} onChange={(e) => setRecherche(e.target.value)} placeholder={t("spaces.searchRoomsPlaceholder")} /></label>
         {erreur && <div role="alert" className="sion-decouverte-erreur"><p className="sion-espaces-erreur">{erreur}</p>
-          {erreurLecture && <button type="button" onClick={() => { reinitialiserLecture(); setRevision((r) => r + 1); }}>{t("spaces.retryRooms")}</button>}</div>}
+          {erreurLecture && <button type="button" onClick={() => { reinitialiserLecture(); setRevision((r) => r + 1); }}>{t("common.retry")}</button>}</div>}
         <div className="sion-decouverte-liste" aria-busy={chargement}>
           {chargement ? <p role="status">{t("spaces.loadingRooms")}</p> : visibles.map((r) => {
             const sousEspace = r.room_type === "m.space";
@@ -119,7 +115,7 @@ export function ParcourirSalonsEspace({ espaceId }: { espaceId: string }) {
           {!chargement && !erreur && !visibles.length && <p>{t(terme ? "spaces.noMatchingRooms" : "spaces.noRooms")}</p>}
         </div>
         <footer className="sion-decouverte-actions"><span aria-live="polite">{t("spaces.selectedRooms", { count: choisis.length })}</span>
-          <div className="sion-espaces-actions"><button type="button" className="sion-espaces-annuler" onClick={fermer}>{t("spaces.browseDone")}</button>
+          <div className="sion-espaces-actions"><button type="button" className="sion-espaces-annuler" onClick={fermer}>{t("common.done")}</button>
             <button type="button" className="sion-espaces-primaire" disabled={chargement || !choisis.length} onClick={() => void joindre()}>{t(occupe ? "spaces.joiningRooms" : "spaces.joinSelectedRooms")}</button></div></footer>
       </fieldset>
     </div>

@@ -9,12 +9,11 @@ impl SionApp {
         cx: &mut Context<Self>,
     ) {
         self.notice = None;
-        if scenario.starts_with("parity-video-import") {
-            if let Ok(path) = std::env::var("SION_GPUI_TEST_YTDLP") {
+        if scenario.starts_with("parity-video-import")
+            && let Ok(path) = std::env::var("SION_GPUI_TEST_YTDLP") {
                 self.preferences.ytdlp_path = path.clone();
                 crate::tools::set("yt-dlp", path);
             }
-        }
         self.preferences.panels.clear();
         if let Some(details) = self
             .preferences
@@ -33,8 +32,8 @@ impl SionApp {
         self.preview_attachment_fixture(window, cx);
     }
 
-    /// Fichiers de contrôle et commandes du harnais (`choose`, `add`, …) :
-    /// la saisie du salon comme celle d'un fil ouvert.
+    /// Control files and commands of the harness (`choose`, `add`, …): the
+    /// composer of the room like that of an open thread.
     pub(in crate::ui) fn preview_attachment_fixture(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let folder = self.backend.directory.join("attachment-fixtures");
         std::fs::create_dir_all(&folder).unwrap();
@@ -152,14 +151,14 @@ impl SionApp {
                 input.focus(window, cx);
             }),
             "scope" => self.act(UiAction::Room(room), window, cx),
-            // Ouverture d'un panneau latéral non modal sans clic dans le chat :
-            // le popover Compte se referme sur tout clic extérieur, donc le
-            // collage doit être prouvé avec le composeur déjà focalisé.
+            // Opens a non-modal side panel without a click in the chat: the
+            // Account popover closes on any outside click, so the pasting must
+            // be proved with the composer already focused.
             "page" => match value["page"].as_str().unwrap_or("") {
                 "account" => self.open_page(Page::Profile, window, cx),
                 "settings" => self.open_page(Page::Appearance, window, cx),
-                // Échap est consommé par le champ focalisé du composeur :
-                // fermer par la même action que la croix du panneau.
+                // Escape is consumed by the focused field of the composer:
+                // close with the same action as the cross of the panel.
                 "close" => self.act(UiAction::Close, window, cx),
                 _ => {}
             },
@@ -241,16 +240,16 @@ impl SionApp {
             "drop" => {
                 let paths = paths();
                 let bounds = self.module_bounds.borrow()["chat"];
-                // `at: "center"` évite de déposer sous un panneau latéral
-                // flottant (Compte, dont le popover `.occlude()` couvre le
-                // bord gauche du chat) tout en restant un vrai `on_drop`.
+                // `at: "center"` avoids dropping under a floating side panel
+                // (Account, whose `.occlude()` popover covers the left edge of
+                // the chat) while staying a real `on_drop`.
                 let position = if value["at"].as_str() == Some("center") {
                     point(bounds.center().x, bounds.center().y)
                 } else {
                     point(bounds.left() + px(80.), bounds.top() + px(110.))
                 };
                 window.defer(cx, move |window, cx| {
-                    // Même chemin qu'un vrai dépôt du compositeur.
+                    // Same path as a real drop of the compositor.
                     for event in [
                         FileDropEvent::Entered {
                             position,

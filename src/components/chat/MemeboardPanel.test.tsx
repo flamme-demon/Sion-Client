@@ -5,15 +5,13 @@ import { useSettingsStore } from "../../stores/useSettingsStore";
 import { useMatrixStore } from "../../stores/useMatrixStore";
 import { MemeboardPanel } from "./MemeboardPanel";
 
-const services = vi.hoisted(() => ({ declencherMeme: vi.fn(), modifierMeme: vi.fn(), supprimerMeme: vi.fn(), rust: false }));
-vi.mock("../../i18n", () => ({ default: { t: (key: string) => key, changeLanguage: vi.fn() } }));
+const services = vi.hoisted(() => ({ declencherMeme: vi.fn(), modifierMeme: vi.fn(), supprimerMeme: vi.fn() }));
 vi.mock("react-i18next", () => ({ useTranslation: () => ({
-  t: (key: string, options?: { defaultValue?: string; label?: string }) => options?.defaultValue ?? (options?.label ? `${key} ${options.label}` : key),
+  t: (key: string, options?: { label?: string }) => options?.label ? `${key} ${options.label}` : key,
 }) }));
-vi.mock("../../services/moteur", () => ({ moteurRust: () => services.rust }));
 vi.mock("../../services/matrixService", () => ({
-  findSoundboardRoom: async () => "!memes", getMatrixClient: () => null,
-  canSendMessage: () => true, getMemberPowerLevel: () => 0, mxcToHttp: () => null,
+  findSoundboardRoom: async () => "!memes",
+  canSendMessage: () => true, getMemberPowerLevel: () => 0,
 }));
 vi.mock("../../services/memeboardService", () => {
   const base = { mxcUrl: "mxc://hs/meme", apercuMxc: null, emoji: null, gain: 1,
@@ -39,7 +37,6 @@ beforeEach(() => {
   services.declencherMeme.mockReset().mockResolvedValue(true);
   services.modifierMeme.mockReset().mockResolvedValue(undefined);
   services.supprimerMeme.mockReset().mockResolvedValue(undefined);
-  services.rust = false;
 });
 afterEach(() => vi.restoreAllMocks());
 
@@ -115,7 +112,7 @@ it("un TOP neuf explique comment le remplir et Tous reste accessible", async () 
   useSettingsStore.setState({ memeboardView: "top" });
   await vue.render(<MemeboardPanel />);
   expect(noms()).toEqual([]);
-  expect(vue.container.textContent).toContain("Ton TOP se remplira");
+  expect(vue.container.textContent).toContain("memeboard.noTop");
   await vue.click('[data-filter="all"]');
   expect(noms()).toHaveLength(4);
 });
@@ -168,7 +165,6 @@ it("le filtre compact conserve TOP, Tous et les chemins complets de catégorie",
 
 it("une catégorie seule se modifie sans changer le nom, l'emoji ou l'identifiant du mème", async () => {
   await vue.render(<MemeboardPanel />);
-  services.rust = true;
   await act(async () => useSettingsStore.setState({ memeboardVolume: 0.6 }));
   await vue.click('[title="Bravo"] [data-action="modifier"]');
   expect(services.declencherMeme).not.toHaveBeenCalled();
@@ -178,7 +174,7 @@ it("une catégorie seule se modifie sans changer le nom, l'emoji ou l'identifian
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(categorie, " Réactions / Rires ");
     categorie.dispatchEvent(new Event("input", { bubbles: true }));
   });
-  await act(async () => Array.from(document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')).find((b) => b.textContent === "memeboard.save")!.click());
+  await act(async () => Array.from(document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')).find((b) => b.textContent === "common.save")!.click());
   expect(services.modifierMeme).toHaveBeenCalledWith("$bravo", "Bravo", null, "Réactions/Rires");
 });
 it("la suppression d'un mème demande la même confirmation intégrée et n'envoie rien après Annuler", async () => {

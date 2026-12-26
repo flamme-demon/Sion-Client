@@ -8,7 +8,6 @@ import type { SalonDecouvrable } from "../../services/espacesService";
 import type { Channel } from "../../types/matrix";
 
 const appels = vi.hoisted(() => ({ decouvrir: vi.fn(), rejoindre: vi.fn(), choisir: vi.fn() }));
-vi.mock("../../i18n", () => ({ default: { t: (cle: string) => cle } }));
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (cle: string) => cle }) }));
 vi.mock("../../hooks/useEspaces", () => ({ choisirEspace: appels.choisir }));
 vi.mock("../../services/espacesService", () => ({ decouvrirSalonsEspace: appels.decouvrir, rejoindreAvecVia: appels.rejoindre }));
@@ -81,7 +80,7 @@ it("permet de relancer une lecture échouée", async () => {
   appels.decouvrir.mockRejectedValueOnce(new Error("Indisponible"));
   await vue.render(<ParcourirSalonsEspace espaceId="!A" />);
   expect(document.querySelector('[role="alert"]')?.textContent).toContain("Indisponible");
-  await act(async () => bouton("spaces.retryRooms").click());
+  await act(async () => bouton("common.retry").click());
   expect(document.querySelector('[data-decouverte-salon="!fr"]')).not.toBeNull();
   expect(document.querySelector('[role="alert"]')).toBeNull();
 });
@@ -92,7 +91,7 @@ it("un double clic ne déclenche pas deux inscriptions et bloque la fermeture pe
   await cocher("!fr");
   await act(async () => { bouton("spaces.joinSelectedRooms").click(); bouton("spaces.joinSelectedRooms").click(); });
   expect(appels.rejoindre).toHaveBeenCalledTimes(1);
-  expect(document.querySelector<HTMLButtonElement>('button[aria-label="chat.close"]')?.disabled).toBe(true);
+  expect(document.querySelector<HTMLButtonElement>('button[aria-label="common.close"]')?.disabled).toBe(true);
   await act(async () => finir("!fr"));
   expect(useEspacesStore.getState().fenetre).toBeNull();
 });
@@ -100,7 +99,7 @@ it("fermer pendant la lecture ne provoque aucune inscription ni retour de fenêt
   let finir!: (v: SalonDecouvrable[]) => void;
   appels.decouvrir.mockImplementationOnce(() => new Promise<SalonDecouvrable[]>((r) => { finir = r; }));
   await vue.render(<ParcourirSalonsEspace espaceId="!A" />);
-  await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label="chat.close"]')!.click());
+  await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label="common.close"]')!.click());
   await vue.render(null);
   await act(async () => finir(catalogue));
   expect(document.querySelector('[role="dialog"]')).toBeNull();

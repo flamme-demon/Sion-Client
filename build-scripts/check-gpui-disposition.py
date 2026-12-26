@@ -1,15 +1,14 @@
 #!/usr/bin/env python3
-"""Section « Disposition avancée » de Paramètres → Avancé, par gestes réels.
+""""Advanced layout" section of Settings → Advanced, with real actions.
 
-L'ancienne page Disposition n'existe plus : menu des salons, navigation des
-espaces, modules, tailles, largeur et reset global vivent désormais repliés en
-bas de l'onglet Avancé, sous « Disposition avancée ». Chaque contrôle est
-cliqué au centre du rectangle mesuré par `record_bounds`, jamais à une distance
-devinée ; les trois choix de menu passent par les sélecteurs déroulants.
+Room menu, navigation of the spaces, modules, sizes, width and global reset live
+folded at the bottom of the Advanced tab, under "Advanced layout". Each control
+is clicked at the centre of the rectangle measured by `record_bounds`, never at
+a guessed distance; the three menu choices go through the drop-down selectors.
 
-La passe française est exhaustive. La passe anglaise est courte (audit §5 F1) :
-les gestes ne dépendent pas de la langue, seuls l'ordre replié/déplié, les trois
-cartes et le containment des libellés anglais restent à prouver dans ce locale.
+The French run is exhaustive. The English one is short: the actions do not
+depend on the language, only the folded/unfolded order, the three cards and the
+containment of the English labels remain to be proved in that locale.
 """
 import importlib.util
 import json
@@ -62,9 +61,10 @@ def exercise(window, process, log, destination):
             return 0
 
     def settle(frames=2):
-        """Attend que la fenêtre ait repeint après un changement d'état : le
-        panneau Réglages se déplace avec le menu, et cliquer ses anciennes
-        bornes visait le contrôle voisin."""
+        """Waits until the window has been repainted after a state change: the
+        Settings panel moves with the menu, and clicking its old bounds would
+        hit the neighbouring control.
+        """
         start = frame_count()
         deadline = time.monotonic() + 5
         while frame_count() < start + frames and time.monotonic() < deadline:
@@ -102,8 +102,8 @@ def exercise(window, process, log, destination):
                        check=True, timeout=10)
 
     def panel():
-        # Zone défilante de la rubrique (la fenêtre Paramètres entière porte
-        # aussi la navigation et l'en-tête).
+        # Scrolling area of the section (the whole Settings window also carries
+        # the navigation and the header).
         return bounds("settings-scroll-area")
 
     def inside(rect, frame):
@@ -118,7 +118,7 @@ def exercise(window, process, log, destination):
         time.sleep(.09)
 
     def show(name):
-        """Amène le contrôle dans la zone visible de la rubrique."""
+        """Brings the control into the visible area of the section."""
         wait_for(lambda: name in load("preview-layout.json"), f"Contrôle absent : {name}")
         for _ in range(320):
             try:
@@ -132,36 +132,37 @@ def exercise(window, process, log, destination):
                 if bounds(name) == b:
                     return b
                 continue
-            # Un contrôle trop haut remonte, un contrôle trop bas descend. Même
-            # borne basse que le test ci-dessus : comparé au bord du panneau,
-            # un contrôle arrêté dans ses 14 derniers pixels faisait remonter,
-            # puis redescendre d'un cran, sans fin (849 ↔ 912).
+            # A control too high goes up, a control too low goes down. Same
+            # lower bound as the test above: compared with the edge of the
+            # panel, a control stopped in its last 14 pixels would go up then
+            # down for ever.
             wheel(b[1] + b[3] >= bottom)
         raise AssertionError(f"Contrôle hors du défilement : {name} {bounds(name)}")
 
     def click_visible(name):
         show(name)
-        # Le défilement du panneau peut finir après `show` : relire la borne
-        # juste avant de viser, sinon le clic tombe sur le contrôle voisin.
+        # The scrolling of the panel may end after `show`: read the bounds again
+        # just before aiming, or the click falls on the neighbouring control.
         time.sleep(.35)
         rect = bounds(name)
         point(rect)
         xdo("click", 1)
-        # Un changement de mode ou de côté reconstruit tout le panneau : sans
-        # laisser le frame publier les nouvelles bornes, le clic suivant vise
-        # l'ancienne position du contrôle.
+        # A change of mode or side rebuilds the whole panel: let the frame
+        # publish the new bounds, or the next click aims at the old position of
+        # the control.
         time.sleep(.8)
         return rect
 
     def choose(name, steps, predicate, message):
-        """Choisit une entrée d'un sélecteur déroulant (`settings_select`) :
-        ouverture au clic, `Down` × n, `Return`. Le choix est vérifié par
-        l'état mémorisé, jamais par la position de la liste."""
+        """Chooses an entry of a drop-down selector (`settings_select`): click to
+        open, `Down` × n, `Return`. The choice is checked by the remembered
+        state, never by the position in the list.
+        """
         for attempt in range(3):
             click_visible(name)
             time.sleep(.35)
-            # Le menu de GPUI Kit peut s'ouvrir sous le pointeur (recalé dans
-            # la fenêtre) : son survol déplacerait la sélection clavier.
+            # The menu of GPUI Kit may open under the pointer (kept inside the
+            # window): its hover would move the keyboard selection.
             panel = bounds("settings-panel")
             xdo("mousemove", "--window", window, round(panel[0] + panel[2] / 2), round(panel[1] + 60))
             time.sleep(.1)
@@ -179,9 +180,10 @@ def exercise(window, process, log, destination):
         raise AssertionError(message)
 
     def click_until(name, predicate, message, attempts=3):
-        """Rejoue un clic synthétique (Lavapipe en perd parfois un pendant une
-        trame) jusqu'à ce que l'état mémorisé change. L'assertion reste celle
-        de l'appelant."""
+        """Repeats a synthetic click (Lavapipe sometimes loses one during a frame)
+        until the remembered state changes. The assertion stays that of the
+        caller.
+        """
         for attempt in range(attempts):
             click_visible(name)
             try:
@@ -198,7 +200,7 @@ def exercise(window, process, log, destination):
     wait_for(lambda: (profile / "preview-layout.json").is_file(), "Trace de rectangles absente")
     wait_for(lambda: "settings-panel" in load("preview-layout.json"), "La fenêtre Paramètres n'est pas ouverte")
 
-    # La disposition a sa rubrique : Apparence ne la rend pas.
+    # The layout has its own section: Appearance does not render it.
     wait_for(lambda: "settings-appearance-card" in load("preview-layout.json"), "Apparence absente")
     assert "page-disposition" not in load("preview-layout.json"), \
         "La disposition ne doit pas être rendue dans Apparence"
@@ -211,8 +213,8 @@ def exercise(window, process, log, destination):
              "Les trois cartes de disposition ne sont pas rendues")
     assert "settings-disposition-advanced" not in load("preview-layout.json"), \
         "Le dépliant « Disposition avancée » ne doit plus exister"
-    # Les deux contrôles segmentés et la liste tiennent dans leur groupe,
-    # chaque segment et le libellé de la liste dans leur contrôle.
+    # Both segmented controls and the list fit in their group, each segment and
+    # the label of the list in their control.
     disposition = bounds("settings-disposition-card")
     for name, parts in (
         ("settings-disposition-sidebar-mode", ("full", "rail", "hidden")),
@@ -225,11 +227,10 @@ def exercise(window, process, log, destination):
     assert inside(bounds(name), disposition), f"{name} hors de sa carte : {bounds(name)}"
     assert inside(bounds(name + "-label"), bounds(name)), f"Libellé de {name} hors du champ"
 
-    # Passe anglaise courte (audit §5 F1) : la séquence de gestes ci-dessous ne
-    # contient aucune assertion dépendante de la langue, elle reste donc dans la
-    # seule passe FR. L'anglais garde ce que la longueur de ses libellés peut
-    # casser : trois cartes dans la rubrique Disposition, et containment des
-    # trois sélecteurs + libellés.
+    # Short English run: the sequence of actions below holds no assertion that
+    # depends on the language, so it stays in the French run only. English keeps
+    # what the length of its labels can break: three cards in the Layout
+    # section, and the containment of the three selectors and labels.
     if language == "en":
         show("settings-disposition-sidebar-mode")
         capture("haut")
@@ -256,7 +257,7 @@ def exercise(window, process, log, destination):
     capture("haut")
     checks = []
 
-    # ── Menu des salons ────────────────────────────────────────────────────
+    # --- Room menu ---
     assert state()["layout"]["sidebar_mode"] == "full"
     click_until("settings-disposition-sidebar-mode-rail",
                 lambda: state()["layout"]["sidebar_mode"] == "rail", "Mode rail non appliqué")
@@ -270,14 +271,14 @@ def exercise(window, process, log, destination):
                 lambda: state()["layout"]["sidebar_side"] == "left", "Menu à gauche non appliqué")
     checks.append("sidebar side")
 
-    # ── Navigation des espaces ─────────────────────────────────────────────
+    # --- Navigation of the spaces ---
     choose("settings-disposition-navigation", 3,
            lambda: state()["layout"]["navigation_position"] == "top", "Navigation en haut absente")
     choose("settings-disposition-navigation", 4,
            lambda: state()["layout"]["navigation_position"] == "bottom", "Navigation en bas absente")
     checks.append("space navigation")
 
-    # ── Tailles des panneaux et du menu ────────────────────────────────────
+    # --- Sizes of the panels and of the menu ---
     before = state()["layout"]["zone_sizes"]["right"]
     click_until("size-right-plus",
                 lambda: state()["layout"]["zone_sizes"]["right"] == before + 20,
@@ -295,11 +296,11 @@ def exercise(window, process, log, destination):
                 "Largeur du menu non réinitialisée")
     checks.append("menu width step and reset")
 
-    # ── Modules : visibilité, focus et ordre ───────────────────────────────
+    # --- Modules: visibility, focus and order ---
     click_visible("module-members-toggle")
     wait_for(lambda: "members" in state()["panels"], "Le module Membres ne s'ouvre pas")
     assert bounds("members")[2] > 100, "Le panneau Membres n'est pas rendu"
-    # La croix du module ouvert prend le focus (`PanneauLateral.tsx:40-48`).
+    # The close button of the open module takes the focus.
     wait_for(lambda: "close-members" in load("preview-focus.json")["focused"],
              "La croix du module ne prend pas le focus")
     key("Escape")
@@ -321,7 +322,7 @@ def exercise(window, process, log, destination):
 
     capture("bas")
 
-    # ── Reset global : positions vidées, modules et menu conservés ─────────
+    # --- Global reset: positions cleared, modules and menu kept ---
     click_until("layout-reset",
                 lambda: state()["panel_positions"] == {},
                 "Le reset global ne vide pas les positions")

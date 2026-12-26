@@ -9,9 +9,7 @@ import type { Channel } from "../types/matrix";
 import { contexteBibliotheque } from "../utils/bibliotheque";
 const appels = vi.hoisted(() => ({ leave: vi.fn(), vocal: vi.fn(), attendre: vi.fn(), arreter: vi.fn() }));
 vi.mock("../hooks/useVoiceChannel", () => ({ attendreConnexionsVocales: appels.attendre }));
-vi.mock("../i18n", () => ({ default: { t: (cle: string) => cle, changeLanguage: vi.fn() } }));
-vi.mock("./matrixService", () => ({ leaveRoom: appels.leave, getMatrixClient: () => null }));
-vi.mock("./moteur", () => ({ moteurRust: () => true }));
+vi.mock("./matrixService", () => ({ leaveRoom: appels.leave }));
 vi.mock("./reconnexionVocale", () => ({ arreterReconnexion: appels.arreter }));
 const salon = (id: string, reste: Partial<Channel> = {}): Channel => ({
   id, name: id, hasVoice: false, voiceUsers: [], createdAt: 0, lastActivity: 0, ...reste,

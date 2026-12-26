@@ -1,21 +1,19 @@
-//! Mises à jour du client GPUI depuis les releases GitHub.
+//! Updates of the GPUI client from the GitHub releases.
 //!
-//! Même sélection que le client Tauri (`src/services/updateService.ts`) : la
-//! plus haute version strictement supérieure à la version courante, les
-//! préversions (alpha, bêta, rc) seulement si l'utilisateur les demande. Le
-//! paquet de la plateforme (`Sion_Client-<version>-x86_64.AppImage` ou
-//! `Sion.Client_<version>_x64-setup.exe`, les noms du client 2.0) n'est installé qu'avec une signature minisign valide de
-//! la clé des mises à jour, la même que Tauri : un paquet modifié ou sans
-//! `.sig` est refusé avant de remplacer quoi que ce soit.
+//! Selection: the highest version strictly above the current one, the pre-releases (alpha, beta,
+//! rc) only when the user asks for them. The package of the platform
+//! (`Sion_Client-<version>-x86_64.AppImage` or `Sion.Client_<version>_x64-setup.exe`, the names of
+//! the 2.0 client) is only installed with a valid minisign signature from the key of the updates: a
+//! modified package or one without a `.sig` is refused before anything is replaced.
 //!
-//! - Linux : l'AppImage lancée (`$APPIMAGE`) est remplacée d'un seul
-//!   renommage, puis relancée ; la nouvelle attend la fin de l'ancienne.
-//! - Windows : le nouvel installeur est lancé en silencieux (`/S /PID=…`). Il
-//!   attend la fin de ce processus, se réinstalle dans le même dossier
-//!   (registre de l'installeur) puis relance Sion.
+//! - Linux: the running AppImage (`$APPIMAGE`) is replaced with a single rename, then started
+//!   again; the new one waits for the end of the old one.
+//! - Windows: the new installer is started silently (`/S /PID=…`). It waits for the end of this
+//!   process, installs itself again in the same folder (registry of the installer) then starts Sion
+//!   again.
 //!
-//! Hors paquet (build de développement, archive dézippée), seule la recherche
-//! est proposée, avec le lien de téléchargement.
+//! Outside a package (development build, unzipped archive), only the search is offered, with the
+//! download link.
 
 use anyhow::{Context, Result, anyhow, ensure};
 use base64::Engine;
@@ -24,48 +22,48 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 const REPO: &str = "flamme-demon/Sion-Client";
-/// Clé publique des paquets signés par la release : la même que celle des
-/// clients Tauri 2.0 bureau, qui vérifient avec elle les paquets GPUI qu'on
-/// leur propose. Ne jamais la changer sans nouvelle clé côté release.
+/// Public key of the packages signed by the release: the same as that of the
+/// Tauri 2.0 desktop clients, which check with it the GPUI packages offered to
+/// them. Never change it without a new key on the release side.
 const PUBLIC_KEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEM4NDcxOUE2QzVBOUI0M0IKUldRN3RLbkZwaGxIeUh3emF2bVJIYmN0UTZHVUUrdGFPNi9VNzdVMVI4a3ZrQitTcEZvcWhlSWwK";
 const MAX_PACKAGE_BYTES: u64 = 1024 * 1024 * 1024;
 const MAX_SIGNATURE_BYTES: usize = 4096;
-/// Téléchargement en cours, à côté de l'AppImage : même système de fichiers,
-/// donc remplacement atomique par renommage.
+/// Download in progress, next to the AppImage: same file system, so an atomic
+/// replacement through a rename.
 #[cfg(target_os = "linux")]
 const PART_SUFFIX: &str = ".sion-update";
-/// Sous-dossier du dossier temporaire où attend l'installeur Windows.
+/// Subfolder of the temporary folder where the Windows installer waits.
 #[cfg(windows)]
 const UPDATE_DIR: &str = "sion-gpui-update";
-/// Désinstalleur posé par `build-scripts/gpui-installer.nsi` : sa présence
-/// distingue une copie installée d'une archive dézippée.
+/// Uninstaller put by `build-scripts/gpui-installer.nsi`: its presence tells an
+/// installed copy from an unzipped archive.
 #[cfg(windows)]
 const UNINSTALLER: &str = "uninstall.exe";
-/// Posée sur le processus relancé : PID de l'ancien, qu'il attend.
+/// Set on the process started again: PID of the old one, for which it waits.
 const RELAUNCH_ENV: &str = "SION_GPUI_UPDATED_FROM";
 const AUTOINSTALL_ENV: &str = "SION_GPUI_UPDATE_AUTOINSTALL";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UpdateInfo {
     pub version: String,
-    /// "stable", "alpha", "beta", "rc" ou "experimental" (clés `update.channel.*`).
+    /// "stable", "alpha", "beta", "rc" or "experimental" (`update.channel.*` keys).
     pub channel: &'static str,
     pub package_name: String,
     pub package_url: String,
     pub package_size: u64,
     pub signature_url: String,
     pub release_url: String,
-    /// Notes de la release (Markdown GitHub), lues dans « Voir les nouveautés ».
+    /// Notes of the release (GitHub Markdown), read in "See what is new".
     pub notes: String,
 }
 
-/// Ce que la mise à jour remplace.
+/// What the update replaces.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Installation {
-    /// Fichier AppImage en cours d'exécution.
+    /// Running AppImage file.
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     AppImage(PathBuf),
-    /// Dossier d'une installation faite par l'installeur Windows.
+    /// Folder of an installation made by the Windows installer.
     #[cfg_attr(not(windows), allow(dead_code))]
     Installer(PathBuf),
 }
@@ -74,7 +72,7 @@ pub fn current_version() -> &'static str {
     env!("CARGO_PKG_VERSION")
 }
 
-/// Début et fin du nom du paquet de cette plateforme dans une release.
+/// Start and end of the name of the package of this platform in a release.
 fn package_pattern() -> Option<Pattern> {
     match (std::env::consts::OS, std::env::consts::ARCH) {
         ("linux", "x86_64") => Some(("Sion_Client-", "-x86_64.AppImage")),
@@ -95,16 +93,16 @@ fn channel(version: &semver::Version) -> &'static str {
     }
 }
 
-/// Essais de bout en bout (`build-scripts/check-gpui-update.py`) : flux de
-/// releases local et clé de signature de test. Sans ces variables, seules les
-/// releases GitHub signées de la clé Sion sont acceptées ; qui pose
-/// l'environnement du processus peut de toute façon y lancer autre chose.
+/// End-to-end tests (`build-scripts/check-gpui-update.py`): local release feed
+/// and test signing key. Without these variables, only the GitHub releases
+/// signed by the Sion key are accepted; whoever sets the environment of the
+/// process can run something else there anyway.
 fn test_feed() -> Option<String> {
     std::env::var("SION_GPUI_UPDATE_FEED").ok().filter(|feed| !feed.is_empty())
 }
 
-/// Installer dès qu'une version est trouvée, sans clic : essais seulement,
-/// jamais sans flux de test.
+/// Install as soon as a version is found, without a click: tests only, never
+/// without a test feed.
 pub fn test_autoinstall() -> bool {
     test_feed().is_some() && std::env::var(AUTOINSTALL_ENV).as_deref() == Ok("1")
 }
@@ -113,7 +111,7 @@ pub fn testing() -> bool {
     test_feed().is_some()
 }
 
-/// Release à proposer parmi la réponse de l'API GitHub, ou aucune.
+/// Release to offer among the answer of the GitHub API, or none.
 pub fn select(releases: &[Value], current: &str, beta: bool, pattern: Pattern) -> Option<UpdateInfo> {
     select_from(
         releases,
@@ -182,7 +180,7 @@ fn select_from(
         .map(|(_, info)| info)
 }
 
-/// Le nom d'un asset sert de nom de fichier local : un seul composant.
+/// The name of an asset serves as a local file name: a single component.
 fn plain_file_name(name: &str) -> bool {
     !name.contains(['/', '\\', ':']) && !name.starts_with('.')
 }
@@ -195,7 +193,7 @@ fn client() -> Result<reqwest::Client> {
         .build()?)
 }
 
-/// Cherche une version plus récente pour cette plateforme.
+/// Looks for a more recent version for this platform.
 pub async fn check(beta: bool) -> Result<Option<UpdateInfo>> {
     let Some(pattern) = package_pattern() else {
         return Ok(None);
@@ -219,7 +217,7 @@ pub async fn check(beta: bool) -> Result<Option<UpdateInfo>> {
         return Ok(update);
     }
     let mut releases = Vec::new();
-    // GitHub classe par date de publication, pas par SemVer : plusieurs pages.
+    // GitHub sorts by publication date, not by SemVer: several pages.
     for page in 1..=5 {
         let batch: Vec<Value> = client
             .get(format!(
@@ -248,13 +246,13 @@ pub async fn check(beta: bool) -> Result<Option<UpdateInfo>> {
     Ok(update)
 }
 
-/// Copie en cours d'exécution, si elle peut se mettre à jour elle-même.
+/// Running copy, when it can update itself.
 pub fn installation() -> Option<Installation> {
     #[cfg(target_os = "linux")]
     {
-        // Le runtime AppImage pose APPIMAGE (le fichier) et APPDIR (son point
-        // de montage) : l'exécutable doit venir de ce montage, sinon la
-        // variable est un héritage d'un autre programme.
+        // The AppImage runtime sets APPIMAGE (the file) and APPDIR (its mount
+        // point): the executable must come from this mount, otherwise the
+        // variable is inherited from another program.
         let exe = std::env::current_exe().ok()?;
         let appimage = PathBuf::from(std::env::var_os("APPIMAGE")?);
         let appdir = PathBuf::from(std::env::var_os("APPDIR")?);
@@ -275,13 +273,13 @@ pub fn installation() -> Option<Installation> {
     }
 }
 
-/// Clé publique au format de tauri.conf.json : le fichier `.pub` en base64.
+/// Public key in the format of tauri.conf.json: the `.pub` file in base64.
 fn decode_public_key(encoded: &str) -> Result<minisign_verify::PublicKey> {
     let text = String::from_utf8(base64::engine::general_purpose::STANDARD.decode(encoded)?)?;
     minisign_verify::PublicKey::decode(&text).map_err(|error| anyhow!("public key: {error}"))
 }
 
-/// Un `.sig` Tauri est la signature minisign encodée en base64.
+/// A Tauri `.sig` is the minisign signature encoded in base64.
 fn decode_signature(bytes: &[u8]) -> Result<minisign_verify::Signature> {
     let encoded = std::str::from_utf8(bytes)?.trim();
     let decoded = base64::engine::general_purpose::STANDARD.decode(encoded)?;
@@ -313,7 +311,7 @@ fn verify_with(
             }
             verifier.finalize()
         }
-        // Signature non préhachée (ancien format minisign) : lecture entière.
+        // Signature without a prehash (old minisign format): whole reading.
         Err(minisign_verify::Error::UnsupportedLegacyMode) => {
             key.verify(&std::fs::read(path)?, signature, true)
         }
@@ -322,7 +320,7 @@ fn verify_with(
     .map_err(|error| anyhow!("{}: {error}", crate::i18n::t("gpui.update.badSignature")))
 }
 
-/// Où poser le paquet téléchargé avant de l'installer.
+/// Where to put the downloaded package before installing it.
 fn package_path(installation: &Installation, info: &UpdateInfo) -> Result<PathBuf> {
     ensure!(plain_file_name(&info.package_name), "unexpected package name");
     match installation {
@@ -345,8 +343,8 @@ fn part_path(appimage: &Path) -> PathBuf {
     appimage.with_file_name(name)
 }
 
-/// Télécharge et vérifie le paquet. Rien n'est encore remplacé : voir
-/// [`install`]. Un paquet refusé est effacé.
+/// Downloads and checks the package. Nothing is replaced yet: see [`install`].
+/// A refused package is erased.
 pub async fn download(
     info: &UpdateInfo,
     installation: &Installation,
@@ -420,8 +418,8 @@ pub async fn download(
     Ok(package)
 }
 
-/// Installe le paquet vérifié par [`download`] et lance la nouvelle version,
-/// qui attend la fin de ce processus : il ne reste qu'à quitter.
+/// Installs the package checked by [`download`] and starts the new version,
+/// which waits for the end of this process: all that is left is to quit.
 pub fn install(installation: &Installation, package: &Path) -> Result<()> {
     match installation {
         Installation::AppImage(appimage) => {
@@ -439,7 +437,7 @@ pub fn install(installation: &Installation, package: &Path) -> Result<()> {
             command
                 .arg("/S")
                 .arg(format!("/PID={}", std::process::id()))
-                // Essai : une installation automatique par lancement, jamais en boucle.
+                // Test: one automatic installation per launch, never in a loop.
                 .env_remove(AUTOINSTALL_ENV);
             command.spawn().context("installer")?;
             Ok(())
@@ -447,8 +445,8 @@ pub fn install(installation: &Installation, package: &Path) -> Result<()> {
     }
 }
 
-/// Remplacement d'un seul renommage : l'AppImage en cours d'exécution garde
-/// l'ancien fichier ouvert, le chemin désigne aussitôt la nouvelle.
+/// Replacement with a single rename: the running AppImage keeps the old file
+/// open, the path designates the new one at once.
 fn replace_file(package: &Path, target: &Path) -> Result<()> {
     std::fs::rename(package, target).with_context(|| {
         let _ = std::fs::remove_file(package);
@@ -456,14 +454,14 @@ fn replace_file(package: &Path, target: &Path) -> Result<()> {
     })
 }
 
-/// Lance la version installée avec les mêmes arguments ; elle attendra la
-/// fin de ce processus avant de démarrer.
+/// Starts the installed version with the same arguments; it will wait for the
+/// end of this process before starting.
 fn relaunch(program: &Path) -> Result<()> {
     let mut command = std::process::Command::new(program);
     command
         .args(std::env::args_os().skip(1))
         .env(RELAUNCH_ENV, std::process::id().to_string())
-        // Essai : une installation automatique par lancement, jamais en boucle.
+        // Test: one automatic installation per launch, never in a loop.
         .env_remove(AUTOINSTALL_ENV);
     #[cfg(unix)]
     {
@@ -474,12 +472,11 @@ fn relaunch(program: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Au démarrage : attendre l'ancienne version qui vient de nous lancer, puis
-/// effacer ce qu'une mise à jour interrompue a laissé. À appeler avant tout
-/// autre thread.
+/// At startup: wait for the old version that has just started this one, then
+/// erase what an interrupted update left. To be called before any other thread.
 pub fn finish_previous_update() {
     if let Some(pid) = std::env::var(RELAUNCH_ENV).ok().and_then(|v| v.parse::<u32>().ok()) {
-        // SAFETY: tout début de `main`, aucun autre thread ne lit l'environnement.
+        // SAFETY: very start of `main`, no other thread reads the environment.
         unsafe { std::env::remove_var(RELAUNCH_ENV) };
         wait_for_exit(pid, Duration::from_secs(30));
     }
@@ -487,8 +484,8 @@ pub fn finish_previous_update() {
     if let Some(Installation::AppImage(appimage)) = installation() {
         let _ = std::fs::remove_file(part_path(&appimage));
     }
-    // L'installeur qui vient de nous lancer peut tourner encore : l'effacement
-    // échoue alors, et réussira au démarrage suivant.
+    // The installer that has just started this version may still be running:
+    // the deletion then fails, and will succeed at the next startup.
     #[cfg(windows)]
     let _ = std::fs::remove_dir_all(std::env::temp_dir().join(UPDATE_DIR));
 }
@@ -499,7 +496,7 @@ fn wait_for_exit(pid: u32, limit: Duration) {
     while Instant::now() < deadline {
         match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
             Err(_) => return,
-            // Zombie : il a fini, son parent ne l'a pas encore relevé.
+            // Zombie: it has ended, its parent has not reaped it yet.
             Ok(stat) if stat.rsplit(')').next().is_some_and(|s| s.trim_start().starts_with('Z')) => {
                 return;
             }
@@ -512,7 +509,7 @@ fn wait_for_exit(pid: u32, limit: Duration) {
 fn wait_for_exit(pid: u32, limit: Duration) {
     use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject};
-    // SAFETY: handle ouvert ici, fermé ici ; aucun pointeur partagé.
+    // SAFETY: handle opened here, closed here; no shared pointer.
     unsafe {
         if let Ok(handle) = OpenProcess(PROCESS_SYNCHRONIZE, false, pid) {
             let _ = WaitForSingleObject(handle, limit.as_millis().min(u32::MAX as u128) as u32);
@@ -559,10 +556,10 @@ mod tests {
         assert_eq!((stable.version.as_str(), stable.channel), ("2.0.4", "stable"));
         let beta = select(&releases, "2.1.0-beta.1", true, LINUX).unwrap();
         assert_eq!((beta.version.as_str(), beta.channel), ("2.1.0-beta.10", "beta"));
-        // Les notes affichées sont celles de la version proposée.
+        // The displayed notes are those of the offered version.
         assert_eq!(beta.notes, "## Sion 2.1.0-beta.10\r\n\r\n- Nouveauté");
         assert!(select(&releases, "2.1.0-beta.10", true, LINUX).is_none());
-        // Une bêta installée ne se voit pas proposer une stable plus ancienne.
+        // An installed beta is not offered an older stable version.
         assert!(select(&releases, "2.1.0-beta.10", false, LINUX).is_none());
     }
 
@@ -576,7 +573,7 @@ mod tests {
         let mut draft = release("v2.2.0", false, true);
         draft["draft"] = true.into();
         assert!(select(&[draft], "2.1.0", false, LINUX).is_none());
-        // Le nom de l'asset devient un nom de fichier local.
+        // The name of the asset becomes a local file name.
         let mut escaping = release("v2.2.0", false, true);
         escaping["assets"][0]["name"] = "Sion_Client-../../x-x86_64.AppImage".into();
         escaping["assets"][1]["name"] = "Sion_Client-../../x-x86_64.AppImage.sig".into();
@@ -585,8 +582,8 @@ mod tests {
 
     #[test]
     fn the_embedded_key_is_the_release_update_key() {
-        // Identifiant minisign de la clé de la release (C84719A6C5A9B43B),
-        // celle qu'embarquent aussi les clients Tauri 2.0 bureau.
+        // Minisign identifier of the key of the release (C84719A6C5A9B43B), the
+        // one that the Tauri 2.0 desktop clients also embed.
         let decoded = base64::engine::general_purpose::STANDARD
             .decode(PUBLIC_KEY)
             .unwrap();
@@ -594,8 +591,8 @@ mod tests {
         decode_public_key(PUBLIC_KEY).unwrap();
     }
 
-    // Clé jetable et signature produites par `tauri signer` (même outil que
-    // la release) pour le contenu « hello sion ».
+    // Throwaway key and signature produced by `tauri signer` (same tool as the
+    // release) for the content "hello sion".
     const TEST_KEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDU0MTU4M0VCRkJFREY4QUYKUldTditPMzc2NE1WVkgrWHVWeUNETWNNU0NqYjFVdC9nME5XS1U2N1RYU1dTMm5ZQ3Mwa2s5QVYK";
     const TEST_SIGNATURE: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTditPMzc2NE1WVkMwRXNSS01JVjZIaVY2cm5LNFIyTWdlbjJDYmpIbm1SOVExa1NYQ20rWE9pQmVvQXdNQ09IcjlDdEZxbTVwYlZYM0ZEOFd6REhINms2N1JQdlB2VmcwPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MDczOTA3CWZpbGU6cGFja2FnZQo1dDU1UmYrVkpaQ3BUcnhJT2xsYVZTcTQ1Z2VITHh2dlZkTmVaM1J0TkVlSWJaWS8vcDJIZ21hT0VXRmlIZ0tkTXU2WEdqcjJhK2NNSUNXaG1QWFBBQT09Cg==";
 
@@ -607,7 +604,7 @@ mod tests {
         let signature = decode_signature(TEST_SIGNATURE.as_bytes()).unwrap();
         std::fs::write(&path, b"hello sion").unwrap();
         verify_with(&key, &path, &signature).unwrap();
-        // Signé par une autre clé que celle des mises à jour Sion : refusé.
+        // Signed by another key than that of the Sion updates: refused.
         assert!(verify_file(&path, &signature).is_err());
         std::fs::write(&path, b"hello sion!").unwrap();
         assert!(verify_with(&key, &path, &signature).is_err());
@@ -633,14 +630,14 @@ mod tests {
         let part = package_path(&installation, &info).unwrap();
         assert_eq!(part.parent(), appimage.parent());
         assert_eq!(part.file_name().unwrap(), ".Sion_Client-2.1.0-x86_64.AppImage.sion-update");
-        // Ouvert comme le tient le runtime AppImage pendant l'exécution.
+        // Opened as the AppImage runtime holds it while it runs.
         let running = std::fs::File::open(&appimage).unwrap();
         std::fs::write(&part, "new").unwrap();
         replace_file(&part, &appimage).unwrap();
         assert_eq!(std::fs::read_to_string(&appimage).unwrap(), "new");
         assert!(!part.exists());
         drop(running);
-        // Dossier en lecture seule : erreur claire, rien de laissé derrière.
+        // Read-only folder: clear error, nothing left behind.
         let missing = directory.path().join("absent/Sion.AppImage");
         std::fs::write(&part, "again").unwrap();
         assert!(replace_file(&part, &missing).is_err());

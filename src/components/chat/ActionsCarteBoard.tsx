@@ -5,8 +5,10 @@ interface ActionCarte {
   onClick: () => void;
 }
 
-/** Les deux boards partagent la même disposition ; les droits restent décidés
- * par chaque panneau. Les actions ne déclenchent pas la lecture de la carte. */
+/**
+ * Both boards share the same layout; the rights are still decided by each
+ * panel. The actions do not start the playback of the card.
+ */
 export function ActionsCarteBoard({ modifier, supprimer }: {
   modifier?: ActionCarte;
   supprimer?: ActionCarte;

@@ -3,14 +3,14 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 pub const ZONES: [&str; 4] = ["left", "right", "top", "bottom"];
-/// Largeur sous laquelle Tauri replie le menu en rail et superpose les
-/// colonnes latérales (`useFenetreEtroite.ts:11`, `Sidebar.tsx:114`).
+/// Width below which the menu folds into a rail and the side columns overlay
+/// the content.
 pub const NARROW_WIDTH: f32 = 1100.;
-/// Gouttière d'une zone de modules (`--sion-bulle-ecart`, `src/index.css:589`).
+/// Gutter of a module zone.
 pub const PANEL_GAP: f32 = 12.;
-/// Plancher d'une carte en colonne (`grid-auto-rows: minmax(180px, 1fr)`).
+/// Smallest height of a card in a column.
 pub const PANEL_MIN_COLUMN: f32 = 180.;
-/// Plancher d'une carte en rangée (`grid-auto-columns: minmax(300px, 1fr)`).
+/// Smallest width of a card in a row.
 pub const PANEL_MIN_ROW: f32 = 300.;
 pub const PANELS: [&str; 5] = [
     "members",
@@ -60,16 +60,15 @@ pub struct DesktopLayout {
     pub share_height_vh: f32,
     pub share_floating: bool,
     pub share_rect: [f32; 4],
-    /// Partager la position de ma souris sur les partages que je regarde.
+    /// Share the position of the user's mouse on the shares they watch.
     #[serde(default = "vrai")]
     pub share_cursor: bool,
-    /// Tous les partages côte à côte (vrai) ou un seul à la fois avec
-    /// précédent / suivant (faux).
+    /// All the shares side by side (true) or a single one at a time with
+    /// previous / next (false).
     #[serde(default = "vrai")]
     pub share_mosaic: bool,
-    /// Dernière géométrie de l'incrustation système : coin haut-gauche, taille
-    /// « normale » et état agrandi. Restaurée à l'ouverture, comme le
-    /// `pip-state.json` de Tauri.
+    /// Last geometry of the system overlay: top left corner, "normal" size and
+    /// enlarged state. Restored at the opening.
     #[serde(default)]
     pub pip_origin: Option<[f32; 2]>,
     #[serde(default)]
@@ -201,8 +200,7 @@ impl DesktopLayout {
         }
     }
 }
-/// Taille par défaut d'une zone, celle du double-clic sur sa poignée
-/// (`ResizeHandle.tsx:136` / `PANNEAU_DEFAULT_WIDTH`, `PANNEAUX_BAS_DEFAULT_HEIGHT`).
+/// Default size of a zone, that of the double click on its handle.
 pub fn default_size(zone: &str) -> f32 {
     if horizontal(zone) {
         280.
@@ -250,10 +248,10 @@ pub fn place(
     positions.insert(id.into(), zone.into());
 }
 
-/// Position qu'occupera `id` dans sa zone après un dépôt devant `before` :
-/// nombre de cartes de la zone et index du module, une fois le déplacement
-/// fait. Sert à peindre l'aperçu à la taille finale du module au lieu de
-/// celle de la zone (Tauri mesure le miroir, `PanneauLateral.tsx:144-148`).
+/// Position that `id` will take in its zone after a drop before `before`:
+/// number of cards of the zone and index of the module, once moved. Serves to
+/// paint the preview at the final size of the module instead of that of the
+/// zone.
 pub fn placement_position(order: &[String], id: &str, before: Option<&str>) -> (usize, usize) {
     let others: Vec<&String> = order.iter().filter(|other| other.as_str() != id).collect();
     let index = before
@@ -263,9 +261,9 @@ pub fn placement_position(order: &[String], id: &str, before: Option<&str>) -> (
     (others.len() + 1, index)
 }
 
-/// Rectangle final d'un module déposé : la zone partage sa longueur en parts
-/// égales (`flex_1`), gouttière de 12 px et plancher de 180 px en colonne,
-/// 300 px en rangée. `count` et `index` viennent de `placement_position`.
+/// Final rectangle of a dropped module: the zone shares its length in equal
+/// parts (`flex_1`), 12 px gutter and at least 180 px in a column, 300 px in a
+/// row. `count` and `index` come from `placement_position`.
 pub fn placement_rect(area: [f32; 4], horizontal: bool, count: usize, index: usize) -> [f32; 4] {
     let [x, y, width, height] = area;
     let count = count.max(1);
@@ -349,18 +347,18 @@ mod tests {
     }
     #[test]
     fn a_dropped_module_preview_is_the_size_of_its_final_slot() {
-        // Colonne de 800 px avec deux cartes : 394 px chacune (gouttière 12).
+        // Column of 800 px with two cards: 394 px each (12 px gutter).
         let column = [1138., 0., 358., 800.];
         assert_eq!(placement_rect(column, false, 2, 0), [1138., 0., 358., 394.]);
         assert_eq!(placement_rect(column, false, 2, 1), [1138., 406., 358., 394.]);
-        // Rangée de 1138 px avec trois cartes : 371.33 px chacune.
+        // Row of 1138 px with three cards: 371.33 px each.
         let row = [0., 0., 1138., 280.];
         let slot = placement_rect(row, true, 3, 1);
         assert_eq!(slot[0], 383.33334);
         assert!((slot[2] - 371.33334).abs() < 0.01, "{slot:?}");
-        // Une carte seule occupe la zone entière.
+        // A single card takes the whole zone.
         assert_eq!(placement_rect(column, false, 1, 0), column);
-        // Cinq cartes dans 800 px dépassent la zone : plancher de 180 px.
+        // Five cards in 800 px exceed the zone: 180 px minimum.
         assert_eq!(placement_rect(column, false, 5, 4)[3], 180.);
         assert_eq!(placement_rect(column, false, 5, 4)[1], 768.);
     }
@@ -370,7 +368,7 @@ mod tests {
         assert_eq!(placement_position(&order, "pins", Some("soundboard")), (3, 1));
         assert_eq!(placement_position(&order, "pins", None), (3, 2));
         assert_eq!(placement_position(&order, "transcription", Some("members")), (4, 0));
-        // Déposer sur soi-même ne change ni le nombre ni la place.
+        // Dropping on oneself changes neither the number nor the place.
         assert_eq!(placement_position(&order, "members", Some("members")), (3, 2));
     }
 }

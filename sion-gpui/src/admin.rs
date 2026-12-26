@@ -12,17 +12,17 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
-/// Salon qu'une validation peut ouvrir dans un espace.
+/// Room that an approval can open in a space.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub(crate) struct AdmissionRoom {
     pub id: String,
     pub name: String,
-    /// Coché d'office : salon commun (suggéré) ou bibliothèque de l'espace.
+    /// Ticked by default: common (suggested) room or library of the space.
     pub default: bool,
 }
 
-/// Règle d'accès (`m.room.join_rules`) qui laisse entrer les membres de
-/// `space` : salon public, ou réservé aux membres de l'espace.
+/// Join rule (`m.room.join_rules`) that lets the members of `space` in: public
+/// room, or reserved to the members of the space.
 fn open_to_members(rule: &Value, space: &str) -> bool {
     rule["join_rule"] == "public"
         || (matches!(
@@ -71,8 +71,8 @@ pub(crate) fn room_entries(value: &Value) -> Result<Vec<Value>> {
                 "id": id,
                 "name": room["name"],
                 "room_type": room["room_type"],
-                // Renseignés plus bas depuis l'état déjà synchronisé, ou par
-                // le serveur s'il les fournit un jour.
+                // Filled in below from the state already synchronised, or by
+                // the server if it ever provides them.
                 "creator": room["creator"],
                 "avatar_url": room["avatar_url"],
             }))
@@ -80,9 +80,8 @@ pub(crate) fn room_entries(value: &Value) -> Result<Vec<Value>> {
         .collect())
 }
 
-/// Créateur d'un salon d'après `m.room.create` : le contenu des salles
-/// antérieures à la version 12 porte `creator`, les suivantes seulement
-/// l'expéditeur de l'événement.
+/// Creator of a room from `m.room.create`: the content of the rooms before
+/// version 12 carries `creator`, the later ones only the sender of the event.
 pub(crate) fn create_creator(sender: Option<&str>, content: &Value) -> Option<String> {
     content
         .get("creator")
@@ -136,11 +135,10 @@ fn users_from_reply(reply: &str, server: &str) -> BTreeSet<String> {
         .collect()
 }
 
-/// Comptes proposés à la promotion : la réponse du robot **et** les membres
-/// locaux des salons rejoints, plus les administrateurs connus. Si la réponse
-/// du robot est incomplète ou arrive pour une autre commande, un membre local
-/// reste proposé — c'est ce qui manquait quand `flammemob` disparaissait de
-/// « Gérer les permissions ».
+/// Accounts offered for promotion: the answer of the bot **and** the local
+/// members of the joined rooms, plus the known administrators. When the answer
+/// of the bot is incomplete or belongs to another command, a local member is
+/// still offered.
 fn account_ids(
     reply: &str,
     members: impl IntoIterator<Item = String>,
@@ -228,11 +226,11 @@ impl Backend {
             .admin_json("/_continuwuity/admin/rooms/list", true)
             .await?;
         let entries = room_entries(&response)?;
-        // Le serveur ne liste que des identifiants. Le logo vient du salon
-        // déjà synchronisé et le créateur de `m.room.create`, lu dans l'état
-        // local : aucune requête réseau par ligne. Une salle que ce compte ne
-        // connaît pas reste sans créateur — l'interface ne devine alors jamais
-        // qu'elle est fédérée.
+        // The server only lists identifiers. The logo comes from the room
+        // already synchronised and the creator from `m.room.create`, read in
+        // the local state: no network request per line. A room this account
+        // does not know has no creator, and the interface never guesses that it
+        // is federated.
         let known: HashMap<String, Option<String>> = self
             .core
             .salons_actuels()
@@ -251,15 +249,13 @@ impl Backend {
                         if let Some(icon) = icon {
                             entry["avatar_url"] = json!(icon);
                         }
-                        if local {
-                            if let Ok(states) = self.core.etats(&id, "m.room.create").await {
-                                if let Some(creator) = states.first().and_then(|state| {
+                        if local
+                            && let Ok(states) = self.core.etats(&id, "m.room.create").await
+                                && let Some(creator) = states.first().and_then(|state| {
                                     create_creator(state.sender.as_deref(), &state.content)
                                 }) {
                                     entry["creator"] = json!(creator);
                                 }
-                            }
-                        }
                         (index, entry)
                     }
                 }),
@@ -344,10 +340,10 @@ impl Backend {
             .client()
             .await
             .context(t("gpui.ui.no_active_session"))?;
-        let own = client.user_id().context("Compte indisponible")?.to_string();
+        let own = client.user_id().context(t("gpui.errors.accountUnavailable"))?.to_string();
         anyhow::ensure!(
             self.core.admins_serveur().await?.contains(&own),
-            "Ce compte n'est pas administrateur du serveur"
+            t("gpui.errors.notServerAdmin")
         );
         Ok(own)
     }
@@ -358,7 +354,7 @@ impl Backend {
             let scope = rooms
                 .iter()
                 .find(|room| room.id == space && room.is_space && room.membership == "join")
-                .context("Choisis un espace rejoint")?;
+                .context(t("gpui.errors.chooseJoinedSpace"))?;
             let details = self.core.details_salon_complet(space).await?;
             anyhow::ensure!(
                 details.moi >= details.niveau_etat,
@@ -382,7 +378,7 @@ impl Backend {
         }
         anyhow::ensure!(
             !rooms.iter().any(|room| room.is_space),
-            "Choisis l'espace dans lequel admettre le compte"
+            t("gpui.errors.chooseAdmissionSpace")
         );
         let admin = self.core.salon_admin().await?;
         let mut targets = vec![];
@@ -406,17 +402,16 @@ impl Backend {
         Ok(targets)
     }
 
-    /// Salons d'un espace qu'une validation peut ouvrir : ses salons rejoints,
-    /// publics ou réservés à ses membres. Les salons communs (suggérés) et la
-    /// bibliothèque sont proposés d'office, comme le faisait la validation
-    /// dans un seul espace. Les salons privés n'y figurent pas.
+    /// Rooms of a space that an approval can open: its joined rooms, public or
+    /// reserved to its members. The common (suggested) rooms and the library
+    /// are ticked by default. The private rooms are not listed.
     async fn admission_candidates(
         &self,
         scope: &Salon,
         rooms: &[Salon],
     ) -> Result<Vec<AdmissionRoom>> {
-        // Droits lus dans l'état local : la liste complète des membres
-        // (requête réseau, lourde pour un grand espace fédéré) n'est pas utile.
+        // Rights read in the local state: the complete list of the members
+        // (network request, heavy for a large federated space) is not needed.
         let details = self.core.details_salon(&scope.id).await?;
         anyhow::ensure!(
             details.moi >= details.niveau_etat,
@@ -433,8 +428,8 @@ impl Backend {
             if room.is_space || room.is_dm || room.is_transcript || room.membership != "join" {
                 continue;
             }
-            // Un salon illisible n'est pas proposé : la validation ne bloque
-            // pas pour lui.
+            // An unreadable room is not offered: the approval does not stop
+            // because of it.
             let Ok(rules) = self.core.etats(id, "m.room.join_rules").await else {
                 continue;
             };
@@ -451,8 +446,8 @@ impl Backend {
         Ok(candidates)
     }
 
-    /// Espaces rejoints où valider un compte, chacun avec ses salons
-    /// proposés (`admission_candidates`) ou la raison de son refus.
+    /// Joined spaces where an account can be approved, each with its offered
+    /// rooms (`admission_candidates`) or the reason of its refusal.
     pub async fn admin_admission(&self) -> Result<Value> {
         self.require_server_admin().await?;
         let rooms = self.core.salons_actuels();
@@ -475,9 +470,9 @@ impl Backend {
         Ok(json!({ "spaces": spaces }))
     }
 
-    /// Salons à ouvrir pour une validation dans plusieurs espaces : chaque
-    /// espace choisi, puis ceux de ses salons proposés qui ont été cochés.
-    /// Un salon coché qui n'est proposé par aucun espace choisi est ignoré.
+    /// Rooms to open for an approval in several spaces: each chosen space, then
+    /// those of its offered rooms that were ticked. A ticked room that no
+    /// chosen space offers is ignored.
     async fn admission_targets(&self, choice: &Value) -> Result<Vec<String>> {
         let list = |key: &str| -> Vec<String> {
             choice[key]
@@ -499,9 +494,9 @@ impl Backend {
             let scope = rooms
                 .iter()
                 .find(|room| &room.id == space && room.is_space && room.membership == "join")
-                .context("Choisis un espace rejoint")?;
+                .context(t("gpui.errors.chooseJoinedSpace"))?;
             let candidates = self.admission_candidates(scope, &rooms).await?;
-            // Espace d'abord : ses salons restreints s'ouvrent à ses membres.
+            // Space first: its restricted rooms open to its members.
             if !targets.contains(&scope.id) {
                 targets.push(scope.id.clone());
             }
@@ -518,14 +513,13 @@ impl Backend {
         let own = self.require_server_admin().await?;
         let server = own
             .split_once(':')
-            .context("Identifiant Matrix invalide")?
+            .context(t("gpui.errors.invalidMatrixId"))?
             .1;
         let reply = self.core.commande_admin("!admin users list-users").await?;
         let admins = self.core.admins_serveur().await?;
-        // Membres locaux déjà connus : `list-users` peut être vide, tronqué
-        // ou répondre à une autre commande — le compte à promouvoir doit
-        // rester proposé (comportement `loadPermUsers` de Tauri, qui part des
-        // salons rejoints).
+        // Local members already known: `list-users` may be empty, truncated or
+        // answer another command, and the account to promote must still be
+        // offered.
         let mut members = Vec::new();
         for room in self
             .core
@@ -541,8 +535,8 @@ impl Backend {
         let admission = self.admission_rooms(space).await;
         let mut integrated = HashSet::new();
         if let Ok(rooms) = &admission {
-            // Un compte validé dans un autre espace que celui affiché n'attend
-            // plus : les membres de tous les espaces rejoints comptent.
+            // An account approved in another space than the displayed one no
+            // longer waits: the members of all the joined spaces count.
             let spaces = self
                 .core
                 .salons_actuels()
@@ -592,8 +586,8 @@ impl Backend {
         )
     }
 
-    /// `admission` : choix du formulaire de validation (espaces et salons
-    /// cochés). Absent, la validation ouvre `space` et ses salons communs.
+    /// `admission`: choice of the approval form (ticked spaces and rooms). When
+    /// missing, the approval opens `space` and its common rooms.
     pub async fn admin_account_action(
         &self,
         user: &str,
@@ -603,12 +597,12 @@ impl Backend {
     ) -> Result<Value> {
         let own = self.require_server_admin().await?;
         anyhow::ensure!(
-            human_user(user, own.split_once(':').context("Compte invalide")?.1),
-            "Choisis un compte humain de ce serveur"
+            human_user(user, own.split_once(':').context(t("gpui.errors.invalidMatrixId"))?.1),
+            t("gpui.errors.chooseHumanAccount")
         );
         anyhow::ensure!(
             own != user,
-            "Cette action sur ton propre compte n'est pas disponible ici"
+            t("gpui.errors.notOnOwnAccount")
         );
         let mut failures = vec![];
         let reply = match action {
@@ -642,24 +636,24 @@ impl Backend {
                         )]
                     )
                 );
-                // Espace d'abord : ses salons restreints s'ouvrent à ses membres.
+                // Space first: its restricted rooms open to its members.
                 for room in rooms {
                     if let Err(error) = self.core.forcer_entree(user, &room).await {
                         log::warn!("[Sion][admin] {user} pas ajouté à {room} : {error}");
                         failures.push(format!("{room} : {error}"));
                     }
                 }
-                // Comme un poke : le téléphone du nouveau membre est prévenu,
-                // même Sion fermé. Les salons sont déjà là quand il l'ouvre.
-                if action == "approve" {
-                    if let Err(error) = self
+                // Like a poke: the phone of the new member is notified, even
+                // with Sion closed. The rooms are already there when they open
+                // it.
+                if action == "approve"
+                    && let Err(error) = self
                         .core
-                        .annoncer_validation(user, t("gpui.admission.approvedMessage"))
+                        .annoncer_validation(user, t("admin.pending.approvedMessage"))
                         .await
                     {
                         log::warn!("[Sion][admin] {user} pas prévenu de sa validation : {error}");
                     }
-                }
                 t("gpui.ui.account_updated").to_owned()
             }
             "deactivate" => {
@@ -673,12 +667,11 @@ impl Backend {
                     .commande_admin(&format!("!admin users make-user-admin {user}"))
                     .await?;
                 let admin = self.core.salon_admin().await?;
-                if let Some(room) = &admin {
-                    if let Err(error) = self.core.forcer_entree(user, room).await {
+                if let Some(room) = &admin
+                    && let Err(error) = self.core.forcer_entree(user, room).await {
                         log::warn!("[Sion][admin] {user} pas ajouté à {room} : {error}");
                         failures.push(format!("{room} : {error}"));
                     }
-                }
                 for room in
                     self.core.salons_actuels().iter().filter(|r| {
                         r.membership == "join" && !r.is_dm && Some(&r.id) != admin.as_ref()
@@ -688,13 +681,12 @@ impl Backend {
                     if details.moi < 100 {
                         continue;
                     }
-                    if !details.membres.iter().any(|m| m.user_id == user) {
-                        if let Err(error) = self.core.forcer_entree(user, &room.id).await {
+                    if !details.membres.iter().any(|m| m.user_id == user)
+                        && let Err(error) = self.core.forcer_entree(user, &room.id).await {
                             log::warn!("[Sion][admin] {user} pas ajouté à {} : {error}", room.id);
                             failures.push(format!("{} : {error}", room.id));
                             continue;
                         }
-                    }
                     if let Err(error) = self.core.changer_niveau(&room.id, user, 100).await {
                         failures.push(format!("{} : {error}", room.id));
                     }
@@ -760,24 +752,24 @@ mod tests {
         assert_eq!(rooms[1]["name"], "General");
         assert_eq!(rooms[1]["creator"], "@chef:server");
         assert_eq!(rooms[1]["avatar_url"], "mxc://server/logo");
-        // Un identifiant seul n'invente ni nom ni créateur.
+        // An identifier alone invents neither a name nor a creator.
         assert_eq!(rooms[0]["creator"], serde_json::Value::Null);
         assert!(room_entries(&json!({"unexpected":[]})).is_err());
     }
     #[test]
     fn create_event_creator_comes_from_content_then_sender() {
-        // Salles < version 12 : le contenu porte le créateur.
+        // Rooms < version 12: the content carries the creator.
         assert_eq!(
             create_creator(Some("@ancien:server"), &json!({"creator":"@auteur:server"}))
                 .as_deref(),
             Some("@auteur:server")
         );
-        // Version 12 et plus : seul l'expéditeur de m.room.create fait foi.
+        // Version 12 and later: only the sender of m.room.create counts.
         assert_eq!(
             create_creator(Some("@auteur:matrix.org"), &json!({})).as_deref(),
             Some("@auteur:matrix.org")
         );
-        // Ni l'un ni l'autre : inconnu, jamais deviné.
+        // Neither one nor the other: unknown, never guessed.
         assert_eq!(create_creator(None, &json!({"creator":"pas-un-compte"})), None);
         assert_eq!(create_creator(Some("pas-un-compte"), &json!({})), None);
     }
@@ -810,9 +802,9 @@ mod tests {
         assert!(suspend_path("@a:matrix.test").ends_with("@a:matrix.test"));
     }
 
-    /// La cause du compte manquant : une réponse de robot qui n'est pas la
-    /// liste (`uptime` volé par une commande concurrente) ne doit plus vider
-    /// « Gérer les permissions » — les membres locaux complètent la liste.
+    /// A bot answer that is not the list (`uptime` taken by a concurrent
+    /// command) must not empty "Manage the permissions": the local members
+    /// complete the list.
     #[test]
     fn a_wrong_or_empty_bot_reply_never_drops_a_local_member() {
         let admins = vec!["@flammemob:matrix.test".to_string()];
@@ -821,16 +813,16 @@ mod tests {
             "@conduit:matrix.test".to_string(),
             "@ami:autre.test".to_string(),
         ];
-        // Réponse du robot pour une autre commande (uptime) : aucun identifiant.
+        // Answer of the bot to another command (uptime): no identifier.
         let ids = account_ids("Uptime: 2 days", members.clone(), &admins, "matrix.test");
         assert_eq!(ids, BTreeSet::from(["@flammemob:matrix.test".to_string()]));
-        // Réponse vide, ou en retard : idem.
+        // Empty or late answer: same.
         assert_eq!(
             account_ids("", members.clone(), &admins, "matrix.test"),
             BTreeSet::from(["@flammemob:matrix.test".to_string()])
         );
-        // Réponse correcte : union sans doublon, robots et comptes distants
-        // toujours exclus.
+        // Correct answer: union without duplicates, bots and remote accounts
+        // always left out.
         let ids = account_ids(
             "<ul><li>@flammemob:matrix.test</li><li>@neuf:matrix.test</li><li>@conduit:matrix.test</li></ul>",
             members,

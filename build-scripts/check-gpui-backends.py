@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Contrôle du repli Linux de GPUI avec un écran Xvfb privé et deux profils jetables.
+"""Checks the Linux fallback of GPUI with a private Xvfb screen and two disposable profiles.
 
 python3 build-scripts/run-gpui-headless.py -- python3 build-scripts/check-gpui-backends.py
 
-La première passe doit réellement afficher la connexion via OpenGL. Dans la
-seconde, aucun pilote n'est disponible : erreur explicite, sans panique ni boucle.
+The first run must really display the sign-in screen through OpenGL. In the second one no
+driver is available: explicit error, without a panic or a loop.
 """
 import argparse
 import importlib.util
@@ -30,7 +30,8 @@ def gpu_events(profile):
 
 
 def check(binary):
-    # Le lanceur du harnais impose normalement Lavapipe via ces deux noms.
+    # The launcher of the harness normally imposes Lavapipe through these two
+    # names.
     os.environ.pop("ZED_DEVICE_ID", None)
     os.environ.update(VK_DRIVER_FILES=os.devnull, VK_ICD_FILENAMES=os.devnull)
     with tempfile.TemporaryDirectory(prefix="sion-gpui-ui-") as name:

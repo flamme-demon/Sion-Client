@@ -39,8 +39,8 @@ def admin(authorized):
     def exercise(window, process, log, destination):
         f = feedback.Fixture(window, process, log, destination)
         controls = ("header-admin", "rail-admin")
-        # Le salon d'administration ne figure plus dans le rail : il s'ouvre
-        # depuis la fenêtre Administration.
+        # The administration room is not in the rail: it opens from the
+        # Administration window.
         admin_row = "channel-row-!preview-admin:sion.test"
         admin_icon = "compact-icon-!preview-admin:sion.test"
         if not authorized:
@@ -84,8 +84,8 @@ def backgrounds(window, process, log, destination):
             apart = (first[0] + first[2] <= second[0] or second[0] + second[2] <= first[0]
                      or first[1] + first[3] <= second[1] or second[1] + second[3] <= first[1])
             assert apart, f"Les vignettes des fonds se superposent : {first} {second}"
-    # Chaque vignette montre le détail de son fond : image, effet, opacité,
-    # position (grille 3×3).
+    # Each thumbnail shows the detail of its background: picture, effect,
+    # opacity, position (3×3 grid).
     for scope in scopes:
         show(f, f"bg-tile-{scope}")
         for _ in range(3):

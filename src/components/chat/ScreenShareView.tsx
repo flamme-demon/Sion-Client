@@ -14,26 +14,32 @@ import { attachTouchSharePointer } from "../../services/touchSharePointer";
 import { subscribeVideoFrames } from "../../services/videoFramesService";
 import { toggleShareFullscreen } from "../../services/shareFullscreen";
 
-/** Partage affichable : les pixels arrivent par le WebSocket binaire natif,
- *  il n'y a plus d'objet piste LiveKit dans la webview. */
+/**
+ * Share that can be displayed: the pixels come from the native frame transport,
+ * there is no LiveKit track object in the webview any more.
+ */
 interface ScreenShareInfo {
   participantIdentity: string;
   participantName: string;
   hasAudio: boolean;
 }
 
-/** État audio local par partageur (le moteur Rust mémorise le sien de son
- *  côté ; ici on garde la source de vérité des icônes, y compris pour les
- *  onglets de partages non actifs). */
+/**
+ * Local audio state per sharer (the Rust engine remembers its own; this is the
+ * source of truth of the icons, including for the tabs of the shares that are
+ * not active).
+ */
 const shareAudioState = new Map<string, { muted: boolean; volume: number }>();
 function screenShareAudioState(identity: string): { muted: boolean; volume: number } {
   return shareAudioState.get(identity) ?? { muted: false, volume: 1 };
 }
 
-/** Letterbox du partage : le cadre noir autour de la vidéo (et sous la
- *  mosaïque) n'est pas une surface de l'app — les pixels média ne sont pas
- *  thémés. Marquée `theme-exempt` pour le garde anti-couleurs-en-dur. */
-const LETTERBOX_BLACK = "#000"; // theme-exempt — letterbox média
+/**
+ * Letterbox of the share: the black frame around the video (and under the
+ * mosaic) is not a surface of the app, media pixels are not themed. Marked
+ * `theme-exempt` for the guard against hard-coded colours.
+ */
+const LETTERBOX_BLACK = "#000"; // theme-exempt: media letterbox
 
 /** Speaker with an X — the muted counterpart to the maison SpeakerIcon,
  *  matched in stroke/size so the toggle doesn't jump. */
@@ -47,7 +53,7 @@ function SpeakerMutedIcon() {
   );
 }
 
-/** Maximize glyph (quatre coins) — bouton plein écran de la barre d'onglets. */
+/** Maximize glyph (four corners): full screen button of the tab bar. */
 function ExpandIcon() {
   return (
     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -80,22 +86,25 @@ function ChevronRightIcon() {
 const CURSOR_BROADCAST_HZ = 60;
 const CURSOR_BROADCAST_INTERVAL = Math.floor(1000 / CURSOR_BROADCAST_HZ);
 
-/** Sans nouvelle position pendant ce délai, le viewer masque son curseur
- *  (immobilité, ou fenêtre quittée sans `leave` fiable) : l'overlay du
- *  partageur et les autres viewers ne gardent pas de flèche fantôme figée.
- *  Un simple mouvement la fait réapparaître. */
+/**
+ * Without a new position during this delay, the viewer hides its cursor (no
+ * movement, or window left without a reliable `leave`): the overlay of the
+ * sharer and the other viewers do not keep a frozen ghost arrow. A mere move
+ * brings it back.
+ */
 const CURSOR_HIDE_AFTER_MS = 5000;
 
 
-// Compteur diagnostique (stutter curseurs constaté en prod) : re-rendus
-// effectifs de l'overlay, loggés toutes les 5 s quand actifs.
+// Diagnostic counter (cursor stutter): effective re-renders of the overlay,
+// logged every 5 s when active.
 let cursorRenderCount = 0;
 let cursorRenderWindowStart = 0;
 
-/** Couche curseurs en DOM direct (hors React) : à 30-60 positions/s, le
- *  re-render du composant entier saccade ; ici seules `left`/`top` bougent.
- *  Structure strictement identique au JSX remplacé (flèche SVG + pastille
- *  nom). `textContent` pour le nom (échappement comme React). */
+/**
+ * Cursor layer in direct DOM (outside React): at 30-60 positions/s,
+ * re-rendering the whole component stutters; here only `left`/`top` move. SVG
+ * arrow + name badge. `textContent` for the name (escaped, as React does).
+ */
 function syncCursorLayer(
   container: HTMLDivElement | null,
   cache: Map<string, HTMLDivElement>,
@@ -189,7 +198,7 @@ async function decodeNativeJpeg(bytes: ArrayBuffer): Promise<{ source: CanvasIma
     const bitmap = await createImageBitmap(blob);
     return { source: bitmap, close: () => bitmap.close() };
   }
-  // WebKitGTK ancien : décodage via Image + URL objet, toujours sans base64.
+  // Fallback: decoding through Image + object URL, still without base64.
   const url = URL.createObjectURL(blob);
   const image = new Image();
   try {
@@ -205,9 +214,11 @@ async function decodeNativeJpeg(bytes: ArrayBuffer): Promise<{ source: CanvasIma
   }
 }
 
-/** Peint une frame JPEG dans un canvas de tuile, en « contain » (bandes
- *  noires centrées) — l'équivalent d'`object-fit: contain` en 2D, avec la
- *  même astuce de netteté que la vue simple (surface au gabarit affiché). */
+/**
+ * Paints a JPEG frame in the canvas of a tile, "contain" (centred black bands):
+ * the 2D equivalent of `object-fit: contain`, with the same sharpness trick as
+ * the single view (surface at the displayed size).
+ */
 async function paintFrameToCanvas(canvas: HTMLCanvasElement, frame: VoiceNativeBinaryFrame): Promise<void> {
   canvas.dataset.nativeVideoWidth = String(frame.width);
   canvas.dataset.nativeVideoHeight = String(frame.height);
@@ -241,7 +252,7 @@ async function paintFrameToCanvas(canvas: HTMLCanvasElement, frame: VoiceNativeB
   }
 }
 
-/** Icône « grille 2×2 » — bascule du mode mosaïque. */
+/** "2×2 grid" icon: switches the mosaic mode. */
 function MosaicIcon() {
   return (
     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -264,20 +275,26 @@ interface ShareTileProps {
   onSelect: () => void;
   onToggleMute: (identity: string) => Promise<boolean>;
   onVolumeChange: (identity: string, v: number) => Promise<boolean>;
-  /** Marque ce partage comme « pointé » (nettoyage global au blur/quit). */
+  /** Marks this share as "pointed at" (global cleanup on blur/quit). */
   markPointed: (identity: string) => void;
-  /** Carte flottante : le canvas remplit la hauteur restante (le lettrage
-   *  reste géré par la peinture « contain »). */
+  /**
+   * Floating card: the canvas fills the remaining height (the letterbox is
+   * still handled by the "contain" paint).
+   */
   fill?: boolean;
-  /** Carte flottante : démarre un drag par le bandeau (le parent écoute la
-   *  fenêtre le temps du geste). */
+  /**
+   * Floating card: starts a drag from the band (the parent listens to the
+   * window during the action).
+   */
   onHeaderDragStart?: (e: React.PointerEvent<HTMLDivElement>) => void;
-  /** Boutons supplémentaires en fin de bandeau (ex. « remettre en ligne »). */
+  /** Extra buttons at the end of the band (e.g. "put back inline"). */
   headerExtra?: React.ReactNode;
 }
 
-/** Zone image réellement peinte dans la tuile (« contain »), en coordonnées
- *  viewport — même géométrie que `getVideoContentRect` en vue simple. */
+/**
+ * Picture area really painted in the tile ("contain"), in viewport coordinates:
+ * same geometry as `getVideoContentRect` in single view.
+ */
 function tileContentRect(canvas: HTMLCanvasElement, frame: VoiceNativeBinaryFrame | null | undefined) {
   const rect = canvas.getBoundingClientRect();
   const nativeW = Number(canvas.dataset.nativeVideoWidth);
@@ -291,29 +308,30 @@ function tileContentRect(canvas: HTMLCanvasElement, frame: VoiceNativeBinaryFram
   return { left: rect.left + (rect.width - w) / 2, top: rect.top + (rect.height - h) / 2, width: w, height: h };
 }
 
-/** Tuile du mode mosaïque : peint les frames de SON partageur dans sa propre
- *  zone (latest-wins, un décodage à la fois), porte SES contrôles son et le
- *  pointage (curseur vu par les autres viewers). Clic = vue simple sur ce
- *  partage ; double-clic sur l'image = plein écran. */
+/**
+ * Tile of the mosaic mode: paints the frames of ITS sharer in its own area
+ * (latest wins, one decoding at a time), carries ITS sound controls and the
+ * pointing (cursor seen by the other viewers). Click = single view of this
+ * share; double click on the picture = full screen.
+ */
 function ShareTile({ identity, name, hasAudio, muted, volume, subscribe, getLatest, onSelect, onToggleMute, onVolumeChange, markPointed, fill = false, onHeaderDragStart, headerExtra }: ShareTileProps) {
   const { t } = useTranslation();
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const lastFrameRef = useRef<VoiceNativeBinaryFrame | null>(null);
   const drawingRef = useRef(false);
   const pendingRef = useRef<VoiceNativeBinaryFrame | null>(null);
-  // Calque des curseurs distants, aligné sur la zone image (contain).
+  // Layer of the remote cursors, aligned with the picture area (contain).
   const cursorBoxRef = useRef<HTMLDivElement>(null);
   const cursorLayerRef = useRef<HTMLDivElement>(null);
   const cursorElCache = useRef(new Map<string, HTMLDivElement>());
-  // État audio local : les contrôles suivent le geste sans re-render du
-  // parent (le store partagé reste la source des autres vues).
+  // Local audio state: the controls follow the action without a re-render of
+  // the parent (the shared store stays the source of the other views).
   const [mutedLocal, setMutedLocal] = useState(muted);
   const [volLocal, setVolLocal] = useState(volume);
 
-  // Les valeurs externes peuvent bouger hors interaction (recalage moteur au
-  // chargement, changement depuis un autre contrôle) : resynchronisation
-  // pendant le rendu — le pattern React sanctionné, déjà utilisé pour
-  // `audioCtl` plus bas (un effet déclenchait un warning set-state-in-effect).
+  // The external values may move without an interaction (adjustment by the
+  // engine when loading, change from another control): synchronised during the
+  // render, the pattern React recommends, already used for `audioCtl` below.
   const [lastSyncedAudio, setLastSyncedAudio] = useState({ muted, volume });
   if (lastSyncedAudio.muted !== muted || lastSyncedAudio.volume !== volume) {
     setLastSyncedAudio({ muted, volume });
@@ -322,7 +340,7 @@ function ShareTile({ identity, name, hasAudio, muted, volume, subscribe, getLate
   }
 
   useEffect(() => {
-    // Positionne le calque curseurs sur la zone image (contenu letterboxé).
+    // Places the cursor layer on the picture area (letterboxed content).
     const syncCursorBox = () => {
       const canvas = canvasRef.current;
       const box = cursorBoxRef.current;
@@ -362,7 +380,7 @@ function ShareTile({ identity, name, hasAudio, muted, volume, subscribe, getLate
             try {
               await paintFrameToCanvas(canvas, next);
               syncCursorBox();
-            } catch { /* frame perdue — la suivante arrive (~70 ms) */ }
+            } catch { /* lost frame: the next one is coming (~70 ms) */ }
           }
           next = pendingRef.current;
         }
@@ -377,23 +395,23 @@ function ShareTile({ identity, name, hasAudio, muted, volume, subscribe, getLate
     });
     if (canvasRef.current) observer.observe(canvasRef.current);
 
-    // Frame en cache dès le montage : pas de tuile noire en attendant la
-    // prochaine image (~250 ms max, souvent déjà là).
+    // Cached frame as soon as it is mounted: no black tile while waiting for
+    // the next picture.
     const initial = getLatest();
     if (initial) paint(initial);
     const unsubscribe = subscribe(paint);
-    // Un changement de gabarit (bascule mosaïque, resize) repeint la dernière
-    // frame : le canvas est dimensionné à l'affiché à chaque peinture.
+    // A change of size (mosaic switch, resize) paints the last frame again: the
+    // canvas takes the displayed size at each paint.
     return () => {
       unsubscribe();
       observer.disconnect();
     };
-    // `getLatest`/`subscribe` s'appuient sur des refs du parent (stables).
+    // `getLatest`/`subscribe` rely on refs of the parent (stable).
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [identity]);
 
-  // Curseurs distants pointant CE partage — en mosaïque aussi, chacun voit
-  // les curseurs des autres viewers sur la bonne tuile.
+  // Remote cursors pointing at THIS share: in the mosaic too, everyone sees the
+  // cursors of the other viewers on the right tile.
   useEffect(() => {
     const cache = cursorElCache.current;
     const layer = cursorLayerRef.current;
@@ -407,9 +425,9 @@ function ShareTile({ identity, name, hasAudio, muted, volume, subscribe, getLate
     };
   }, [identity]);
 
-  // Pointage depuis cette tuile : nos positions partent pour CE partage
-  // (watchdog 5 s d'immobilité, hide en sortant — mêmes règles que la vue
-  // simple, cf. `CURSOR_HIDE_AFTER_MS`).
+  // Pointing from this tile: the positions leave for THIS share (5 s watchdog
+  // without movement, hidden on leaving: same rules as the single view, see
+  // `CURSOR_HIDE_AFTER_MS`).
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -450,7 +468,7 @@ function ShareTile({ identity, name, hasAudio, muted, volume, subscribe, getLate
       target: identity,
       contentRect: () => tileContentRect(canvas, lastFrameRef.current),
       markPointed,
-      suppressClick: false, // Un appui choisit aussi cette tuile.
+      suppressClick: false, // A touch also chooses this tile.
     });
     return () => {
       detachTouch();
@@ -459,7 +477,7 @@ function ShareTile({ identity, name, hasAudio, muted, volume, subscribe, getLate
       clearHide();
       if (inside) broadcastCursorHide(identity);
     };
-    // `markPointed` s'appuie sur une ref du parent (stable).
+    // `markPointed` relies on a ref of the parent (stable).
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [identity]);
 
@@ -494,8 +512,8 @@ function ShareTile({ identity, name, hasAudio, muted, volume, subscribe, getLate
                 const ok = await onToggleMute(identity);
                 if (!ok) setMutedLocal(!next);
               }}
-              title={mutedLocal ? t("screenShare.unmuteAudio", { defaultValue: "Réactiver le son du partage" }) : t("screenShare.muteAudio", { defaultValue: "Couper le son du partage" })}
-              aria-label={mutedLocal ? t("screenShare.unmuteAudio", { defaultValue: "Réactiver le son du partage" }) : t("screenShare.muteAudio", { defaultValue: "Couper le son du partage" })}
+              title={mutedLocal ? t("screenShare.unmuteAudio") : t("screenShare.muteAudio")}
+              aria-label={mutedLocal ? t("screenShare.unmuteAudio") : t("screenShare.muteAudio")}
               className="flex items-center shrink-0"
               style={{ border: 'none', background: 'transparent', cursor: 'pointer', padding: 0, color: mutedLocal ? 'var(--color-error)' : 'var(--color-on-surface-variant)' }}
             >
@@ -516,8 +534,8 @@ function ShareTile({ identity, name, hasAudio, muted, volume, subscribe, getLate
                 const ok = await onVolumeChange(identity, v);
                 if (!ok) { setVolLocal(prevVol); setMutedLocal(prevMuted); }
               }}
-              title={t("screenShare.audioVolume", { defaultValue: "Volume du partage" })}
-              aria-label={t("screenShare.audioVolume", { defaultValue: "Volume du partage" })}
+              title={t("screenShare.audioVolume")}
+              aria-label={t("screenShare.audioVolume")}
               className="screenshare-volume-slider shrink-0"
               style={{ width: 64 }}
             />
@@ -545,8 +563,8 @@ function ShareTile({ identity, name, hasAudio, muted, volume, subscribe, getLate
         <button
           type="button"
           className="ss-expand absolute flex items-center justify-center rounded-full"
-          title={t("screenShare.fullscreen", { defaultValue: "Plein écran" })}
-          aria-label={t("screenShare.fullscreen", { defaultValue: "Plein écran" })}
+          title={t("chat.fullscreen")}
+          aria-label={t("chat.fullscreen")}
           onClick={(e) => { e.stopPropagation(); if (canvasRef.current) toggleShareFullscreen(canvasRef.current); }}
           style={{ right: 10, bottom: 10, width: 38, height: 38, border: 'none', background: 'rgba(0,0,0,0.5)', color: 'white', zIndex: 200 }}
         >
@@ -557,7 +575,7 @@ function ShareTile({ identity, name, hasAudio, muted, volume, subscribe, getLate
   );
 }
 
-/** Icône « détacher » (carte flottante) — cadre + flèche sortante. */
+/** "Detach" icon (floating card): frame + outgoing arrow. */
 function FloatIcon() {
   return (
     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -568,9 +586,11 @@ function FloatIcon() {
   );
 }
 
-/** Icône « remettre en ligne » — coins vers l'intérieur. */
+/** "Put back inline" icon: corners pointing inwards. */
 
-/** La diffusion commune réutilise son, volume, plein écran et pointage du partage. */
+/**
+ * The shared stage reuses the sound, volume, full screen and pointing of the share.
+ */
 export function MeetingScreenTile({ identity, name, hasAudio, onSelect }: { identity: string; name: string; hasAudio: boolean; onSelect: () => void }) {
   const [audio, setAudio] = useState(() => screenShareAudioState(identity));
   const latest = useRef<VoiceNativeBinaryFrame | undefined>(undefined);
@@ -605,8 +625,10 @@ export function MeetingScreenTile({ identity, name, hasAudio, onSelect }: { iden
   return <><ShareViewStyles /><ShareTile identity={identity} name={name} hasAudio={hasAudio} muted={audio.muted} volume={audio.volume} subscribe={subscribe} getLatest={() => latest.current} onSelect={onSelect} onToggleMute={mute} onVolumeChange={volume} markPointed={() => {}} fill /></>;
 }
 
-/** Styles partagés des deux modes (ripples, bouton plein écran, tuiles) —
- *  rendus dans les deux branches, la vue simple étant démontée en flottant. */
+/**
+ * Styles shared by both modes (ripples, full screen button, tiles), rendered in
+ * both branches since the single view is unmounted when floating.
+ */
 function ShareViewStyles() {
   return (
     <style>{`
@@ -642,13 +664,13 @@ function ShareViewStyles() {
 
 export function ScreenShareView() {
   const { t } = useTranslation();
-  // Moteur unique : les partages viennent des participants natifs
-  // (`isScreenSharing`) et les pixels des paquets WebSocket locaux (JPEG),
-  // peints hors React dans un canvas.
+  // The shares come from the native participants (`isScreenSharing`) and the
+  // pixels from the native frame transport (JPEG), painted outside React in a
+  // canvas.
   const nativeParticipants = useLiveKitStore((s) => s.participants);
   const connectedVoiceChannel = useAppStore((s) => s.connectedVoiceChannel);
-  // Hauteur de la zone de partage : réglable à la poignée sous la vidéo,
-  // persistée dans `sion-layout` (reprise au chargement de l'app).
+  // Height of the share area: set with the handle under the video, kept in
+  // `sion-layout` (restored when the app loads).
   const shareViewMaxVh = useLayoutStore((s) => s.shareViewMaxVh);
   const setShareViewMaxVh = useLayoutStore((s) => s.setShareViewMaxVh);
   const resetShareViewMaxVh = useLayoutStore((s) => s.resetShareViewMaxVh);
@@ -666,15 +688,15 @@ export function ScreenShareView() {
         return {
           participantIdentity: p.identity,
           participantName,
-          // Présence fournie par le moteur natif (piste ScreenshareAudio) ;
-          // le mute passe par `voice_native_set_screenshare_audio_muted`.
+          // Presence given by the native engine (ScreenshareAudio track);
+          // muting goes through `voice_native_set_screenshare_audio_muted`.
           hasAudio: p.isScreenSharingAudio ?? false,
         };
       });
   }, [connectedVoiceChannel, nativeParticipants]);
   // All concurrent shares in the channel; `selectedId` is the viewer's pick.
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  // Mode mosaïque : toutes les tuiles de partage côte à côte (≥ 2 partages).
+  // Mosaic mode: all the share tiles side by side (≥ 2 shares).
   const [mosaic, setMosaic] = useState(false);
   const activeShares = nativeShares;
   const [clicks, setClicks] = useState<RemoteCursorClick[]>([]);
@@ -689,32 +711,31 @@ export function ScreenShareView() {
   // first available one when their pick is gone — no effect needed.
   const activeShare = activeShares.find((s) => s.participantIdentity === selectedId) ?? activeShares[0] ?? null;
   const activeIdentity = activeShare?.participantIdentity ?? null;
-  // Téléphone : ni PIP natif ni carte flottante (le système et la place
-  // manquent) ; « masquer la vidéo » sert davantage.
+  // Phone: neither native PiP nor a floating card (the system and the room do
+  // not allow it); "hide the video" is more useful.
   const isMobile = useIsMobile();
-  // Vidéo masquée : le serveur ne l'envoie plus — données et batterie
-  // épargnées, le son du partage continue.
+  // Hidden video: the server no longer sends it, which saves data and battery;
+  // the sound of the share goes on.
   const videoMasquee = useVideoMasqueeStore((st) => !!activeIdentity && st.masquees.has(activeIdentity));
   const basculerVideo = useVideoMasqueeStore((st) => st.basculer);
 
-  // Partage détaché dans la fenêtre flottante de l'application.
+  // Share detached in the floating window of the application.
   const partageDetache = !!activeIdentity && meeting.mode === "internal" && detachedKeys.includes(activeIdentity);
   const shareDock = partageDetache ? "floating" : "inline";
   const toggleShareDock = () => { if (meeting.mode === "closed") showVideoMeeting(streams); else closeVideoMeeting(); };
 
-  // Cache des dernières frames natives (binaire par expéditeur) + miroir de
-  // l'identité active pour le callback d'événement (abonnement unique).
-  // Le canvas est peint hors React : aucune data-URL/base64 ni re-render à
-  // chaque image.
+  // Cache of the last native frames (binary, per sender) + mirror of the active
+  // identity for the event callback (single subscription). The canvas is
+  // painted outside React: no data URL/base64 nor re-render at each picture.
   const framesRef = useRef(new Map<string, VoiceNativeBinaryFrame>());
   const activeRef = useRef<string | null>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  // Partages vers lesquels on a pointé dans cette session — permet de tout
-  // nettoyer chez les partageurs (blur, minimisation, fermeture), y compris
-  // leurs anciennes versions qui n'acceptent que les masquages CIBLÉS.
+  // Shares pointed at during this session: allows cleaning everything at the
+  // sharers (blur, minimise, close), including their old versions, which only
+  // accept TARGETED hiding.
   const pointedTargetsRef = useRef<Set<string>>(new Set());
-  // Abonnés par expéditeur (tuiles du mode mosaïque) : chaque frame reçue
-  // est diffusée à la tuile concernée, en plus du cache `framesRef`.
+  // Subscribers per sender (tiles of the mosaic mode): each received frame goes
+  // to its tile, besides the `framesRef` cache.
   const frameSubscribersRef = useRef(new Map<string, Set<(f: VoiceNativeBinaryFrame) => void>>());
   const subscribeFrames = useCallback((sender: string, cb: (f: VoiceNativeBinaryFrame) => void) => {
     let set = frameSubscribersRef.current.get(sender);
@@ -731,24 +752,22 @@ export function ScreenShareView() {
     };
   }, []);
   const paintLatestRef = useRef<() => void>(() => {});
-  // Mesure de latence réception→pixels.
-  // Tout en refs, log throttled toutes les 5 s, zéro re-render.
+  // Measure of the latency from reception to pixels. All in refs, log throttled
+  // to every 5 s, no re-render.
   const latRef = useRef({ count: 0, sum: 0, start: 0, lastLog: 0 });
 
-  // Miroir de l'identité active pour le callback d'événement (abonnement
-  // unique) — en effet, pas pendant le rendu.
+  // Mirror of the active identity for the event callback (single subscription):
+  // in an effect, not during the render.
   useEffect(() => {
     activeRef.current = activeIdentity;
   });
 
-  // Saturation du thread principal (diagnostic) : tâches >50 ms sur 10 s.
-  // Placé avant tout return précoce : mesure en viewer comme en sharer.
-  // Si le main thread est saturé (décodage JPEG plein écran + React +
-  // curseurs), TOUT y est saccadé des deux côtés.
+  // Saturation of the main thread (diagnostics): tasks >50 ms over 10 s. Placed
+  // before any early return: measured as a viewer and as a sharer. If the main
+  // thread is saturated, EVERYTHING stutters on both sides.
   useEffect(() => {
-    // Diagnostic de saturation — DEV uniquement : en production, un
-    // PerformanceObserver + un intervalle de 10 s qui ne servent à rien sont
-    // du bruit (et un timer de plus).
+    // Saturation diagnostics, DEV only: in production, a PerformanceObserver +
+    // a 10 s interval that serve nothing are noise (and one more timer).
     if (!import.meta.env.DEV) return;
     let count = 0;
     let total = 0;
@@ -763,7 +782,7 @@ export function ScreenShareView() {
         }
       });
       po.observe({ entryTypes: ["longtask"] });
-    } catch { /* non supporté */ }
+    } catch { /* not supported */ }
     const timer = setInterval(() => {
       if (count > 0) {
         console.info(
@@ -782,15 +801,14 @@ export function ScreenShareView() {
 
   useEffect(() => {
     if (partageDetache) {
-      // La fenêtre flottante est alors la seule à afficher ce partage : fermer
-      // ce flux évite de recevoir et décoder deux fois les mêmes images. Il se
-      // rouvre au retour dans la vue.
+      // The floating window is then the only one to show this share: closing
+      // this stream avoids receiving and decoding the same pictures twice. It
+      // opens again on the way back to the view.
       const canvas = canvasRef.current;
       if (canvas) canvas.getContext("2d")?.clearRect(0, 0, canvas.width, canvas.height);
       return;
     }
     let cancelled = false;
-    let closeVideo: (() => void) | null = null;
     let unsubStopped: (() => void) | null = null;
     let drawing = false;
     let requested = false;
@@ -817,12 +835,11 @@ export function ScreenShareView() {
               const canvas = canvasRef.current;
               canvas.dataset.nativeVideoWidth = String(frame.width);
               canvas.dataset.nativeVideoHeight = String(frame.height);
-              // WebKitGTK composite le canvas avec un filtrage plus mou que
-              // Chromium quand il doit le réduire (partage 1440p+ affiché en
-              // 1080p). On dimensionne donc la surface au gabarit AFFICHÉ (en
-              // pixels physiques) et on fait la réduction nous-mêmes via
-              // drawImage + imageSmoothingQuality — le compositeur reste en
-              // 1:1 et le texte net.
+              // The compositor may filter the canvas softly when it has to
+              // shrink it (1440p+ share shown in 1080p). The surface therefore
+              // takes the DISPLAYED size (in physical pixels) and the reduction
+              // is done here with drawImage + imageSmoothingQuality: the
+              // compositor stays at 1:1 and the text sharp.
               const dpr = window.devicePixelRatio || 1;
               const cssW = canvas.clientWidth || frame.width / dpr;
               const bw = Math.max(2, Math.round(cssW * dpr));
@@ -872,51 +889,45 @@ export function ScreenShareView() {
         }
       }).then((u) => { unsubStopped = u; }).catch(() => {});
     }).catch(() => {});
-    connectVoiceNativeVideoStream((frame) => {
-      // Les webcams utilisent le même transport, avec des clés distinctes.
-      // Leur cache et leur rendu appartiennent à CameraStream.
+    const closeVideo = connectVoiceNativeVideoStream((frame) => {
+      // The webcams use the same transport, with distinct keys. Their cache and
+      // rendering belong to CameraStream.
       if (frame.sender.startsWith("camera:")) return;
       framesRef.current.set(frame.sender, frame);
-      // Diffuse aux tuiles abonnées (mode mosaïque) — un abonné défaillant
-      // ne doit pas casser le flux des autres.
+      // Sent to the subscribed tiles (mosaic mode): a failing subscriber must
+      // not break the stream of the others.
       const subs = frameSubscribersRef.current.get(frame.sender);
       if (subs) {
         for (const cb of subs) {
-          try { cb(frame); } catch { /* tuile isolée */ }
+          try { cb(frame); } catch { /* isolated tile */ }
         }
       }
-      // Peinture de la vue simple uniquement si son canvas est monté — en
-      // carte flottante, décoder ici ne servirait à rien (la carte a son
-      // propre peintre via `subscribeFrames`).
+      // The single view is only painted when its canvas is mounted: with a
+      // floating card, decoding here would serve nothing (the card has its own
+      // painter through `subscribeFrames`).
       if (activeRef.current === frame.sender && canvasRef.current) paint();
-    }).then((close) => {
-      if (cancelled) close();
-      else closeVideo = close;
-    }).catch((err) => {
-      console.warn("[Sion][partage-natif] connexion vidéo impossible:", err);
     });
     return () => {
       cancelled = true;
       paintLatestRef.current = () => {};
-      closeVideo?.();
+      closeVideo();
       unsubStopped?.();
     };
-    // `mosaic` / `shareDock` : chaque bascule remonte/démonte le canvas de la
-    // vue simple — on repart avec un `lastPainted` neuf, sinon la frame en
-    // cache serait considérée « déjà peinte » et l'écran resterait noir en
-    // revenant de la mosaïque ou de la carte flottante.
+    // `mosaic` / `shareDock`: each switch mounts/unmounts the canvas of the
+    // single view. Start with a new `lastPainted`, or the cached frame would
+    // count as "already painted" and the screen would stay black when coming
+    // back from the mosaic or the floating card.
   }, [mosaic, shareDock, partageDetache]);
 
-  // Changement de partage actif (mosaïque ou carte flottante comprise) :
-  // appliquer la frame en cache immédiatement — sans ça, l'écran restait noir
-  // le temps de la prochaine frame après un retour.
+  // Change of active share (mosaic or floating card included): apply the cached
+  // frame at once, or the screen stays black until the next frame.
   useEffect(() => {
     if (!canvasRef.current) return;
     paintLatestRef.current();
   }, [activeIdentity, mosaic, shareDock, partageDetache]);
 
-  // Plus aucun partage actif : purger les JPEG en cache (sinon ils restent
-  // jusqu'à la prochaine session de partage) et effacer le canvas.
+  // No active share any more: purge the cached JPEGs (otherwise they stay until
+  // the next share session) and clear the canvas.
   useEffect(() => {
     if (nativeShares.length > 0) return;
     framesRef.current.clear();
@@ -929,7 +940,8 @@ export function ScreenShareView() {
   // state during render is React's sanctioned alternative to a
   // setState-in-effect.
   const [audioCtl, setAudioCtl] = useState<{ id: string | null; muted: boolean; volume: number }>({ id: null, muted: false, volume: 1 });
-  // Bump de re-render après recalage audio depuis le moteur (cf. effet plus bas).
+  // Re-render bump after the audio was adjusted from the engine (see the effect
+  // below).
   const [, setAudioSeedTick] = useState(0);
   if (audioCtl.id !== activeIdentity) {
     const st = activeIdentity ? screenShareAudioState(activeIdentity) : { muted: false, volume: 1 };
@@ -938,8 +950,8 @@ export function ScreenShareView() {
   const audioMuted = audioCtl.muted;
   const audioVolume = audioCtl.volume;
 
-  // Subscribe to remote cursors only while a share is visible. Positions
-  // synchronisées en DOM direct (pas de setState : voir `syncCursorLayer`).
+  // Subscribe to remote cursors only while a share is visible. Positions are
+  // written straight to the DOM (no setState: see `syncCursorLayer`).
   const cursorLayerRef = useRef<HTMLDivElement>(null);
   const cursorElCache = useRef(new Map<string, HTMLDivElement>());
   useEffect(() => {
@@ -971,7 +983,7 @@ export function ScreenShareView() {
 
   // Subscribe to click ripples — ephemeral, auto-swept after CLICK_TTL_MS.
   useEffect(() => {
-    if (!activeIdentity) { setClicks([]); return; }
+    if (!activeIdentity) return;
     const unsub = onCursorClick((click) => {
       setClicks((prev) => [...prev, click]);
     });
@@ -983,8 +995,8 @@ export function ScreenShareView() {
   }, [activeIdentity]);
 
   // Capture local cursor and broadcast normalised coords. Throttled to
-  // CURSOR_BROADCAST_HZ so the data channel stays light. L'élément est le
-  // canvas des frames JPEG (géométrie object-contain).
+  // CURSOR_BROADCAST_HZ so the data channel stays light. The element is the
+  // canvas of the JPEG frames (object-contain geometry).
   useEffect(() => {
     if (!activeIdentity) return;
     const media = canvasRef.current;
@@ -994,10 +1006,10 @@ export function ScreenShareView() {
     let lastBroadcast = 0;
     let insideVideo = false;
 
-    // Watchdog d'immobilité : sans nouvelle position pendant 5 s — souris
-    // arrêtée, ou fenêtre quittée sans `leave`/blur fiable (alt-tab) — on
-    // envoie un masquage pour que la flèche ne reste pas figée sur l'écran
-    // du partageur. Repoussé à chaque position émise.
+    // Watchdog: without a new position for 5 s (pointer still, or window left
+    // without a reliable `leave`/blur), a hide is sent so that the arrow does
+    // not stay frozen on the screen of the sharer. Pushed back at each position
+    // sent.
     let hideTimer: number | null = null;
     const armHideTimer = () => {
       if (hideTimer !== null) window.clearTimeout(hideTimer);
@@ -1016,10 +1028,9 @@ export function ScreenShareView() {
       }
     };
 
-    // Masquage « partout » : cible tous les partages vers lesquels on a
-    // pointé dans la session (les partageurs en ancienne version ne
-    // comprennent que les masquages ciblés), puis un masquage sans cible
-    // pour les versions récentes. Utilisé au blur / minimisation / fermeture.
+    // Hiding "everywhere": targets all the shares pointed at during the session
+    // (the sharers on an old version only understand targeted hides), then an
+    // untargeted hide for the recent versions. Used on blur / minimise / close.
     const hideEverywhere = () => {
       if (pointedTargetsRef.current.size > 0) {
         for (const t of pointedTargetsRef.current) broadcastCursorHide(t);
@@ -1027,10 +1038,10 @@ export function ScreenShareView() {
       }
       broadcastCursorHide();
     };
-    // getBoundingClientRect() force un recalcul de layout synchrone : à
-    // 60-120 Hz d'événements souris sur un arbre sali par les re-renders,
-    // ça cale le thread (envoi saccadé à la source). Cache 50 ms — pendant
-    // un resize, 50 ms de décalage sont imperceptibles.
+    // getBoundingClientRect() forces a synchronous layout: at 60-120 Hz of
+    // pointer events on a tree dirtied by re-renders, it stalls the thread
+    // (jerky sending at the source). 50 ms cache: during a resize, 50 ms of
+    // delay cannot be noticed.
     let cachedRect: ReturnType<typeof getVideoContentRect> | null = null;
     let cachedRectAt = 0;
     const getRect = () => {
@@ -1049,9 +1060,9 @@ export function ScreenShareView() {
       const x = (e.clientX - rect.left) / rect.width;
       const y = (e.clientY - rect.top) / rect.height;
       if (x < 0 || x > 1 || y < 0 || y > 1) {
-        // Sortie : TOUJOURS signalée immédiatement, jamais throttlée — une
-        // sortie avalée par le throttle (souris rapide <16 ms) laissait un
-        // curseur fantôme collé au bord jusqu'au TTL.
+        // Leaving: ALWAYS signalled at once, never throttled. A leave swallowed
+        // by the throttle (fast pointer, <16 ms) left a ghost cursor stuck to
+        // the edge until the TTL.
         if (insideVideo) {
           broadcastCursorHide(activeIdentity);
           insideVideo = false;
@@ -1065,7 +1076,7 @@ export function ScreenShareView() {
       lastBroadcast = now;
       broadcastCursor(x, y, activeIdentity);
       pointedTargetsRef.current.add(activeIdentity);
-      // Tant que la souris bouge ici, on repousse le masquage automatique.
+      // As long as the pointer moves here, the automatic hiding is pushed back.
       armHideTimer();
     };
 
@@ -1088,10 +1099,10 @@ export function ScreenShareView() {
       if (insideVideo && !video.contains(e.target as Node)) onLeave();
     };
 
-    // Quitter l'app (alt-tab, minimisation, fermeture/redémarrage) : on ne
-    // pointe plus rien — masquage immédiat de NOTRE curseur partout, sinon un
-    // alt-tab ou un restart laissait une flèche fantôme sur l'écran du
-    // partageur (son ancienne version n'a que le TTL 60 s comme filet).
+    // Leaving the app (another app, minimise, close/restart): nothing is
+    // pointed at any more, so the user's OWN cursor is hidden everywhere at
+    // once, or a ghost arrow would stay on the screen of the sharer (its old
+    // version only has the 60 s TTL as a safety net).
     const onAppAway = () => {
       clearHideTimer();
       insideVideo = false;
@@ -1136,13 +1147,9 @@ export function ScreenShareView() {
       toggleShareFullscreen(video);
     };
 
-    // Fenêtre minimisée / autre bureau virtuel : traité comme quitter l'app.
+    // Hidden window: treated like leaving the app.
     const onVisibility = () => { if (document.hidden) onAppAway(); };
 
-    // Le relais depuis la surface native est passé côté Rust : il publiait
-    // par événement Tauri, ce qui coûtait deux allers-retours IPC par position
-    // et plafonnait la cadence à 6 par seconde (18/09). Rust publie désormais
-    // directement, et alimente aussi son propre calque.
     video.addEventListener("mousemove", onMove as EventListener);
     video.addEventListener("pointermove", onMove as EventListener);
     video.addEventListener("mouseleave", onLeave);
@@ -1158,8 +1165,8 @@ export function ScreenShareView() {
     window.addEventListener("blur", onAppAway);
     window.addEventListener("pagehide", onAppAway);
     window.addEventListener("mouseout", onWindowOut);
-    // Sortie de la fenêtre par un autre chemin que la vidéo (ex. sortie
-    // rapide sans mouseleave vidéo fiable) : le document la voit toujours.
+    // Leaving the window by another way than the video (e.g. a fast exit
+    // without a reliable mouseleave on the video): the document always sees it.
     document.addEventListener("mouseleave", onLeave);
     document.addEventListener("pointermove", onDocumentPointerMove);
     document.addEventListener("visibilitychange", onVisibility);
@@ -1179,20 +1186,19 @@ export function ScreenShareView() {
       document.removeEventListener("pointermove", onDocumentPointerMove);
       document.removeEventListener("visibilitychange", onVisibility);
       clearHideTimer();
-      // Démontage / changement de partage actif : notre curseur ne doit
-      // rester chez personne.
+      // Unmount / change of active share: the user's cursor must stay on
+      // nobody's screen.
       hideEverywhere();
     };
-    // `mosaic` / `shareDock` : quand la vue simple n'est pas montée (mosaïque
-    // ou carte flottante), l'effet se ré-exécute pour délier/lier les
-    // écouteurs au bon élément, et le cleanup ci-dessus masque notre curseur
-    // en entrant.
+    // `mosaic` / `shareDock`: when the single view is not mounted (mosaic or
+    // floating card), the effect runs again to move the listeners to the right
+    // element, and the cleanup above hides the user's cursor on entering.
   }, [activeIdentity, mosaic, shareDock]);
 
   // Track the content-area box so the absolute-positioned overlays (cursors,
   // click ripples) sit exactly over the pixels the sharer captured, not over
-  // the letterbox bars. Le canvas natif change ses dimensions à la première
-  // frame ; les frames gardent ensuite le même ratio dans une publication.
+  // the letterbox bars. The native canvas changes its dimensions at the first
+  // frame; the frames then keep the same ratio within a publication.
   // useLayoutEffect to avoid a single-frame flash of overlays positioned
   // against stale measurements.
   useLayoutEffect(() => {
@@ -1223,29 +1229,33 @@ export function ScreenShareView() {
     return () => { ro.disconnect(); window.clearInterval(timer); };
   }, [activeIdentity, mosaic, shareDock]);
 
-  /** Coupe/rétablit le son d'un partage — l'actif comme une tuile mosaïque.
-   *  Retourne false si le moteur a refusé, pour que l'appelant annule son
-   *  état optimiste. */
+  /**
+   * Mutes/unmutes the sound of a share, the active one or a mosaic tile.
+   * Returns false when the engine refused, so that the caller undoes its
+   * optimistic state.
+   */
   const handleToggleAudioMute = async (identity: string): Promise<boolean> => {
     const st = screenShareAudioState(identity);
     const next = !st.muted;
     shareAudioState.set(identity, { ...st, muted: next });
     if (identity === activeIdentity) setAudioCtl((c) => ({ ...c, muted: next }));
     try {
-      // La (dés)inscription de la piste ScreenshareAudio passe par le moteur
-      // Rust ; l'état local reste la source de vérité des icônes.
+      // The (un)subscription of the ScreenshareAudio track goes through the
+      // Rust engine; the local state stays the source of truth of the icons.
       await setVoiceNativeShareAudioMuted(identity, next);
       return true;
     } catch {
-      // Moteur injoignable : on ne ment pas à l'UI, on annule le toggle.
+      // Engine unreachable: the UI must not lie, so the toggle is undone.
       shareAudioState.set(identity, st);
       if (identity === activeIdentity) setAudioCtl((c) => ({ ...c, muted: st.muted }));
       return false;
     }
   };
 
-  /** Règle le volume local d'un partage (0 = coupe ; la remontée réactive),
-   *  par identité — mêmes garanties que le mute ci-dessus. */
+  /**
+   * Sets the local volume of a share (0 = mute; raising it unmutes), per
+   * identity, with the same guarantees as the mute above.
+   */
   const handleVolumeChange = async (identity: string, v: number): Promise<boolean> => {
     const st = screenShareAudioState(identity);
     const shouldMute = v === 0;
@@ -1254,8 +1264,8 @@ export function ScreenShareView() {
     if (identity === activeIdentity) setAudioCtl((c) => ({ ...c, volume: v, muted: shouldMute }));
     try {
       await setVoiceNativeShareAudioVolume(identity, v);
-      // La souscription LiveKit ne change qu'aux transitions 0 ↔ volume.
-      // Les mouvements intermédiaires du curseur ne pilotent que le gain.
+      // The LiveKit subscription only changes on the 0 ↔ volume transitions.
+      // The moves of the cursor in between only drive the gain.
       if (muteChanged) await setVoiceNativeShareAudioMuted(identity, shouldMute);
       return true;
     } catch {
@@ -1265,17 +1275,16 @@ export function ScreenShareView() {
     }
   };
 
-  // Recalage du miroir JS sur l'état moteur réel. Le moteur garde ses
-  // mutes/volumes PAR PARTAGE, pas la mémoire JS — qui peut les perdre au
-  // reload complet comme aux hot-updates Vite (le module est ré-exécuté, la
-  // map `shareAudioState` repart vide). Sans ce recalage, l'UI affichait
-  // « non muté / à fond » pour une piste restée coupée côté moteur.
-  // Exécuté à CHAQUE rendu, gardé par `has()` + « en vol » : no-op dès que
-  // tout est connu, toute entrée manquante est relue (jamais au-dessus d'un
-  // réglage utilisateur, qui crée l'entrée).
+  // Aligns the JS mirror with the real state of the engine. The engine keeps
+  // its mutes/volumes PER SHARE, not the JS memory, which may lose them on a
+  // full reload (the module runs again, the map `shareAudioState` starts
+  // empty). Without this, the UI would show "not muted / full volume" for a
+  // track still muted in the engine. Runs at EACH render, guarded by `has()` +
+  // "in flight": does nothing once everything is known, any missing entry is
+  // read again (never over a user setting, which creates the entry).
   const audioFetchInflightRef = useRef<Set<string>>(new Set());
-  // Échecs cumulés par partage : hors session native (mode web), on arrête
-  // après quelques tentatives au lieu de re-fetcher à chaque rendu.
+  // Failures counted per share: outside a native session, stop after a few
+  // attempts instead of fetching at each render.
   const audioFetchAttemptsRef = useRef<Map<string, number>>(new Map());
   useEffect(() => {
     for (const s of nativeShares) {
@@ -1303,9 +1312,8 @@ export function ScreenShareView() {
     }
   });
 
-  // Le son du partage (mute/volume) peut être changé depuis le PIP natif :
-  // la vue suit le moteur — sinon les deux affichages divergent (un mute
-  // dans le PIP laissait la vue « actif », constaté le 2026-09-12).
+  // The sound of the share (mute/volume) may be changed from elsewhere: the
+  // view follows the engine, otherwise the two displays drift apart.
   useEffect(() => {
     let alive = true;
     let unlisten: (() => void) | undefined;
@@ -1326,8 +1334,10 @@ export function ScreenShareView() {
     };
   }, []);
 
-  /** Plein écran depuis le bouton de la barre d'onglets (même logique que le
-   *  double-clic sur la vidéo). */
+  /**
+   * Full screen from the button of the tab bar (same logic as the double click
+   * on the video).
+   */
   const handleToggleFullscreen = () => {
     const video = canvasRef.current;
     if (!video) return;
@@ -1346,7 +1356,7 @@ export function ScreenShareView() {
   if (!activeShare) return null;
 
   // Only show ripples EXPLICITLY pointing at the share we're currently
-  // watching (les curseurs sont filtrés dans `syncCursorLayer`). Coords are
+  // watching (the cursors are filtered in `syncCursorLayer`). Coords are
   // relative to one share; a viewer hovering another sharer's tab would
   // otherwise paint on top of this one. Untargeted events (pre-1.4.8
   // senders) are dropped — rendering them on every share at once is worse
@@ -1358,19 +1368,19 @@ export function ScreenShareView() {
 
   return (
     <div className="bg-black flex flex-col items-center border-b border-[var(--color-border)]">
-      {/* Styles des deux modes (ripples, bouton plein écran, tuiles) — au
-          niveau racine : le conteneur de la vue simple est démonté en
-          mosaïque, les règles `.share-tile` doivent rester montées. */}
+      {/* Styles of both modes (ripples, full screen button, tiles), at the root
+          level: the container of the single view is unmounted in mosaic mode,
+          the `.share-tile` rules must stay mounted. */}
       <ShareViewStyles />
-      {/* Barre d'onglets type navigateur — toujours visible. L'onglet ACTIF
-          porte ses propres contrôles (son + volume + plein écran) dans son
-          cadre : avec plusieurs partages, rien ne flotte à droite où ça
-          semblerait appartenir au dernier onglet. */}
+      {/* Browser-like tab bar, always visible. The ACTIVE tab carries its own
+          controls (sound + volume + full screen) in its frame: with several
+          shares, nothing floats on the right where it would seem to belong to
+          the last tab. */}
       <div className="w-full flex items-center" style={{ background: 'var(--color-surface-container-low)' }}>
         {activeShares.map((s) => {
           const isActive = s.participantIdentity === activeIdentity;
-          // En mosaïque, aucun onglet n'est « sélectionné » (la tuile active
-          // porte l'indication) ; les contrôles son vivent dans les tuiles.
+          // In mosaic mode, no tab is "selected" (the active tile shows it);
+          // the sound controls live in the tiles.
           const showActive = isActive && !mosaic;
           // Reflect this share's audio state: live for the active one,
           // stored for the others. Lets each tab show 🔊 vs 🔇.
@@ -1390,9 +1400,9 @@ export function ScreenShareView() {
               <button
                 type="button"
                 onClick={() => {
-                  // Choisir un onglet = revenir en vue simple sur ce partage —
-                  // sauf avec la carte flottante : on ÉCHANGE la carte sans
-                  // quitter la mosaïque.
+                  // Choosing a tab = back to the single view of this share,
+                  // except with the floating card: the card is SWAPPED without
+                  // leaving the mosaic.
                   setSelectedId(s.participantIdentity);
                   if (shareDock !== "floating") setMosaic(false);
                 }}
@@ -1402,8 +1412,8 @@ export function ScreenShareView() {
               >
                 <ScreenIcon />
                 <span className="truncate">{s.participantName}</span>
-                {/* État son des onglets sans contrôles ; l'onglet actif en vue
-                    simple porte les contrôles interactifs, pas de doublon. */}
+                {/* Sound state of the tabs without controls; the active tab in
+                    single view carries the interactive controls, no duplicate. */}
                 {s.hasAudio && !showActive && (
                   <span style={{ color: tabMuted ? 'var(--color-error)' : undefined, display: 'flex', flexShrink: 0 }}>
                     {tabMuted ? <SpeakerMutedIcon /> : <SpeakerIcon />}
@@ -1417,8 +1427,8 @@ export function ScreenShareView() {
                       <button
                         type="button"
                         onClick={() => { if (activeIdentity) void handleToggleAudioMute(activeIdentity); }}
-                        title={audioMuted ? t("screenShare.unmuteAudio", { defaultValue: "Réactiver le son du partage" }) : t("screenShare.muteAudio", { defaultValue: "Couper le son du partage" })}
-                        aria-label={audioMuted ? t("screenShare.unmuteAudio", { defaultValue: "Réactiver le son du partage" }) : t("screenShare.muteAudio", { defaultValue: "Couper le son du partage" })}
+                        title={audioMuted ? t("screenShare.unmuteAudio") : t("screenShare.muteAudio")}
+                        aria-label={audioMuted ? t("screenShare.unmuteAudio") : t("screenShare.muteAudio")}
                         className="flex items-center transition-colors"
                         style={{
                           border: 'none', background: 'transparent', cursor: 'pointer', padding: 0,
@@ -1433,8 +1443,8 @@ export function ScreenShareView() {
                         max={100}
                         value={Math.round((audioMuted ? 0 : audioVolume) * 100)}
                         onChange={(e) => { if (activeIdentity) void handleVolumeChange(activeIdentity, Number(e.target.value) / 100); }}
-                        title={t("screenShare.audioVolume", { defaultValue: "Volume du partage" })}
-                        aria-label={t("screenShare.audioVolume", { defaultValue: "Volume du partage" })}
+                        title={t("screenShare.audioVolume")}
+                        aria-label={t("screenShare.audioVolume")}
                         className="screenshare-volume-slider"
                         style={{ width: 72 }}
                       />
@@ -1449,8 +1459,8 @@ export function ScreenShareView() {
           <button
             type="button"
             onClick={() => setMosaic((m) => !m)}
-            title={t("screenShare.mosaic", { defaultValue: "Mode mosaïque" })}
-            aria-label={t("screenShare.mosaic", { defaultValue: "Mode mosaïque" })}
+            title={t("screenShare.mosaic")}
+            aria-label={t("screenShare.mosaic")}
             aria-pressed={mosaic}
             className="flex items-center transition-colors shrink-0"
             style={{
@@ -1469,11 +1479,11 @@ export function ScreenShareView() {
             type="button"
             onClick={() => basculerVideo(activeIdentity)}
             title={videoMasquee
-              ? t("screenShare.showVideo", { defaultValue: "Afficher la vidéo" })
-              : t("screenShare.hideVideo", { defaultValue: "Masquer la vidéo (économise données et batterie, le son continue)" })}
+              ? t("screenShare.showVideo")
+              : t("screenShare.hideVideo")}
             aria-label={videoMasquee
-              ? t("screenShare.showVideo", { defaultValue: "Afficher la vidéo" })
-              : t("screenShare.hideVideo", { defaultValue: "Masquer la vidéo (économise données et batterie, le son continue)" })}
+              ? t("screenShare.showVideo")
+              : t("screenShare.hideVideo")}
             aria-pressed={videoMasquee}
             className="flex items-center transition-colors shrink-0"
             style={{
@@ -1491,8 +1501,8 @@ export function ScreenShareView() {
         {!isMobile && <button
           type="button"
           onClick={toggleShareDock}
-          title={t("screenShare.floatView", { defaultValue: "Détacher en carte flottante (Ctrl+Maj+P)" })}
-          aria-label={t("screenShare.floatView", { defaultValue: "Détacher en carte flottante (Ctrl+Maj+P)" })}
+          title={t("screenShare.floatView")}
+          aria-label={t("screenShare.floatView")}
           className="flex items-center transition-colors shrink-0"
           style={{
             marginLeft: activeShares.length > 1 || (activeIdentity && !mosaic) ? 0 : 'auto',
@@ -1508,8 +1518,8 @@ export function ScreenShareView() {
           <button
             type="button"
             onClick={handleToggleFullscreen}
-            title={t("screenShare.fullscreen", { defaultValue: "Plein écran" })}
-            aria-label={t("screenShare.fullscreen", { defaultValue: "Plein écran" })}
+            title={t("chat.fullscreen")}
+            aria-label={t("chat.fullscreen")}
             className="flex items-center transition-colors shrink-0"
             style={{
               padding: '0 10px', alignSelf: 'stretch',
@@ -1523,8 +1533,8 @@ export function ScreenShareView() {
         )}
       </div>
       {mosaic && mosaicShares.length > 0 ? (
-        /* Vue mosaïque : une tuile par partage, chacune peint ses propres
-           frames (voir ShareTile). Clic sur une tuile = vue simple. */
+        /* Mosaic view: one tile per share, each paints its own frames (see
+           ShareTile). Click on a tile = single view. */
         <div style={{
           width: '100%',
           maxHeight: `${shareViewMaxVh}vh`,
@@ -1549,9 +1559,9 @@ export function ScreenShareView() {
                 subscribe={(cb) => subscribeFrames(s.participantIdentity, cb)}
                 getLatest={() => framesRef.current.get(s.participantIdentity)}
                 onSelect={() => {
-                  // Avec la carte flottante : cliquer une tuile ÉCHANGE le
-                  // partage de la carte (la mosaïque reste) — sans carte, on
-                  // revient en vue simple sur ce partage, comme avant.
+                  // With the floating card: clicking a tile SWAPS the share of
+                  // the card (the mosaic stays); without a card, back to the
+                  // single view of this share.
                   setSelectedId(s.participantIdentity);
                   if (shareDock !== "floating") setMosaic(false);
                 }}
@@ -1573,10 +1583,9 @@ export function ScreenShareView() {
             touchAction: 'none',
             maxHeight: `${shareViewMaxVh}vh`,
             display: partageDetache || videoMasquee ? 'none' : 'block',
-            // Lue par `applyNativeFrameSize` pour borner la largeur à
-            // « hauteur maximale × ratio du flux » : la boîte épouse alors
-            // l'image au lieu de la laisser flotter au milieu de bandes
-            // noires inertes.
+            // Read by `applyNativeFrameSize` to limit the width to "maximum
+            // height × ratio of the stream": the box then fits the picture
+            // instead of letting it float between inert black bands.
             ['--sion-share-max-height' as string]: `${shareViewMaxVh}vh`,
           } as React.CSSProperties}
         />
@@ -1588,7 +1597,7 @@ export function ScreenShareView() {
           }}>
             <EyeOffIcon />
             <span style={{ flex: 1, minWidth: 0 }}>
-              {t("screenShare.videoHidden", { defaultValue: "Vidéo masquée — elle n'est plus reçue, le son continue." })}
+              {t("screenShare.videoHidden")}
             </span>
             <button
               type="button"
@@ -1598,7 +1607,7 @@ export function ScreenShareView() {
                 background: 'var(--color-primary)', color: 'var(--color-on-primary)', fontSize: 12, fontWeight: 600,
               }}
             >
-              {t("screenShare.showVideo", { defaultValue: "Afficher la vidéo" })}
+              {t("screenShare.showVideo")}
             </button>
           </div>
         )}
@@ -1609,8 +1618,8 @@ export function ScreenShareView() {
             <button
               type="button"
               onClick={() => goToShare(-1)}
-              title={t("screenShare.prevShare", { defaultValue: "Écran précédent" })}
-              aria-label={t("screenShare.prevShare", { defaultValue: "Écran précédent" })}
+              title={t("screenShare.prevShare")}
+              aria-label={t("screenShare.prevShare")}
               className="absolute left-2 top-1/2 flex items-center justify-center rounded-full transition-colors hover:!bg-black/75"
               style={{ width: 38, height: 38, transform: 'translateY(-50%)', background: 'rgba(0,0,0,0.5)', color: 'white', zIndex: 200 }}
             >
@@ -1619,8 +1628,8 @@ export function ScreenShareView() {
             <button
               type="button"
               onClick={() => goToShare(1)}
-              title={t("screenShare.nextShare", { defaultValue: "Écran suivant" })}
-              aria-label={t("screenShare.nextShare", { defaultValue: "Écran suivant" })}
+              title={t("screenShare.nextShare")}
+              aria-label={t("screenShare.nextShare")}
               className="absolute right-2 top-1/2 flex items-center justify-center rounded-full transition-colors hover:!bg-black/75"
               style={{ width: 38, height: 38, transform: 'translateY(-50%)', background: 'rgba(0,0,0,0.5)', color: 'white', zIndex: 200 }}
             >
@@ -1669,7 +1678,7 @@ export function ScreenShareView() {
             via contentBox) so percent-based placement stays aligned with the
             sharer's screen pixels when the video is letterboxed.
             pointer-events: none so overlays never steal the video controls.
-            Enfants gérés en DOM direct (`syncCursorLayer`), pas en React. */}
+            Children handled straight in the DOM (`syncCursorLayer`), not in React. */}
         <div ref={cursorLayerRef} style={{
           position: 'absolute',
           left: contentBox?.left ?? 0,
@@ -1680,14 +1689,15 @@ export function ScreenShareView() {
           overflow: 'hidden',
         }}>
         </div>
-        {/* Bouton plein écran posé sur la vidéo (visibilité gérée par la
-            règle `.ss-expand` du <style> ci-dessus : au survol, au clavier
-            et sur tactile). Le double-clic sur la vidéo reste équivalent. */}
+        {/* Full screen button over the video (its visibility comes from the
+            `.ss-expand` rule of the <style> above: on hover, with the keyboard
+            and on touch screens). The double click on the video stays
+            equivalent. */}
         {!partageDetache && !videoMasquee && <button
           type="button"
           onClick={handleToggleFullscreen}
-          title={t("screenShare.fullscreen", { defaultValue: "Plein écran" })}
-          aria-label={t("screenShare.fullscreen", { defaultValue: "Plein écran" })}
+          title={t("chat.fullscreen")}
+          aria-label={t("chat.fullscreen")}
           className="ss-expand absolute flex items-center justify-center rounded-full"
           style={{
             right: 10, bottom: 10, width: 38, height: 38, padding: 0,
@@ -1699,9 +1709,9 @@ export function ScreenShareView() {
         </button>}
       </div>
       )}
-      {/* Poignée de hauteur du partage : tire vers le haut pour réduire (le
-          chat respire), vers le bas pour agrandir ; double-clic = 50 %. La
-          valeur est persistée avec le layout (reprise au chargement). */}
+      {/* Height handle of the share: drag up to shrink (the chat gets more
+          room), down to enlarge; double click = 50 %. The value is kept with
+          the layout (restored at loading). */}
       {!partageDetache && <ResizeHandle
         side="bottom"
         value={(shareViewMaxVh / 100) * (window.innerHeight || 800)}
@@ -1709,10 +1719,10 @@ export function ScreenShareView() {
         max={(SHARE_VIEW_MAX_VH / 100) * (window.innerHeight || 800)}
         onChange={(px) => setShareViewMaxVh((px / (window.innerHeight || 800)) * 100)}
         onReset={resetShareViewMaxVh}
-        label={t("layout.resizeShareView", { defaultValue: "Réduire ou agrandir la zone de partage — double-clic pour la taille par défaut" })}
+        label={t("layout.resizeShareView")}
       />}
-      {/* Mosaïque + PIP : la carte flottante se cumule avec la grille (elle
-          est en `position: fixed`, hors flux — aucun impact sur la grille). */}
+      {/* Mosaic + floating card: they add up (the card is `position: fixed`,
+          out of the flow, with no effect on the grid). */}
     </div>
   );
 }

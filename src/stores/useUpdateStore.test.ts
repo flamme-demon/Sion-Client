@@ -11,14 +11,14 @@ vi.mock("./useAppStore", () => ({ useAppStore: { getState: () => mocks.app } }))
 vi.mock("../utils/openExternal", () => ({ openExternalUrl: mocks.open }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: mocks.invoke }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: mocks.listen }));
-const update: UpdateInfo = { tag: "v2.0.0-beta.8", version: "2.0.0-beta.8", channel: "beta", notes: "", releaseUrl: "https://example.com/release", integrated: true, downloadUrl: "https://example.com/Sion.exe" };
+const update: UpdateInfo = { tag: "v2.0.0-beta.8", version: "2.0.0-beta.8", channel: "beta", notes: "", releaseUrl: "https://example.com/release", downloadUrl: "https://example.com/Sion.exe" };
 
 beforeEach(() => {
   vi.resetModules(); vi.clearAllMocks();
   mocks.settings.experimentalUpdates = true; mocks.app.connectedVoiceChannel = null;
   mocks.listen.mockResolvedValue(mocks.unlisten);
   Object.defineProperty(window, "__TAURI_INTERNALS__", { value: {}, configurable: true });
-  // L'installation intégrée passe par le pont de l'APK.
+  // The built-in installation goes through the bridge of the APK.
   vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Linux; Android 15)");
   mocks.installUpdate.mockReturnValue("installing"); mocks.updateInstallState.mockReturnValue("installing");
   Object.defineProperty(window, "__SION__", {

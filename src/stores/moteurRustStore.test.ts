@@ -97,7 +97,7 @@ describe("événements propres à Sion, côté moteur Rust", () => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const ctx = contexteSionRust(get as any, core as any, cache as any);
     expect(ctx.moi()).toBe("@moi:hs");
-    // Cache vide : une éjection doit quand même connaître le niveau réel.
+    // Empty cache: a removal must still know the real level.
     expect(await ctx.niveau("!s:hs", "@modo:hs")).toBe(50);
     expect(core.detailsSalon).toHaveBeenCalledWith("!s:hs");
     expect(await ctx.niveau("!s:hs", "@inconnu:hs")).toBe(0);

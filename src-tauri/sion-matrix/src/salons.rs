@@ -1,6 +1,5 @@
-//! Classement d'un salon — port de `mapRoomToChannel`
-//! (src/stores/useMatrixStore.ts). Pur : l'adaptateur (`synchro.rs`) lit le
-//! salon matrix-sdk, ce module décide. Chaque règle a son test.
+//! Classification of a room. Pure: the adapter (`synchro.rs`) reads the
+//! matrix-sdk room, this module decides. Each rule has its test.
 use std::collections::HashMap;
 
 use serde::Serialize;
@@ -8,12 +7,11 @@ use serde_json::Value;
 
 use crate::appels::{self, EvenementAppel, EvenementTemoin, UtilisateurVocal};
 
-/// `type` de `m.room.create` d'un salon de session de transcription.
+/// `type` in `m.room.create` of a transcript session room.
 pub(crate) const TYPE_SALON_TRANSCRIPTION: &str = "com.sion.transcript";
 
-/// Miroir de `Channel` (src/types/matrix.ts) : l'interface le consomme tel
-/// quel.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+/// Mirror of `Channel` (src/types/matrix.ts): the interface uses it as is.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Salon {
     pub id: String,
@@ -30,9 +28,9 @@ pub struct Salon {
     pub is_dm: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dm_user_id: Option<String>,
-    /// Avatar du correspondant d'un MP, résolu depuis le profil **local**
-    /// (aucune requête réseau) et absent du JSON Tauri : la coquille native
-    /// s'en sert pour peindre la pastille, l'interface React garde son propre
+    /// Avatar of the other person of a direct room, resolved from the **local**
+    /// profile (no network request) and absent from the Tauri JSON: the native
+    /// client paints the badge with it, the React interface keeps its own
     /// cache.
     #[serde(skip)]
     pub dm_avatar_url: Option<String>,
@@ -43,18 +41,18 @@ pub struct Salon {
     pub membership: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub board_room_id: Option<String>,
-    /// Salon de session de transcription (`m.room.create.type ==
-    /// com.sion.transcript`) : privé, jamais listé, compté ni notifié.
+    /// Transcript session room (`m.room.create.type == com.sion.transcript`):
+    /// private, never listed, counted or notified.
     pub is_transcript: bool,
-    /// Salon vocal d'origine d'un salon de transcription.
+    /// Voice room a transcript room comes from.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub transcript_parent: Option<String>,
-    /// Demandes d'accès en attente (`knock`), comptées seulement si je peux
-    /// y répondre : 0 pour un simple membre.
+    /// Pending requests to join (`knock`), counted only when this account can
+    /// answer them: 0 for a plain member.
     #[serde(skip_serializing_if = "est_zero")]
     pub knock_requests: u32,
-    /// Auteur d'une invitation en attente (nom affiché, sinon identifiant),
-    /// pour « Camille t'invite à rejoindre… ». Absent hors invitation.
+    /// Author of a pending invitation (display name, else identifier), for "…
+    /// invites you to join". Absent outside an invitation.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub invited_by: Option<String>,
 }
@@ -63,55 +61,54 @@ fn est_zero(n: &u32) -> bool {
     *n == 0
 }
 
-/// Ce que l'adaptateur a lu d'un salon.
+/// What the adapter read of a room.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct EntreesSalon {
     pub id: String,
-    /// Nom calculé (nom, alias, héros) ; vide si le salon n'en a aucun.
+    /// Computed name (name, alias, heroes); empty when the room has none.
     pub nom: String,
     pub sujet: Option<String>,
-    /// URL http de l'avatar, déjà convertie depuis le mxc.
+    /// http URL of the avatar, already converted from the mxc.
     pub icone: Option<String>,
-    /// `type` du contenu de `m.room.create`.
+    /// `type` in the content of `m.room.create`.
     pub type_creation: String,
     pub enfants_espace: Vec<String>,
     pub salons_communs: Vec<String>,
     pub adhesion: String,
     pub bibliotheque_espace: Option<String>,
-    /// `type` de l'état personnalisé `m.room.type` — celui que Sion pose sur
-    /// ses salons vocaux (`m.voice_channel`).
+    /// `type` of the custom state `m.room.type`, which Sion sets on its voice
+    /// rooms (`m.voice_channel`).
     pub type_personnalise: String,
-    /// Présence d'un état `org.matrix.msc3401.call`.
+    /// Presence of an `org.matrix.msc3401.call` state.
     pub a_evenement_appel: bool,
     pub membres_appel: Vec<EvenementAppel>,
-    /// Témoins de départ déjà restreints aux membres rejoints du salon.
+    /// Departure witnesses already limited to the joined members of the room.
     pub temoins: Vec<EvenementTemoin>,
     pub alias: Option<String>,
     pub cree_a: i64,
     pub derniere_activite: i64,
-    /// Correspondants de ce salon d'après `m.direct`.
+    /// Contacts of this room according to `m.direct`.
     pub cibles_directes: Vec<String>,
     pub moi: String,
     /// Membres ayant rejoint (`join`).
     pub membres_joints: Vec<String>,
-    /// Tous les membres connus, avec « encore là » (`join` ou `invite`).
+    /// All known members, with "still there" (`join` or `invite`).
     pub membres_historiques: Vec<(String, bool)>,
-    /// Nom affiché et avatar http par utilisateur, pour les participants
-    /// vocaux.
+    /// Display name and http avatar per account, for the call participants.
     pub profils: HashMap<String, (Option<String>, Option<String>)>,
-    /// Salon vocal parent d'un salon de transcription (vide si le serveur n'a
-    /// conservé ni la clé de `m.room.create` ni l'état de repli).
+    /// Parent voice room of a transcript room (empty when the server kept
+    /// neither the key of `m.room.create` nor the fallback state).
     pub transcript_parent: Option<String>,
-    /// Demandes d'accès auxquelles je peux répondre (droit d'inviter).
+    /// Requests to join this account can answer (right to invite).
     pub demandes_acces: u32,
-    /// Qui m'a invité, lu dans l'état de l'invitation.
+    /// Who sent the invitation, read from its state.
     pub invite_par: Option<String>,
 }
 
-/// Lit le contenu de `m.room.create`. `None` = salon ordinaire ;
-/// `Some(parent)` = salon de session de transcription, le parent venant de la
-/// clé non standard `com.sion.transcript` (chaîne vide si elle manque :
-/// l'appelant retombe alors sur l'état `com.sion.transcript.parent`).
+/// Reads the content of `m.room.create`. `None` = ordinary room; `Some(parent)`
+/// = transcript session room, the parent coming from the non-standard key
+/// `com.sion.transcript` (empty string when missing: the caller then falls back
+/// to the state `com.sion.transcript.parent`).
 pub(crate) fn est_salon_transcription(create_content: &Value) -> Option<String> {
     if create_content.get("type").and_then(Value::as_str) != Some(TYPE_SALON_TRANSCRIPTION) {
         return None;
@@ -126,7 +123,7 @@ pub(crate) fn est_salon_transcription(create_content: &Value) -> Option<String> 
     )
 }
 
-/// Règle « vocal » du moteur JS, à l'identique.
+/// Rule for a voice room.
 fn est_vocal(e: &EntreesSalon) -> bool {
     let sujet = e.sujet.as_deref().unwrap_or("").to_lowercase();
     e.type_creation.contains("voice")
@@ -137,9 +134,9 @@ fn est_vocal(e: &EntreesSalon) -> bool {
         || e.a_evenement_appel
 }
 
-/// Règle « MP » et correspondant : `m.direct`, sinon un salon à deux sans
-/// type, sinon un MP orphelin (le correspondant est parti, il ne reste que
-/// moi, et le salon n'a jamais compté plus de deux membres).
+/// Rule for a direct room and its contact: `m.direct`, else a room of two
+/// without a type, else an orphan one (the other person left, only this account
+/// remains, and the room never had more than two members).
 fn conversation_privee(e: &EntreesSalon) -> Option<String> {
     let mut directes = e.cibles_directes.clone();
     directes.sort();
@@ -184,7 +181,7 @@ pub(crate) fn classer(e: &EntreesSalon, maintenant_serveur: i64) -> Salon {
         is_dm: !transcription && e.type_creation != "m.space" && dm.is_some(),
         dm_user_id: dm,
         dm_avatar_url: None,
-        // Masqués de la barre latérale : on y accède par le panneau dédié.
+        // Hidden from the side bar: reached through their own panel.
         is_soundboard: e.alias.as_deref().is_some_and(|a| a.starts_with("#soundboard:"))
             || e.type_personnalise == "com.sion.board",
         is_space: e.type_creation == "m.space",
@@ -261,8 +258,7 @@ mod tests {
 
     #[test]
     fn vocal_par_type_personnalise_meme_sujet_modifie() {
-        // La raison du choix de la synchro classique : le sujet peut changer,
-        // `m.room.type` reste.
+        // The topic can change, `m.room.type` stays.
         let e = EntreesSalon { type_personnalise: "m.voice_channel".into(), sujet: Some("Salon des potes".into()), ..base() };
         assert!(classer(&e, 0).has_voice);
     }
@@ -316,7 +312,7 @@ mod tests {
             ..base()
         };
         assert_eq!(classer(&e, 0).dm_user_id.as_deref(), Some("@narkow:hs"));
-        // Un salon vocal à deux n'est pas un MP.
+        // A voice room of two is not a direct room.
         let vocal = EntreesSalon { type_personnalise: "m.voice_channel".into(), ..e };
         assert!(!classer(&vocal, 0).is_dm);
     }
@@ -329,7 +325,7 @@ mod tests {
             ..base()
         };
         assert_eq!(classer(&e, 0).dm_user_id.as_deref(), Some("@parti:hs"));
-        // Trois membres dans l'histoire : ce n'était pas un MP.
+        // Three members over time: it was not a direct room.
         let e3 = EntreesSalon {
             membres_joints: vec!["@moi:hs".into()],
             membres_historiques: vec![("@moi:hs".into(), true), ("@a:hs".into(), false), ("@b:hs".into(), false)],
@@ -362,18 +358,18 @@ mod tests {
 
     #[test]
     fn salon_transcription_reconnu_par_le_type_de_creation() {
-        // Clé non standard de `creation_content` : le parent vient de là.
+        // Non-standard key of `creation_content`: the parent comes from there.
         let contenu = json!({
             "type": "com.sion.transcript",
             "com.sion.transcript": { "v": 1, "parent": "!vocal:hs", "session": "s1" }
         });
         assert_eq!(est_salon_transcription(&contenu).as_deref(), Some("!vocal:hs"));
-        // Type présent, clé absente (serveur qui perd les clés inconnues).
+        // Type present, key missing (server that loses unknown keys).
         assert_eq!(
             est_salon_transcription(&json!({ "type": "com.sion.transcript" })).as_deref(),
             Some("")
         );
-        // Un espace et un salon ordinaire ne sont pas des transcriptions.
+        // A space and an ordinary room are not transcripts.
         assert_eq!(est_salon_transcription(&json!({ "type": "m.space" })), None);
         assert_eq!(est_salon_transcription(&json!({})), None);
         assert_eq!(
@@ -384,8 +380,8 @@ mod tests {
 
     #[test]
     fn un_salon_transcription_ne_devient_ni_vocal_ni_mp() {
-        // Le sujet et le type personnalisé diraient « vocal » ; le type de
-        // création prime. Deux membres sans type ne doivent pas en faire un MP.
+        // The topic and the custom type would say "voice"; the creation type
+        // wins. Two members without a type must not make it a direct room.
         let e = EntreesSalon {
             type_creation: "com.sion.transcript".into(),
             type_personnalise: "m.voice_channel".into(),
@@ -401,7 +397,7 @@ mod tests {
         assert_eq!(salon.transcript_parent.as_deref(), Some("!vocal:hs"));
         assert!(!salon.has_voice && !salon.is_dm && !salon.is_space);
         assert_eq!(salon.membership, "invite");
-        // Un salon ordinaire ne porte pas les nouveaux champs.
+        // An ordinary room does not carry the new fields.
         let ordinaire = classer(&base(), 0);
         assert!(!ordinaire.is_transcript);
         assert_eq!(ordinaire.transcript_parent, None);
@@ -411,7 +407,7 @@ mod tests {
     fn l_auteur_d_une_invitation_n_est_garde_que_pour_une_invitation() {
         let invite = EntreesSalon { adhesion: "invite".into(), invite_par: Some("Camille".into()), ..base() };
         assert_eq!(classer(&invite, 0).invited_by.as_deref(), Some("Camille"));
-        // Rejoint depuis : l'ancien auteur ne s'affiche plus.
+        // Joined since: the author of the invitation is no longer shown.
         let rejoint = EntreesSalon { adhesion: "join".into(), ..invite.clone() };
         assert_eq!(classer(&rejoint, 0).invited_by, None);
         let vide = EntreesSalon { invite_par: Some(String::new()), ..invite };

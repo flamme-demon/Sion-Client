@@ -2,15 +2,12 @@ import { act } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 
 const core = vi.hoisted(() => ({ banniere: vi.fn(async (): Promise<string | null> => null), changerBanniere: vi.fn(async (f: File | null) => (f ? "sion-media://b" : null)), politiqueMotDePasse: vi.fn(async () => { throw new Error("x"); }) }));
-const service = vi.hoisted(() => ({ setDisplayName: vi.fn(async () => {}), getDevices: vi.fn(async (): Promise<{ devices: { device_id: string; display_name?: string }[] }> => ({ devices: [] })), getMatrixClient: () => null }));
+const service = vi.hoisted(() => ({ setDisplayName: vi.fn(async () => {}), getDevices: vi.fn(async (): Promise<{ devices: { device_id: string; display_name?: string }[] }> => ({ devices: [] })), }));
 vi.mock("../../i18n", () => import("../../test/traductions"));
-vi.mock("../../services/moteur", () => ({ moteurRust: () => true }));
-vi.mock("../../utils/plateforme", () => ({ SUR_ANDROID: true, plateformeLocale: () => "android" }));
 vi.mock("../../services/matrixCore", () => core);
 vi.mock("../../services/matrixService", () => service);
 vi.mock("../../hooks/useIsMobile", () => ({ useIsMobile: () => true }));
 vi.mock("../../hooks/usePageCompte", () => ({ usePageCompte: () => null }));
-vi.mock("../qr/ConnexionTelephoneModal", () => ({ ConnexionTelephoneModal: () => null }));
 
 import { montage } from "../../test/interface";
 import "../../test/traductions";

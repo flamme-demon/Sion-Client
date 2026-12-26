@@ -1,14 +1,8 @@
 /**
- * Événements propres à Sion reçus dans le fil d'un salon — éjection du vocal
- * (`com.sion.voice_kick`), transcription de réunion (`com.sion.transcript`,
- * `com.sion.transcript.session`) —, traités de la même façon par les deux
- * moteurs Matrix.
- *
- * Le moteur Rust les relayait (`matrix-evenement-sion`) mais personne ne les
- * écoutait : en 2.0, une éjection du vocal restait sans effet (Narkow, 01/10)
- * et la transcription en direct ne recevait rien des autres. Le moteur JS les
- * lit dans son fil (en clair, ou une fois déchiffrés), le moteur Rust les
- * reçoit du cœur ; tous deux passent ici.
+ * Events specific to Sion received in the thread of a room: removal from a
+ * voice room (`com.sion.voice_kick`), meeting transcription
+ * (`com.sion.transcript`, `com.sion.transcript.session`). The Rust core relays
+ * them (`matrix-evenement-sion`).
  */
 import { useAppStore } from "../stores/useAppStore";
 import type { TranscriptEntry } from "../stores/useTranscriptStore";
@@ -20,27 +14,30 @@ export interface EvenementSionRecu {
   sender: string;
   ts: number;
   content: Record<string, unknown> | null | undefined;
-  /** Identifiant de l'événement, s'il est connu. */
+  /** Identifier of the event, when it is known. */
   id?: string;
 }
 
-/** Ce que chaque moteur sait de la session et des membres. */
+/** What is known of the session and of the members. */
 export interface ContexteSion {
   /** Notre identifiant Matrix. */
   moi: () => string | null;
-  /** Niveau de pouvoir d'un membre du salon. */
+  /** Power level of a member of the room. */
   niveau: (salon: string, utilisateur: string) => number | Promise<number>;
-  /** Nom affiché d'un membre, s'il est connu. */
+  /** Displayed name of a member, when it is known. */
   nom: (salon: string, utilisateur: string) => string | undefined;
 }
 
-/** Une même éjection peut arriver deux fois (écho local puis événement
- *  déchiffré, sous deux identifiants) : on la traite une fois par personne
- *  visée dans cette fenêtre. */
+/**
+ * The same removal may arrive twice (local echo then decrypted event, under two
+ * identifiers): it is handled once per target person within this window.
+ */
 const KICK_HANDLE_DEDUP_MS = 8000;
 const recentlyHandledKicks = new Map<string, number>();
 
-/** Au-delà, c'est un rejeu (synchro initiale, rechargement), pas une éjection. */
+/**
+ * Beyond this, it is a replay (initial synchronisation, reload), not a removal.
+ */
 const EJECTION_PERIMEE_MS = 60_000;
 
 export async function traiterEvenementSion(ev: EvenementSionRecu, ctx: ContexteSion): Promise<void> {
@@ -62,62 +59,61 @@ async function traiterEjection(ev: EvenementSionRecu, ctx: ContexteSion): Promis
   const vise = typeof content?.kicked_user === "string" ? content.kicked_user : "";
   if (!vise) return;
 
-  // Seul un modérateur (niveau ≥ 50) peut éjecter : vaut pour la personne
-  // visée comme pour les témoins, pour qu'une éjection usurpée ne coupe ni
-  // ne sonne rien.
+  // Only a moderator (level ≥ 50) can remove someone: holds for the target as
+  // well as for the witnesses, so that a forged removal neither cuts nor plays
+  // anything.
   const niveau = await ctx.niveau(ev.salon, ev.sender);
   if (niveau < 50) {
     console.warn("[Sion] Ignoring voice kick from non-moderator:", ev.sender, "PL:", niveau);
     return;
   }
 
-  // Dédoublonnage APRÈS le contrôle du niveau : avant, une éjection usurpée
-  // marquait la personne comme traitée et neutralisait une vraie éjection
-  // pendant la fenêtre.
+  // Deduplicated AFTER checking the level: otherwise a forged removal would
+  // mark the person as handled and neutralise a real one during the window.
   const now = Date.now();
   const last = recentlyHandledKicks.get(vise);
   if (last != null && now - last < KICK_HANDLE_DEDUP_MS) return;
   recentlyHandledKicks.set(vise, now);
 
   if (vise !== ctx.moi()) {
-    // Quelqu'un d'autre est éjecté : les autres membres de cet appel
-    // l'entendent — seulement si l'on est dans ce même salon vocal.
+    // Someone else is removed: the other members of this call hear it, only
+    // when in this same voice room.
     if (useAppStore.getState().connectedVoiceChannel === ev.salon) {
-      // Son départ LiveKit imminent ne doit pas sonner en plus.
+      // Their imminent LiveKit departure must not play a sound as well.
       noteKicked(vise);
       playMemberKickedCue();
     }
     return;
   }
 
-  // C'est nous qui sommes éjectés.
+  // The user is the one being removed.
   playKickCue();
   const parQui = (typeof content?.kicked_by_name === "string" && content.kicked_by_name)
     || ctx.nom(ev.salon, ev.sender) || ev.sender;
   console.warn("[Sion] Voice kicked by:", parQui);
 
-  // Départ complet : LiveKit et appartenance à l'appel.
+  // Full departure: LiveKit and membership of the call.
   const salonQuitte = useAppStore.getState().connectedVoiceChannel;
   if (salonQuitte) {
     const { cleanupVoiceOnKick } = await import("../hooks/useVoiceChannel");
     void cleanupVoiceOnKick();
   }
 
-  // Message persistant, avec le salon pour y revenir.
+  // Persistent message, with the room to come back to it.
   const raison = typeof content?.reason === "string" && content.reason ? ` — ${content.reason}` : "";
   useAppStore.setState({ kickMessage: `Kick par ${parQui}${raison}`, kickedFromRoom: salonQuitte || ev.salon });
 }
 
 async function traiterSessionTranscription(ev: EvenementSionRecu): Promise<void> {
-  // Début (identifiant et date) ou fin collective d'une session : le service
-  // décide de l'adoption et de la réaction du moteur.
+  // Start (identifier and date) or collective end of a session: the service
+  // decides on the adoption and on the reaction of the engine.
   const c = ev.content;
   if ((c?.action !== "start" && c?.action !== "end") || typeof c?.id !== "string") return;
   const { handleSessionEvent } = await import("./transcriptionService");
   handleSessionEvent(ev.salon, c.action, c.id, typeof c.ts === "number" ? c.ts : ev.ts, ev.sender);
 }
 
-/** Une phrase transcrite, ou `null` (contenu vide : événement supprimé). */
+/** A transcribed sentence, or `null` (empty content: deleted event). */
 export function segmentTranscrit(ev: EvenementSionRecu, nom?: string): TranscriptEntry | null {
   const c = ev.content;
   const text = c?.text;
@@ -138,12 +134,12 @@ async function traiterSegmentTranscription(ev: EvenementSionRecu, ctx: ContexteS
   const segment = segmentTranscrit(ev, ctx.nom(ev.salon, ev.sender));
   if (!segment) return;
   const { useTranscriptStore } = await import("../stores/useTranscriptStore");
-  // Le magasin dédoublonne par contenu : un segment reçu deux fois (écho
-  // local puis serveur, ou déchiffrement rejoué) ne s'affiche qu'une fois.
+  // The store deduplicates by content: a segment received twice (local echo
+  // then server, or replayed decryption) is only shown once.
   useTranscriptStore.getState().addEntry(segment);
 }
 
-/** Résumé d'une réunion, écrit par Sion sur ordinateur dans son salon privé. */
+/** Summary of a meeting, written by Sion on a computer in its private room. */
 async function traiterResume(ev: EvenementSionRecu): Promise<void> {
   const c = ev.content;
   const text = typeof c?.text === "string" ? c.text.trim() : "";
@@ -153,7 +149,7 @@ async function traiterResume(ev: EvenementSionRecu): Promise<void> {
   useTranscriptStore.getState().setSummary(ev.salon, c.session, text, ecritLe, c.complete !== true);
 }
 
-/** Pour les tests : oublie les éjections déjà traitées. */
+/** For the tests: forgets the removals already handled. */
 export function oublierEjections(): void {
   recentlyHandledKicks.clear();
 }

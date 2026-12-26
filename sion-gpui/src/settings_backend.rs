@@ -21,8 +21,8 @@ impl Backend {
             .unwrap_or_else(|error| {
                 serde_json::json!({"ok":false,"error":format!("Video module status failed: {error}")})
             });
-        // La reprise 2.0 ne s'offre que tant qu'un profil 2.0 existe ici sans
-        // avoir jamais été repris (automatiquement ou à la main).
+        // The 2.0 import is only offered as long as a 2.0 profile exists here
+        // and was never imported (automatically or by hand).
         let directory = self.directory.clone();
         let tauri_import_offered = tokio::task::spawn_blocking(move || {
             crate::tauri_import::TauriProfile::locate().is_some()
@@ -30,8 +30,7 @@ impl Backend {
         })
         .await
         .unwrap_or(false);
-        let mut data = serde_json::json!({"tools":tools,"video_module":video_module,"diagnostic":diagnostic,"models_supported":cfg!(feature = "local-inference"),"tauri_import_offered":tauri_import_offered});
-        #[cfg(feature = "local-inference")]
+        let mut data = serde_json::json!({"tools":tools,"video_module":video_module,"diagnostic":diagnostic,"models_supported":true,"tauri_import_offered":tauri_import_offered});
         {
             let models = self.inference_status().await?;
             for (key, value) in models.as_object().into_iter().flatten() {
@@ -103,7 +102,6 @@ impl Backend {
                 Some("yt-dlp") => {
                     data["tools"] = crate::tools::settings_status().await?;
                 }
-                #[cfg(feature = "local-inference")]
                 Some("llama") => {
                     let context = crate::model_storage::context(self.directory.clone(), |_, _| {});
                     let versions = tokio::task::spawn_blocking(move || {
@@ -150,7 +148,7 @@ impl Backend {
                     let diagnostic = self.diagnostic.clone();
                     let include_reports = fields["reports"].as_bool().unwrap_or(false);
                     let path = tokio::task::spawn_blocking(move || diagnostic.export(&path, include_reports,
-                        serde_json::json!({"native_voice":cfg!(feature="native-voice"),"local_inference":cfg!(feature="local-inference"),"tools":tools}))).await??;
+                        serde_json::json!({"tools":tools}))).await??;
                     data["settings_message"] = crate::i18n::args(
                         "diagnostic.exported",
                         &[("path", path.to_string_lossy().into())],
@@ -210,9 +208,9 @@ impl Backend {
             matches!(parsed.scheme(), "http" | "https"),
             t("gpui.ui.choose_an_http_or_https_address")
         );
-        // Adresse tapée par l'utilisateur lui-même : son propre réseau local
-        // (NAS, serveur maison) reste permis, contrairement aux médias venus
-        // des messages des autres.
+        // Address typed by the user themselves: their own local network (NAS,
+        // home server) stays allowed, unlike the media coming from the messages
+        // of the others.
         let bytes = tokio::time::timeout(
             Duration::from_secs(30),
             crate::backend::download_http(&url, true),
@@ -271,26 +269,11 @@ impl Backend {
         Ok(())
     }
     pub fn preview_cue(&self, key: &str) -> Result<()> {
-        #[cfg(feature = "native-voice")]
-        {
-            let cue = crate::cues::Cue::from_key(key).context("invalid cue")?;
-            self.voice.preview_cue(cue);
-            Ok(())
-        }
-        #[cfg(not(feature = "native-voice"))]
-        {
-            let _ = key;
-            anyhow::bail!(t("gpui.ui.this_build_does_not_include_the_voice_engine"));
-        }
+        let cue = crate::cues::Cue::from_key(key).context("invalid cue")?;
+        self.voice.preview_cue(cue);
+        Ok(())
     }
     pub async fn test_speaker(&self) -> Result<()> {
-        #[cfg(feature = "native-voice")]
-        {
-            self.voice.test_speaker().await
-        }
-        #[cfg(not(feature = "native-voice"))]
-        {
-            anyhow::bail!(t("gpui.ui.this_build_does_not_include_the_voice_engine"));
-        }
+        self.voice.test_speaker().await
     }
 }

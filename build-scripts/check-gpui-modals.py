@@ -1,23 +1,22 @@
 #!/usr/bin/env python3
-"""Contrôle générique d'occlusion des fenêtres modales GPUI.
+"""Generic occlusion check of the GPUI modal windows.
 
-Un overlay GPUI doit posséder la fenêtre : ni le survol, ni les clics, ni la
-molette ne doivent atteindre le contenu peint derrière (fil du salon, rail,
-panneau Compte). Pour chaque modale, le contrôle ouvre la fenêtre par le geste
-réel quand il existe (clic droit sur un salon, bouton partage, carte du
-téléphone…), puis vérifie :
+An overlay must own the window: neither the hover, nor the clicks, nor the wheel
+may reach the content painted behind (thread of the room, rail, Account panel).
+For each dialog, the check opens the window with the real action when it exists
+(right click on a room, share button, phone card…), then checks:
 
-a. molette au-dessus du panneau ET au-dessus du fond : l'offset du fil (ou de
-   la liste du panneau Compte) derrière ne bouge pas ; le contenu de la modale,
-   lui, défile toujours quand il est plus long ;
-b. survol d'une ligne de salon derrière : la capture de la ligne est identique
-   avant/après le déplacement du curseur (le témoin positif, modale fermée,
-   prouve que la ligne change bien de couleur au survol) ;
-c. clic sur un salon (ou un espace) derrière : le salon/espace actif ne change
-   pas et la modale se referme, donc le voile a absorbé le clic ;
-d. les PNG sont conservés sous `sion-gpui/artifacts/modals/<scénario>/`.
+a. wheel above the panel AND above the background: the offset of the thread (or
+of the list of the Account panel) behind does not move; the content of the
+dialog still scrolls when it is longer;
+b. hover of a room line behind: the capture of the line is identical before and
+after the cursor moves (the positive check, dialog closed, proves that the line
+does change colour on hover);
+c. click on a room (or a space) behind: the active room/space does not change
+and the dialog closes, so the veil absorbed the click;
+d. the PNGs are kept under `sion-gpui/artifacts/modals/<scénario>/`.
 
-Aucun serveur ni compte réel : scénarios `parity-*` et données fictives.
+No real server or account: `parity-*` scenarios and fictitious data.
 """
 import importlib.util
 import json
@@ -44,14 +43,14 @@ SCENARIOS = (
 
 
 class Modal:
-    """Sonde commune : offsets, gestes, captures et preuves d'occlusion."""
+    """Common probe: offsets, actions, captures and proofs of occlusion."""
 
     def __init__(self, f, destination):
         self.f = f
         self.destination = destination
         self.nom = None
 
-    # ── Lecture d'état ────────────────────────────────────────────────────
+    # --- Reading of the state ---
     def layout(self):
         return self.f.load("preview-layout.json")
 
@@ -63,8 +62,9 @@ class Modal:
         return self.f.bounds(key)
 
     def instantane(self, *keys, timeout=6.0):
-        """Rects publiés à la peinture, lus ensemble : la trace est réécrite
-        clé par clé à chaque image, une lecture isolée peut tomber entre deux."""
+        """Rectangles published at paint, read together: the trace is rewritten key
+        by key at each frame, and a lone reading may fall between two.
+        """
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             try:
@@ -91,8 +91,9 @@ class Modal:
         self.f.wait(predicate, message)
 
     def absent(self, key, message, lectures=5):
-        """Une absence se prouve sur plusieurs lectures : la trace est
-        réécrite clé par clé à chaque image."""
+        """An absence is proved over several readings: the trace is rewritten key
+        by key at each frame.
+        """
         for _ in range(lectures):
             assert key not in self.layout(), message
             time.sleep(0.08)
@@ -148,9 +149,9 @@ class Modal:
         apres = self.capture(f"{label}-apres")
         return avant, apres
 
-    # ── Cibles derrière ──────────────────────────────────────────────────
+    # --- Targets behind ---
     def ligne_salon(self, panel_rect=None):
-        """Ligne de salon non active, entièrement à gauche du panneau."""
+        """Inactive room line, entirely on the left of the panel."""
         active = self.active_room()
         lignes = [
             (key, rect)
@@ -163,21 +164,21 @@ class Modal:
                 continue
             x = rect[0] + 10
             if panel_rect is not None and x >= panel_rect[0] - 2:
-                # La bande visible à gauche du panneau est trop étroite pour
-                # être cliquée sans toucher le panneau.
+                # The visible band on the left of the panel is too narrow to be
+                # clicked without touching the panel.
                 continue
             return key, rect, (x, rect[1] + rect[3] / 2)
         raise AssertionError("Aucune ligne de salon derrière la modale")
 
     def bande_visible(self, rect, panel_rect):
-        """Partie de la ligne non couverte par le panneau opaque."""
+        """Part of the line not covered by the opaque panel."""
         droite = rect[0] + rect[2]
         if panel_rect is not None:
             droite = min(droite, panel_rect[0] - 4)
         return (rect[0], rect[1], max(1, droite - rect[0]), rect[3])
 
     def point_fil(self, panel_rect=None):
-        """Point du fil derrière, hors du panneau de la modale."""
+        """Point of the thread behind, outside the panel of the dialog."""
         chat = self.bounds("chat")
         x = chat[0] + chat[2] - 24
         y = chat[1] + chat[3] / 2
@@ -188,10 +189,11 @@ class Modal:
 
     # ── Preuves ──────────────────────────────────────────────────────────
     def amorcer_fil(self, panel_rect=None):
-        """Place le fil hors de ses butées avant d'ouvrir la modale : un fil
-        déjà en butée ne prouverait rien, une molette fuyante n'aurait aucun
-        effet. La liste est alignée en bas ; selon l'état, c'est la molette
-        haute ou basse qui la déplace."""
+        """Puts the thread away from its limits before opening the dialog: a thread
+        already at a limit would prove nothing, since a leaking wheel would have
+        no effect. The list is aligned at the bottom; depending on the state,
+        the wheel up or down moves it.
+        """
         x, y = self.point_fil(panel_rect)
         avant = self.scroll()
         avant_cle = (avant["chat_top"], avant["chat_offset"])
@@ -211,8 +213,9 @@ class Modal:
         )
 
     def molette_bloquee(self, point, label, panneau=None):
-        """Molette sur un point du fond : le fil et la liste Compte derrière
-        ne bougent pas, le panneau de la modale non plus."""
+        """Wheel on a point of the background: the thread and the Account list
+        behind do not move, nor does the panel of the dialog.
+        """
         avant = self.scroll()
         self.wheel(point[0], point[1], 4)
         self.wheel(point[0], point[1], 5)
@@ -234,17 +237,16 @@ class Modal:
                         avant[cle],
                         apres[cle],
                     )
-        # Le fond ne fait pas défiler le panneau : on remonte l'état pour que
-        # le prochain contrôle parte du même offset.
+        # The background does not scroll the panel: the state is returned so
+        # that the next check starts from the same offset.
         return apres
 
     def contenu_defile(self, prefixe, zone_rect, label):
-        """Le contenu de la modale continue de défiler (molette dedans).
+        """The content of the dialog still scrolls (wheel inside).
 
-        Les sondes `scroll-max-*` / `scroll-offset-*` sont peintes dans la même
-        image que le contenu : contrairement à l'offset du handle lu au début
-        du rendu, elles ne peuvent pas être en retard d'une frame quand la
-        modale est construite après la sonde d'interactions.
+        The probes `scroll-max-*` / `scroll-offset-*` are painted in the same
+        frame as the content: unlike the offset of the handle read at the start
+        of the render, they cannot be one frame late.
         """
         course = f"scroll-max-{prefixe}"
         position = f"scroll-offset-{prefixe}"
@@ -275,7 +277,7 @@ class Modal:
         return True
 
     def survol_bloque(self, rect, panel_rect, label, neutral):
-        """La ligne derrière ne prend pas l'état de survol sous la modale."""
+        """The line behind does not take the hover state under the dialog."""
         bande = self.bande_visible(rect, panel_rect)
         avant, apres = self.capture_autour(
             neutral, (rect[0] + 10, rect[1] + rect[3] / 2), f"{label}-survol"
@@ -286,7 +288,7 @@ class Modal:
         )
 
     def survol_temoin(self, rect, neutral, label):
-        """Témoin positif : modale fermée, la même ligne change au survol."""
+        """Positive check: dialog closed, the same line changes on hover."""
         avant, apres = self.capture_autour(
             neutral, (rect[0] + 10, rect[1] + rect[3] / 2), f"{label}-temoin"
         )
@@ -296,7 +298,7 @@ class Modal:
         )
 
     def clic_bloque(self, point, label, espace=False):
-        """Clic sur un contrôle derrière : il est absorbé par le voile."""
+        """Click on a control behind: the veil absorbs it."""
         avant = self.active_space() if espace else self.active_room()
         self.click_at(*point)
         apres = self.active_space() if espace else self.active_room()
@@ -306,7 +308,7 @@ class Modal:
 
 
 def open_room_dialog(m, room="!preview-0:sion.test"):
-    """Vrai clic droit sur la ligne du salon, puis « Paramètres du salon »."""
+    """Real right click on the line of the room, then "Room settings"."""
     ligne = m.bounds(f"channel-row-{room}")
     m.f.point(ligne[0] + ligne[2] / 2, ligne[1] + ligne[3] / 2)
     m.f.xdo("click", 3)
@@ -317,7 +319,7 @@ def open_room_dialog(m, room="!preview-0:sion.test"):
 
 
 def open_space_dialog(m, space="!preview-space:sion.test"):
-    """Clic droit sur l'icône de l'espace, puis « Gérer l'Espace »."""
+    """Right click on the icon of the space, then "Manage the space"."""
     icone = m.bounds(f"space-{space}")
     m.f.point(icone[0] + icone[2] / 2, icone[1] + icone[3] / 2)
     m.f.xdo("click", 3)
@@ -342,7 +344,7 @@ def case_room(m):
     zone = m.bounds("roomdlg-content-general")
     contenu = m.contenu_defile("roomdlg-content-general", zone, "salon")
     if not contenu:
-        # Le General peut tenir en hauteur : l'onglet Membres est plus long.
+        # General may fit in height: the Members tab is longer.
         m.f.click("roomdlg-tab-members")
         time.sleep(0.5)
         m.contenu_defile(
@@ -365,15 +367,15 @@ def case_viewer(m):
     footer = m.bounds("viewer-footer")
     backdrop = m.bounds("viewer-backdrop")
     assert abs(backdrop[0]) < 1 and abs(backdrop[1]) < 1, backdrop
-    # Le fil est déjà en butée basse ; la molette vers le haut le déplacerait
-    # si le voile la laissait passer. L'assertion finale vérifie que le fil est
-    # bien défilable une fois la visionneuse refermée.
+    # The thread is already at its lower limit; the wheel up would move it if
+    # the veil let it through. The final assertion checks that the thread can
+    # scroll once the viewer is closed.
     point_fil = m.point_fil()
     m.molette_bloquee(point_fil, "visionneuse-fond")
     m.molette_bloquee(
         (footer[0] + footer[2] / 2, footer[1] + footer[3] / 2), "visionneuse-pied"
     )
-    # Zoom puis molette : le viewport dédié de la visionneuse doit défiler.
+    # Zoom then wheel: the viewport of the viewer must scroll.
     image = m.bounds("viewer-picture")
     cadre = m.bounds("viewer-frame")
     m.click_at(image[0] + image[2] / 2, image[1] + image[3] / 2)
@@ -384,20 +386,20 @@ def case_viewer(m):
     assert m.scroll()["viewer"][1] != etat[1], "Le zoom de la visionneuse ne défile plus"
     _, rect, point = m.ligne_salon()
     m.survol_bloque(rect, None, "visionneuse", point_fil)
-    # Même ligne : `preview-layout.json` peut être entre deux frames au
-    # second lookup, et le point de clic reste valide après le survol.
+    # Same line: `preview-layout.json` may be between two frames at the second
+    # lookup, and the click point stays valid after the hover.
     m.clic_bloque(point, "visionneuse")
     m.absent("viewer-frame", "La visionneuse survit au clic sur le voile")
     m.attendre(lambda: m.f.status()["image_viewer"] is None, "La visionneuse reste ouverte")
-    # Témoin de défilement : la visionneuse fermée, la même molette déplace le
-    # fil. Sans cela, le contrôle ci-dessus ne prouverait rien.
+    # Scroll check: with the viewer closed, the same wheel moves the thread.
+    # Without it, the check above would prove nothing.
     m.amorcer_fil()
     print("OK visionneuse : molette, survol et clic bloqués, zoom défilable", flush=True)
 
 
 def case_space(m):
-    # Le scénario ouvre la fenêtre au démarrage ; on la referme pour le témoin
-    # de survol, puis on la rouvre par le vrai menu contextuel.
+    # The scenario opens the window at startup; it is closed for the hover
+    # check, then opened again from the real context menu.
     (m.f.profile / "preview-spaces-command.json").write_text(json.dumps({"action": "close"}))
     m.attendre(lambda: m.f.status()["space"] is None, "La fenêtre d'espace ne se referme pas")
     temoin = m.bounds("profile-settings")
@@ -415,14 +417,14 @@ def case_space(m):
         m.survol_bloque(rect, panneau, "espace", point_fil)
     else:
         m.survol_bloque(temoin, panneau, "espace", point_fil)
-    # Clic sur l'icône d'un autre espace, visible sous la fenêtre.
+    # Click on the icon of another space, visible under the window.
     icone = m.bounds("space-!preview-space-member:sion.test")
     m.clic_bloque((icone[0] + icone[2] / 2, icone[1] + icone[3] / 2), "espace", espace=True)
     m.absent("space-dialog", "Gérer l'Espace survit au clic sur le voile")
     m.attendre(lambda: m.f.status()["space"] is None, "L'état de la fenêtre d'espace reste ouvert")
-    # Rouvrir pour la molette : d'abord refermer, réduire la fenêtre (le fil
-    # derrière doit alors défler, ce qui rend la fuite observable), amorcer le
-    # fil, puis rouvrir par le vrai menu contextuel.
+    # Open again for the wheel: first close, shrink the window (the thread
+    # behind must then scroll, which makes a leak visible), prepare the thread,
+    # then open again from the real context menu.
     (m.f.profile / "preview-spaces-command.json").write_text(json.dumps({"action": "close"}))
     m.attendre(lambda: m.f.status()["space"] is None, "La fenêtre d'espace ne se referme pas")
     m.resize(1440, 650)
@@ -468,10 +470,10 @@ def case_share(m):
 
 
 def case_account(m):
-    # Fenêtre large : rail complet (lignes de salon derrière) et fil assez
-    # haut pour être défilable après la génération du QR.
+    # Wide window: full rail (room lines behind) and thread tall enough to
+    # scroll after the QR code is generated.
     m.resize(1440, 760)
-    # Panneau Compte (popover) : sert de liste derrière pour le recadreur.
+    # Account panel (popover): serves as the list behind for the crop editor.
     profil = m.bounds("profile")
     m.click_at(profil[0] + profil[2] / 2, profil[1] + 20)
     m.attendre(lambda: m.has("account-popover"), "Panneau Compte absent")
@@ -479,13 +481,13 @@ def case_account(m):
     sonde_compte = m.scroll().get("account") or {}
     compte_defilable = sonde_compte.get("max", 0) > 1
     m.amorcer_fil()
-    # Cible derrière : l'icône des réglages du profil (le rail n'a pas de
-    # lignes de salon dans ce scénario en fenêtre basse). Le menu des MP sert
-    # de contrôle cliquable derrière, hors du panneau.
+    # Target behind: the profile settings icon (the rail has no room lines in
+    # this scenario with a low window). The direct messages menu serves as the
+    # clickable control behind, outside the panel.
     temoin = m.bounds("profile-settings")
     m.survol_temoin(temoin, m.point_fil(), "compte")
 
-    # ── Éditeur de recadrage ─────────────────────────────────────────────
+    # --- Crop editor ---
     m.f.click("account-avatar")
     m.attendre(lambda: m.has("image-cropper-dialog"), "Éditeur de recadrage absent")
     panneau = m.bounds("image-cropper-dialog")
@@ -518,7 +520,7 @@ def case_account(m):
     m.absent("image-cropper-dialog", "Le recadreur survit au clic sur le voile")
     m.absent("room-menu", "Le clic derrière a ouvert le menu des MP")
 
-    # ── QR de connexion (dialogue générique) ─────────────────────────────
+    # --- Sign-in QR code (generic dialog) ---
     if not m.has("account-popover"):
         m.f.click("profile")
         m.attendre(lambda: m.has("account-popover"), "Panneau Compte non rouvert")
@@ -540,8 +542,8 @@ def case_account(m):
     m.molette_bloquee(
         (panneau[0] + panneau[2] / 2, panneau[1] + 40), "qr-panneau"
     )
-    # Le QR est à la hauteur de son contenu (code et étapes côte à côte) :
-    # il n'a plus de zone défilante interne.
+    # The QR dialog has the height of its content (code and steps side by side):
+    # it has no inner scrolling area.
     assert not m.has("overlay-content"), "Le QR téléphone a retrouvé une zone défilante"
     m.survol_bloque(temoin, panneau, "qr", point_fil)
     mp = m.bounds("direct-messages")

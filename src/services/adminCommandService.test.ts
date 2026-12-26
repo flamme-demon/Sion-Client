@@ -1,6 +1,4 @@
-import { describe, it, expect, vi } from "vitest";
-
-vi.mock("./matrixService", () => ({ getMatrixClient: () => null }));
+import { describe, it, expect } from "vitest";
 
 import { compteAnnonceInscrit } from "./adminCommandService";
 

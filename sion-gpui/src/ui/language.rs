@@ -17,7 +17,7 @@ impl SionApp {
         ] {
             input.update(cx, |input, cx| input.set_placeholder(t(key), window, cx));
         }
-        // « Message #salon », ou « Répondre dans le fil de … » dans un fil.
+        // "Message #room", or "Reply in the thread of …" in a thread.
         let placeholder = self.composer_placeholder();
         self.composer
             .update(cx, |input, cx| input.set_placeholder(placeholder, window, cx));

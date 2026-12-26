@@ -1,39 +1,36 @@
-//! Fenêtre d'options de partage d'écran : parité avec
-//! `src/components/chat/ScreenShareOptionsModal.tsx`.
+//! Screen share options window.
 //!
-//! Tauri écrit chaque réglage dans le store Zustand au moment du contrôle
-//! (`setScreenShare*`, persisté) : « Annuler » ne revient donc sur rien, il
-//! ferme seulement la fenêtre sans démarrer. On reproduit exactement ce
-//! modèle : les contrôles passent par `ToggleSetting` / `SettingValue` et par
-//! l'index d'écran, la fenêtre ne garde en local que « édition » et le repli
-//! « Réglages avancés ». « Démarrer » lance le partage, « Appliquer » applique
-//! en cours de partage (son sans relance, republication vidéo sur la capture
-//! existante, relance seulement si l'écran change).
+//! Each setting is saved when its control is used: "Cancel" therefore reverts
+//! nothing, it only closes the window without starting. The controls go through
+//! `ToggleSetting` / `SettingValue` and the screen index, the window only keeps
+//! "editing" and the folded "Advanced settings" locally. "Start" starts the
+//! share, "Apply" applies during a share (sound without a restart, video
+//! published again on the existing capture, restart only when the screen
+//! changes).
 
 use super::*;
 
-/// État local de la fenêtre. Les valeurs, elles, vivent dans `Preferences`
-/// (même choix que Tauri) ; seul le repli et le mode d'ouverture sont ici.
+/// Local state of the window. The values live in `Preferences`; only the fold
+/// and the opening mode are here.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct ShareOptions {
-    /// Ouverte pendant un partage : le bouton principal devient « Appliquer ».
+    /// Opened during a share: the main button becomes "Apply".
     pub editing: bool,
     pub advanced_open: bool,
 }
 
-/// Le bloc « Écran à partager » n'existe que sur Windows, comme
-/// `isWindowsTauri` dans le modal Tauri : sous Linux le portail ScreenCast
-/// choisit lui-même, sous macOS le picker système aussi.
+/// The "Screen to share" block only exists on Windows: on Linux the ScreenCast
+/// portal chooses by itself, and so does the system picker on macOS.
 fn share_monitor_picker(platform: &str) -> bool {
     platform == "windows"
 }
 
-/// Tauri marque « principal » le moniteur dont l'origine est (0, 0).
+/// The "main" monitor is the one whose origin is (0, 0).
 fn monitor_is_primary(x: f32, y: f32) -> bool {
     x == 0. && y == 0.
 }
 
-/// Libellé du bouton principal : « Démarrer le partage » ou « Appliquer ».
+/// Label of the main button: "Start the share" or "Apply".
 fn share_confirm_label(editing: bool) -> &'static str {
     if editing {
         "screenShare.apply"
@@ -43,12 +40,9 @@ fn share_confirm_label(editing: bool) -> &'static str {
 }
 
 impl SionApp {
-    /// Ouvre la fenêtre d'options. Sans partage actif on démarre ; pendant un
-    /// partage (⚙ de l'en-tête ou menu ⋯) on applique.
+    /// Opens the options window. Without an active share it starts; during a
+    /// share (⚙ of the header or ⋯ menu) it applies.
     pub(super) fn open_share_options(&mut self, editing: bool) {
-        if !cfg!(feature = "native-voice") {
-            return;
-        }
         let editing = editing && self.voice.sharing;
         self.share_options = Some(ShareOptions {
             editing,
@@ -62,14 +56,13 @@ impl SionApp {
         self.share_options = None;
     }
 
-    /// « Démarrer le partage » / « Appliquer ». Les préférences sont déjà à
-    /// jour (Tauri écrit à chaque contrôle) : il ne reste qu'à lancer ou à
-    /// appliquer à la capture en cours.
+    /// "Start the share" / "Apply". The preferences are already up to date
+    /// (each control writes them): all that is left is to start, or to apply to
+    /// the capture in progress.
     pub(super) fn confirm_share_options(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(options) = self.share_options.take() else {
             return;
         };
-        #[cfg(feature = "native-voice")]
         {
             if options.editing {
                 self.share_applied += 1;
@@ -101,32 +94,30 @@ impl SionApp {
                     .dispatch(crate::voice::VoiceCommand::Share);
             }
         }
-        #[cfg(not(feature = "native-voice"))]
-        let _ = options;
         self.focus.focus(window, cx);
         cx.notify();
     }
 
-    /// En aperçu il n'y a pas de session LiveKit : on simule l'état que le
-    /// moteur publierait pour que le harnais vérifie le badge « Sans son »,
-    /// le ⚙ d'édition et la relance en édition. Déclaré dans le rapport du
-    /// lot : ce n'est pas une preuve de publication réelle.
-    #[cfg(all(debug_assertions, feature = "native-voice"))]
+    /// In preview mode there is no LiveKit session: simulate the state that the
+    /// engine would publish so that the harness checks the "No sound" badge,
+    /// the edit ⚙ and the restart while editing. This does not prove a real
+    /// publication.
+    #[cfg(debug_assertions)]
     fn preview_share_started(&mut self) {
         self.voice.sharing = true;
         self.voice.share_starting = false;
         self.voice.share_audio_missing = !self.preferences.share_system_audio;
     }
 
-    #[cfg(all(debug_assertions, feature = "native-voice"))]
+    #[cfg(debug_assertions)]
     fn preview_share_applied(&mut self) {
         self.voice.sharing = true;
         self.voice.share_starting = false;
         self.voice.share_audio_missing = !self.preferences.share_system_audio;
     }
 
-    /// État de la fenêtre pour `preview-interactions.json` : le harnais lit
-    /// ce que l'UI croit, pas seulement le rectangle dessiné.
+    /// State of the window for `preview-interactions.json`: the harness reads
+    /// what the UI believes, not only the drawn rectangle.
     #[cfg(debug_assertions)]
     pub(super) fn share_options_status(&self) -> Value {
         json!({
@@ -148,7 +139,45 @@ impl SionApp {
         })
     }
 
-    /// Menu déroulant plein largeur du modal (Tauri : un `<select>` 100 %).
+    /// Codec shown, codecs offered and advice, in the settings and before a share.
+    pub(super) fn share_codec_field(&self) -> (String, Vec<(String, UiAction)>, String) {
+        let codecs = [
+            ("auto", "screenShare.codecAuto"),
+            ("av1", "screenShare.codecAv1"),
+            ("h264", "screenShare.codecH264"),
+            ("vp9", "screenShare.codecVp9"),
+            ("vp8", "screenShare.codecVp8"),
+        ];
+        let selected = codecs
+            .iter()
+            .find(|(id, _)| *id == self.preferences.share_codec)
+            .map(|(_, key)| t(key).to_owned())
+            .unwrap_or_else(|| t("screenShare.codecAuto").to_owned());
+        let choices = codecs
+            .iter()
+            .map(|(id, key)| {
+                (
+                    t(key).to_owned(),
+                    UiAction::SettingValue("share-codec", (*id).into()),
+                )
+            })
+            .collect();
+        let hint = if self.preferences.share_codec == "auto" {
+            let pick =
+                crate::screenshare_options::resolve_share_codec("auto", false).to_uppercase();
+            t_args("screenShare.codecHintAuto", &[("pick", pick)])
+        } else {
+            t(match self.preferences.share_codec.as_str() {
+                "av1" => "screenShare.codecHintAv1",
+                "h264" => "screenShare.codecHintH264",
+                "vp9" => "screenShare.codecHintVp9",
+                _ => "screenShare.codecHintVp8",
+            })
+            .to_owned()
+        };
+        (selected, choices, hint)
+    }
+
     fn share_options_select(
         &self,
         id: &str,
@@ -156,11 +185,10 @@ impl SionApp {
         choices: Vec<(String, UiAction)>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        // La fenêtre fait 360 px de large (24 px de marge de chaque côté) :
-        // 238 px de libellé laissent la place au chevron et à la marge, et
-        // « Automatique — le meilleur pour tous (matériel d'abord) » est coupé
-        // par une vraie ellipse au lieu de déborder du champ. Même recette que
-        // `settings_select` (helper commun `components.rs::panel_select`).
+        // The window is 360 px wide (24 px margin on each side): 238 px of
+        // label leave room for the chevron and the margin, and a long label is
+        // cut by a real ellipsis instead of overflowing the field. Same recipe
+        // as `settings_select` (shared helper `components.rs::panel_select`).
         const LABEL_WIDTH: f32 = 238.;
         self.panel_select(
             id,
@@ -173,8 +201,8 @@ impl SionApp {
         )
     }
 
-    /// Fenêtre d'options, rendue à la racine de la fenêtre comme celle des
-    /// espaces : scrim, clic dehors qui ferme, clic dedans qui ne la ferme pas.
+    /// Options window, rendered at the root of the window like that of the
+    /// spaces: scrim, an outside click closes it, an inside click does not.
     pub(super) fn render_share_options(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let Some(options) = self.share_options else {
             return div().into_any_element();
@@ -190,8 +218,9 @@ impl SionApp {
             .px(px(24.))
             .pt(px(22.))
             .pb(px(6.))
-            // Sans `flex_1`/`min_h_0`, la zone garde la hauteur de son contenu
-            // et le panneau la rogne : rien ne déborde, la molette est inerte.
+            // Without `flex_1`/`min_h_0`, the area keeps the height of its
+            // content and the panel crops it: nothing overflows, the wheel is
+            // inert.
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
@@ -205,7 +234,7 @@ impl SionApp {
                     .child(self.record_bounds("share-options-title")),
             );
 
-        // Windows seulement : liste des écrans, l'index est mémorisé.
+        // Windows only: list of the screens, the index is remembered.
         if share_monitor_picker(std::env::consts::OS) {
             let displays = cx.displays();
             if !displays.is_empty() {
@@ -228,7 +257,7 @@ impl SionApp {
                     };
                     let mut libelle = t_args(
                         "screenShare.monitorN",
-                        &[("n", (index + 1).to_string().into())],
+                        &[("n", (index + 1).to_string())],
                     );
                     if primary {
                         libelle.push_str(" · ");
@@ -290,7 +319,7 @@ impl SionApp {
             }
         }
 
-        // Interrupteur « Qualité automatique », dans sa carte comme Tauri.
+        // "Automatic quality" switch, in its card.
         body = body.child(
             div()
                 .relative()
@@ -309,41 +338,8 @@ impl SionApp {
                 )),
         );
 
-        // Encodage vidéo : sélecteur plein largeur + aide selon le codec.
-        let codecs = [
-            ("auto", "screenShare.codecAuto"),
-            ("av1", "screenShare.codecAv1"),
-            ("h264", "screenShare.codecH264"),
-            ("vp9", "screenShare.codecVp9"),
-            ("vp8", "screenShare.codecVp8"),
-        ];
-        let selected = codecs
-            .iter()
-            .find(|(id, _)| *id == self.preferences.share_codec)
-            .map(|(_, key)| t(key).to_owned())
-            .unwrap_or_else(|| t("screenShare.codecAuto").to_owned());
-        let choices: Vec<(String, UiAction)> = codecs
-            .iter()
-            .map(|(id, key)| {
-                (
-                    t(key).to_owned(),
-                    UiAction::SettingValue("share-codec", (*id).into()),
-                )
-            })
-            .collect();
-        let hint = if self.preferences.share_codec == "auto" {
-            let pick =
-                crate::screenshare_options::resolve_share_codec("auto", false).to_uppercase();
-            t_args("screenShare.codecHintAuto", &[("pick", pick.into())])
-        } else {
-            t(match self.preferences.share_codec.as_str() {
-                "av1" => "screenShare.codecHintAv1",
-                "h264" => "screenShare.codecHintH264",
-                "vp9" => "screenShare.codecHintVp9",
-                _ => "screenShare.codecHintVp8",
-            })
-            .to_owned()
-        };
+        // Video encoding: full-width selector + help following the codec.
+        let (selected, choices, hint) = self.share_codec_field();
         body = body
             .child(
                 div()
@@ -360,7 +356,7 @@ impl SionApp {
                     .child(hint),
             );
 
-        // Bouton « Réglages avancés » repliable.
+        // "Advanced settings" button, can be folded.
         body = body.child(
             self.control("share-options-advanced", UiAction::ShareOptionsAdvanced, cx)
                 .relative()
@@ -435,8 +431,8 @@ impl SionApp {
             body = body.child(bloc);
         }
 
-        // Son du partage, puis curseurs des spectateurs (même case à cocher
-        // que Tauri, avec son explication).
+        // Sound of the share, then sliders of the viewers (box to tick, with
+        // its explanation).
         body = body
             .child(
                 div()
@@ -482,9 +478,8 @@ impl SionApp {
                     .child(self.record_bounds("share-options-hint")),
             );
 
-        // Pied : Annuler (aucune écriture à revenir en arrière, comme Tauri) et
-        // Démarrer / Appliquer. Hors de la zone défilante : il reste visible
-        // quand le contenu déborde.
+        // Footer: Cancel (nothing to revert) and Start / Apply. Outside the
+        // scrolling area: it stays visible when the content overflows.
         let footer = div()
             .flex()
             .flex_shrink_0()
@@ -503,7 +498,7 @@ impl SionApp {
                     .bg(p.high)
                     .text_size(px(13.))
                     .text_color(p.text)
-                    .child(t("auth.cancel"))
+                    .child(t("common.cancel"))
                     .child(self.record_bounds("share-options-cancel")),
             )
             .child(
@@ -532,8 +527,8 @@ impl SionApp {
             .overflow_hidden()
             .flex()
             .flex_col()
-            // Ni le clic ni la molette dans la fenêtre ne doivent atteindre la
-            // vue derrière.
+            // Neither the click nor the wheel in the window must reach the view
+            // behind.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_scroll(|_, _, cx| cx.stop_propagation())
             .child(self.record_bounds("share-options-dialog"))
@@ -564,8 +559,8 @@ mod tests {
 
     #[test]
     fn le_choix_de_l_ecran_n_existe_que_sur_windows() {
-        // Tauri : `isWindowsTauri` garde le bloc moniteurs ; Linux (portail) et
-        // macOS (picker système) ne l'affichent jamais.
+        // The monitor block is for Windows only; Linux (portal) and macOS
+        // (system picker) never show it.
         assert!(share_monitor_picker("windows"));
         assert!(!share_monitor_picker("linux"));
         assert!(!share_monitor_picker("macos"));
@@ -574,7 +569,7 @@ mod tests {
 
     #[test]
     fn l_ecran_principal_est_celui_a_l_origine() {
-        // Même règle que Tauri (`position.x === 0 && position.y === 0`).
+        // Main monitor: origin (0, 0).
         assert!(monitor_is_primary(0., 0.));
         assert!(!monitor_is_primary(1920., 0.));
         assert!(!monitor_is_primary(0., -1080.));

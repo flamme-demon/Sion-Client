@@ -1,21 +1,19 @@
 /**
- * Couleur d'accent personnalisée (roadmap §3.4, phase 4).
+ * Custom accent colour.
  *
- * Une couleur choisie par l'utilisateur est déclinée en nuances lisibles par
- * la bibliothèque de Google qui fait « Material You » : même espace de
- * couleur perceptuel (HCT), même schéma « tonal spot ». Écrire ce calcul
- * nous-mêmes aurait voulu dire des centaines de lignes de colorimétrie, pour
- * un moins bon résultat.
+ * A colour chosen by the user is turned into readable shades by the Google
+ * library behind "Material You": same perceptual colour space (HCT), same
+ * "tonal spot" scheme.
  *
- * L'accent ne touche QUE les familles primary / secondary / tertiary et
- * `accent` : boutons, liens, sélection, onglets actifs. Les surfaces restent
- * celles du thème — Dark, Light et AMOLED gardent leur caractère — et les
- * couleurs d'état (erreur, vert de parole…) ne bougent pas.
+ * The accent ONLY touches the primary / secondary / tertiary families and
+ * `accent`: buttons, links, selection, active tabs. The surfaces stay those of
+ * the theme (Dark, Light and AMOLED keep their character) and the state colours
+ * (error, speaking green…) do not move.
  */
 import { argbFromHex, hexFromArgb, Hct, SchemeTonalSpot } from "@material/material-color-utilities";
 import type { ThemeTokenName } from "./types";
 
-/** Pastilles proposées ; `null` = l'accent du thème lui-même. */
+/** Offered swatches; `null` = the accent of the theme itself. */
 export const ACCENTS_PROPOSES: { id: string; hex: string }[] = [
   { id: "green", hex: "#3a9d4a" },
   { id: "teal", hex: "#00897b" },
@@ -26,7 +24,7 @@ export const ACCENTS_PROPOSES: { id: string; hex: string }[] = [
   { id: "yellow", hex: "#fbc02d" },
 ];
 
-/** Tokens que l'accent redéfinit. */
+/** Tokens that the accent redefines. */
 export const TOKENS_ACCENT = [
   "color-primary",
   "color-on-primary",
@@ -45,7 +43,7 @@ export const TOKENS_ACCENT = [
 
 type TokensAccent = Record<(typeof TOKENS_ACCENT)[number], string>;
 
-/** `#rrggbb` en minuscules, ou `null` si la valeur n'en est pas une. */
+/** `#rrggbb` in lower case, or `null` when the value is not one. */
 export function normaliserAccent(valeur: unknown): string | null {
   if (typeof valeur !== "string") return null;
   const v = valeur.trim().toLowerCase();
@@ -54,7 +52,7 @@ export function normaliserAccent(valeur: unknown): string | null {
 
 const cache = new Map<string, TokensAccent>();
 
-/** Les tokens d'accent tirés d'une couleur, pour un thème clair ou sombre. */
+/** The accent tokens derived from a colour, for a light or dark theme. */
 export function tokensAccent(hex: string, mode: "dark" | "light"): TokensAccent | null {
   const source = normaliserAccent(hex);
   if (!source) return null;
@@ -78,8 +76,8 @@ export function tokensAccent(hex: string, mode: "dark" | "light"): TokensAccent 
     "color-on-tertiary-container": h(s.onTertiaryContainer),
     "color-accent": h(s.primary),
   };
-  // Un sélecteur de couleur glissé produit des dizaines de teintes : le cache
-  // ne garde que les dernières.
+  // Dragging in a colour picker makes dozens of hues: the cache only keeps the
+  // last ones.
   if (cache.size >= 32) cache.clear();
   cache.set(cle, tokens);
   return tokens;

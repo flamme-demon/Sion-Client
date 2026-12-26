@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEv
 import { useAppStore, type MobileView } from "../stores/useAppStore";
 import { EVENEMENT_RETOUR_MOBILE, ouvertureMobile, superpositionMobileOuverte, vueApresGlissement, type RetourMobile } from "../services/navigationMobile";
 
-/** Les déplacements modifient seulement la transformation CSS, pas le store du chat. */
+/** The moves only change the CSS transform, not the store of the chat. */
 export function useGlissementMobile() {
   const ref = useRef<HTMLDivElement>(null);
   const refMenu = useRef<HTMLElement>(null);
@@ -20,8 +20,8 @@ export function useGlissementMobile() {
     const largeur = largeurRef.current || element.clientWidth;
     const x = Math.max(0, Math.min(largeur, ouverture));
     element.classList.toggle("sion-mobile-navigation--geste", !anime);
-    // Une variable CSS héritée par tout le chat forçait le recalcul de
-    // chaque message à chaque image. Seules ces deux couches se déplacent.
+    // A CSS variable inherited by the whole chat forced each message to be
+    // computed again at each frame. Only these two layers move.
     if (refMenu.current) refMenu.current.style.transform = `translate3d(${x - largeur}px, 0, 0)`;
     if (refChat.current) refChat.current.style.transform = `translate3d(${x}px, 0, 0)`;
     if (refRetourChat.current) refRetourChat.current.style.transform = `translate3d(${x}px, 0, 0)`;
@@ -95,7 +95,7 @@ export function useGlissementMobile() {
       const element = ref.current;
       if (!element) return;
       const x = event.clientX - element.getBoundingClientRect().left;
-      // Le chat garde ses gestes sur les messages, les médias et le champ de saisie.
+      // The chat keeps its gestures on the messages, the media and the text field.
       if (vue === "chat" && x > 28) return;
       if ((event.target as HTMLElement).closest("input, textarea, select, [contenteditable=true], [data-overlay]")) return;
       geste.current = { id: event.pointerId, x: event.clientX, y: event.clientY, vue, actif: false, distance: 0, element: event.currentTarget };
@@ -121,12 +121,12 @@ export function useGlissementMobile() {
     onPointerUp: (event: PointerEvent<HTMLDivElement>) => { if (geste.current?.id === event.pointerId) terminer(false); },
     onPointerCancel: (event: PointerEvent<HTMLDivElement>) => { if (geste.current?.id === event.pointerId) terminer(true); },
     onLostPointerCapture: (event: PointerEvent<HTMLDivElement>) => {
-      // Le transfert de la capture implicite d'un enfant vers la navigation
-      // déclenche aussi cet événement, qui remonte depuis l'enfant.
+      // Moving the implicit capture from a child to the navigation also
+      // triggers this event, which bubbles up from the child.
       if (event.target === event.currentTarget && geste.current?.id === event.pointerId) terminer(true);
     },
     onClickCapture: (event: MouseEvent<HTMLDivElement>) => {
-      // Le clic synthétique qui suit un glissement ne doit pas rejoindre un salon.
+      // The synthetic click that follows a swipe must not join a room.
       if (performance.now() < bloquerClicJusqua.current) {
         event.preventDefault(); event.stopPropagation();
       }

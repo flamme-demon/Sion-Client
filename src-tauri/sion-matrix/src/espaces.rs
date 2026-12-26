@@ -1,4 +1,4 @@
-//! Espaces Matrix : regroupement des salons existants, sans les recréer.
+//! Matrix spaces: group existing rooms without creating them again.
 use matrix_sdk::ruma::api::client::room::create_room::v3::{Request as CreerSalon, RoomPreset};
 use matrix_sdk::ruma::events::StateEventType;
 use matrix_sdk::ruma::{OwnedRoomOrAliasId, OwnedServerName, serde::Raw};
@@ -11,10 +11,10 @@ use crate::{Erreur, Resultat};
 
 fn brut<T>(v: serde_json::Value) -> Resultat<Raw<T>> { Ok(Raw::from_json_string(v.to_string())?) }
 
-/// createRoom répond avant que /sync apporte la création et les niveaux du
-/// salon : `power_levels()` dirait `InsufficientData`, et les niveaux lus par
-/// défaut feraient du créateur un simple membre. Attend ces deux états, au plus
-/// `delai` ; `false` si la synchro tarde encore.
+/// createRoom answers before /sync brings the creation event and the power
+/// levels of the room: `power_levels()` would say `InsufficientData`, and the
+/// default levels would make the creator a plain member. Waits for these two
+/// states, for `delai` at most; `false` when the sync is still late.
 pub(crate) async fn etat_initial_recu(salon: &matrix_sdk::Room, delai: std::time::Duration) -> Resultat<bool> {
     let attente = async {
         loop {
@@ -68,7 +68,7 @@ impl CoeurMatrix {
         Ok(salon.room_id().to_string())
     }
 
-    /// Alias ou ID avec serveurs de routage, y compris les ID opaques v12.
+    /// Alias or id with routing servers, opaque v12 ids included.
     pub async fn rejoindre_espace(&self, adresse: &str, via: Vec<String>) -> Resultat<String> {
         let client = self.client().await.ok_or(Erreur::PasDeSession)?;
         let reference: OwnedRoomOrAliasId = adresse.try_into().map_err(|e: matrix_sdk::ruma::IdParseError| Erreur::Autre(e.to_string()))?;

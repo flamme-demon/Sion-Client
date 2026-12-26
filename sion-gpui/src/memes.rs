@@ -32,7 +32,7 @@ fn integrated_source(
     let info = decoder.info(path)?;
     anyhow::ensure!(
         info.width > 0 && info.height > 0,
-        "Ce mème ne contient pas de vidéo"
+        crate::i18n::t("gpui.errors.memeHasNoVideo")
     );
     let stopped = Arc::new(AtomicBool::new(false));
     let mut audio = Vec::new();
@@ -111,7 +111,7 @@ fn integrated_source(
                 },
             );
             if let Err(error) = result {
-                let _ = sender.send(Err(format!("Décodage du mème : {error:#}")));
+                let _ = sender.send(Err(format!("{error:#}")));
             }
         })?;
     let guard = StopDecoder(stopped);
@@ -171,7 +171,7 @@ pub fn play(
                 Err(error) => {
                     let _ = events.try_send(Event::Failed {
                         id: None,
-                        message: format!("Overlay du mème : {error:#}"),
+                        message: crate::i18n::args("gpui.errors.memeFailed", &[("error", format!("{error:#}"))]),
                     });
                     return;
                 }
@@ -193,7 +193,7 @@ pub fn play(
             if let Err(error) = result {
                 let _ = events.try_send(Event::Failed {
                     id: None,
-                    message: format!("Overlay du mème : {error}"),
+                    message: crate::i18n::args("gpui.errors.memeFailed", &[("error", error)]),
                 });
             }
             drop(file);

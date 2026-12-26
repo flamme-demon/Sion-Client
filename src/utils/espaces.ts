@@ -30,7 +30,7 @@ export function salonCommun(regle: Record<string, unknown> | undefined, espace: 
     && regle.allow.some((a) => a?.type === "m.room_membership" && a.room_id === espace);
 }
 
-/** Sans Espace sélectionné, seuls les salons non rattachés restent dans l'accueil serveur. */
+/** Without a selected space, only the unattached rooms stay in the home of the server. */
 export function salonsDansEspace(channels: Channel[], espace: string | null, hierarchies: Record<string, string[]> = {}): Channel[] {
   const espaces = new Map(channels.filter((c) => c.isSpace).map((c) => [c.id, c.spaceChildren ?? []]));
   const enfants = new Set<string>();

@@ -1,17 +1,16 @@
 #!/usr/bin/env python3
-"""Contrôle l'éditeur de recadrage d'image (avatar, logo d'espace, salon).
+"""Checks the picture crop editor (avatar, logo of a space, room).
 
-Chaque geste part d'un rectangle publié par `record_bounds` : ouverture depuis
-le panneau Compte, molette (zoom affiché), glisser, valider (payload de
-vérification : rectangle source attendu, sortie 256×256), annuler sans envoi,
-Échap. Un second passage vérifie le logo d'espace et le bouton du logo de
-salon dans la gestion du salon, en français puis en anglais.
+Each action starts from a rectangle published by `record_bounds`: opening from
+the Account panel, wheel (zoom shown), drag, confirm (check payload: expected
+source rectangle, 256×256 output), cancel without sending, Escape. A second run
+checks the logo of a space and the button of the room logo in the room settings,
+in French then in English.
 
-Les captures du cadrage sont aussi lues au pixel, sur la fixture synthétique
-quatre quadrants : rouge et bleu doivent rester distincts (une texture RGBA
-donnée à `RenderImage` inverse R/B), aucune diagonale ne doit être recouverte
-par le masque des coins (l'ancien traçait une croix jusqu'au centre), et les
-coins hors du galbe doivent rester masqués, carré comme médaillon rond.
+The captures are also read by pixel, on the synthetic four-quadrant fixture: red
+and blue must stay distinct (an RGBA texture given to `RenderImage` swaps R/B),
+the mask of the corners must cover no diagonal, and the corners outside the
+curve must stay masked, square or round.
 """
 import importlib.util
 import json
@@ -42,8 +41,8 @@ class Fixture:
         return self.load("preview-layout.json")
 
     def bounds(self, name):
-        # Le fichier est réécrit à chaque image (purge des clés volatiles puis
-        # `record_bounds`) : deux lectures identiques donnent le rectangle posé.
+        # The file is rewritten at each frame (purge of the volatile keys, then
+        # `record_bounds`): two identical readings give the settled rectangle.
         previous = None
         deadline = time.monotonic() + 5
         while time.monotonic() < deadline:
@@ -155,8 +154,8 @@ class Fixture:
         self.wait(lambda: "room-avatar" in self.layout(), "La gestion du salon ne s’ouvre pas")
 
 
-# Quadrants de `image_crop::fixture` : rouge en haut à gauche, bleu en haut à
-# droite, jaune en bas à gauche, vert en bas à droite.
+# Quadrants of `image_crop::fixture`: red at the top left, blue at the top
+# right, yellow at the bottom left, green at the bottom right.
 QUADRANTS = {
     (False, False): (214, 88, 74),
     (True, False): (74, 168, 214),
@@ -176,12 +175,12 @@ def assert_pixel(image, x, y, expected, label, tolerance=55):
 
 
 def captured_cropper(f, name):
-    """Capture l'éditeur seulement quand la texture est réellement peinte.
+    """Captures the editor only when the texture is really painted.
 
-    `crop_keys` attend les sondes de layout, écrites avant que la texture
-    décodée ne soit peinte ; sous Lavapipe la première capture peut montrer le
-    fond du panneau. Trois lectures bornées, le même oracle de couleurs décide
-    (quadrant bas-droit, toujours couvert par le cadre rond ou carré).
+    `crop_keys` waits for the layout probes, written before the decoded texture
+    is painted; under Lavapipe the first capture may show the background of the
+    panel. Three bounded readings, decided by the same colours (bottom right
+    quadrant, always covered by the round or square frame).
     """
     frame = f.bounds("image-cropper-frame")
     path = f.capture(name)
@@ -200,17 +199,17 @@ def captured_cropper(f, name):
 
 
 def assert_cropper_pixels(path, frame, round_):
-    """Pixels du cadrage : quadrants distincts, pas de croix, galbe conservé.
+    """Pixels of the crop: distinct quadrants, no cross, curve kept.
 
-    Le repère blanc de la fixture occupe le centre : les diagonales sont
-    échantillonnées à partir de 14 px du centre, sur toute leur longueur, pour
-    qu'un trait sombre reliant les coins au centre soit vu même s'il est fin.
+    The white mark of the fixture takes the centre: the diagonals are sampled
+    from 14 px of the centre over their whole length, so that a dark line
+    joining the corners to the centre shows even when it is thin.
     """
     with Image.open(path) as capture:
         image = capture.convert("RGB")
     cx = frame[0] + frame[2] / 2
     cy = frame[1] + frame[3] / 2
-    # Dans le médaillon rond, la diagonale sort du disque au-delà de ~91 px.
+    # In the round badge, the diagonal leaves the disc beyond ~91 px.
     max_diagonal = 72 if round_ else 100
     for offset in range(14, max_diagonal + 1, 3):
         for sx in (-1, 1):
@@ -219,15 +218,15 @@ def assert_cropper_pixels(path, frame, round_):
                     image, cx + sx * offset, cy + sy * offset,
                     QUADRANTS[(sx > 0, sy > 0)],
                     f"diagonale {'ronde' if round_ else 'carrée'} à {offset} px")
-    # Rouge et bleu doivent rester franchement opposés : une texture RGBA
-    # donnée à `RenderImage` (BGRA) inverse les canaux R/B.
+    # Red and blue must stay clearly opposite: an RGBA texture given to
+    # `RenderImage` (BGRA) swaps the R/B channels.
     red = image.getpixel((round(cx - 80), round(cy - 80)))
     blue = image.getpixel((round(cx + 80), round(cy - 80)))
     assert red[0] > 150 and red[2] < 130, f"quadrant rouge inversé : {red}"
     assert blue[2] > 160 and blue[0] < 130, f"quadrant bleu inversé : {blue}"
-    # Le coin hors de l'arc est masqué à la couleur du panneau, pas à celle de
-    # l'image ; le bord (loin des coins et de la frontière des quadrants) reste
-    # couvert par l'image.
+    # The corner outside the arc is masked with the colour of the panel, not
+    # that of the picture; the edge (far from the corners and from the border of
+    # the quadrants) stays covered by the picture.
     corner = image.getpixel((round(frame[0] + 1), round(frame[1] + 1)))
     assert distance(corner, QUADRANTS[(False, False)]) > 45, (
         f"coin {'rond' if round_ else 'carré'} non masqué : {corner}")
@@ -237,13 +236,13 @@ def assert_cropper_pixels(path, frame, round_):
         assert_pixel(image, frame[0] + 40, frame[1] + 40, QUADRANTS[(False, False)],
                      "intérieur du médaillon rond")
     else:
-        # Un rayon de 12 px ne masque que le coin : à 20 px l'image est visible.
+        # A 12 px radius only masks the corner: at 20 px the picture is visible.
         assert_pixel(image, frame[0] + 20, frame[1] + 20, QUADRANTS[(False, False)],
                      "intérieur du cadre carré")
 
 
 def expected_rect(width, height, zoom, offset):
-    """Même géométrie que `image_crop::crop_rect`, en pixels source."""
+    """Same geometry as `image_crop::crop_rect`, in source pixels."""
     scale = max(260. / width, 260. / height) * max(1., min(5., zoom))
     side = min(260. / scale, float(width), float(height))
     x = max(0., min((width - side) / 2. - offset[0] / scale, width - side))
@@ -277,8 +276,8 @@ def account_french(window, process, log, destination):
     f.crop_keys("L’avatar n’ouvre pas l’éditeur de recadrage")
     assert (f.profile / "preview-crop.json").exists() is False, "Payload écrit avant validation"
     frame = f.bounds("image-cropper-frame")
-    # 260 px de cadre, moins la bordure 2 px de chaque côté : le canvas
-    # enregistre sa boîte de contenu.
+    # 260 px frame, minus the 2 px border on each side: the canvas records its
+    # content box.
     assert abs(frame[2] - 256) < 1 and abs(frame[3] - 256) < 1, f"Zone de cadrage {frame}"
     image = f.bounds("image-cropper-image")
     assert image[2] >= 256 and image[3] >= 256, (
@@ -287,14 +286,14 @@ def account_french(window, process, log, destination):
     assert_cropper_pixels(path, frame, round_=True)
 
     f.wheel_up(3)
-    # La molette ne change que l'échelle de la boîte (aucun recadrage CPU) :
-    # 384 px de large à zoom 1, ×1,1³ ≈ 511 px.
+    # The wheel only changes the scale of the box (no CPU cropping): 384 px wide
+    # at zoom 1, ×1.1³ ≈ 511 px.
     zoomed = f.bounds("image-cropper-image")
     assert abs(zoomed[2] - 384 * 1.1 ** 3) <= 6, f"Zoom non appliqué à la texture : {zoomed}"
     f.drag(60, 30)
     f.capture("01-account-zoom-drag")
-    # Le glisser déplace la texture par la mise en page (aucun recadrage CPU) :
-    # l'image doit avoir suivi la souris, au rapport de la boîte de contenu.
+    # Dragging moves the texture through the layout (no CPU cropping): the
+    # picture must have followed the mouse, in the ratio of the content box.
     moved = f.bounds("image-cropper-image")
     assert abs(moved[2] - zoomed[2]) <= 1 and abs(moved[3] - zoomed[3]) <= 1, (
         f"Le glisser a changé l'échelle de l'image : {zoomed} -> {moved}")
@@ -311,7 +310,7 @@ def account_french(window, process, log, destination):
     f.capture("02-account-confirmed")
     f.command("avatar-done")
 
-    # Annuler : aucun payload, aucune mise en attente.
+    # Cancel: no payload, nothing pending.
     (f.profile / "preview-crop.json").unlink(missing_ok=True)
     f.click("account-avatar")
     f.crop_keys("Le second avatar n’ouvre pas l’éditeur")
@@ -320,7 +319,7 @@ def account_french(window, process, log, destination):
     assert not (f.profile / "preview-crop.json").exists(), "Annuler envoie le cadrage"
     f.capture("03-account-cancelled")
 
-    # Échap : même contrat.
+    # Escape: same behaviour.
     f.click("account-avatar")
     f.crop_keys("Le troisième avatar n’ouvre pas l’éditeur")
     f.key("Escape")
@@ -332,8 +331,9 @@ def account_french(window, process, log, destination):
 
 
 def room_logo_geometry(f, message):
-    """Le logo éditable vit dans l'en-tête de la fenêtre : carré de 36 px,
-    badge crayon, aucune ligne « Changer l'image » dans le corps."""
+    """The editable logo lives in the header of the window: 36 px square, pencil
+    badge, no "Change the picture" line in the body.
+    """
     f.wait(lambda: "room-avatar" in f.layout(), message)
     room = f.layout()["room-avatar"]
     assert abs(room[2] - room[3]) <= 1, f"logo d’en-tête non carré : {room}"

@@ -1,55 +1,30 @@
-//! Volet **Voix** de la soundboard — parcours inline (première tranche).
+//! **Voice** pane of the soundboard, in place.
 //!
-//! Port de `src/components/chat/VoicePanel.tsx` : une voix enregistrée s'ouvre
-//! dans le panneau, on saisit un texte, on génère, on écoute, on ajoute.
-//! Ce module ne peint que l'écran et l'état ; il ne fait aucune synthèse et
-//! n'écrit rien dans Matrix de lui-même.
+//! A saved voice opens in the panel, a text is typed, generated, listened to,
+//! then added. This module only paints the screen and the state; it makes no
+//! synthesis and writes nothing to Matrix by itself.
 //!
-//! Contrat de branchement (tranche isolée, hors de ce fichier) :
-//!   1. `ui/mod.rs` : `mod voice_panel;`, un champ
-//!      `voice_panel: voice_panel::VoicePanel` initialisé par
-//!      `VoicePanel::new(window, cx)`, et une variante
-//!      `UiAction::VoicePanel(voice_panel::Commande)` dont le bras appelle
-//!      `self.voice_panel_commande(commande, window, cx)`.
-//!   2. `ui/boards.rs` : la carte d'une voix émet
-//!      `UiAction::VoicePanel(Commande::Ouvrir(event_id))` ; en tête de
-//!      `render_voice_library`, `if self.voice_panel.ouverte.is_some() { return
-//!      self.render_voice_form(cx); }`. Le bouton « nouvelle voix » existant
-//!      garde son ancienne action tant que le sélecteur local (T3) n'existe
-//!      pas : aucune entrée morte.
-//!   3. `ui/mod.rs::receive` : router `Event::Completed/Failed/Progress` vers
-//!      `voice_panel_complete/failed/progress` avant la logique d'overlay ;
-//!      appeler `voice_panel_invalider(self.board_can_upload)` au changement de
-//!      board (`select_room`, `Event::Boards`) et dispatcher
-//!      `Action::CancelOperation(id)` sur l'id retourné.
-//!
-//! Ce qui n'est **pas** dans cette tranche : sources fichier/URL/son, aperçu de
-//! la référence, installation de modèle/moteur, portrait, édition, suppression,
-//! transcription automatique, diffusion. Voir `docs/parite-voix-soundboard.md`.
-//!
-//! Correction d'audit appliquée ici : `VoicePanel.tsx:509-522` publie le
-//! résultat **sans** métadonnées de référence (`undefined`). La publication
-//! ci-dessous n'envoie donc ni `voix`, ni `ref_text`, ni `avatar` : le son
-//! reste un son ordinaire et continue d'apparaître dans l'onglet Sons. Ranger
-//! une transcription privée dans le board n'est pas ce parcours.
+//! The result is published **without** reference metadata: neither `voix`, nor
+//! `ref_text`, nor `avatar`. The sound stays an ordinary one and keeps
+//! appearing in the Sounds tab. Storing a private transcription in the board is
+//! not the purpose of this pane.
 
 use super::*;
 
-// ===== début règles pures (extractible pour rustc --test) =====
+// ===== start of the pure rules (can be extracted for rustc --test) =====
 use std::path::PathBuf;
 
-/// Nombre maximal de caractères du texte à prononcer (`MAX_TEXT`, Tauri).
-/// Compté en `char` Rust (points de code Unicode), pas en octets ni en unités
-/// UTF-16 : un idéogramme ou un emoji vaut 1.
+/// Largest number of characters of the text to say. Counted in Rust `char`
+/// (Unicode code points), neither in bytes nor in UTF-16 units: an ideogram or
+/// an emoji counts as 1.
 pub(super) const MAX_TEXTE: usize = 500;
 
-/// Longueur du libellé dérivé du texte (`text.trim().slice(0, 60)` en Tauri).
+/// Length of the label drawn from the text.
 pub(super) const MAX_LIBELLE: usize = 60;
 
-/// Un modèle du catalogue, tel que sérialisé par
-/// `sion_inference::tts::list_tts_models` (`tts.rs:150-158`) : les clés sont
-/// **snake_case** (`id`, `family`, `size_mb`, `needs_reference_text`,
-/// `installed`, `path`), pas les noms camelCase du service TypeScript.
+/// A model of the catalogue, as serialised by
+/// `sion_inference::tts::list_tts_models`: the keys are **snake_case** (`id`,
+/// `family`, `size_mb`, `needs_reference_text`, `installed`, `path`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct ModeleVoix {
     pub id: String,
@@ -59,18 +34,18 @@ pub(super) struct ModeleVoix {
     pub installed: bool,
 }
 
-/// Ce que l'installation en vol concerne. Un seul téléchargement à la fois :
-/// le backend sérialise déjà les installations, et l'interface ne doit pas
-/// afficher deux progressions concurrentes.
+/// What the installation in flight concerns. A single download at a time: the
+/// backend already serialises the installations, and the interface must not
+/// show two concurrent progresses.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Cible {
     Modele(String),
     Moteur,
 }
 
-/// Ce qui identifie la surface d'une génération. Une réponse ne s'applique que
-/// si le board, le compte et la voix sont encore ceux du départ, et si le
-/// droit d'écriture est toujours là.
+/// What identifies the surface of a generation. An answer only applies when the
+/// board, the account and the voice are still those of the start, and when the
+/// write permission is still there.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Contexte {
     pub board: Option<String>,
@@ -78,9 +53,9 @@ pub(super) struct Contexte {
     pub voice_event: String,
 }
 
-/// Installation en vol. Le contexte complet (board + compte + voix) est figé
-/// pour juger une erreur et pour consommer le terminal sans le peindre sur une
-/// autre surface.
+/// Installation in flight. The complete context (board + account + voice) is
+/// frozen to judge an error and to consume the end without painting it on
+/// another surface.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Installation {
     pub id: u64,
@@ -95,8 +70,8 @@ impl Installation {
     }
 }
 
-/// Erreur d'installation, distincte de l'erreur de génération. Elle n'est
-/// peinte que pour sa cible et sa surface d'origine.
+/// Installation error, distinct from the generation error. It is only painted
+/// for its target and its original surface.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct ErreurInstallation {
     pub cible: Cible,
@@ -110,9 +85,10 @@ impl ErreurInstallation {
     }
 }
 
-/// Une génération soumise. Tout ce qui part au moteur et tout ce qui étiquettera
-/// le résultat est **figé ici** : changer le modèle ou le texte après coup ne
-/// modifie ni la requête en vol ni l'étiquette d'un ancien résultat.
+/// A submitted generation. Everything that goes to the engine and everything
+/// that will label the result is **frozen here**: changing the model or the text
+/// afterwards alters neither the request in flight nor the label of an older
+/// result.
 #[derive(Clone, Debug)]
 pub(super) struct Generation {
     pub id: u64,
@@ -125,7 +101,7 @@ pub(super) struct Generation {
     pub engine: Option<String>,
 }
 
-/// Le WAV produit. Aucune transcription : elle ne doit pas être recopiée.
+/// The produced WAV. No transcription: it must not be copied.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Resultat {
     pub chemin: PathBuf,
@@ -137,9 +113,8 @@ pub(super) fn compter(texte: &str) -> usize {
     texte.chars().count()
 }
 
-/// Tronque sur une frontière de `char` : jamais au milieu d'un octet, donc
-/// jamais de panique ni de texte invalide. Un groupe de graphèmes (emoji ZWJ)
-/// peut être coupé, comme le fait déjà Tauri avec `slice` en UTF-16.
+/// Truncates at a `char` border: never in the middle of a byte, so never a
+/// panic nor an invalid text. A group of graphemes (ZWJ emoji) may be cut.
 pub(super) fn tronquer(texte: &str, max: usize) -> String {
     if compter(texte) <= max {
         return texte.to_owned();
@@ -147,15 +122,15 @@ pub(super) fn tronquer(texte: &str, max: usize) -> String {
     texte.chars().take(max).collect()
 }
 
-/// Libellé du son produit : le texte dit, borné à 60 caractères. Pas de champ
-/// « nom » séparé dans ce parcours.
+/// Label of the produced sound: the spoken text, limited to 60 characters. No
+/// separate "name" field in this pane.
 pub(super) fn etiquette(texte: &str) -> String {
     tronquer(texte.trim(), MAX_LIBELLE).trim_end().to_owned()
 }
 
-/// Modèle sélectionné à l'ouverture : le **premier installé** dans l'ordre du
-/// catalogue, sinon la première entrée (non installée, avec son état affiché).
-/// Aucun catalogue vide n'invente de choix.
+/// Model selected at the opening: the **first installed** one in the order of
+/// the catalogue, otherwise the first entry (not installed, with its state
+/// displayed). An empty catalogue invents no choice.
 pub(super) fn modele_initial(modeles: &[ModeleVoix]) -> Option<String> {
     modeles
         .iter()
@@ -164,9 +139,9 @@ pub(super) fn modele_initial(modeles: &[ModeleVoix]) -> Option<String> {
         .map(|modele| modele.id.clone())
 }
 
-/// Rafraîchissement du catalogue : la sélection manuelle encore présente
-/// survit ; si elle a disparu, on retombe sur la règle du premier installé.
-/// Aucune préférence persistante n'est introduite.
+/// Refresh of the catalogue: a manual selection still present survives; when it
+/// disappeared, the rule of the first installed one applies again. No
+/// persistent preference is introduced.
 pub(super) fn modele_apres_rafraichissement(selection: &str, modeles: &[ModeleVoix]) -> String {
     if !selection.is_empty() && modeles.iter().any(|modele| modele.id == selection) {
         selection.to_owned()
@@ -175,8 +150,8 @@ pub(super) fn modele_apres_rafraichissement(selection: &str, modeles: &[ModeleVo
     }
 }
 
-/// Un modèle ne s'installe que s'il existe, n'est pas déjà installé et qu'aucun
-/// téléchargement n'est en vol.
+/// A model is only installed when it exists, is not installed yet and no
+/// download is in flight.
 pub(super) fn peut_installer_modele(
     modele: Option<&ModeleVoix>,
     installation_en_vol: bool,
@@ -184,13 +159,14 @@ pub(super) fn peut_installer_modele(
     !installation_en_vol && modele.is_some_and(|modele| !modele.installed)
 }
 
-/// Le moteur ne s'installe que s'il manque et qu'aucune opération n'est en vol.
+/// The engine is only installed when it is missing and no operation is in
+/// flight.
 pub(super) fn peut_installer_moteur(moteur: Option<&str>, installation_en_vol: bool) -> bool {
     !installation_en_vol && moteur.is_none()
 }
 
-/// Pourcentage à peindre sur la cible concernée ; `None` si c'est une autre
-/// cible ou si l'opération n'a pas encore commencé.
+/// Percentage to paint on the target concerned; `None` for another target or
+/// when the operation has not started yet.
 pub(super) fn progression_installation(
     installation: Option<&Installation>,
     cible: &Cible,
@@ -200,18 +176,18 @@ pub(super) fn progression_installation(
         .and_then(|installation| installation.progression)
 }
 
-/// État d'installation affiché **sous le champ fermé** : un modèle non
-/// installé reste sélectionnable à la main, mais la mention doit être lisible
-/// sans ouvrir le menu.
+/// Installation state displayed **under the closed field**: a model that is not
+/// installed can still be selected by hand, but the mention must be readable
+/// without opening the menu.
 pub(super) fn mention_installation(modele: Option<&ModeleVoix>) -> Option<&'static str> {
     modele
         .filter(|modele| !modele.installed)
         .map(|_| "tts.notInstalled")
 }
 
-/// Le pied ne répète pas un motif déjà lisible dans le corps : mention sous le
-/// champ, libellé/compteur du texte, éditeur de transcription ouvert, bandeau
-/// moteur ou ligne de progression. Les autres raisons de blocage restent.
+/// The footer does not repeat a reason already readable in the body: mention
+/// under the field, label/counter of the text, open transcription editor,
+/// engine banner or progress line. The other blocking reasons stay.
 pub(super) fn raison_pied(
     raison: Option<&'static str>,
     mention: Option<&'static str>,
@@ -221,8 +197,8 @@ pub(super) fn raison_pied(
 ) -> Option<&'static str> {
     match raison? {
         "tts.notInstalled" if mention.is_some() => None,
-        // « Texte à prononcer » est le libellé du champ vide, déjà peint avec
-        // son compteur au-dessus de l'éditeur : jamais une deuxième fois.
+        // "Text to say" is the label of the empty field, already painted with
+        // its counter above the editor: never a second time.
         "tts.text" => None,
         "tts.referenceText" if transcription_visible => None,
         "tts.engineMissing" if moteur_visible => None,
@@ -231,8 +207,7 @@ pub(super) fn raison_pied(
     }
 }
 
-/// Pourquoi « Générer » est inactif. La clé est un libellé existant : aucune
-/// clé nouvelle n'est introduite pour cette tranche.
+/// Why "Generate" is inactive. The key is an existing label.
 pub(super) fn raison_blocage(
     modele: Option<&ModeleVoix>,
     texte: &str,
@@ -247,7 +222,7 @@ pub(super) fn raison_blocage(
         return Some("tts.engineMissing");
     }
     let Some(modele) = modele else {
-        return Some("tts.model");
+        return Some("settings.transcribeModel");
     };
     if !modele.installed {
         return Some("tts.notInstalled");
@@ -261,11 +236,11 @@ pub(super) fn raison_blocage(
     None
 }
 
-/// L'éditeur de transcription est-il peint ? L'ouverture est **figée** : elle
-/// ne se déduit jamais du contenu courant, sinon le champ disparaîtrait dès le
-/// premier caractère effacé. Une transcription absente à l'ouverture est
-/// exposée d'office, avant le texte à prononcer ; une transcription déjà
-/// enregistrée reste repliée derrière l'accès secondaire.
+/// Is the transcription editor painted? The opening is **frozen**: it is never
+/// deduced from the current content, otherwise the field would disappear as
+/// soon as the first character is erased. A transcription missing at the
+/// opening is exposed at once, before the text to say; a transcription already
+/// saved stays folded behind the secondary access.
 pub(super) fn transcription_visible(
     needs_reference_text: bool,
     ouverte: bool,
@@ -274,9 +249,9 @@ pub(super) fn transcription_visible(
     needs_reference_text && (ouverte || !initiale_presente)
 }
 
-/// Accès secondaire discret « Modifier la transcription » : seulement pour un
-/// modèle qui l'exige, quand un extrait renseigné est replié. Un extrait
-/// absent n'a rien à replier : son champ est déjà peint.
+/// Discreet secondary access "Edit the transcription": only for a model that
+/// requires it, when a filled excerpt is folded. A missing excerpt has nothing
+/// to fold: its field is already painted.
 pub(super) fn controle_transcription_visible(
     needs_reference_text: bool,
     ouverte: bool,
@@ -285,13 +260,13 @@ pub(super) fn controle_transcription_visible(
     needs_reference_text && initiale_presente && !ouverte
 }
 
-/// La réponse appartient-elle encore à la surface qui l'a demandée ?
+/// Does the answer still belong to the surface that asked for it?
 pub(super) fn correspond(attendu: &Contexte, actuel: &Contexte, droit: bool) -> bool {
     droit && attendu == actuel
 }
 
-/// Fige l'étiquette et le modèle au moment où le WAV arrive : le résultat ne
-/// relit jamais l'état courant.
+/// Freezes the label and the model when the WAV arrives: the result never reads
+/// the current state again.
 pub(super) fn resultat_depuis(generation: &Generation, chemin: PathBuf) -> Resultat {
     Resultat {
         chemin,
@@ -300,9 +275,8 @@ pub(super) fn resultat_depuis(generation: &Generation, chemin: PathBuf) -> Resul
     }
 }
 
-/// Champs exacts de `tts-generate` (`inference.rs:54-100`). `reference` porte la
-/// transcription de l'extrait **seulement** pour les modèles qui l'exigent ;
-/// Tauri envoie sinon une chaîne vide (`VoicePanel.tsx:486-492`).
+/// Exact fields of `tts-generate`. `reference` carries the transcription of the
+/// excerpt **only** for the models that require it, otherwise an empty string.
 pub(super) fn champs_generation(
     generation: &Generation,
     needs_reference_text: bool,
@@ -323,8 +297,8 @@ pub(super) fn champs_generation(
     ]
 }
 
-/// Champs exacts de `tts-publish` (`inference.rs:105-152`). Volontairement
-/// **sans** `voix`, `ref_text` ni `avatar` : le résultat est un son ordinaire.
+/// Exact fields of `tts-publish`. **Without** `voix`, `ref_text` nor `avatar`
+/// on purpose: the result is an ordinary sound.
 pub(super) fn champs_publication(
     resultat: &Resultat,
     board: Option<&str>,
@@ -342,8 +316,8 @@ pub(super) fn champs_publication(
 
 #[cfg(test)]
 mod regles_tests {
-    // Imports nommés, jamais `use super::*` : le crate importe l'attribut GPUI
-    // `test`, qui masquerait `#[test]` dans ce module.
+    // Named imports, never `use super::*`: the crate imports the GPUI `test`
+    // attribute, which would hide `#[test]` in this module.
     use super::{
         champs_generation, champs_publication, compter, controle_transcription_visible,
         correspond, etiquette, mention_installation, modele_apres_rafraichissement,
@@ -387,7 +361,7 @@ mod regles_tests {
         assert_eq!(compter(&texte), 600);
         let coupe = tronquer(&texte, MAX_TEXTE);
         assert_eq!(compter(&coupe), 500);
-        assert_eq!(coupe.len(), 1_000); // 2 octets par 'é'
+        assert_eq!(coupe.len(), 1_000); // 2 bytes per 'é'
     }
 
     #[test]
@@ -409,8 +383,8 @@ mod regles_tests {
 
     #[test]
     fn le_modele_initial_suit_l_installation_puis_l_ordre_du_catalogue() {
-        // Deux installés : le premier du catalogue gagne, sans préférence
-        // « chatterbox » inventée.
+        // Two installed: the first one of the catalogue wins, without an
+        // invented preference.
         let deux_installes = vec![
             modele("higgs_v3", true, true),
             modele("chatterbox", true, false),
@@ -428,8 +402,8 @@ mod regles_tests {
 
     #[test]
     fn le_modele_initial_prend_le_premier_installe_du_catalogue() {
-        // Catalogue réel de la capture : aucun des deux premiers n'est
-        // installé, seul Qwen l'est. Le champ fermé doit l'annoncer.
+        // Real catalogue: neither of the first two is installed, only Qwen is.
+        // The closed field must say so.
         let catalogue = vec![
             modele("chatterbox", false, false),
             modele("higgs_v3", false, true),
@@ -464,10 +438,10 @@ mod regles_tests {
     fn le_pied_ne_repete_pas_les_libelles_deja_peints() {
         let mention = Some("tts.notInstalled");
         assert_eq!(raison_pied(mention, mention, false, false, false), None);
-        // Le libellé/compteur « Texte à prononcer (0/500) » est déjà peint :
-        // le pied ne le répète jamais, même sans mention d'installation.
+        // The "Text to say (0/500)" label/counter is already painted: the
+        // footer never repeats it, even without an installation mention.
         assert_eq!(raison_pied(Some("tts.text"), None, false, false, false), None);
-        // Éditeur de transcription ouvert : le libellé du champ suffit.
+        // Open transcription editor: the label of the field is enough.
         assert_eq!(
             raison_pied(Some("tts.referenceText"), None, true, false, false),
             None
@@ -476,7 +450,7 @@ mod regles_tests {
             raison_pied(Some("tts.referenceText"), None, false, false, false),
             Some("tts.referenceText")
         );
-        // Bandeau moteur et ligne de progression déjà peints.
+        // Engine banner and progress line already painted.
         assert_eq!(
             raison_pied(Some("tts.engineMissing"), None, false, true, false),
             None
@@ -532,19 +506,20 @@ mod regles_tests {
 
     #[test]
     fn une_transcription_renseignee_reste_repliee_mais_corrigeable() {
-        // Voix déjà renseignée : aucun champ ni avertissement ouvert, seulement
-        // l'accès secondaire discret.
+        // Voice already filled: neither an open field nor a warning, only the
+        // discreet secondary access.
         assert!(!transcription_visible(true, false, true));
         assert!(controle_transcription_visible(true, false, true));
-        // Choix explicite de correction : le champ reste peint, même vide.
+        // Explicit choice of a correction: the field stays painted, even when
+        // empty.
         assert!(transcription_visible(true, true, true));
         assert!(!controle_transcription_visible(true, true, true));
     }
 
     #[test]
     fn une_transcription_absente_est_exposee_et_le_reste_pendant_la_saisie() {
-        // L'ouverture est figée sur l'absence initiale : effacer le champ ne
-        // doit pas le faire disparaître.
+        // The opening is frozen on the initial absence: erasing the field must
+        // not make it disappear.
         assert!(transcription_visible(true, false, false));
         assert!(transcription_visible(true, true, false));
         assert!(!controle_transcription_visible(true, false, false));
@@ -588,8 +563,8 @@ mod regles_tests {
     fn l_etiquette_d_un_resultat_ne_suit_pas_l_etat_courant() {
         let soumise = generation("premier texte", "chatterbox");
         let resultat = resultat_depuis(&soumise, PathBuf::from("/tmp/a.wav"));
-        // L'utilisateur change ensuite texte et modèle dans l'éditeur.
-        let mut courant = soumise.clone();
+        // The user then changes text and model in the editor.
+        let mut courant = soumise;
         courant.texte = "deuxième texte".into();
         courant.libelle = etiquette(&courant.texte);
         courant.modele = "higgs_v3".into();
@@ -713,7 +688,7 @@ mod regles_tests {
             id: 7,
             cible: Cible::Modele("higgs_v3".into()),
             progression: Some(42),
-            contexte: contexte.clone(),
+            contexte: contexte,
         };
         assert_eq!(
             progression_installation(Some(&installation), &Cible::Modele("higgs_v3".into())),
@@ -757,30 +732,30 @@ mod regles_tests {
         assert!(!erreur.visible_sur(&Cible::Moteur, &contexte, false));
     }
 }
-/// Durée d'écoute affichée depuis une position PCM (millisecondes).
+/// Listening time displayed from a PCM position (milliseconds).
 fn duree_lisible(ms: u64) -> String {
     let secondes = ms / 1000;
     format!("{}:{:02}", secondes / 60, secondes % 60)
 }
 
-// ===== fin règles pures =====
+// ===== end of the pure rules =====
 
-/// Où en est le catalogue de modèles (`Query::Models`).
+/// Where the catalogue of the models is (`Query::Models`).
 #[derive(Clone, Debug)]
 pub(super) enum Modeles {
     Inconnu,
     Chargement,
     Pret {
         modeles: Vec<ModeleVoix>,
-        /// Chemin du moteur audio.cpp s'il est utilisable (`tts_engine`).
+        /// Path of the audio.cpp engine when it can be used (`tts_engine`).
         moteur: Option<String>,
     },
     Erreur(String),
 }
 
-/// Voix de la galerie ouverte dans le formulaire. Sa transcription privée
-/// (`ref_text`) n'est chargée que dans le champ d'édition ; elle n'est jamais
-/// recopiée dans le résultat ni dans la publication.
+/// Voice of the gallery opened in the form. Its private transcription
+/// (`ref_text`) is only loaded in the edit field; it is never copied into the
+/// result nor into the publication.
 #[derive(Clone, Debug)]
 pub(super) struct Ouverte {
     pub contexte: Contexte,
@@ -790,7 +765,7 @@ pub(super) struct Ouverte {
     pub reference_mxc: String,
 }
 
-/// Publication en vol : son id suffit à distinguer la réponse.
+/// Publication in flight: its id is enough to tell the answer.
 #[derive(Clone, Debug)]
 struct Publication {
     id: u64,
@@ -798,24 +773,24 @@ struct Publication {
     board: Option<String>,
 }
 
-/// Lecture de l'extrait de référence de la voix ouverte. Le fichier vient du
-/// cache privé du profil (même chemin `Action::OpenMedia` que les autres
-/// médias) et le lecteur est le vrai `Player` local. Aucun état n'est déduit
-/// d'un clic : la phase et la position viennent du lecteur lui-même.
+/// Playback of the reference excerpt of the open voice. The file comes from the
+/// private cache of the profile (same `Action::OpenMedia` path as the other
+/// media) and the player is the real local `Player`. No state is deduced from a
+/// click: the phase and the position come from the player itself.
 #[derive(Default)]
 struct ReferenceAudio {
-    /// Demande `OpenMedia` ou ouverture du `Player` en vol.
+    /// `OpenMedia` request or opening of the `Player` in flight.
     request: Option<u64>,
-    /// Dernière demande acceptée par un lecteur : retenue pour consommer un
-    /// `OpenFile` tardif après la fermeture.
+    /// Last request accepted by a player: kept to consume a late `OpenFile`
+    /// after the closing.
     derniere_requete: Option<u64>,
     player: Option<Arc<crate::media::Player>>,
-    /// Erreur locale de l'extrait (jamais un toast global).
+    /// Local error of the excerpt (never a global toast).
     erreur: Option<String>,
-    /// Demandes dont la surface a été fermée : consommées sans son tardif.
+    /// Requests whose surface was closed: consumed without a late sound.
     retires: std::collections::VecDeque<u64>,
-    /// Lecteurs déjà arrêtés : leur `PlayerFailed` tardif ne doit pas devenir
-    /// une erreur globale.
+    /// Players already stopped: their late `PlayerFailed` must not become a
+    /// global error.
     players_retires: std::collections::VecDeque<u64>,
 }
 
@@ -857,15 +832,15 @@ impl ReferenceAudio {
     }
 }
 
-/// Fin d'une surface : la génération à annuler et la requête média de
-/// l'extrait à annuler, séparément. Le lecteur local est déjà arrêté.
+/// End of a surface: the generation to cancel and the media request of the
+/// excerpt to cancel, separately. The local player is already stopped.
 pub(super) struct Fermeture {
     pub generation: Option<u64>,
     pub reference: Option<u64>,
 }
 
-/// Commandes de l'écran, portées par une seule variante `UiAction` pour que le
-/// branchement dans `ui/mod.rs` reste d'une ligne.
+/// Commands of the screen, carried by a single `UiAction` variant so that the
+/// wiring in `ui/mod.rs` stays one line long.
 #[derive(Clone)]
 pub(super) enum Commande {
     Ouvrir(String),
@@ -880,8 +855,8 @@ pub(super) enum Commande {
     Publier,
 }
 
-/// État complet du volet Voix. Les entrées sont des entités GPUI : le texte est
-/// lu au moment de générer, jamais recopié dans un état parallèle.
+/// Complete state of the Voice pane. The inputs are GPUI entities: the text is
+/// read when generating, never copied into a parallel state.
 pub(super) struct VoicePanel {
     pub(super) ouverte: Option<Ouverte>,
     pub(super) modele: String,
@@ -894,19 +869,20 @@ pub(super) struct VoicePanel {
     pub(super) progression: Option<u64>,
     pub(super) erreur: Option<String>,
     pub(super) resultat: Option<Resultat>,
-    /// Écoute de la référence, indépendante du modèle et de la génération.
+    /// Listening to the reference, independent of the model and of the
+    /// generation.
     reference: ReferenceAudio,
-    /// IDs d'opérations dont la surface a été fermée : leur réponse terminale
-    /// ou de progression est consommée par ce volet, jamais par la logique
-    /// globale (toast, drapeaux de connexion). Ensemble borné.
+    /// IDs of operations whose surface was closed: their final or progress
+    /// answer is consumed by this pane, never by the global logic (toast,
+    /// connection flags). Bounded set.
     retires: std::collections::VecDeque<u64>,
     texte: Entity<TextareaState>,
     transcription: Entity<InputState>,
-    /// Choix explicite de corriger la transcription pour cette génération.
+    /// Explicit choice to correct the transcription for this generation.
     transcription_ouverte: bool,
-    /// La voix portait déjà une transcription à l'ouverture : l'éditeur reste
-    /// replié derrière son accès secondaire, et la valeur est réutilisée
-    /// telle quelle par `tts-generate`.
+    /// The voice already carried a transcription at the opening: the editor
+    /// stays folded behind its secondary access, and the value is reused as it
+    /// is by `tts-generate`.
     transcription_initiale: bool,
     _abonnements: Vec<gpui::Subscription>,
 }
@@ -974,15 +950,15 @@ impl VoicePanel {
         }
     }
 
-    /// Ferme l'écran et rend les ids à annuler, s'il y en a. Le lecteur de
-    /// l'extrait est arrêté ici : aucun son ne doit survivre au Retour.
+    /// Closes the screen and returns the ids to cancel, if any. The player of
+    /// the excerpt is stopped here: no sound must survive Back.
     pub(super) fn fermer(&mut self) -> Fermeture {
         let generation = self.generation.take().map(|generation| generation.id);
         if let Some(id) = generation {
             self.retirer(id);
         }
-        // Une publication n'est jamais annulée (elle est déjà partie) : seul
-        // son retour de volet est ignoré, via le même ensemble borné.
+        // A publication is never cancelled (it already left): only its return
+        // to the pane is ignored, through the same bounded set.
         if let Some(publication) = self.publication.take() {
             self.retirer(publication.id);
         }
@@ -991,8 +967,8 @@ impl VoicePanel {
         self.erreur = None;
         self.resultat = None;
         self.ouverte = None;
-        // L'ouverture/le repli appartiennent à la voix ouverte : une autre
-        // voix repart de son propre état, jamais de la correction précédente.
+        // The opening/folding belong to the open voice: another voice starts
+        // from its own state, never from the previous correction.
         self.transcription_ouverte = false;
         self.transcription_initiale = false;
         Fermeture {
@@ -1001,9 +977,9 @@ impl VoicePanel {
         }
     }
 
-    /// Arrête le seul lecteur de l'extrait et rend la requête `OpenMedia` en
-    /// vol à annuler. L'id du lecteur est retenu pour consommer un
-    /// `PlayerFailed` tardif sans erreur globale.
+    /// Stops the only player of the excerpt and returns the `OpenMedia` request
+    /// in flight to cancel. The id of the player is kept to consume a late
+    /// `PlayerFailed` without a global error.
     pub(super) fn arreter_reference(&mut self) -> Option<u64> {
         let pending = self.reference.request.take();
         if let Some(request) = pending {
@@ -1043,7 +1019,7 @@ impl VoicePanel {
         self.retires.contains(&id)
     }
 
-    /// Consomme la réponse d'une opération fermée : une seule fois, par id.
+    /// Consumes the answer of a closed operation: only once, by id.
     fn consommer(&mut self, id: u64) -> bool {
         if let Some(position) = self.retires.iter().position(|retire| *retire == id) {
             self.retires.remove(position);
@@ -1054,17 +1030,18 @@ impl VoicePanel {
 }
 
 impl SionApp {
-    /// Harnais DÉMO : jamais actif en production. Il exige l'aperçu ET une
-    /// demande explicite par variable d'environnement, sur le seul scénario
-    /// `parity-board-voices*` qui monte le canal.
+    /// DEMO harness: never active in production. It requires the preview AND an
+    /// explicit request through an environment variable, on the only
+    /// `parity-board-voices*` scenario that mounts the channel.
     #[cfg(debug_assertions)]
     pub(super) fn voice_panel_demo(&self) -> bool {
         self.preview_mode
             && std::env::var("SION_PREVIEW_VOICE_PANEL").as_deref() == Ok("1")
     }
 
-    /// Met à jour la trace du harnais par remplacement atomique. Aucun effet
-    /// hors du mode DÉMO ; le fichier vit dans le profil du scénario.
+    /// Updates the trace of the harness through an atomic replacement. No
+    /// effect outside the DEMO mode; the file lives in the profile of the
+    /// scenario.
     #[cfg(debug_assertions)]
     pub(super) fn voice_panel_demo_trace(&self, maj: impl FnOnce(&mut Value)) {
         let chemin = self
@@ -1093,8 +1070,8 @@ impl SionApp {
         });
     }
 
-    /// Annule une génération : en DÉMO le moteur n'est jamais appelé, seule
-    /// l'intention est consignée.
+    /// Cancels a generation: in DEMO mode the engine is never called, only the
+    /// intention is recorded.
     pub(super) fn voice_panel_annuler(&mut self, id: u64) {
         self.voice_panel.retirer(id);
         #[cfg(debug_assertions)]
@@ -1109,8 +1086,8 @@ impl SionApp {
         self.backend.dispatch(Action::CancelOperation(id));
     }
 
-    /// Applique une fermeture : génération annulée et requête média de
-    /// l'extrait annulée. Le lecteur local a déjà été arrêté par `fermer`.
+    /// Applies a closing: generation cancelled and media request of the excerpt
+    /// cancelled. The local player was already stopped by `fermer`.
     pub(super) fn voice_panel_fermeture(&mut self, fermeture: Fermeture) {
         #[cfg(debug_assertions)]
         if self.voice_panel_demo() {
@@ -1128,8 +1105,8 @@ impl SionApp {
         }
     }
 
-    /// Purge les sondes d'installation/erreur quand leur contrôle disparaît :
-    /// une sonde absolue resterait sinon dans la trace avec un ancien rectangle.
+    /// Purges the installation/error probes when their control disappears: an
+    /// absolute probe would otherwise stay in the trace with an old rectangle.
     pub(super) fn voice_panel_purger_sondes(&self) {
         self.voice_panel_purger_sondes_installation();
         for prefix in [
@@ -1160,9 +1137,9 @@ impl SionApp {
         }
     }
 
-    /// Sondes qui dépendent du modèle choisi : visibilité du champ de
-    /// transcription, mention d'installation, cibles. Elles sont persistantes
-    /// entre deux repeintes, donc chaque changement doit les retirer lui-même.
+    /// Probes that depend on the chosen model: visibility of the transcription
+    /// field, installation mention, targets. They persist between two paints,
+    /// so each change must remove them by itself.
     fn voice_panel_purger_sondes_installation(&self) {
         self.forget_preview_bounds("voice-install");
         self.forget_preview_bounds("voice-install-engine");
@@ -1174,8 +1151,8 @@ impl SionApp {
         self.forget_preview_bounds("voice-transcription-toggle");
     }
 
-    /// Catalogue des modèles : requête réelle, ou trace DÉMO (le harnais
-    /// fournit lui-même la réponse, sans réseau ni audio.cpp).
+    /// Catalogue of the models: real request, or DEMO trace (the harness
+    /// provides the answer by itself, without a network nor audio.cpp).
     fn voice_panel_query_models(&mut self, id: u64) {
         #[cfg(debug_assertions)]
         if self.voice_panel_demo() {
@@ -1192,8 +1169,8 @@ impl SionApp {
         });
     }
 
-    /// `Action::Native` du parcours Voix. En DÉMO, la commande est tracée mais
-    /// jamais envoyée : aucune synthèse, aucun téléversement, aucune Matrix.
+    /// `Action::Native` of the Voice pane. In DEMO mode, the command is traced
+    /// but never sent: no synthesis, no upload, no Matrix.
     fn voice_panel_native(&mut self, id: u64, command: &str, fields: Value) {
         #[cfg(debug_assertions)]
         if self.voice_panel_demo() {
@@ -1235,9 +1212,8 @@ impl SionApp {
         }
     }
 
-    /// Applique la limite de 500 caractères au **texte**. La transcription n'a
-    /// aucun plafond dans la référence (`VoicePanel.tsx:1008-1035` : simple
-    /// `<input>` sans `maxLength`) : ne pas l'inventer ici.
+    /// Applies the limit of 500 characters to the **text**. The transcription
+    /// has no limit: do not invent one here.
     fn voice_panel_normaliser(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let entree = self.voice_panel.texte.clone();
         let valeur = entree.read(cx).value().to_string();
@@ -1287,13 +1263,13 @@ impl SionApp {
     }
 
     fn voice_panel_ouvrir(&mut self, event: &str, window: &mut Window, cx: &mut Context<Self>) {
-        // Contrat de surface : l'onglet Voix n'existe que pour un board connu
-        // dont on a le droit d'écriture (`boards.rs:587`).
+        // Contract of the surface: the Voice tab only exists for a known board
+        // with the write permission.
         if !self.board_voice_tab || !self.board_can_upload || self.board.is_none() {
             return;
         }
-        // Une publication en vol ne se remplace pas : sa réponse n'aurait plus
-        // de propriétaire et retomberait dans la logique d'overlay.
+        // A publication in flight is not replaced: its answer would have no
+        // owner left and would fall into the overlay logic.
         if self.voice_panel.publication.is_some() {
             return;
         }
@@ -1305,7 +1281,7 @@ impl SionApp {
         else {
             return;
         };
-        // Une génération remplacée est annulée, jamais abandonnée en silence.
+        // A replaced generation is cancelled, never silently given up.
         if let Some(id) = self
             .voice_panel
             .generation
@@ -1323,8 +1299,8 @@ impl SionApp {
             Modeles::Pret { modeles, .. } => modele_initial(modeles).unwrap_or_default(),
             _ => String::new(),
         };
-        // Changer de voix arrête le seul lecteur de référence précédent ; une
-        // requête média encore en vol est annulée avant d'ouvrir la nouvelle.
+        // Changing the voice stops the only previous reference player; a media
+        // request still in flight is cancelled before the new one opens.
         if let Some(request) = self.voice_panel.arreter_reference() {
             self.backend.dispatch(Action::CancelMedia(request));
         }
@@ -1340,20 +1316,19 @@ impl SionApp {
         self.voice_panel_purger_sondes();
         self.voice_panel.resultat = None;
         self.voice_panel.progression = None;
-        // Tauri ne vide pas le texte en ouvrant une autre voix
-        // (`openVoice`, VoicePanel.tsx:309-327) : on garde la même règle.
-        // La transcription de la voix est chargée dans l'entrée pour le
-        // payload, mais son éditeur n'est peint que si elle manquait à
-        // l'ouverture ou si l'utilisateur demande explicitement à la corriger.
-        let transcription = voix.ref_text.clone().unwrap_or_default();
+        // The text is kept when another voice opens. The transcription of the
+        // voice is loaded in the input for the payload, but its editor is only
+        // painted when it was missing at the opening or when the user
+        // explicitly asks to correct it.
+        let transcription = voix.ref_text.unwrap_or_default();
         let initiale_presente = !transcription.trim().is_empty();
         self.voice_panel
             .transcription
             .update(cx, |input, cx| input.set_value(transcription, window, cx));
         self.voice_panel.transcription_initiale = initiale_presente;
         self.voice_panel.transcription_ouverte = false;
-        // Trace DÉMO : prouve la valeur réellement chargée pour cette voix,
-        // même quand son éditeur reste replié.
+        // DEMO trace: proves the value really loaded for this voice, even when
+        // its editor stays folded.
         #[cfg(debug_assertions)]
         if self.voice_panel_demo() {
             let transcription_valeur = self
@@ -1380,8 +1355,8 @@ impl SionApp {
         cx.notify();
     }
 
-    /// Contexte complet de la surface d'installation : volet ouvert, board,
-    /// compte, voix et droit d'écriture encore identiques.
+    /// Complete context of the installation surface: open pane, board, account,
+    /// voice and write permission still identical.
     fn voice_panel_installation_contexte(&self) -> Option<Contexte> {
         if !self.board_voice_tab || !self.board_can_upload {
             return None;
@@ -1394,9 +1369,9 @@ impl SionApp {
         Some(actuel)
     }
 
-    /// Lance le téléchargement du modèle sélectionné. Un modèle déjà installé,
-    /// un autre modèle sélectionné ou une installation en vol est refusé ;
-    /// rien ne part sans un clic.
+    /// Starts the download of the selected model. A model already installed,
+    /// another selected model or an installation in flight is refused; nothing
+    /// leaves without a click.
     fn voice_panel_installer_modele(&mut self, modele_id: &str, cx: &mut Context<Self>) {
         if self.voice_panel.installation.is_some() || self.voice_panel.modele != modele_id {
             return;
@@ -1429,7 +1404,7 @@ impl SionApp {
         self.forget_preview_bounds("voice-install-error");
         self.voice_panel.installation = Some(Installation {
             id,
-            cible: cible.clone(),
+            cible,
             progression: Some(0),
             contexte,
         });
@@ -1437,7 +1412,8 @@ impl SionApp {
         cx.notify();
     }
 
-    /// Installe le moteur audio.cpp s'il manque. Une seule opération à la fois.
+    /// Installs the audio.cpp engine when it is missing. A single operation at
+    /// a time.
     fn voice_panel_installer_moteur(&mut self, cx: &mut Context<Self>) {
         if self.voice_panel.installation.is_some() {
             return;
@@ -1493,8 +1469,7 @@ impl SionApp {
             return;
         };
         let texte = tronquer(self.voice_panel.texte.read(cx).value().as_ref(), MAX_TEXTE);
-        // La transcription n'est pas plafonnée par la référence ; Tauri la
-        // transmet seulement `trim()` (`VoicePanel.tsx:486-492`).
+        // The transcription is not limited; it is only trimmed.
         let transcription = self
             .voice_panel
             .transcription
@@ -1513,8 +1488,9 @@ impl SionApp {
         if raison_blocage(Some(&modele), &texte, &transcription, moteur_present, false).is_some() {
             return;
         }
-        // Le contexte et le droit sont revérifiés juste avant l'envoi : entre
-        // l'ouverture et le clic, le board a pu changer ou les droits tomber.
+        // The context and the permission are checked again right before the
+        // sending: between the opening and the click, the board may have
+        // changed or the rights may be gone.
         if !self.board_voice_tab || !self.board_can_upload {
             return;
         }
@@ -1545,8 +1521,8 @@ impl SionApp {
         self.voice_panel.progression = Some(0);
         self.voice_panel.publication = None;
         self.voice_panel.generation = Some(generation.clone());
-        // `Action::Native` part directement : aucun overlay n'est ouvert, donc
-        // `overlay.request` reste intact pour les autres surfaces.
+        // `Action::Native` leaves directly: no overlay is opened, so
+        // `overlay.request` stays intact for the other surfaces.
         let champs = valeur(champs_generation(&generation, modele.needs_reference_text));
         self.voice_panel_native(id, "tts-generate", champs);
         cx.notify();
@@ -1556,7 +1532,7 @@ impl SionApp {
         let Some(resultat) = self.voice_panel.resultat.clone() else {
             return;
         };
-        // Une seule opération à la fois, et seulement sur la surface d'origine.
+        // A single operation at a time, and only on the original surface.
         if self.voice_panel.publication.is_some() || self.voice_panel.generation.is_some() {
             return;
         }
@@ -1581,16 +1557,16 @@ impl SionApp {
         });
         self.voice_panel.erreur = None;
         self.forget_preview_bounds("voice-error");
-        // Comme Tauri : ni `voix`, ni `ref_text`, ni portrait. Le son reste
-        // jouable et visible dans l'onglet Sons.
+        // Neither `voix`, nor `ref_text`, nor a portrait. The sound can still
+        // be played and seen in the Sounds tab.
         let champs = valeur(champs_publication(&resultat, self.board.as_deref()));
         self.voice_panel_native(id, "tts-publish", champs);
         cx.notify();
     }
 
-    /// Réponse d'une requête ou d'une action native. Rend `true` si elle
-    /// appartenait au volet Voix : l'appelant ne doit alors pas la traiter
-    /// comme une réponse d'overlay.
+    /// Answer of a request or of a native action. Returns `true` when it
+    /// belonged to the Voice pane: the caller must then not treat it as an
+    /// overlay answer.
     pub(super) fn voice_panel_complete(
         &mut self,
         id: u64,
@@ -1598,9 +1574,9 @@ impl SionApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        // Réponse d'une opération dont le volet est fermé : consommée ici par
-        // son id exact, jamais par la logique globale (`Event::Failed` global
-        // afficherait une erreur et effacerait les drapeaux de connexion).
+        // Answer of an operation whose pane is closed: consumed here by its
+        // exact id, never by the global logic (a global `Event::Failed` would
+        // show an error and erase the connection flags).
         if self.voice_panel.consommer(id) {
             return true;
         }
@@ -1613,8 +1589,8 @@ impl SionApp {
             };
             self.voice_panel.modele =
                 modele_apres_rafraichissement(&self.voice_panel.modele, &inventaire.modeles);
-            // Un inventaire valide vide est respecté ; un `tts_engine: null`
-            // explicite efface le moteur, il ne reprend pas l'ancien chemin.
+            // A valid empty inventory is respected; an explicit `tts_engine:
+            // null` erases the engine, it does not bring the old path back.
             self.voice_panel.modeles = Modeles::Pret {
                 modeles: inventaire.modeles,
                 moteur: inventaire.moteur,
@@ -1652,8 +1628,8 @@ impl SionApp {
                 modeles: inventaire.modeles,
                 moteur: inventaire.moteur,
             };
-            // Un succès ne touche que l'erreur de sa cible ; l'erreur de
-            // génération concurrente reste intacte.
+            // A success only touches the error of its target; the concurrent
+            // generation error stays intact.
             if self
                 .voice_panel
                 .erreur_installation
@@ -1666,12 +1642,12 @@ impl SionApp {
             cx.notify();
             return true;
         }
-        if let Some(generation) = self.voice_panel.generation.clone() {
-            if generation.id == id {
+        if let Some(generation) = self.voice_panel.generation.clone()
+            && generation.id == id {
                 let actuel = self.voice_panel_contexte();
                 if !correspond(&generation.contexte, &actuel, self.board_can_upload) {
-                    // Board, compte, voix ou droit ont changé : la réponse est
-                    // tardive, on la jette et on arrête le moteur.
+                    // Board, account, voice or permission changed: the answer
+                    // is late, it is thrown away and the engine is stopped.
                     self.voice_panel_annuler(id);
                     self.voice_panel.generation = None;
                     self.voice_panel.progression = None;
@@ -1684,7 +1660,7 @@ impl SionApp {
                         self.voice_panel.erreur = None;
                     }
                     None => {
-                        self.voice_panel.erreur = Some(t("gpui.trimDecodeFailed").to_string());
+                        self.voice_panel.erreur = Some(t("soundboard.decodeFailed").to_string());
                     }
                 }
                 self.forget_preview_bounds("voice-error");
@@ -1693,16 +1669,14 @@ impl SionApp {
                 cx.notify();
                 return true;
             }
-        }
-        if let Some(publication) = self.voice_panel.publication.clone() {
-            if publication.id == id {
+        if let Some(publication) = self.voice_panel.publication.clone()
+            && publication.id == id {
                 self.voice_panel.publication = None;
                 if self.user_id() == publication.compte && self.board == publication.board {
-                    // Comme `publish` dans Tauri : texte et résultat vidés, on
-                    // reste dans l'éditeur, aucune diffusion automatique.
-                    // Le rafraîchissement du board et la notice sont déjà émis
-                    // par `tts-publish` (`inference.rs:146-151`) : ne pas les
-                    // doubler ici.
+                    // Text and result emptied, the editor stays open, no
+                    // automatic broadcast. The refresh of the board and the
+                    // notice are already sent by `tts-publish`: do not double
+                    // them here.
                     self.voice_panel.resultat = None;
                     self.voice_panel.erreur = None;
                     self.forget_preview_bounds("voice-result");
@@ -1716,7 +1690,6 @@ impl SionApp {
                 cx.notify();
                 return true;
             }
-        }
         false
     }
 
@@ -1743,8 +1716,8 @@ impl SionApp {
             let actuel = self.voice_panel_contexte();
             self.forget_preview_bounds("voice-install-error");
             self.forget_preview_bounds("voice-engine-error");
-            // Le terminal d'une autre surface est consommé par son id, sans
-            // affichage. La même cible garde son erreur localisée.
+            // The end of another surface is consumed by its id, without a
+            // display. The same target keeps its localised error.
             if correspond(&installation.contexte, &actuel, self.board_can_upload) {
                 self.voice_panel.erreur_installation = Some(ErreurInstallation {
                     cible: installation.cible,
@@ -1753,7 +1726,7 @@ impl SionApp {
                         "gpui.ui.voice_install_failed",
                         &[("error", message.to_owned())],
                     )
-                    .to_string(),
+                    ,
                 });
             }
             return true;
@@ -1768,7 +1741,7 @@ impl SionApp {
             self.voice_panel.progression = None;
             self.forget_preview_bounds("voice-error");
             self.voice_panel.erreur =
-                Some(t_args("gpui.pendingFailed", &[("error", message.to_owned())]).to_string());
+                Some(t_args("gpui.pendingFailed", &[("error", message.to_owned())]));
             return true;
         }
         if self
@@ -1780,24 +1753,23 @@ impl SionApp {
             self.voice_panel.publication = None;
             self.forget_preview_bounds("voice-error");
             self.voice_panel.erreur =
-                Some(t_args("gpui.pendingFailed", &[("error", message.to_owned())]).to_string());
+                Some(t_args("gpui.pendingFailed", &[("error", message.to_owned())]));
             return true;
         }
         false
     }
 
     pub(super) fn voice_panel_progress(&mut self, id: u64, percent: u64) -> bool {
-        // `Progress` n'est pas terminal : l'id retiré reste disponible pour le
-        // `Failed`/`Completed` qui peut suivre la même génération annulée.
+        // `Progress` is not an end: the removed id stays available for the
+        // `Failed`/`Completed` that may follow the same cancelled generation.
         if self.voice_panel.est_retire(id) {
             return true;
         }
-        if let Some(installation) = &mut self.voice_panel.installation {
-            if installation.id == id {
+        if let Some(installation) = &mut self.voice_panel.installation
+            && installation.id == id {
                 installation.progression = Some(percent.min(100));
                 return true;
             }
-        }
         if self
             .voice_panel
             .generation
@@ -1810,9 +1782,9 @@ impl SionApp {
         false
     }
 
-    /// Ferme le volet si le board, le compte ou le droit ont changé. Rend l'id
-    /// de la génération à annuler, que l'appelant dispatche en
-    /// `Action::CancelOperation(id)`.
+    /// Closes the pane when the board, the account or the permission changed.
+    /// Returns the id of the generation to cancel, which the caller dispatches
+    /// as `Action::CancelOperation(id)`.
     pub(super) fn voice_panel_invalider(&mut self, droit: bool) -> Fermeture {
         let Some(attendu) = self.voice_panel.ouverte.as_ref().map(|ouverte| ouverte.contexte.clone())
         else {
@@ -1832,10 +1804,10 @@ impl SionApp {
         }
     }
 
-    /// Changement de compte : efface les brouillons de l'ancien compte. Le
-    /// catalogue de modèles n'est pas lié au compte, il reste donc en place ;
-    /// une requête de catalogue en vol garde son id, sinon sa réponse
-    /// retomberait dans la logique d'overlay. Rend l'id de génération à annuler.
+    /// Change of account: erases the drafts of the previous account. The
+    /// catalogue of the models is not tied to the account, so it stays in place;
+    /// a catalogue request in flight keeps its id, otherwise its answer would
+    /// fall into the overlay logic. Returns the generation id to cancel.
     pub(super) fn voice_panel_reinitialiser(
         &mut self,
         window: &mut Window,
@@ -1853,10 +1825,10 @@ impl SionApp {
         fermeture
     }
 
-    /// Gabarit commun des actions pleines du volet Voix. « Générer » reprend
-    /// exactement les dimensions de « Installer le modèle » (pleine largeur,
-    /// 14/8 px, 36 px de haut, rayon 10, texte 13) : un helper local évite la
-    /// dérive sans toucher aux primitives globales.
+    /// Shared template of the full actions of the Voice pane. "Generate" takes
+    /// exactly the dimensions of "Install the model" (full width, 14/8 px, 36
+    /// px high, radius 10, text 13): a local helper avoids the drift without
+    /// touching the global primitives.
     fn voice_full_action(&self, bouton: Stateful<Div>) -> Stateful<Div> {
         bouton
             .w_full()
@@ -1867,8 +1839,8 @@ impl SionApp {
             .text_size(px(13.))
     }
 
-    /// Ouvre l'extrait au premier clic, met en pause, reprend ou rejoue.
-    /// Aucun démarrage au montage : le lecteur n'existe qu'après ce geste.
+    /// Opens the excerpt at the first click, pauses, resumes or replays. No
+    /// start when mounted: the player only exists after this gesture.
     fn voice_panel_reference_play(&mut self, cx: &mut Context<Self>) {
         #[cfg(debug_assertions)]
         if self.voice_panel_demo() {
@@ -1945,8 +1917,8 @@ impl SionApp {
         cx.notify();
     }
 
-    /// Curseur de lecture : rouvre le lecteur à la position choisie. La
-    /// position de départ est un offset PCM réellement décodé par la suite.
+    /// Playback slider: opens the player again at the chosen position. The
+    /// start position is a PCM offset really decoded afterwards.
     fn voice_panel_reference_seek(&mut self, position: u64, cx: &mut Context<Self>) {
         let Some(player) = self.voice_panel.reference.player.clone() else {
             return;
@@ -2001,9 +1973,9 @@ impl SionApp {
         });
     }
 
-    /// Consomme les retours du lecteur de référence avant tout autre routage.
-    /// Rend `true` si l'événement appartient à cette surface (y compris un
-    /// retour périmé, consommé sans toast ni son tardif).
+    /// Consumes the returns of the reference player before any other routing.
+    /// Returns `true` when the event belongs to this surface (an outdated
+    /// return included, consumed without a toast nor a late sound).
     pub(super) fn voice_panel_reference_event(
         &mut self,
         event: &Event,
@@ -2164,11 +2136,11 @@ impl SionApp {
             moteur.is_some(),
             occupe,
         );
-        // Un modèle non installé reste sélectionnable : son état est peint
-        // sous le champ fermé, sans ouvrir le menu.
+        // A model that is not installed can still be selected: its state is
+        // painted under the closed field, without opening the menu.
         let mention = mention_installation(modele.as_ref());
-        // Visibilité figée par l'état d'ouverture, jamais par le contenu
-        // courant de l'entrée : effacer le texte ne referme pas l'éditeur.
+        // Visibility frozen by the state at the opening, never by the current
+        // content of the input: erasing the text does not close the editor.
         let besoin_reference = modele
             .as_ref()
             .is_some_and(|modele| modele.needs_reference_text);
@@ -2195,8 +2167,8 @@ impl SionApp {
             .w_full()
             .min_w_0()
             .overflow_y_scroll();
-        // Sonde de surface : le harnais `check-gpui-voice-panel-flow.py`
-        // attend `voice-form` dans le layout, pas seulement l'id GPUI.
+        // Surface probe: the harness `check-gpui-voice-panel-flow.py` expects
+        // `voice-form` in the layout, not only the GPUI id.
         body = body.child(self.record_bounds("voice-form"));
         body = body.child(
             div()
@@ -2207,7 +2179,7 @@ impl SionApp {
                 .child(
                     self.button(
                         "voice-back",
-                        format!("← {}", t("tts.back").to_string()),
+                        format!("← {}", t("tts.tab")),
                         UiAction::VoicePanel(Commande::Retour),
                         cx,
                     )
@@ -2222,9 +2194,9 @@ impl SionApp {
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(ouverte.label.clone()),
                 )
-                // Sonde de l'id réellement ouvert : l'oracle galerie vérifie
-                // la carte cliquée sans dépendre du modèle par défaut ni du
-                // contenu du catalogue.
+                // Probe of the id really open: the gallery check verifies the
+                // clicked card without depending on the default model nor on
+                // the content of the catalogue.
                 .child(self.record_bounds(&format!(
                     "voice-panel-voix-{}",
                     ouverte.contexte.voice_event
@@ -2280,7 +2252,7 @@ impl SionApp {
         }
 
         if let Modeles::Chargement = self.voice_panel.modeles {
-            body = body.child(self.caption(t("gpui.ui.loading")));
+            body = body.child(self.caption(t("common.loading")));
         } else if let Modeles::Erreur(message) = &self.voice_panel.modeles {
             body = body.child(
                 div()
@@ -2311,8 +2283,8 @@ impl SionApp {
                     )
                 })
                 .collect();
-            // Le champ montre le modèle **sélectionné**, pas le mot « Modèle » :
-            // le libellé fixe est porté par la légende au-dessus.
+            // The field shows the **selected** model, not the word "Model": the
+            // fixed label is carried by the caption above.
             let libelle_modele = modele
                 .as_ref()
                 .map(|modele| {
@@ -2322,22 +2294,22 @@ impl SionApp {
                         modele.size_mb as f64 / 1000.
                     )
                 })
-                .unwrap_or_else(|| t("gpui.ui.loading").to_string());
+                .unwrap_or_else(|| t("common.loading").to_string());
             let choix_modele = self.panel_select(
                     "voice-model",
                     libelle_modele,
                     choix,
-                    // « Higgs Audio v3 — 4.8 Go » tient entier à 280 px : le
-                    // champ ne doit pas troquer la taille contre une ellipse.
+                    // "Higgs Audio v3 — 4.8 Go" fits whole at 280 px: the field
+                    // must not trade the size for an ellipsis.
                     196.,
                     "voice-model",
                     "voice-model-label",
                     cx,
                 );
-            // Sonde du modèle **sélectionné** pour la galerie : la clé porte
-            // l'id, ce qui prouve que la carte cliquée a transmis le bon id
-            // sans lire un texte peint.
-            body = body.child(self.caption(t("tts.model"))).child(
+            // Probe of the **selected** model for the gallery: the key carries
+            // the id, which proves that the clicked card passed the right id
+            // without reading a painted text.
+            body = body.child(self.caption(t("settings.transcribeModel"))).child(
                 div()
                     .relative()
                     .w_full()
@@ -2348,9 +2320,9 @@ impl SionApp {
                         self.voice_panel.modele
                     ))),
             );
-            // Ligne d'état dédiée : le libellé du champ n'a que 110 px, la
-            // mention ne doit jamais y être tronquée ni dépendre de son
-            // ouverture. La sélection d'un non installé reste possible.
+            // Dedicated state line: the label of the field only has 110 px, the
+            // mention must never be truncated there nor depend on its opening.
+            // Selecting a model that is not installed stays possible.
             if let Some(mention) = mention {
                 body = body.child(
                     div()
@@ -2366,9 +2338,9 @@ impl SionApp {
                         .child(self.record_bounds("voice-model-notice")),
                 );
             }
-            // Installation du modèle sélectionné : action pleine largeur,
-            // jamais un lien déguisé. Le pourcentage remplace le libellé
-            // pendant le téléchargement, comme Tauri.
+            // Installation of the selected model: full-width action, never a
+            // disguised link. The percentage replaces the label during the
+            // download.
             if let Some(modele) = modele.as_ref().filter(|modele| !modele.installed) {
                 let pct =
                     progression_installation(
@@ -2407,9 +2379,9 @@ impl SionApp {
             body = body.child(self.caption(t("gpui.ui.manage_models")));
         }
 
-        // Extrait de référence : lecture réelle disponible avant toute
-        // génération, sans dépendre d'un modèle installé ni de l'éditeur de
-        // transcription. Le lecteur n'est ouvert qu'au clic, jamais au montage.
+        // Reference excerpt: real playback available before any generation,
+        // without depending on an installed model nor on the transcription
+        // editor. The player is only opened at the click, never when mounted.
         let reference = &self.voice_panel.reference;
         let player = reference.player.clone();
         let etat_reference = reference.etat();
@@ -2423,10 +2395,10 @@ impl SionApp {
             0.
         };
         let libelle_reference = match etat_reference {
-            "chargement" => t("gpui.ui.loading").to_string(),
-            "erreur" => t("gpui.ui.voice_reference_retry").to_string(),
-            "lecture" => t("gpui.ui.voice_reference_pause").to_string(),
-            "pause" => t("gpui.ui.voice_reference_resume").to_string(),
+            "chargement" => t("common.loading").to_string(),
+            "erreur" => t("common.retry").to_string(),
+            "lecture" => t("chat.pause").to_string(),
+            "pause" => t("transcript.deleteResume").to_string(),
             "termine" => t("gpui.ui.voice_reference_replay").to_string(),
             _ => t("gpui.ui.voice_reference_listen").to_string(),
         };
@@ -2579,9 +2551,8 @@ impl SionApp {
                     .child(self.record_bounds("voice-reference-error")),
             );
         }
-        // « Modifier la transcription » reste collé à l'extrait, avant le
-        // texte à prononcer ; replié par défaut sur une transcription
-        // enregistrée.
+        // "Edit the transcription" stays next to the excerpt, before the text
+        // to say; folded by default on a saved transcription.
         if montrer_controle {
             extrait = extrait.child(
                 self.bare_control(
@@ -2601,10 +2572,10 @@ impl SionApp {
         }
         body = body.child(extrait);
 
-        // Transcription conditionnelle : un extrait déjà enregistré reste
-        // replié (aucun champ ni avertissement ouvert) et part tel quel dans
-        // `tts-generate`. Le champ n'est peint avant le texte que s'il
-        // manquait à l'ouverture ou sur un choix explicite de correction.
+        // Conditional transcription: an excerpt already saved stays folded
+        // (neither an open field nor a warning) and goes as it is to
+        // `tts-generate`. The field is only painted before the text when it was
+        // missing at the opening or on an explicit choice to correct it.
         if montrer_transcription {
             body = body.child(
                 div()
@@ -2659,7 +2630,7 @@ impl SionApp {
                 .child(
                     div()
                         .min_h(px(72.))
-                        // + 4 px internes de la zone `xsmall` = 8 px de texte.
+                        // + 4 px inside the `xsmall` area = 8 px of text.
                         .px(px(4.))
                         .py(px(8.))
                         .rounded(px(10.))
@@ -2678,8 +2649,8 @@ impl SionApp {
                 ),
         );
 
-        // Accès secondaire déplacé dans la carte de l'extrait : il précède
-        // toujours le texte à prononcer.
+        // Secondary access in the card of the excerpt: it always comes before
+        // the text to say.
 
         if let Some(erreur) = &self.voice_panel.erreur {
             body = body.child(
@@ -2706,9 +2677,9 @@ impl SionApp {
         } else {
             t("tts.generate")
         };
-        // Même gabarit qu'« Installer le modèle ». Désactivé (raison de
-        // blocage ou génération en cours), variante calme : ni survol, ni
-        // clic, ni curseur pointeur ; le libellé reste centré.
+        // Same template as "Install the model". Disabled (blocking reason or
+        // generation in progress), calm variant: neither hover, nor click, nor
+        // pointer cursor; the label stays centred.
         let bouton_generation = if raison.is_none() {
             self.voice_full_action(self.filled_control(
                 "voice-generate",
@@ -2731,23 +2702,22 @@ impl SionApp {
                 .child(libelle_generation)
                 .child(self.record_bounds("voice-generate")),
         );
-        // Un seul avertissement : les libellés déjà peints dans le corps
-        // (mention sous le champ, transcription visible, bandeau moteur,
-        // progression, libellé du texte) ne sont pas répétés en pied.
+        // A single warning: the labels already painted in the body (mention
+        // under the field, visible transcription, engine banner, progress,
+        // label of the text) are not repeated in the footer.
         if let Some(raison) = raison_pied(
             raison,
             mention,
             montrer_transcription,
             pret && moteur.is_none(),
             self.voice_panel.progression.is_some(),
-        ) {
-            if pret {
+        )
+            && pret {
                 body = body.child(
                     self.caption(t(raison))
                         .child(self.record_bounds("voice-reason")),
                 );
             }
-        }
 
         if let Some(resultat) = self.voice_panel.resultat.clone() {
             let publication = self.voice_panel.publication.is_some();
@@ -2772,7 +2742,7 @@ impl SionApp {
                                 self.button(
                                     "voice-listen",
                                     t("settings.cuePreview"),
-                                    UiAction::LocalPreview(resultat.chemin.clone()),
+                                    UiAction::LocalPreview(resultat.chemin),
                                     cx,
                                 )
                                 .child(self.record_bounds("voice-listen")),
@@ -2794,14 +2764,14 @@ impl SionApp {
             );
         }
 
-        // `with_scrollbar` rend un `Stateful<Div>` : la signature publique est
-        // `AnyElement`, la conversion est donc explicite.
+        // `with_scrollbar` returns a `Stateful<Div>`: the public signature is
+        // `AnyElement`, so the conversion is explicit.
         self.with_scrollbar("voice-form", ScrollbarAxis::Vertical, body)
             .into_any_element()
     }
 }
 
-/// Traduit les champs purs en objet JSON pour `Action::Native`.
+/// Turns the pure fields into a JSON object for `Action::Native`.
 fn valeur(champs: Vec<(&'static str, Option<String>)>) -> Value {
     Value::Object(
         champs
@@ -2816,9 +2786,9 @@ fn valeur(champs: Vec<(&'static str, Option<String>)>) -> Value {
     )
 }
 
-/// Inventaire autoritaire de `inference_status` : `tts` doit être un tableau
-/// et `tts_engine` doit être présent (chaîne ou `null`). Un `tts_engine: null`
-/// explicite signifie « détection échouée », pas « garder l'ancien chemin ».
+/// Authoritative inventory of `inference_status`: `tts` must be an array and
+/// `tts_engine` must be present (string or `null`). An explicit `tts_engine:
+/// null` means "detection failed", not "keep the old path".
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Inventaire {
     pub modeles: Vec<ModeleVoix>,
@@ -2867,9 +2837,8 @@ fn modeles_depuis(data: &Value) -> Vec<ModeleVoix> {
         .unwrap_or_default()
 }
 
-/// Tests du pont JSON. Ils s'exécuteront avec le module, quand la tranche de
-/// branchement l'aura déclaré ; la section pure ci-dessus est, elle, déjà
-/// vérifiable par `build-scripts/check-gpui-voice-panel.py`.
+/// Tests of the JSON bridge. The pure section above can also be checked by
+/// `build-scripts/check-gpui-voice-panel.py`.
 #[cfg(test)]
 mod tests_modeles_json {
     use super::{inventaire_depuis, modeles_depuis};

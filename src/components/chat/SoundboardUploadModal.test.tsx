@@ -25,7 +25,7 @@ const touchePanneau = vi.fn();
 const dialogue = () => document.querySelector<HTMLElement>('[role="dialog"][aria-modal="true"]')!;
 const bouton = (texte: string) => [...dialogue().querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === texte)!;
 const cliquer = async (texte: string) => { await act(async () => bouton(texte).click()); };
-/** Choisit un fichier son, comme le sélecteur du système. */
+/** Chooses a sound file, like the picker of the system. */
 const choisirFichier = async () => {
   const entree = dialogue().querySelector<HTMLInputElement>('input[type="file"]')!;
   await act(async () => {
@@ -59,7 +59,7 @@ it.each([false, true])("sort la fenêtre du module et garde les actions hors du 
   expect(actions.parentElement).toBe(carte);
   expect(actions.style.flexShrink).toBe("0");
   expect(corps.contains(actions)).toBe(false);
-  expect(actions.contains(bouton(edition ? "soundboard.editBtn" : "soundboard.uploadBtn"))).toBe(true);
+  expect(actions.contains(bouton(edition ? "common.save" : "common.send"))).toBe(true);
 });
 
 it("garde Envoyer accessible après le choix du fichier et le conserve lors du défilement", async () => {
@@ -67,7 +67,7 @@ it("garde Envoyer accessible après le choix du fichier et le conserve lors du d
   await choisirFichier();
   const corps = dialogue().querySelector<HTMLElement>(".sion-board-import-corps")!;
   expect(corps.querySelector("[data-audio-trimmer]")).not.toBeNull();
-  expect(corps.contains(bouton("soundboard.uploadBtn"))).toBe(false);
+  expect(corps.contains(bouton("common.send"))).toBe(false);
   const molette = new WheelEvent("wheel", { deltaY: 300, bubbles: true, cancelable: true });
   await act(async () => {
     corps.scrollTop = 1000;
@@ -79,8 +79,8 @@ it("garde Envoyer accessible après le choix du fichier et le conserve lors du d
   expect(molettePanneau).not.toHaveBeenCalled();
   expect(touchePanneau).not.toHaveBeenCalled();
   expect(fermer).not.toHaveBeenCalled();
-  expect(bouton("soundboard.uploadBtn").disabled).toBe(false);
-  await cliquer("soundboard.uploadBtn");
+  expect(bouton("common.send").disabled).toBe(false);
+  await cliquer("common.send");
   expect(mocks.upload).toHaveBeenCalledWith(expect.objectContaining({ name: "Extrait.ogg" }), "Extrait", "Autre", null, 1);
   expect(envoye).toHaveBeenCalledOnce();
 });

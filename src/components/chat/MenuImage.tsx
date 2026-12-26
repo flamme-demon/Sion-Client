@@ -12,8 +12,7 @@ interface Props {
   onClose: () => void;
 }
 
-/** Menu du clic droit sur une image du fil. Celui de WebKit ne savait que
- *  copier l'adresse interne et échouait à l'enregistrement (2.0 beta 2). */
+/** Menu shown on a picture of the thread: copy and save. */
 export function MenuImage({ url, nom, x, y, onClose }: Props) {
   const { t } = useTranslation();
   const ref = useRef<HTMLDivElement>(null);

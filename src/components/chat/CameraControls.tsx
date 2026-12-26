@@ -25,7 +25,7 @@ export function CameraLifecycle() {
           useCameraStore.setState({ error });
           useAppStore.getState().setFileError(error);
         }
-      } catch { /* Une reconnexion rétablit l'état du moteur. */ }
+      } catch { /* A reconnection restores the state of the engine. */ }
       if (!disposed) timer = setTimeout(poll, useCameraStore.getState().previewing ? 400 : 2000);
     };
     void Promise.all([cameraAvailable(), getVoiceNativeStatus()]).then(([available, status]) => {

@@ -62,7 +62,7 @@ export function CameraStrip() {
     </div>
     {expanded && createPortal(<div className="sion-camera-backdrop" onClick={() => setSelected(null)}>
       <div className="sion-camera-expanded" role="dialog" aria-modal="true" aria-label={expanded.name} onClick={(e) => e.stopPropagation()}>
-        <header><strong>{expanded.name}</strong><div className="sion-camera-expanded-actions">{pipActions(expanded.key, expanded.name)}<button type="button" autoFocus aria-label={t("chat.close")} onClick={() => setSelected(null)}><CloseIcon /></button></div></header>
+        <header><strong>{expanded.name}</strong><div className="sion-camera-expanded-actions">{pipActions(expanded.key, expanded.name)}<button type="button" autoFocus aria-label={t("common.close")} onClick={() => setSelected(null)}><CloseIcon /></button></div></header>
         <div className="sion-camera-expanded-preview">
           <div><CameraStream streamKey={expanded.key} label={expanded.name} /></div>
           {expanded.key === CAMERA_PREVIEW_KEY && <button type="button" className="sion-camera-video-action absolute" aria-haspopup="dialog" onClick={() => { setSelected(null); setEffectsOpen(true); }}><span aria-hidden="true">✦</span>{t("camera.effects.title")}</button>}

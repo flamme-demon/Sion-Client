@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""L7b : flux suspendus sélectionnables et PiP protégé.
+"""Suspended streams that can be selected, and protected PiP.
 
-La fixture `parity-camera-suspended[-en]` injecte neuf flux dans
-`VoiceSnapshot.video_streams` (caméra locale publiée + 2 caméras + 6 partages)
-et deux événements `VideoSuspended` : deux flux n'ont aucune image. Le harnais
-vérifie que l'UI garde le catalogue, la sélection, le focus et la tuile PiP,
-qu'une frame n'est pas redemandée à chaque trame, et que le 9e item reste
-cliquable avec son placeholder. Aucune webcam, aucun compte, aucune session
-LiveKit : la fixture ne simule pas le planificateur de budget moteur.
+The fixture `parity-camera-suspended[-en]` injects nine streams in
+`VoiceSnapshot.video_streams` (published local camera + 2 cameras + 6 shares)
+and two `VideoSuspended` events: two streams have no picture. The harness checks
+that the interface keeps the catalog, the selection, the focus and the PiP tile,
+that a frame is not requested again at each frame, and that the 9th item can
+still be clicked with its placeholder. No webcam, no account, no LiveKit
+session: the fixture does not simulate the budget planner of the engine.
 """
 import importlib.util
 import json
@@ -69,8 +69,9 @@ def exercise(window, process, log, destination):
         return value
 
     def click_focus(key, retries=3):
-        """Clic réel sur l'étiquette de focus, vérifié par l'état, pas par la
-        persistance du probe (un rendu peut purger la clé juste après)."""
+        """Real click on the focus label, checked by the state, not by the
+        persistence of the probe (a render may purge the key right after).
+        """
         name = f"meeting-focus-{key}"
         for attempt in range(retries):
             f.wait(lambda: name in layout(), f"Focus absent : {key}")
@@ -87,7 +88,7 @@ def exercise(window, process, log, destination):
         return f.load("preview-layout.json")
 
     def tap(name, retries=2):
-        """Clic réel, rectangle lu une seule fois (frame partielle possible)."""
+        """Real click, rectangle read once (a partial frame is possible)."""
         for attempt in range(retries):
             f.wait(lambda: name in layout(), f"Contrôle absent : {name}")
             box = f.bounds(name)
@@ -105,15 +106,15 @@ def exercise(window, process, log, destination):
     f.xdo("windowsize", "--sync", window, 980, 720)
     time.sleep(.6)
 
-    # ── Catalogue : neuf flux, dont deux sans pixels ────────────────────
+    # --- Catalog: nine streams, two without pixels ---
     initial = command("status")
     keys = [stream["key"] for stream in initial["catalog"]]
     assert keys == CATALOG, f"Catalogue L7b inattendu : {keys}"
     assert len(initial["videos"]) == 7, (
         f"La fixture doit avoir sept images, pas {len(initial['videos'])}")
     assert set(initial["suspended"]) == set(NO_FRAME), initial["suspended"]
-    # Admission réelle : budget réduit, snapshot dérivé du plan, transport
-    # factice appliqué dans l'ordre unsubscribe -> subscribe.
+    # Real admission: reduced budget, snapshot derived from the plan, fake
+    # transport applied in the order unsubscribe -> subscribe.
     admission = initial["admission"]
     assert admission["budget"] == 148_000_000, admission
     remote = set(CATALOG) - {LOCAL}
@@ -139,9 +140,11 @@ def exercise(window, process, log, destination):
     pushes = view["pushes"]
     f.capture("suspended-initial")
 
-    # ── Carte interne : 9 items, le 9e sans image reste cliquable ───────
-    # L'ouverture passe par le canal de commandes du scénario : le contrôle
-    # de la bande dépend du survol et n'est pas l'objet de cette preuve.
+    # --- Internal card: 9 items, the 9th without a picture can still be clicked
+    # ---
+    #
+    # It is opened through the command channel of the scenario: the control of
+    # the band depends on the hover and is not what is proved here.
     command("open")
     f.wait(lambda: report()["mode"] == "internal", "La carte interne ne s'ouvre pas")
     opened = report()
@@ -165,8 +168,8 @@ def exercise(window, process, log, destination):
            "Le clic sur le 9e item ne le focalise pas")
     ninth = report()
     assert report()["view"]["focus"] == SHARES[-1], report()["view"]
-    # Le clic réel a changé le focus du plan : le 9e flux est réadmis et le
-    # partage qui occupait la dernière place est suspendu.
+    # The real click changed the focus of the plan: the 9th stream is admitted
+    # again and the share that took the last place is suspended.
     assert SHARES[-1] in ninth["receiving"], ninth["receiving"]
     assert SHARES[4] not in ninth["receiving"], ninth["receiving"]
     assert SUSPENDED_CAMERA not in ninth["receiving"], ninth["receiving"]
@@ -183,13 +186,13 @@ def exercise(window, process, log, destination):
     assert SHARES[4] not in ninth["videos"], "Les pixels du flux évincé restent"
     for key in NO_FRAME:
         assert key in report()["selected"], report()["selected"]
-    # Une image tardive d'un flux suspendu est refusée par la garde réelle.
+    # A late picture of a suspended stream is refused by the real guard.
     stale = command("stale", SUSPENDED_CAMERA)
     assert SUSPENDED_CAMERA not in stale["videos"], stale["videos"]
     assert SUSPENDED_CAMERA not in stale["receiving"], stale["receiving"]
     f.capture("suspended-ninth")
 
-    # ── Suspension d'un flux focalisé : pixels partis, sélection intacte ─
+    # --- Suspension of a focused stream: pixels gone, selection intact ---
     click_focus(SHARES[1])
     f.wait(lambda: report()["focus"] == SHARES[1], "Focus du partage impossible")
     before = report()
@@ -206,7 +209,7 @@ def exercise(window, process, log, destination):
         "La suspension a renvoyé une demande de vue")
     f.capture("suspended-focused")
 
-    # ── PiP : la même fenêtre garde la tuile et le focus ────────────────
+    # --- PiP: the same window keeps the tile and the focus ---
     command("system")
     f.wait(lambda: report()["mode"] == "system", "Le PiP système ne s'ouvre pas")
     system = report()
@@ -217,7 +220,8 @@ def exercise(window, process, log, destination):
         t for t in system["pips"][SUSPENDED_CAMERA]["tiles"]
         if t["key"] == SUSPENDED_CAMERA)
     assert suspended_tile["has_frame"] is False and suspended_tile["suspended"] is True, suspended_tile
-    # Le 9e flux, focalisé, a été réadmis : sa tuile PiP a maintenant une image.
+    # The 9th stream, focused, was admitted again: its PiP tile now has a
+    # picture.
     ninth_tile = next(
         t for t in system["pips"][SHARES[-1]]["tiles"] if t["key"] == SHARES[-1])
     assert ninth_tile["has_frame"] is True and ninth_tile["suspended"] is False, ninth_tile
@@ -234,7 +238,7 @@ def exercise(window, process, log, destination):
     pip_png = destination / "suspended-pip.png"
     subprocess.run(["import", "-window", windows[0], str(pip_png)], check=True, timeout=10)
 
-    # ── Retour, panneau partagé : onglets et placeholder ────────────────
+    # --- Return, shared panel: tabs and placeholder ---
     command("internal")
     f.wait(lambda: report()["mode"] == "internal", "Le retour dans Sion échoue")
     command("mosaic-off")
@@ -250,14 +254,14 @@ def exercise(window, process, log, destination):
     tap(f"share-tab-{SHARES[-1]}")
     f.wait(lambda: report()["view"]["focus"] == SHARES[-1],
            "L'onglet suspendu n'est pas devenu la vue ciblée")
-    # Le choix de l'onglet porte le focus au plan : le flux suspendu est
-    # réadmis et ses pixels remplacent le placeholder.
+    # Choosing the tab gives the focus to the plan: the suspended stream is
+    # admitted again and its pixels replace the placeholder.
     f.wait(lambda: SHARES[-1] in report()["receiving"],
            "L'onglet choisi n'a pas été réadmis")
     assert SHARES[-1] in report()["videos"], "Le flux réadmis n'a pas de pixels"
     f.capture("suspended-share")
 
-    # ── « Tous » au clic réel : état explicite posé avant le geste ──────
+    # --- "All" with a real click: explicit state set before the action ---
     command("open")
     command("only", SHARES[0])
     command("pick")
@@ -274,8 +278,8 @@ def exercise(window, process, log, destination):
 
     click_all()
     if report()["selection"] is not None:
-        # Une frame partielle a pu déplacer la ligne : un seul nouvel essai,
-        # borné, avec le rectangle relu.
+        # A partial frame may have moved the line: a single bounded new attempt,
+        # with the rectangle read again.
         click_all()
     f.wait(lambda: report()["selection"] is None, "« Tous » n'a pas rendu le suivi")
     assert report()["view"]["pushes"] == pushes + 1, (
@@ -287,7 +291,7 @@ def exercise(window, process, log, destination):
         "Une frame a renvoyé une demande de vue")
     f.capture("suspended-all")
 
-    # ── Budget normal : neuf caméras dans une seule fenêtre ─────────────
+    # --- Normal budget: nine cameras in a single window ---
     command("nine-cams")
     nine = report()
     assert nine["mode"] == "internal", nine

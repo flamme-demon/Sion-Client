@@ -1,24 +1,24 @@
-//! Barres de défilement : géométrie du pouce et sonde de vérification.
+//! Scrollbars: geometry of the thumb and check probe.
 //!
-//! Le rendu vient de `gpui_component::scroll::Scrollbar` (déjà en dépendance) :
-//! pouce arrondi, effacement après deux secondes, glisser pour défiler. Ce
-//! module ne calcule que ce que la capture doit pouvoir mesurer.
+//! The render comes from `gpui_component::scroll::Scrollbar` (already a
+//! dependency): rounded thumb, fading after two seconds, drag to scroll. This
+//! module only computes what the capture must be able to measure.
 
-/// Rectangle du pouce, dans l'axe défilé : position depuis le haut de la zone
-/// visible et hauteur du pouce.
+/// Rectangle of the thumb, along the scrolled axis: position from the top of
+/// the visible area and height of the thumb.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Pouce {
     pub top: f32,
     pub height: f32,
 }
 
-/// Hauteur minimale du pouce : en dessous, il devient impossible à attraper
-/// dans une très longue liste.
+/// Minimum height of the thumb: below it, it becomes impossible to grab in a
+/// very long list.
 const MIN: f32 = 28.;
 
-/// Calcule le pouce d'une zone qui contient `total` pixels pour `visible`
-/// pixels affichés, décalée de `offset`. Renvoie `None` quand tout tient : une
-/// zone sans défilement ne doit pas montrer de barre.
+/// Computes the thumb of an area that contains `total` pixels for `visible`
+/// displayed ones, shifted by `offset`. Returns `None` when everything fits: an
+/// area without a scroll must not show a bar.
 pub(super) fn pouce(total: f32, visible: f32, offset: f32) -> Option<Pouce> {
     if visible <= 0. || total <= visible + 0.5 {
         return None;
@@ -45,7 +45,7 @@ mod tests {
 
     #[test]
     fn the_thumb_is_proportional_and_stays_on_screen() {
-        // Contenu deux fois plus haut que la zone : pouce de la moitié.
+        // Content twice as high as the area: thumb of half of it.
         let haut = pouce(800., 400., 0.).unwrap();
         assert_eq!(
             haut,
@@ -54,21 +54,21 @@ mod tests {
                 height: 200.
             }
         );
-        // En bas de course, le pouce touche le bas de la zone.
+        // At the end of its travel, the thumb touches the bottom of the area.
         let bas = pouce(800., 400., 400.).unwrap();
         assert_eq!(bas.height, 200.);
         assert_eq!(bas.top, 200.);
-        // À mi-course, il est au milieu.
+        // Halfway, it is in the middle.
         let milieu = pouce(800., 400., 200.).unwrap();
         assert_eq!(milieu.top, 100.);
     }
 
     #[test]
     fn a_huge_list_keeps_a_grabbable_thumb() {
-        // 10 000 px de contenu : proportionnel donnerait 16 px, on garde 28.
+        // 10,000 px of content: the proportion would give 16 px, 28 is kept.
         let petit = pouce(10_000., 400., 0.).unwrap();
         assert_eq!(petit.height, 28.);
-        // Le pouce reste dans la zone même à la fin.
+        // The thumb stays in the area even at the end.
         let fin = pouce(10_000., 400., 9_600.).unwrap();
         assert_eq!(fin.top, 372.);
         assert_eq!(fin.top + fin.height, 400.);

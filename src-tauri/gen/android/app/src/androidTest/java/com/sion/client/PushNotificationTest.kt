@@ -10,8 +10,10 @@ import org.junit.Assert.assertFalse
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/** Avis synthétiques locaux : aucun message n'est envoyé au serveur ou à
- * un autre membre. L'activité doit être fermée avant le lancement. */
+/**
+ * Local synthetic notices: no message is sent to the server or to anyone. The
+ * activity must be closed before the run.
+ */
 @RunWith(AndroidJUnit4::class)
 class PushNotificationTest {
     @Test
@@ -26,8 +28,8 @@ class PushNotificationTest {
         prefs.edit().putString("notification_mode", "mentions").commit()
 
         try {
-            // Le premier avis reproduit les métadonnées absentes du mobile ;
-            // le deuxième vérifie le MP reconnu ; le dernier reste filtré.
+            // The first notice has no metadata; the second is a known direct
+            // message; the last one stays filtered.
             for (mp in listOf(null, "true", "false")) {
                 val suffixe = System.nanoTime().toString()
                 val salon = "!test-push-local-$suffixe:sion.invalid"
@@ -52,7 +54,7 @@ class PushNotificationTest {
                 }
             }
         } finally {
-            // Un avis de test ne doit pas déplacer le curseur des vrais push.
+            // A test notice must not move the cursor of the real pushes.
             prefs.edit().putString("notification_mode", avantMode)
                 .putString("last_push_id", avantRepere).commit()
         }

@@ -9,12 +9,12 @@ vi.mock("./soundboardService", () => ({ decodeNativeSoundboardPcm: (...args: unk
 vi.mock("./nativeAudioPlayback", () => ({ playNativePcm: mocks.play, tonePcm: () => "AAABAA==" }));
 import {
   previewCue, resetVoiceCues, onParticipantJoined, onParticipantLeft, remplacerLecturePourTests,
-  noteConnectionLost, noteRaisonDepart, primeActionCues, playMuteCue, playUnmuteCue, playJoinCue,
+  noteConnectionLost, noteRaisonDepart, primeActionCues, playMuteCue, playUnmuteCue,
   viderSonsDecodesPourTests,
 } from "./voiceChannelSounds";
 type Decode = { pcmB64: string; durationMs: number };
 const DECODE: Decode = { pcmB64: "AAAA", durationMs: 1 };
-/** Décodage du son embarqué tenu en attente : `resolve` le termine. */
+/** Decoding of the embedded sound kept waiting: `resolve` ends it. */
 function decodageEnAttente(): (decode: Decode) => void {
   let resolve!: (decode: Decode) => void;
   mocks.bundled.mockReturnValueOnce(new Promise<Decode>((done) => { resolve = done; }));
@@ -51,7 +51,7 @@ describe("cues exclusivement natifs", () => {
     expect(mocks.play).not.toHaveBeenCalled();
     const decodes = mocks.bundled.mock.calls.length;
     expect(decodes).toBe(10);
-    playJoinCue();
+    previewCue("join");
     await vi.waitFor(() => expect(mocks.play).toHaveBeenCalledOnce());
     expect(mocks.bundled).toHaveBeenCalledTimes(decodes);
   });
@@ -64,7 +64,7 @@ describe("cues exclusivement natifs", () => {
   });
   it("garde les arrivées choisies audibles en sourdine via Rust", async () => {
     appState.isDeafened = true;
-    playJoinCue();
+    previewCue("join");
     await vi.waitFor(() => expect(mocks.play).toHaveBeenCalledOnce());
     expect(mocks.play.mock.calls[0][1].allowDeafened).toBe(true);
     expect(Audio).not.toHaveBeenCalled();
@@ -72,7 +72,7 @@ describe("cues exclusivement natifs", () => {
   it("respecte la coupure des sons en sourdine", async () => {
     appState.isDeafened = true;
     settingsState.muteSoundsWhenDeafened = true;
-    playJoinCue();
+    previewCue("join");
     await Promise.resolve();
     expect(mocks.play).not.toHaveBeenCalled();
     expect(mocks.bundled).not.toHaveBeenCalled();
@@ -176,9 +176,9 @@ describe("sons d'arrivée et de départ d'un pair", () => {
     expect(joues).toEqual(["join"]);
     vi.advanceTimersByTime(12_000);
     onParticipantLeft(tel); // 13:25:29 reconnexion : parti…
-    onParticipantJoined(tel); // …et revenu dans la seconde : rien
+    onParticipantJoined(tel); // …and back within the second: nothing
     vi.advanceTimersByTime(2_000);
-    onParticipantLeft(tel); // 13:25:31 : vrai départ
+    onParticipantLeft(tel); // real departure
     vi.advanceTimersByTime(2_000);
     expect(joues).toEqual(["join", "leave"]);
     vi.advanceTimersByTime(18_000);
@@ -187,16 +187,16 @@ describe("sons d'arrivée et de départ d'un pair", () => {
   });
 
   it("la raison du serveur prime sur la qualité : raccrocher sonne « départ »", () => {
-    // Téléphone de flamme, 01/10 : qualité passée à « perdue » au retrait de
-    // sa piste, puis départ volontaire (ClientInitiated).
+    // Quality turned to "lost" when the track is removed, then voluntary
+    // departure (ClientInitiated).
     const tel = "@flamme:hs:TEL";
     noteConnectionLost(tel, true);
     noteRaisonDepart(tel, false);
     onParticipantLeft(tel);
-    // Vraie perte (ConnectionTimeout), même sans qualité « perdue » vue avant.
+    // Real loss (ConnectionTimeout), even without a "lost" quality seen before.
     noteRaisonDepart("@b:hs:X", true);
     onParticipantLeft("@b:hs:X");
-    // Raison qui ne tranche pas : la qualité reste le repli.
+    // Reason that does not decide: the quality stays the fallback.
     noteConnectionLost("@c:hs:Y", true);
     noteRaisonDepart("@c:hs:Y", null);
     onParticipantLeft("@c:hs:Y");
@@ -207,13 +207,13 @@ describe("sons d'arrivée et de départ d'un pair", () => {
   it("filtre toujours un départ annoncé deux fois, et un retour annoncé deux fois", () => {
     const pair = "@narkow:hs:PC";
     onParticipantLeft(pair);
-    onParticipantLeft(pair); // même départ, annoncé en double
+    onParticipantLeft(pair); // same departure, announced twice
     vi.advanceTimersByTime(2_000);
     expect(joues).toEqual(["leave"]);
     onParticipantLeft("@b:hs:X");
     vi.advanceTimersByTime(500);
     onParticipantJoined("@b:hs:X"); // clignotement : silence
-    onParticipantJoined("@b:hs:X"); // même retour, annoncé en double : silence
+    onParticipantJoined("@b:hs:X"); // same return, announced twice: silence
     vi.advanceTimersByTime(2_000);
     expect(joues).toEqual(["leave"]);
   });

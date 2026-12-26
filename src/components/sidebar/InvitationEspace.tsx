@@ -37,8 +37,8 @@ export function InvitationEspace({ membres, visible, disabled, onInvite, onInvit
   const exclu = (id: string) => id === moi || membres.some((m) => m.userId === id) || invites.includes(id);
   const reponse = annuaire?.terme === terme ? annuaire : undefined;
   const utilisateurs = reponse?.resultat?.utilisateurs.filter((u) => !exclu(u.userId)) ?? [];
-  // Un identifiant complet reste utilisable pour inviter une autre équipe,
-  // même si son profil n'est pas encore connu de l'annuaire local.
+  // A full identifier can still be used to invite another team, even when its
+  // profile is not known to the local directory yet.
   if (/^@[^\s:]+:[^\s]+$/.test(terme) && !exclu(terme) && !utilisateurs.some((u) => u.userId === terme)) {
     utilisateurs.push({ userId: terme, displayName: terme.slice(1).split(":")[0], avatarUrl: null });
   }

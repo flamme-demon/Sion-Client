@@ -10,10 +10,8 @@ import { useMatrixStore } from "../../stores/useMatrixStore";
 
 const services = vi.hoisted(() => ({ deleteSound: vi.fn(), playSoundLocal: vi.fn(), invalidateSoundCache: vi.fn(), canSendMessage: vi.fn() }));
 
-vi.mock("../../i18n", () => ({ default: { t: (key: string) => key, changeLanguage: vi.fn() } }));
-vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string, options?: { defaultValue?: string; count?: number; label?: string }) => options?.defaultValue?.replace("{{count}}", String(options.count)) ?? (options?.label ? `${key} ${options.label}` : key) }) }));
-vi.mock("../../services/moteur", () => ({ moteurRust: () => false }));
-vi.mock("../../services/matrixService", () => ({ canSendMessage: services.canSendMessage, getMatrixClient: () => null, getMemberPowerLevel: () => 100, getRoomMembers: () => [] }));
+vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string, options?: { label?: string }) => options?.label ? `${key} ${options.label}` : key }) }));
+vi.mock("../../services/matrixService", () => ({ canSendMessage: services.canSendMessage, getMemberPowerLevel: () => 100, getRoomMembers: () => [] }));
 vi.mock("./SoundboardUploadModal", () => ({ SoundboardUploadModal: () => null }));
 vi.mock("../../services/soundboardService", () => ({
   getSoundboardRoomId: async () => "!sons",
@@ -78,7 +76,7 @@ it("migre la vue Favoris vers Top et nettoie le stockage sans perdre les compteu
 });
 it("conserve le volume en pied et les commandes de lecture", async () => {
   await vue.render(<SoundboardPanel />);
-  expect(vue.container.querySelector(".soundboard-panel")?.lastElementChild?.querySelector('[aria-label="soundboard.volume"]')).not.toBeNull();
+  expect(vue.container.querySelector(".soundboard-panel")?.lastElementChild?.querySelector('[aria-label="common.volume"]')).not.toBeNull();
   await vue.click(".sound-card");
   expect(services.playSoundLocal).toHaveBeenCalledWith("mxc://s/1", undefined);
 });
@@ -99,9 +97,9 @@ it("le panneau réel ne double pas la fermeture et publie son total", async () =
   useLayoutStore.getState().ouvrirPanneau("soundboard");
   await vue.render(<PanneauLateral />);
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
-  expect(vue.container.querySelectorAll('[aria-label="chat.close"]')).toHaveLength(1);
+  expect(vue.container.querySelectorAll('[aria-label="common.close"]')).toHaveLength(1);
   expect(vue.container.querySelectorAll('[title="soundboard.close"]')).toHaveLength(0);
-  expect(vue.container.querySelector(".sion-panneau-entete")?.textContent).toContain("2 sons");
+  expect(vue.container.querySelector(".sion-panneau-entete")?.textContent).toContain("soundboard.soundCount");
 });
 it("confirme la suppression dans Sion, sans dialogue système ni lecture du son", async () => {
   const native = vi.spyOn(window, "confirm").mockReturnValue(true);

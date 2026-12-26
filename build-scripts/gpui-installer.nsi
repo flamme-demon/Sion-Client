@@ -1,23 +1,24 @@
-; Installeur Windows de Sion Client 3.0 (client GPUI). Construit par
-; package-gpui-installer.sh, qui fournit VERSION, VERSION_NUM, OUTFILE, ICON et
-; les listes générées INSTALL_LIST / UNINSTALL_LIST (fichiers, un par un).
+; Windows installer of Sion Client 3.0 (GPUI client). Built by
+; package-gpui-installer.sh, which provides VERSION, VERSION_NUM, OUTFILE, ICON
+; and the generated INSTALL_LIST / UNINSTALL_LIST (files, one by one).
 ;
-; Installation par utilisateur, sans droits administrateur, dans
-; %LOCALAPPDATA%\Programs\Sion Client. Les données (%APPDATA%\sion\sion-gpui)
-; ne sont jamais touchées, désinstallation comprise.
+; Installed per user, without administrator rights, in
+; %LOCALAPPDATA%\Programs\Sion Client. The data (%APPDATA%\sion\sion-gpui) is
+; never touched, even when uninstalling.
 ;
-; Sion Client 2.0 (Tauri) est désinstallé avant la copie, ses données
-; gardées : le client 3.0 reprend sa session au premier lancement
-; (tauri_import). Installé pour l'utilisateur, en silence ; pour tous, avec
-; l'élévation que Windows demande à l'utilisateur.
+; Sion Client 2.0 (Tauri) is uninstalled before the copy, its data kept: the 3.0
+; client takes its session over at the first launch (tauri_import). When it was
+; installed for the user, silently; for everyone, with the elevation that
+; Windows asks the user for.
 ;
-; Mise à jour depuis le client (sion-gpui/src/updater.rs) :
-;   Sion.Client_<version>_x64-setup.exe /S /PID=<pid du client>
-; attend la fin de ce processus, réinstalle au même endroit puis relance Sion.
+; Update from the client (sion-gpui/src/updater.rs):
+;   Sion.Client_<version>_x64-setup.exe /S /PID=<pid of the client>
+; waits for the end of this process, installs in the same place then starts Sion
+; again.
 ;
-; Mise à jour depuis le client 2.0 (tauri-plugin-updater, mode « passive ») :
+; Update from the 2.0 client (tauri-plugin-updater, "passive" mode):
 ;   … /P /UPDATE /R /ARGS
-; /P : progression affichée, sans page de fin ; /R : relancer Sion à la fin.
+; /P: progress displayed, without a final page; /R: start Sion again at the end.
 
 Unicode true
 ManifestDPIAware true
@@ -31,15 +32,15 @@ SetCompressorDictSize 64
 
 !define PRODUCT "Sion Client"
 !define EXE "sion-gpui.exe"
-; Clés distinctes de celles du client 2.0 (« …\Uninstall\Sion Client »,
-; « Software\sion\Sion Client ») : son désinstalleur ne touche pas aux nôtres.
+; Keys distinct from those of the 2.0 client ("…\Uninstall\Sion Client",
+; "Software\sion\Sion Client"): its uninstaller does not touch these.
 !define APP_KEY "Software\Sion Client 2"
 !define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\SionClient"
 !define UNINSTALL_ROOT "Software\Microsoft\Windows\CurrentVersion\Uninstall"
-; Liens d'invitation (sion-gpui/src/deep_links.rs) : « sion: » appartient à
-; Sion ; pour « matrix: », Sion se déclare parmi les choix possibles
-; (Paramètres › Applications par défaut) et ne prend le schéma que si aucune
-; autre application (Element, Beeper…) ne l'a déjà.
+; Invitation links (sion-gpui/src/deep_links.rs): "sion:" belongs to Sion; for
+; "matrix:", Sion declares itself among the possible choices (Settings › Default
+; apps) and only takes the scheme when no other application (Element, Beeper…)
+; already has it.
 !define CAPABILITIES "${APP_KEY}\Capabilities"
 !define MATRIX_PROGID "SionClient.matrix"
 
@@ -80,6 +81,10 @@ LangString StillRunning ${LANG_FRENCH} "${PRODUCT} est ouvert. Fermez-le puis cl
 LangString StillRunning ${LANG_ENGLISH} "${PRODUCT} is running. Close it, then click Retry."
 LangString MachineWide ${LANG_FRENCH} "Sion Client 2.0 est installé pour tous les utilisateurs de ce PC. Windows va demander l'autorisation de le désinstaller ; ses données et la session sont gardées."
 LangString MachineWide ${LANG_ENGLISH} "Sion Client 2.0 is installed for all users of this PC. Windows will ask for permission to uninstall it; its data and session are kept."
+LangString Removing ${LANG_FRENCH} "Désinstallation de l'ancienne version : $R3"
+LangString Removing ${LANG_ENGLISH} "Uninstalling the previous version: $R3"
+LangString RemovingAll ${LANG_FRENCH} "Désinstallation de Sion Client 2.0 (tous les utilisateurs)"
+LangString RemovingAll ${LANG_ENGLISH} "Uninstalling Sion Client 2.0 (all users)"
 
 Var UpdatePid
 Var Passive
@@ -91,8 +96,8 @@ Function SkipFinishWhenPassive
   ${EndIf}
 FunctionEnd
 
-; Le client ouvert verrouille son exécutable : on attend qu'il soit libre.
-; En silencieux (mise à jour), quelques secondes de patience puis abandon.
+; An open client locks its executable: wait until it is free. In silent mode
+; (update), wait for a few seconds then give up.
 !macro EnsureClosed un
 Function ${un}EnsureClosed
   ${IfNot} ${FileExists} "$INSTDIR\${EXE}"
@@ -123,15 +128,15 @@ FunctionEnd
 !insertmacro EnsureClosed ""
 !insertmacro EnsureClosed "un."
 
-; Désinstalle en silence une installation par utilisateur repérée par sa clé
-; de désinstallation : le désinstalleur tourne sur place (_?=) pour qu'ExecWait
-; l'attende vraiment, puis on retire ce qu'il ne peut effacer de lui-même.
-; Les désinstalleurs NSIS ne suppriment les données qu'à la demande explicite
-; (case de la page de confirmation, jamais affichée en silencieux).
+; Silently uninstalls a per-user installation found through its uninstall key:
+; the uninstaller runs in place (_?=) so that ExecWait really waits for it, then
+; what it cannot delete by itself is removed. The NSIS uninstallers only delete
+; the data on an explicit request (box of the confirmation page, never displayed
+; in silent mode).
 !macro RemovePrevious KEY
   ReadRegStr $R2 HKCU "${UNINSTALL_ROOT}\${KEY}" "UninstallString"
   ${If} $R2 != ""
-    ; La valeur est entre guillemets : « "C:\…\uninstall.exe" ».
+    ; The value is between quotes: "C:\…\uninstall.exe".
     StrCpy $R3 $R2 1
     ${If} $R3 == '"'
       StrCpy $R2 $R2 "" 1
@@ -139,7 +144,7 @@ FunctionEnd
     ${EndIf}
     ${GetParent} $R2 $R3
     ${If} ${FileExists} $R2
-      DetailPrint "Désinstallation de ${KEY} ($R3)"
+      DetailPrint "$(Removing)"
       ExecWait '"$R2" /S _?=$R3'
       Delete $R2
       RMDir $R3
@@ -150,15 +155,15 @@ FunctionEnd
 
 Function RemovePrevious
   !insertmacro RemovePrevious "Sion Client"
-  ; Première publication de la 2.1.0-beta.1, sous le nom « Sion GPUI ».
+  ; First publication of 2.1.0-beta.1, under the name "Sion GPUI".
   !insertmacro RemovePrevious "SionGPUI"
-  ; Une mise à jour automatique ne demande jamais d'élévation.
+  ; An automatic update never asks for an elevation.
   ${If} $UpdatePid != ""
     Return
   ${EndIf}
-  ; 2.0 installée pour tous : c'est le choix par défaut de son installeur
-  ; (MultiUser, niveau « Highest ») pour un administrateur. Son désinstalleur
-  ; demande l'élévation à Windows ; refusée, la 2.0 reste en place.
+  ; 2.0 installed for everyone: this is the default choice of its installer
+  ; (MultiUser, "Highest" level) for an administrator. Its uninstaller asks
+  ; Windows for the elevation; when refused, 2.0 stays in place.
   SetRegView 64
   ReadRegStr $R2 HKLM "${UNINSTALL_ROOT}\Sion Client" "UninstallString"
   SetRegView lastused
@@ -169,7 +174,7 @@ Function RemovePrevious
       StrCpy $R2 $R2 "" 1
       StrCpy $R2 $R2 -1
     ${EndIf}
-    DetailPrint "Désinstallation de Sion Client 2.0 (tous les utilisateurs)"
+    DetailPrint "$(RemovingAll)"
     ExecShellWait "runas" "$R2" "/S"
     machine_done:
   ${EndIf}
@@ -182,7 +187,7 @@ Function .onInit
   ${If} ${Errors}
     StrCpy $UpdatePid ""
   ${EndIf}
-  ; « /P » et « /R » seuls : « /PID=… » commence aussi par « /P ».
+  ; "/P" and "/R" alone: "/PID=…" also starts with "/P".
   ClearErrors
   ${GetOptions} $R0 "/P" $R1
   ${IfNot} ${Errors}
@@ -196,7 +201,7 @@ Function .onInit
     StrCpy $Relaunch 1
   ${EndIf}
   ${If} $UpdatePid != ""
-    ; SYNCHRONIZE (0x00100000) : attendre la fin du client qui nous a lancé.
+    ; SYNCHRONIZE (0x00100000): wait for the end of the client that started this.
     System::Call 'kernel32::OpenProcess(i 0x00100000, i 0, i $UpdatePid) p.r1'
     ${If} $1 != 0
       System::Call 'kernel32::WaitForSingleObject(p r1, i 60000) i'
@@ -211,8 +216,8 @@ Section "Install"
   ${EndIf}
   Call EnsureClosed
   Call RemovePrevious
-  ; Le module vidéo et les DLL changent d'une version à l'autre : le dossier
-  ; est repris à neuf plutôt que de garder d'anciens fichiers.
+  ; The video module and the DLLs change from one version to the next: the
+  ; folder is made anew rather than keeping old files.
   RMDir /r "$INSTDIR\sion-gpui-libs"
   !include "${INSTALL_LIST}"
   SetOutPath "$INSTDIR"
@@ -220,7 +225,7 @@ Section "Install"
   WriteUninstaller "$INSTDIR\uninstall.exe"
 
   CreateShortcut "$SMPROGRAMS\${PRODUCT}.lnk" "$INSTDIR\${EXE}" "" "$INSTDIR\sion-gpui.ico" 0
-  ; Mise à jour : ne pas recréer un raccourci que l'utilisateur a retiré.
+  ; Update: do not create again a shortcut that the user removed.
   ${If} $UpdatePid == ""
     CreateShortcut "$DESKTOP\${PRODUCT}.lnk" "$INSTDIR\${EXE}" "" "$INSTDIR\sion-gpui.ico" 0
   ${EndIf}
@@ -262,13 +267,13 @@ Section "Uninstall"
   Call un.EnsureClosed
   Delete "$SMPROGRAMS\${PRODUCT}.lnk"
   Delete "$DESKTOP\${PRODUCT}.lnk"
-  ; Seulement les fichiers posés par l'installeur : jamais un RMDir /r sur
-  ; un dossier qui pourrait contenir autre chose.
+  ; Only the files put by the installer: never an RMDir /r on a folder that may
+  ; contain something else.
   !include "${UNINSTALL_LIST}"
   Delete "$INSTDIR\sion-gpui.ico"
   Delete "$INSTDIR\uninstall.exe"
   RMDir "$INSTDIR"
-  ; « matrix: » n'est retiré que s'il mène encore à ce Sion.
+  ; "matrix:" is only removed when it still leads to this Sion.
   ReadRegStr $0 HKCU "Software\Classes\matrix\shell\open\command" ""
   ${If} $0 == '"$INSTDIR\${EXE}" "%1"'
     DeleteRegKey HKCU "Software\Classes\matrix"

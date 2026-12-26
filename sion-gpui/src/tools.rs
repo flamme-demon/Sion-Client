@@ -1,6 +1,7 @@
 //! Explicit native executable overrides. `yt-dlp` is the only external tool
 //! the client runs: media decoding, encoding and camera capture live in the
 //! built-in `sion-video` module, never in a user-supplied program.
+use crate::sync_ext::LockExt;
 use crate::config::Preferences;
 use std::sync::{OnceLock, RwLock};
 
@@ -60,12 +61,11 @@ pub fn resolve(tool: &str) -> String {
         .unwrap_or_else(|| tool.into())
 }
 
-/// Cherche l'outil sur le disque, indépendamment du PATH hérité.
+/// Looks for the tool on the disk, independently of the inherited PATH.
 ///
-/// Un client lancé par un bureau peut recevoir un PATH qui omet
-/// `~/.local/bin` : `yt-dlp`, présent dans `/usr/bin`, fonctionnerait alors
-/// pour l'analyse, tandis qu'une copie installée par l'utilisateur serait
-/// introuvable et ferait échouer l'import sur un `os error 2` sec.
+/// A client started by a desktop may receive a PATH that omits `~/.local/bin`:
+/// a copy installed there by the user would not be found and the import would
+/// fail on a bare `os error 2`.
 fn locate(tool: &str) -> Option<String> {
     let name = if cfg!(windows) {
         format!("{tool}.exe")
@@ -103,18 +103,18 @@ pub async fn latest_ytdlp() -> anyhow::Result<serde_json::Value> {
     Ok(response.json().await?)
 }
 
-/// yt-dlp utilisé plus ancien que la dernière version publiée.
+/// yt-dlp in use older than the last published version.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct YtdlpUpdate {
     pub installed: String,
     pub latest: String,
 }
 
-/// `Some` quand le yt-dlp utilisé est en retard sur la dernière version :
-/// l'installer dans le profil (`install_ytdlp`) le remplace, puisque la copie
-/// gérée passe avant celle du système. Rien quand un chemin personnalisé est
-/// réglé (Sion n'utiliserait pas la copie installée), quand la version est
-/// illisible ou quand GitHub ne répond pas.
+/// `Some` when the yt-dlp in use is behind the latest version: installing it in
+/// the profile (`install_ytdlp`) replaces it, since the managed copy comes
+/// before that of the system. Nothing when a custom path is set (Sion would not
+/// use the installed copy), when the version is unreadable or when GitHub does
+/// not answer.
 pub async fn ytdlp_update() -> Option<YtdlpUpdate> {
     let explicit = !paths().read().unwrap_or_else(|e| e.into_inner())[0]
         .trim()
@@ -142,8 +142,8 @@ pub async fn ytdlp_update() -> Option<YtdlpUpdate> {
     (version_key(&installed) < version_key(&latest)).then_some(YtdlpUpdate { installed, latest })
 }
 
-/// Dernière version publiée, mémorisée une heure : l'API GitHub sans jeton
-/// est limitée à 60 requêtes par heure.
+/// Last published version, remembered for an hour: the GitHub API without a
+/// token is limited to 60 requests per hour.
 async fn latest_ytdlp_tag() -> Option<String> {
     static LATEST: std::sync::Mutex<Option<(std::time::Instant, String)>> =
         std::sync::Mutex::new(None);
@@ -152,24 +152,23 @@ async fn latest_ytdlp_tag() -> Option<String> {
         if let Ok(tag) = std::env::var("SION_GPUI_TEST_YTDLP_LATEST") {
             return Some(tag);
         }
-        // Essais hors ligne : jamais d'appel réseau sous un yt-dlp factice.
+        // Offline tests: never a network call under a fake yt-dlp.
         if std::env::vars_os().any(|(name, _)| {
             name.to_string_lossy().starts_with("SION_GPUI_TEST_YTDLP")
         }) {
             return None;
         }
     }
-    if let Some((at, tag)) = LATEST.lock().unwrap_or_else(|e| e.into_inner()).clone() {
-        if at.elapsed() < std::time::Duration::from_secs(3600) {
+    if let Some((at, tag)) = LATEST.lock_or_recover().clone()
+        && at.elapsed() < std::time::Duration::from_secs(3600) {
             return Some(tag);
         }
-    }
     let tag = latest_ytdlp().await.ok()?["tag_name"].as_str()?.to_owned();
-    *LATEST.lock().unwrap_or_else(|e| e.into_inner()) = Some((std::time::Instant::now(), tag.clone()));
+    *LATEST.lock_or_recover() = Some((std::time::Instant::now(), tag.clone()));
     Some(tag)
 }
 
-/// « 2026.11.23 » ou « 2026.11.23.1 » en nombres comparables.
+/// "2026.11.23" or "2026.11.23.1" as comparable numbers.
 fn version_key(version: &str) -> Vec<u64> {
     version
         .split(|c: char| !c.is_ascii_digit())
@@ -264,7 +263,7 @@ async fn install_download(
     let expected_version = version.to_owned();
     tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
         let output = sion_inference::decode_media(
-            &mut crate::hidden_command(&candidate).arg("--version"),
+            crate::hidden_command(&candidate).arg("--version"),
             std::time::Duration::from_secs(5),
             32 * 1024,
         )
@@ -296,7 +295,7 @@ pub async fn status() -> anyhow::Result<serde_json::Value> {
         let tool="yt-dlp";
         let output=sion_inference::decode_media(crate::hidden_command(tool).arg("--version"),std::time::Duration::from_secs(3),32*1024).map_err(anyhow::Error::msg);
         let version=output.ok().filter(|o|o.status.success()).and_then(|o|String::from_utf8(o.stdout).ok()).and_then(|s|s.lines().next().map(|line|line.chars().take(160).collect::<String>()));
-        // D'où vient l'exécutable utilisé, dans l'ordre de `resolve`.
+        // Where the executable in use comes from, in the order of `resolve`.
         let explicit=!paths().read().unwrap_or_else(|e|e.into_inner())[0].trim().is_empty();
         let source=if explicit {"custom"} else if managed().is_some_and(|p|p.is_file()) {"managed"} else if locate(tool).is_some() {"system"} else {"missing"};
         result.insert(tool.into(),serde_json::json!({"path":resolve(tool),"available":version.is_some(),"version":version,"source":source}));
@@ -304,9 +303,9 @@ pub async fn status() -> anyhow::Result<serde_json::Value> {
     }).await.map_err(Into::into)
 }
 
-/// État de yt-dlp pour Réglages › Avancé : exécutable utilisé, sa source, sa
-/// version et la dernière publiée (mémorisée une heure, 4 s d'attente au
-/// plus), pour dire d'un coup d'œil s'il est installé et à jour.
+/// State of yt-dlp for the settings: executable in use, its source, its version
+/// and the last published one (remembered for an hour, 4 s of waiting at most),
+/// to see at a glance whether it is installed and up to date.
 pub async fn settings_status() -> anyhow::Result<serde_json::Value> {
     let latest = async {
         tokio::time::timeout(std::time::Duration::from_secs(4), latest_ytdlp_tag())
@@ -424,8 +423,9 @@ mod tests {
         let previous_paths = paths().read().unwrap().clone();
         configure_directory(directory.path());
         set("yt-dlp", String::new());
-        // Sans réglage ni binaire géré, la résolution cherche sur le disque :
-        // elle renvoie un chemin absolu quand l'outil existe, sinon son nom.
+        // Without a setting nor a managed binary, the resolution looks on the
+        // disk: it returns an absolute path when the tool exists, otherwise its
+        // name.
         let found = resolve("yt-dlp");
         assert!(found.ends_with("yt-dlp"), "{found}");
         assert!(std::path::Path::new(&found).is_file() || found == "yt-dlp");

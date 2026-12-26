@@ -1,46 +1,45 @@
-//! Où ranger les secrets (jetons d'accès, phrase de passe des magasins).
+//! Where secrets are kept (access tokens, passphrase of the stores).
 //!
-//! Fourni par l'application : sous Linux, Windows et macOS, le coffre du
-//! système (`keyring`) ; sous Android, aucun — la session garde alors ses
-//! secrets dans son fichier, comme la session JS historique.
+//! Provided by the application: the system keyring on Linux, Windows and macOS
+//! (`keyring`); none on Android, where the session keeps its secrets in its own
+//! file.
 use std::sync::Mutex;
 
 pub trait Coffre: Send + Sync {
-    /// Le secret rangé, s'il y en a un.
+    /// The stored secret, if any.
     fn lire(&self) -> Option<String>;
-    /// Comme `lire`, mais distingue un secret ABSENT (`Ok(None)` : la session
-    /// est vraiment perdue) d'un coffre INDISPONIBLE (`Err` : portefeuille
-    /// verrouillé, service pas encore démarré…) — où il ne faut surtout rien
-    /// effacer. Par défaut, un coffre est toujours disponible.
+    /// Like `lire`, but tells a MISSING secret (`Ok(None)`: the session is
+    /// really lost) from an UNAVAILABLE keyring (`Err`: locked wallet, service
+    /// not started yet…), where nothing may be erased. By default a keyring is
+    /// always available.
     fn lire_verifie(&self) -> Result<Option<String>, String> {
         Ok(self.lire())
     }
-    /// Range le secret et renvoie `true` **seulement si une relecture le
-    /// confirme** : un faux coffre qui « réussit » sans rien garder ferait
-    /// perdre la session au redémarrage suivant (vécu avec `keyring`, voir
-    /// `secure_session_set_verified` dans `lib.rs`).
+    /// Stores the secret and returns `true` **only when reading it again
+    /// confirms it**: a fake keyring that "succeeds" without keeping anything
+    /// would lose the session at the next start.
     fn ecrire(&self, secret: &str) -> bool;
     fn effacer(&self);
 }
 
-/// Coffre en mémoire : tests, et plateformes sans coffre si on accepte de
-/// perdre la session à chaque lancement.
+/// Keyring in memory: tests, and platforms without one when losing the session
+/// at each start is acceptable.
 #[derive(Default)]
 pub struct CoffreMemoire {
     secret: Mutex<Option<String>>,
-    /// Simule un coffre qui refuse d'écrire (Android, keyring absent).
+    /// Simulates a keyring that refuses to write (Android, no keyring).
     pub refuse: bool,
-    /// Simule un coffre indisponible à la lecture (portefeuille verrouillé).
+    /// Simulates a keyring that cannot be read (locked wallet).
     pub indisponible: bool,
 }
 
 impl CoffreMemoire {
-    /// Un coffre qui refuse toute écriture (Android, keyring absent).
+    /// A keyring that refuses any write (Android, no keyring).
     pub fn refusant() -> Self {
         Self { refuse: true, ..Default::default() }
     }
 
-    /// Un coffre qui ne répond pas à la lecture (portefeuille verrouillé).
+    /// A keyring that does not answer when read (locked wallet).
     pub fn indisponible() -> Self {
         Self { indisponible: true, ..Default::default() }
     }

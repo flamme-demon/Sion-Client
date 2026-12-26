@@ -1,15 +1,14 @@
 #!/usr/bin/env python3
-"""Suites de messages : un seul avatar et un seul nom par suite.
+"""Runs of messages: a single avatar and a single name per run.
 
-Scénario `parity-chat-grouping` : trois messages consécutifs de moi (dont un
-avec aperçu de lien), puis deux messages de Camille. Règle Tauri
-(`MessageList.tsx` showHeader + `Message.tsx`) : l'avatar et le nom ne sont
-peints qu'au premier message d'une suite, pour tous les auteurs — mes propres
-messages y compris. Les messages groupés réservent la place de l'avatar
-(36 px), donc le bord droit des bulles de la suite ne bouge pas.
+Scenario `parity-chat-grouping`: three consecutive messages from this account
+(one with a link preview), then two from someone else. The avatar and the name
+are only painted at the first message of a run, for every author, this account
+included. Grouped messages reserve the place of the avatar (36 px), so the right
+edge of the bubbles of the run does not move.
 
-Scénario `parity-chat-albums-grouped` : un album de deux images qui prolonge
-un message de moi partage la même règle (`chat_albums.rs`).
+Scenario `parity-chat-albums-grouped`: an album of two pictures that continues a
+message of this account follows the same rule (`chat_albums.rs`).
 """
 import importlib.util
 import os
@@ -63,8 +62,8 @@ def grouping(window, process, log, destination):
     authors = {key for key in bounds if key.startswith("author-")}
     assert authors == AUTHORS, f"Noms d'auteur peints : {sorted(authors)}"
 
-    # Les messages groupés gardent la largeur de l'avatar, pour les deux
-    # auteurs ; seul le premier de chaque suite peint l'avatar carré.
+    # Grouped messages keep the width of the avatar, for both authors; only the
+    # first of each run paints the square avatar.
     for index in MINE + OTHER:
         slot = bounds[f"slot-avatar-grouping-{index}"]
         assert abs(slot[2] - 36) <= 1, f"Place d'avatar {index} : {slot}"
@@ -74,8 +73,8 @@ def grouping(window, process, log, destination):
             f"Avatar {index} non carré : {avatar}"
         )
 
-    # Bord droit identique pour mes trois bulles, à la même distance du bord
-    # de la ligne (29 px de marge + 36 px d'avatar + 8 px d'espacement).
+    # Identical right edge for the three own bubbles, at the same distance from
+    # the edge of the line (29 px margin + 36 px avatar + 8 px gap).
     right_edges = [bounds[f"bubble-grouping-{index}"][0] + bounds[f"bubble-grouping-{index}"][2] for index in MINE]
     assert max(right_edges) - min(right_edges) <= 1, (
         f"Bords droits des bulles groupées différents : {right_edges}"
@@ -87,8 +86,8 @@ def grouping(window, process, log, destination):
         f"Bord droit des bulles non aligné sur la place de l'avatar : {gaps}"
     )
 
-    # L'aperçu de lien est peint dans la deuxième bulle de ma suite, pas dans
-    # une ligne séparée.
+    # The link preview is painted in the second bubble of the run, not on a
+    # separate line.
     card = bounds["link-preview-card"]
     bubble = bounds["bubble-grouping-1"]
     assert bubble[0] <= card[0] and card[0] + card[2] <= bubble[0] + bubble[2] + 1, (

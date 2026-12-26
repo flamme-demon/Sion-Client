@@ -1,13 +1,11 @@
 #!/usr/bin/env python3
-"""Cartes Soundboard/Memeboard : les actions suivent les droits Tauri.
+"""Soundboard/meme board cards: the actions follow the rights.
 
-Les fixtures preview n'ont qu'un auteur (`@apercu:sion.test`, rédacteur du
-board) : elles prouvent que le crayon **et** la corbeille sont rendus pour un
-rédacteur sur les deux boards, et que le crayon ouvre l'éditeur. Les cas
-« deuxième auteur », « membre sans droits » et « modérateur du salon actif mais
-pas du board » sont couverts par les tests purs de
-`sion-gpui/src/ui/boards.rs` ; leur preuve graphique exige des fixtures
-`preview.rs` dédiées (lot 6), notamment un `tts_model` non vide pour le badge.
+The preview fixtures have a single author (`@apercu:sion.test`, editor of the
+board): they prove that the pencil **and** the bin are rendered for an editor on
+both boards, and that the pencil opens the editor. A second author, a member
+without rights and a moderator of the active room but not of the board are
+covered by the pure tests of `sion-gpui/src/ui/boards.rs`.
 """
 import importlib.util
 import json
@@ -34,8 +32,8 @@ def exercise(window, process, log, destination):
     delete = f"board-delete-action-{prefix}0"
 
     f.wait(lambda: card in f.load("preview-layout.json"), f"Carte absente : {card}")
-    # Les actions sont masquées hors survol (`group_hover`) : leurs rectangles
-    # n'existent qu'une fois la carte survolée.
+    # The actions are hidden without a hover (`group_hover`): their rectangles
+    # only exist once the card is hovered.
     for _ in range(30):
         try:
             bounds = f.bounds(card)
@@ -59,15 +57,15 @@ def exercise(window, process, log, destination):
     )
     f.capture(f"{panel}-actions-redacteur")
 
-    # Corbeille : confirmation compacte, ajustée à son contenu (pas de vide
-    # sous les boutons), avec « Annuler » et un bouton de suppression.
+    # Bin: compact confirmation, fitted to its content (no gap under the
+    # buttons), with "Cancel" and a delete button.
     f.click(delete)
     f.wait(lambda: "dialog" in f.load("preview-layout.json") and "submit-form" in f.load("preview-layout.json"),
            "La corbeille n'ouvre pas la confirmation")
     time.sleep(.6)
     f.capture(f"{panel}-suppression")
-    # La sonde « dialog » est purgée puis repeinte à chaque frame. Mesurer
-    # les trois rectangles sur une même publication complète de la trace.
+    # The "dialog" probe is purged then painted again at each frame. Measure the
+    # three rectangles on one complete publication of the trace.
     def confirmation_ready():
         nonlocal layout
         layout = f.load("preview-layout.json")

@@ -23,10 +23,10 @@ fn output(
     label: Option<&str>,
     requested: Option<Instant>,
 ) -> Result<()> {
-    // Harnais : un puits virtuel consomme les vrais échantillons PCM au rythme
-    // réel, sans toucher au périphérique ni au profil de l'utilisateur. La
-    // position reste celle des échantillons consommés par `Stream::output`,
-    // jamais une horloge indépendante. Jamais actif hors build de debug.
+    // Harness: a virtual sink consumes the real PCM samples at the real rate,
+    // without touching the device or the profile of the user. The position
+    // stays that of the samples consumed by `Stream::output`, never an
+    // independent clock. Never active outside a debug build.
     #[cfg(debug_assertions)]
     if std::env::var_os("SION_GPUI_TEST_AUDIO_SINK").is_some() {
         return output_test_sink(stream, alive);
@@ -121,9 +121,9 @@ fn output(
     Ok(())
 }
 
-/// Puits de test : consomme de vrais échantillons via la même API `Stream` que
-/// le callback CPAL, à 48 kHz stéréo et par tranches de 10 ms. La position
-/// affichée reste donc `queue.played`, c'est-à-dire le PCM réellement consommé.
+/// Test sink: consumes real samples through the same `Stream` API as the CPAL
+/// callback, in 48 kHz stereo and in slices of 10 ms. The displayed position is
+/// therefore still `queue.played`, that is the PCM really consumed.
 #[cfg(debug_assertions)]
 fn output_test_sink(stream: Arc<Stream>, alive: impl Fn() -> bool) -> Result<()> {
     const RATE: u32 = 48_000;
@@ -139,11 +139,10 @@ fn output_test_sink(stream: Arc<Stream>, alive: impl Fn() -> bool) -> Result<()>
     Ok(())
 }
 
-/// Décode au plus 20 s et met le clip en lecture. Rend la durée du PCM
-/// réellement admis, en ms, et `None` quand rien n'a été mis en lecture
-/// (budget de clips épuisé) : le conteneur peut ne porter aucune durée ou en
-/// annoncer une fausse, seule la longueur décodée décrit ce qui est joué —
-/// comme la durée du buffer Web Audio de `decodeNativeSoundboardPcm`.
+/// Decodes 20 s at most and plays the clip. Returns the duration of the PCM
+/// really accepted, in ms, and `None` when nothing was played (clip budget
+/// exhausted): the container may carry no duration or announce a wrong one,
+/// only the decoded length describes what is played.
 pub async fn play_clip(
     path: PathBuf,
     gain: f32,
@@ -200,9 +199,9 @@ pub async fn play_clip(
     Ok(Some(duration_ms))
 }
 
-/// Le décodeur rend du PCM entrelacé stéréo 48 kHz (`sion_audio_decode_v1`) :
-/// une trame vaut deux échantillons. La durée est arrondie à la milliseconde
-/// la plus proche, jamais tronquée.
+/// The decoder returns interleaved stereo PCM at 48 kHz
+/// (`sion_audio_decode_v1`): a frame is two samples. The duration is rounded to
+/// the nearest millisecond, never truncated.
 fn clip_duration_ms(interleaved_samples: usize) -> u64 {
     let frames = (interleaved_samples / 2) as u64;
     (frames * 1_000 + 24_000) / 48_000
@@ -214,7 +213,6 @@ fn output_audio_clip(stream: Arc<Stream>, feeder: ClipFeeder) -> Result<()> {
 
 /// The overlay calls this with the first displayed frame. Reuse the native
 /// output routing so the call's echo canceller sees exactly this audio too.
-#[cfg(feature = "native-voice")]
 pub fn play_short_audio(
     samples: Vec<i16>,
     gain: f32,
@@ -223,9 +221,8 @@ pub fn play_short_audio(
     play_short_audio_labelled(samples, gain, None, alive)
 }
 
-/// Même lecture que `play_short_audio`, avec un libellé de diagnostic
-/// (`join #3`) recopié dans chaque journal `[Sion][cue]` du chemin de sortie.
-#[cfg(feature = "native-voice")]
+/// Same playback as `play_short_audio`, with a diagnostic label (`join #3`)
+/// copied in each `[Sion][cue]` log line of the output path.
 pub fn play_short_audio_traced(
     samples: Vec<i16>,
     gain: f32,
@@ -235,7 +232,6 @@ pub fn play_short_audio_traced(
     play_short_audio_labelled(samples, gain, Some(label), alive)
 }
 
-#[cfg(feature = "native-voice")]
 fn play_short_audio_labelled(
     samples: Vec<i16>,
     gain: f32,
@@ -309,7 +305,7 @@ pub struct Player {
     decoder: Arc<crate::video_loader::Decoder>,
     background: bool,
     blur: bool,
-    /// Fond vidéo : place de sa copie allégée (`light_background`).
+    /// Video background: place of its light copy (`light_background`).
     light: Option<PathBuf>,
     pub id: u64,
     pub path: PathBuf,
@@ -562,8 +558,9 @@ impl Player {
         let options = crate::video_loader::abi::Options {
             offset_ms: self.offset_ms,
             max_width: match (self.background, self.blur) {
-                // Un fond flou n'a aucun détail : la moitié de la taille et du
-                // rayon donnent la même image pour quatre fois moins de calcul.
+                // A blurred background has no detail: half of the size and of
+                // the radius give the same picture for four times less
+                // computation.
                 (true, true) => light::MAX_WIDTH / 2,
                 (true, false) => light::MAX_WIDTH,
                 _ => 1280,
@@ -607,7 +604,8 @@ impl Player {
             .name("sion-video-native".into())
             .spawn(move || {
                 let mut first = true;
-                // Le fichier lu, et l'heure du lecteur à laquelle il commence.
+                // The file being played, and the time of the player at which it
+                // starts.
                 let mut path = original.clone();
                 let mut base_ms = 0;
                 if let Some(light) = light
@@ -628,8 +626,8 @@ impl Player {
                         frame.timestamp_ms += base_ms;
                         last_ms = frame.timestamp_ms;
                         if on_original && loop_ms > 0 && light_ready.load(Ordering::Acquire) {
-                            // Fin de la boucle en cours : la copie reprend à sa
-                            // première image, à cet instant précis.
+                            // End of the current loop: the copy starts at its
+                            // first frame, at this exact moment.
                             let end = *switch_after
                                 .get_or_insert((frame.timestamp_ms / loop_ms + 1) * loop_ms);
                             if frame.timestamp_ms >= end {
@@ -641,18 +639,19 @@ impl Player {
                         // a 20 fps background then wakes ~20 times a second, not 200.
                         while !stopped.load(Ordering::Acquire) && !(first && player.paused()) {
                             let wait_ms = if player.paused() {
-                                // Un fond en pause (fenêtre cachée, écran
-                                // verrouillé) peut l'être des heures : 4 réveils
-                                // par seconde au lieu de 50, sa reprise n'a pas
-                                // à être instantanée.
+                                // A paused background (hidden window, locked
+                                // screen) may be so for hours: 4 wake-ups per
+                                // second instead of 50, its resumption need not
+                                // be instant.
                                 if player.background { 250 } else { 20 }
                             } else {
                                 let position = player.raw_position_ms();
                                 if position >= frame.timestamp_ms {
                                     break;
                                 }
-                                // Un fond n'a qu'à être à l'heure ; un lecteur doit
-                                // aussi réagir vite à la pause et aux sauts.
+                                // A background only has to be on time; a player
+                                // must also react quickly to the pause and to the
+                                // seeks.
                                 let step = if player.background { 100 } else { 20 };
                                 (frame.timestamp_ms - position).min(step)
                             };
@@ -684,7 +683,7 @@ impl Player {
                     if let (true, Some(light)) = (switched, &light) {
                         path = light.clone();
                     } else if let (Err(error), false) = (&result, on_original) {
-                        // Copie abîmée ou effacée : l'original prend la suite.
+                        // Damaged or erased copy: the original takes over.
                         log::warn!("[Sion][fond] copie allégée illisible : {error:#}");
                         let _ = std::fs::remove_file(&path);
                         light_ready.store(false, Ordering::Release);
@@ -720,8 +719,8 @@ pub fn preview_frame(path: &Path, offset: u64, stopped: &AtomicBool) -> Result<A
     Ok(Arc::new(RenderImage::new(vec![image::Frame::new(image)])))
 }
 
-/// Une image de la vidéo (octets BGRA), proportions gardées dans
-/// `max_width`×`max_height`, jamais agrandie.
+/// A frame of the video (BGRA bytes), proportions kept within
+/// `max_width`×`max_height`, never enlarged.
 pub fn video_frame(
     path: &Path,
     offset: u64,
@@ -758,17 +757,18 @@ pub fn video_frame(
     image::RgbaImage::from_raw(width, height, bytes).context("No preview image")
 }
 
-/// Type confié au lecteur de Sion : son, vidéo, et `application/ogg`, le
-/// conteneur Ogg générique (`.ogx`) que des synthèses vocales produisent pour
-/// une simple voix Opus. Le lecteur tranche ensuite entre son seul et vidéo.
+/// Type given to the player of Sion: sound, video, and `application/ogg`, the
+/// generic Ogg container (`.ogx`) that some speech synthesisers produce for a
+/// simple Opus voice. The player then decides between sound only and video.
 pub fn playable_mime(mime: &str) -> bool {
     let essence = mime.split(';').next().unwrap_or_default().trim();
     let lower = essence.to_ascii_lowercase();
     lower.starts_with("audio/") || lower.starts_with("video/") || lower == "application/ogg"
 }
 
-/// Pièce jointe lisible d'après son type annoncé ou, à défaut, son nom : un
-/// client qui envoie `potJoXiS.ogx` en `application/octet-stream` reste lisible.
+/// Attachment that can be played from its announced type or, failing that, its
+/// name: a client that sends an `.ogx` as `application/octet-stream` can still
+/// be played.
 pub fn playable_attachment(mime: &str, name: &str) -> bool {
     playable_mime(mime)
         || mime_guess::from_path(name)
@@ -937,8 +937,8 @@ mod background_tests {
         }
     }
 
-    /// La copie allégée prend le relais à la fin d'une boucle, sans trou ni
-    /// retour en arrière, et sert dès la première image au lancement suivant.
+    /// The light copy takes over at the end of a loop, without a gap or a step
+    /// back, and is used from the first frame at the next start.
     #[cfg(target_os = "linux")]
     #[test]
     fn le_fond_passe_a_sa_copie_allegee_sans_trou() {
@@ -960,11 +960,10 @@ mod background_tests {
         let (mut last, mut longest) = (None::<Instant>, Duration::ZERO);
         let mut switched_at = None;
         while started.elapsed() < Duration::from_secs(9) {
-            if player.take_frame().is_some() {
-                if let Some(last) = last.replace(Instant::now()) {
+            if player.take_frame().is_some()
+                && let Some(last) = last.replace(Instant::now()) {
                     longest = longest.max(last.elapsed());
                 }
-            }
             if switched_at.is_none() && copy.is_file() && reading(&copy) {
                 switched_at = Some(started.elapsed());
             }
@@ -986,7 +985,7 @@ mod background_tests {
         assert!(player.take_frame().is_some() && reading(&copy));
         player.stop();
 
-        // Copie abîmée : l'original reprend et la copie est retirée.
+        // Damaged copy: the original takes over again and the copy is removed.
         std::fs::write(&copy, b"abime").unwrap();
         let player = Player::open_background(source, events, false, Some(cache.path())).unwrap();
         std::thread::sleep(Duration::from_millis(700));
@@ -1059,23 +1058,6 @@ mod background_tests {
     }
 }
 
-/// Sonde media validée (dimensions, durée, présence d'audio) pour
-/// `probe_video`, le shim que réclame le module partagé `meme_overlay`. Mêmes
-/// bornes et mêmes messages que l'ancien chemin `ffprobe` du client Tauri.
-pub(crate) fn info(path: &Path) -> Result<MediaInfo> {
-    let decoder =
-        crate::video_loader::available().context(t("gpui.ui.native_video_module_required"))?;
-    let info = MediaInfo::from_native(
-        decoder
-            .info(path)
-            .context(t("gpui.ui.cannot_play_this_file"))?,
-    );
-    anyhow::ensure!(
-        info.audio || (info.width > 0 && info.height > 0),
-        t("gpui.ui.no_audio_or_video_track_in_this_file")
-    );
-    Ok(info)
-}
 /// Decode on the I/O pool, with bounds before allocating decompressed pixels.
 pub fn decode_image(
     bytes: Vec<u8>,
@@ -1105,40 +1087,18 @@ pub fn decode_image(
     ])))
 }
 
-/// Durée annoncée à la lecture : celle du PCM admis, jamais celle du
-/// conteneur. Les fixtures sont un Ogg/Opus stéréo synthétisé par le module
-/// natif (`sion_audio_encode_v1`, aucun programme ffmpeg) dont on réécrit les
-/// positions de granule : un muxeur interrompu n'en déclare aucune, une page
-/// finale menteuse en annonce une fausse.
+/// Duration announced when playing: that of the accepted PCM, never that of the
+/// container. The fixtures are a stereo Ogg/Opus synthesised by the native
+/// module (`sion_audio_encode_v1`, no ffmpeg program) whose granule positions
+/// are rewritten: an interrupted muxer declares none, a lying last page
+/// announces a wrong one.
 #[cfg(test)]
 mod sound_clip_tests {
     use super::*;
 
     fn wav(path: &Path, seconds: f64) {
-        let rate = 44_100u32;
-        let frames = (seconds * f64::from(rate)) as u32;
-        let data = frames as usize * 2 * 2;
-        let mut bytes = Vec::with_capacity(44 + data);
-        bytes.extend_from_slice(b"RIFF");
-        bytes.extend_from_slice(&(36 + data as u32).to_le_bytes());
-        bytes.extend_from_slice(b"WAVEfmt ");
-        bytes.extend_from_slice(&16u32.to_le_bytes());
-        bytes.extend_from_slice(&1u16.to_le_bytes());
-        bytes.extend_from_slice(&2u16.to_le_bytes());
-        bytes.extend_from_slice(&rate.to_le_bytes());
-        bytes.extend_from_slice(&(rate * 4).to_le_bytes());
-        bytes.extend_from_slice(&4u16.to_le_bytes());
-        bytes.extend_from_slice(&16u16.to_le_bytes());
-        bytes.extend_from_slice(b"data");
-        bytes.extend_from_slice(&(data as u32).to_le_bytes());
-        for index in 0..frames {
-            let time = f64::from(index) / f64::from(rate);
-            for amplitude in [0.5f64, 0.25] {
-                let value =
-                    (amplitude * (2. * std::f64::consts::PI * 440. * time).sin() * 32767.) as i16;
-                bytes.extend_from_slice(&value.to_le_bytes());
-            }
-        }
+        use crate::test_support::{tone, wav};
+        let bytes = wav(44_100, 2, seconds, |time, channel| tone(440., [0.5, 0.25][usize::from(channel)], time));
         std::fs::write(path, bytes).unwrap();
     }
 
@@ -1147,7 +1107,7 @@ mod sound_clip_tests {
         path: PathBuf,
     }
 
-    /// Ogg/Opus stéréo 48 kHz de `seconds`, par le module natif.
+    /// Stereo 48 kHz Ogg/Opus of `seconds`, through the native module.
     fn clip(seconds: f64) -> Clip {
         let directory = tempfile::tempdir().unwrap();
         let source = directory.path().join("tone.wav");
@@ -1205,7 +1165,7 @@ mod sound_clip_tests {
         crc
     }
 
-    /// Réécrit la position de granule d'une page et son CRC.
+    /// Rewrites the granule position of a page and its CRC.
     fn set_granule(bytes: &mut [u8], start: usize, size: usize, granule: u64) {
         bytes[start + 6..start + 14].copy_from_slice(&granule.to_le_bytes());
         bytes[start + 22..start + 26].fill(0);
@@ -1213,9 +1173,9 @@ mod sound_clip_tests {
         bytes[start + 22..start + 26].copy_from_slice(&crc.to_le_bytes());
     }
 
-    /// Durée déclarée par le conteneur, puis durée rendue par `play_clip` sur
-    /// le même fichier après réécriture. Gain 0 : le test ne doit produire
-    /// aucun son, et la durée ne dépend pas du périphérique de sortie.
+    /// Duration declared by the container, then duration returned by
+    /// `play_clip` on the same file once rewritten. Gain 0: the test must
+    /// produce no sound, and the duration does not depend on the output device.
     fn container_and_played(seconds: f64, patch: impl Fn(&mut Vec<u8>)) -> (u64, Option<u64>) {
         let Clip { _directory, path } = clip(seconds);
         let mut bytes = std::fs::read(&path).unwrap();
@@ -1235,8 +1195,8 @@ mod sound_clip_tests {
         (container, played)
     }
 
-    /// Une voix de synthèse livrée en `.ogx` (Ogg générique) part au lecteur
-    /// de Sion, pas à l'application du système, et le décodeur la lit.
+    /// A synthesised voice delivered as `.ogx` (generic Ogg) goes to the player
+    /// of Sion, not to the application of the system, and the decoder reads it.
     #[test]
     fn une_voix_ogx_va_au_lecteur_et_se_decode() {
         let Clip { _directory, path } = clip(1.);
@@ -1329,7 +1289,7 @@ mod sound_clip_tests {
         let error = runtime
             .block_on(play_clip(path.clone(), 0., events))
             .expect_err("aucune piste audio : rien ne doit être annoncé");
-        // La chaîne complète : le contexte localisé seul masquerait la cause.
+        // The complete chain: the localised context alone would hide the cause.
         let chain = format!("{error:#}");
         assert!(
             chain.contains("Audio stream missing"),

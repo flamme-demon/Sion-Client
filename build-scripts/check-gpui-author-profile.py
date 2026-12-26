@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Avatar, nom et mention du fil : un clic, gauche ou droit, ouvre la carte de
-profil de la personne ; le menu du message reste sur le reste de la ligne.
+"""Avatar, name and mention in the thread: one click, left or right, opens the profile card of the
+person; the menu of the message stays on the rest of the line.
 
-  python3 build-scripts/run-gpui-headless.py python3 build-scripts/check-gpui-author-profile.py
+python3 build-scripts/run-gpui-headless.py python3 build-scripts/check-gpui-author-profile.py
 """
 import importlib.util
 from pathlib import Path
@@ -49,7 +49,8 @@ def exercise(window, process, log, destination):
         print("OK avatar et nom : carte de profil ; bulle : menu du message", flush=True)
     else:
         f.wait(lambda: any(key.startswith("mention-") for key in layout()), "Aucune mention")
-        # Premier message du fil : hors de vue quand la fenêtre s'ouvre en bas.
+        # First message of the thread: out of sight when the window opens at the
+        # bottom.
         f.point(900, 400)
         f.xdo("click", "--repeat", 20, "--delay", 20, 4)
         time.sleep(.6)

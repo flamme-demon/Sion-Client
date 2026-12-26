@@ -1,12 +1,11 @@
-//! Médias servis à l'interface par `sion-media://` : téléchargés — et
-//! déchiffrés — par Rust.
+//! Media served to the interface by `sion-media://`: downloaded, and decrypted,
+//! by Rust.
 //!
-//! Chaque média rencontré en construisant les messages est rangé dans un
-//! registre sous une clé opaque ; l'interface ne reçoit que
-//! `<préfixe><clé>`. Les clés de déchiffrement d'un fichier chiffré ne
-//! quittent donc jamais Rust, et le téléchargement peut s'authentifier (un
-//! `<img src>` ne sait pas envoyer l'en-tête qu'exigent les médias
-//! authentifiés — constaté le 20/09).
+//! Each media met while building the messages is stored in a registry under an
+//! opaque key; the interface only receives `<préfixe><clé>`. The decryption
+//! keys of an encrypted file therefore never leave Rust, and the download can
+//! authenticate (an `<img src>` cannot send the header that authenticated media
+//! require).
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex, Weak};
@@ -22,14 +21,14 @@ use matrix_sdk::Client;
 use crate::messages::SourceMedia;
 use crate::{Erreur, Resultat};
 
-/// Préfixe par défaut (Linux, macOS). Sous Windows et Android, Tauri sert
-/// les protocoles personnalisés en `http://<protocole>.localhost/` :
-/// l'application fournit alors le sien.
+/// Default prefix (Linux, macOS). On Windows and Android, Tauri serves custom
+/// protocols as `http://<protocole>.localhost/`: the application then provides
+/// its own.
 pub const PREFIXE_PAR_DEFAUT: &str = "sion-media://localhost/";
 
-/// Type MIME d'après les premiers octets. Le `mimetype` annoncé par
-/// l'expéditeur n'est pas fiable, et WebKit refuse de lire un `<audio>` ou
-/// une `<video>` servis sans type.
+/// MIME type from the first bytes. The `mimetype` announced by the sender is
+/// not reliable, and a WebView refuses to play an `<audio>` or `<video>` served
+/// without a type.
 pub fn type_mime(octets: &[u8]) -> &'static str {
     let debut = |signature: &[u8]| octets.starts_with(signature);
     let a = |position: usize, signature: &[u8]| octets.get(position..position + signature.len()) == Some(signature);
@@ -50,7 +49,7 @@ pub fn type_mime(octets: &[u8]) -> &'static str {
     } else if a(4, b"ftyp") {
         "video/mp4"
     } else if debut(&[0x1A, 0x45, 0xDF, 0xA3]) {
-        // Matroska : WebM (vidéo ou son seul) ; le lecteur tranche.
+        // Matroska: WebM (video or sound alone); the player decides.
         "video/webm"
     } else if debut(b"OggS") {
         "audio/ogg"
@@ -65,10 +64,10 @@ pub fn type_mime(octets: &[u8]) -> &'static str {
     }
 }
 
-/// Plage d'octets demandée par un en-tête HTTP `Range` (`bytes=a-b`,
-/// `bytes=a-`, `bytes=-n`), bornes incluses, limitée à `morceau_max` octets :
-/// le lecteur vidéo en redemande la suite. `None` si la plage est
-/// insatisfiable (réponse 416). Plusieurs plages : seule la première compte.
+/// Byte range requested by an HTTP `Range` header (`bytes=a-b`, `bytes=a-`,
+/// `bytes=-n`), bounds included, limited to `morceau_max` bytes: the video
+/// player asks for the rest. `None` when the range cannot be satisfied (416
+/// answer). Several ranges: only the first one counts.
 pub fn plage_http(entete: &str, total: u64, morceau_max: u64) -> Option<(u64, u64)> {
     let spec = entete.trim().strip_prefix("bytes=")?.split(',').next()?.trim();
     let (debut, fin) = spec.split_once('-')?;
@@ -77,7 +76,7 @@ pub fn plage_http(entete: &str, total: u64, morceau_max: u64) -> Option<(u64, u6
     }
     let (debut, fin) = match (debut.trim(), fin.trim()) {
         ("", "") => return None,
-        // Les n derniers octets.
+        // The last n bytes.
         ("", n) => {
             let n: u64 = n.parse().ok()?;
             if n == 0 {
@@ -91,22 +90,22 @@ pub fn plage_http(entete: &str, total: u64, morceau_max: u64) -> Option<(u64, u6
     if debut >= total || fin < debut {
         return None;
     }
-    // `saturating_add` : un morceau « illimité » (u64::MAX, Android) déborderait.
+    // `saturating_add`: an "unlimited" piece (u64::MAX, Android) would overflow.
     Some((debut, fin.min(debut.saturating_add(morceau_max.max(1) - 1))))
 }
 
-/// Ce qu'on demande d'un média.
+/// What is asked of a media.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum FormatMedia {
     Original,
-    /// Miniature 600×400 du serveur (`mxcToThumbnail`), pour le fil.
+    /// 600×400 thumbnail of the server, for the thread.
     Vignette,
-    /// Miniature 96×96 recadrée, pour un avatar ou l'icône d'un salon.
+    /// 96×96 cropped thumbnail, for an avatar or the icon of a room.
     Avatar,
 }
 
 impl FormatMedia {
-    /// Le format demandé par la requête d'une URL `sion-media`.
+    /// Format asked by the query of a `sion-media` URL.
     pub fn depuis_requete(requete: Option<&str>) -> Self {
         let a = |cle: &str| requete.is_some_and(|q| q.split('&').any(|p| p == cle));
         if a("avatar=1") {
@@ -135,9 +134,9 @@ const FRAICHEUR_ECHEC: Duration = Duration::from_secs(30);
 const ECHECS_MAX: usize = 256;
 
 impl Telechargements {
-    /// Un avatar apparaît à plusieurs endroits. Les requêtes de reprise
-    /// WebKit ont des URLs distinctes, mais demandent le même média : ne
-    /// pas multiplier les appels au serveur lorsqu'il refuse sa miniature.
+    /// An avatar appears in several places. WebView retries have distinct URLs
+    /// but ask for the same media: do not multiply the calls to the server when
+    /// it refuses its thumbnail.
     async fn obtenir<F, Fut>(&self, cle: CleRequete, charger: F) -> Resultat<Vec<u8>>
     where
         F: FnOnce() -> Fut,
@@ -179,13 +178,11 @@ impl Telechargements {
     }
 }
 
-/// Clé d'un média dans son URL. En clair (`mxc://`) : l'adresse elle-même,
-/// encodée (`m…`), que le cœur relit sans registre. Une URL gardée d'un
-/// lancement précédent (identifiants enregistrés, cache des fils) échouait
-/// sinon tant que le cœur ne l'avait pas réinscrite — et l'image restait
-/// cassée : avatars vides « de temps à autre, pas partout » (30/09).
-/// Chiffré : un condensé (16 chiffres hexadécimaux) — les clés de
-/// déchiffrement n'ont rien à faire dans une URL.
+/// Key of a media in its URL. Unencrypted (`mxc://`): the address itself,
+/// encoded (`m…`), which the core reads without the registry, so that a URL
+/// kept from a previous start (saved identifiers, thread cache) works before
+/// the core has registered it again. Encrypted: a digest (16 hexadecimal
+/// digits), since decryption keys have no place in a URL.
 fn cle(source: &SourceMedia) -> String {
     use base64::Engine as _;
     match source {
@@ -198,7 +195,7 @@ fn cle(source: &SourceMedia) -> String {
     }
 }
 
-/// Source d'une clé de média en clair, sans passer par le registre.
+/// Source of an unencrypted media key, without the registry.
 fn source_sans_registre(cle: &str) -> Option<SourceMedia> {
     use base64::Engine as _;
     let octets = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(cle.strip_prefix('m')?).ok()?;
@@ -206,8 +203,8 @@ fn source_sans_registre(cle: &str) -> Option<SourceMedia> {
     Some(SourceMedia::Mxc(mxc))
 }
 
-/// Délai accordé à un média chiffré pas encore (ré)inscrit : au démarrage,
-/// l'interface affiche le cache des fils avant que le cœur ne les republie.
+/// Time given to an encrypted media not registered (again) yet: at startup, the
+/// interface shows the thread cache before the core publishes the threads.
 const ATTENTE_INSCRIPTION: std::time::Duration = std::time::Duration::from_secs(8);
 
 impl Medias {
@@ -215,15 +212,14 @@ impl Medias {
         Self { prefixe: prefixe.into(), sources: Mutex::new(HashMap::new()), telechargements: Telechargements::default() }
     }
 
-    /// URL `sion-media` d'un média, `None` si la source est inexploitable.
+    /// `sion-media` URL of a media, `None` when the source cannot be used.
     pub fn url(&self, source: &SourceMedia, vignette: bool) -> Option<String> {
         self.url_format(source, if vignette { FormatMedia::Vignette } else { FormatMedia::Original })
     }
 
-    /// URL `sion-media` d'un avatar ou d'une icône de salon. Ces images
-    /// passent par le cœur comme les autres : le serveur refuse les médias
-    /// non authentifiés (« Unauthenticated media is disabled », constaté le
-    /// 27/09 sur sionchat.fr), et un `<img>` ne sait pas s'authentifier.
+    /// `sion-media` URL of an avatar or room icon. These pictures go through
+    /// the core like the others: the server refuses unauthenticated media, and
+    /// an `<img>` cannot authenticate.
     pub fn url_avatar(&self, mxc: &str) -> Option<String> {
         self.url_format(&SourceMedia::Mxc(mxc.to_owned()), FormatMedia::Avatar)
     }
@@ -246,9 +242,8 @@ impl Medias {
         Some(format!("{}{cle}{suffixe}", self.prefixe))
     }
 
-    /// Contenu d'un média du registre. La miniature (600×400, comme
-    /// `mxcToThumbnail`) n'existe que pour un média en clair : le serveur ne
-    /// peut pas redimensionner ce qu'il ne sait pas lire.
+    /// Content of a media of the registry. The thumbnail (600×400) only exists
+    /// for an unencrypted media: the server cannot resize what it cannot read.
     fn inscrite(&self, cle: &str) -> Option<SourceMedia> {
         self.sources.lock().unwrap().get(cle).cloned()
     }
@@ -310,9 +305,9 @@ mod tests {
         let (a, b, c) = tokio::join!(cache.obtenir(cle.clone(), charger), cache.obtenir(cle.clone(), charger), cache.obtenir(cle.clone(), charger));
         for resultat in [a, b, c] { assert_eq!(resultat.unwrap_err().to_string(), "miniature distante indisponible"); }
         assert_eq!(appels.load(Ordering::SeqCst), 1);
-        // L'original reste accessible, même si sa miniature échoue.
+        // The original stays reachable even when its thumbnail fails.
         assert_eq!(cache.obtenir((cle.0.clone(), super::FormatMedia::Original), || async { Ok(vec![1, 2]) }).await.unwrap(), vec![1, 2]);
-        // Après le délai, la récupération peut fonctionner de nouveau.
+        // After the delay, the download can work again.
         cache.echecs.lock().unwrap().get_mut(&cle).unwrap().0 = std::time::Instant::now() - super::FRAICHEUR_ECHEC;
         assert_eq!(cache.obtenir(cle.clone(), || async { Ok(vec![3]) }).await.unwrap(), vec![3]);
         assert!(cache.echecs.lock().unwrap().is_empty());
@@ -336,14 +331,14 @@ mod tests {
         assert_eq!(plage_http("bytes=100-199", 1000, 10_000), Some((100, 199)));
         assert_eq!(plage_http("bytes=900-5000", 1000, 10_000), Some((900, 999)));
         assert_eq!(plage_http("bytes=-100", 1000, 10_000), Some((900, 999)));
-        // Bornée : le lecteur redemande la suite.
+        // Limited: the player asks for the rest.
         assert_eq!(plage_http("bytes=0-", 1000, 256), Some((0, 255)));
         assert_eq!(plage_http("bytes=0-1,5-9", 1000, 10_000), Some((0, 1)));
         assert_eq!(plage_http("bytes=1000-", 1000, 10_000), None);
         assert_eq!(plage_http("bytes=5-2", 1000, 10_000), None);
         assert_eq!(plage_http("octets=0-", 1000, 10_000), None);
         assert_eq!(plage_http("bytes=0-", 0, 10_000), None);
-        // Morceau illimité (Android) : pas de débordement (29/09).
+        // Unlimited piece (Android): no overflow.
         assert_eq!(plage_http("bytes=500-", 1000, u64::MAX), Some((500, 999)));
     }
 
@@ -352,12 +347,12 @@ mod tests {
 
     #[test]
     fn media_en_clair_retrouve_sans_registre() {
-        // URL d'un lancement précédent : ce registre-ci ne la connaît pas.
+        // URL of a previous start: this registry does not know it.
         let url = Medias::nouveau(PREFIXE_PAR_DEFAUT).url_avatar("mxc://sionchat.fr/AbC-d_e").unwrap();
         let cle = url.strip_prefix(PREFIXE_PAR_DEFAUT).unwrap().split('?').next().unwrap();
         assert!(cle.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'), "{cle}");
         assert!(matches!(source_sans_registre(cle), Some(SourceMedia::Mxc(m)) if m == "mxc://sionchat.fr/AbC-d_e"));
-        // Un condensé (média chiffré) ou autre chose ne se devine pas.
+        // A digest (encrypted media) or anything else cannot be guessed.
         assert!(source_sans_registre("0123456789abcdef").is_none());
         assert!(source_sans_registre("m%%%").is_none());
         let pas_mxc = format!("m{}", {

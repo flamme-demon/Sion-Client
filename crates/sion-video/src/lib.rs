@@ -12,8 +12,7 @@ mod decode;
 mod encode;
 mod meme;
 mod remux;
-#[cfg(debug_assertions)]
-mod probe;
+mod shared;
 
 fn boundary(error: *mut u8, capacity: usize, action: impl FnOnce() -> anyhow::Result<()>) -> i32 {
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(action))
@@ -102,7 +101,7 @@ pub unsafe extern "C" fn sion_video_versions_v1(
             "avdevice": text(avdevice),
         }))?;
         anyhow::ensure!(
-            bytes.len() + 1 <= capacity,
+            bytes.len() < capacity,
             "Version buffer too small"
         );
         // SAFETY: the C ABI requires a writable caller-owned buffer.
@@ -307,7 +306,7 @@ pub unsafe extern "C" fn sion_video_encoders_v1(
         );
         let bytes = serde_json::to_vec(&encode::encoders()?)?;
         anyhow::ensure!(
-            bytes.len() + 1 <= capacity,
+            bytes.len() < capacity,
             "Encoder list buffer too small"
         );
         // SAFETY: the C ABI requires a writable caller-owned buffer.
@@ -397,7 +396,7 @@ pub unsafe extern "C" fn sion_video_cameras_v1(
             .collect();
         let bytes = serde_json::to_vec(&devices)?;
         anyhow::ensure!(
-            bytes.len() + 1 <= capacity,
+            bytes.len() < capacity,
             "Camera list buffer too small"
         );
         // SAFETY: the C ABI requires a writable caller-owned buffer.
@@ -492,7 +491,7 @@ pub unsafe extern "C" fn sion_video_meme_v1(
         )?;
         let bytes = serde_json::to_vec(&prepared.into_json())?;
         anyhow::ensure!(
-            bytes.len() + 1 <= capacity,
+            bytes.len() < capacity,
             "Meme result buffer too small"
         );
         // SAFETY: the C ABI requires a writable caller-owned buffer.
@@ -531,42 +530,4 @@ pub unsafe extern "C" fn sion_video_play_vfr_v1(
             user,
         )
     })
-}
-
-/// Caller owns both buffers. No Rust object or allocation crosses the boundary.
-/// Returns the required byte count, or -1 for invalid arguments / internal panic.
-///
-/// # Safety
-/// `path` must be NUL terminated; `output` must hold `capacity` writable bytes.
-#[unsafe(no_mangle)]
-#[cfg(debug_assertions)]
-pub unsafe extern "C" fn sion_video_probe_v1(
-    path: *const c_char,
-    output: *mut u8,
-    capacity: usize,
-) -> isize {
-    if path.is_null() || output.is_null() || capacity == 0 {
-        return -1;
-    }
-    std::panic::catch_unwind(|| {
-        // SAFETY: caller guarantees a valid C string, used only during this call.
-        let path = unsafe { CStr::from_ptr(path) }
-            .to_str()
-            .map_err(anyhow::Error::from)?;
-        let result = match probe::run(Path::new(path)) {
-            Ok(value) => value,
-            Err(error) => serde_json::json!({"compatible":false,"error":format!("{error:#}")}),
-        };
-        let bytes = serde_json::to_vec(&result)?;
-        if bytes.len() <= capacity {
-            // SAFETY: bounded by the caller's writable buffer; buffers are disjoint.
-            unsafe {
-                std::ptr::copy_nonoverlapping(bytes.as_ptr(), output, bytes.len());
-            }
-        }
-        Ok::<_, anyhow::Error>(bytes.len() as isize)
-    })
-    .ok()
-    .and_then(Result::ok)
-    .unwrap_or(-1)
 }

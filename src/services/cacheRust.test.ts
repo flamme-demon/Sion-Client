@@ -23,7 +23,7 @@ describe("cacheRust.oublierDetails", () => {
     await attendre();
     expect(prevenir).toHaveBeenCalledTimes(1);
 
-    // Relecture périodique, valeur identique : rien à redessiner.
+    // Periodic reading, identical value: nothing to redraw.
     cacheRust.oublierDetails("!s");
     await attendre();
     expect(lire).toHaveBeenCalledTimes(2);

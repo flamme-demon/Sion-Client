@@ -21,8 +21,8 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
-# Android + voix : garder les fonctions JNI de libwebrtc (voir build.rs).
-# Même version que celle du build script de webrtc-sys (déjà compilée).
+# Android voice: keeps the JNI functions of libwebrtc (see build.rs). Same
+# version as the build script of webrtc-sys (already compiled).
 webrtc-sys-build = "0.3.21"
 
 [dependencies]
@@ -38,84 +38,68 @@ log = "0.4"
 
 tauri = { version = "2", features = ["devtools"] }
 tauri-plugin-log = "2"
-open = "5"
-# `blocking` : le lecteur télécharge le média avant de le passer à ffmpeg,
-# depuis une commande synchrone (voir `ramener_en_local`).
+# `blocking`: the player downloads the media before handing it over, from a
+# synchronous command (see `ramener_en_local`).
 reqwest = { version = "0.13", features = ["rustls-no-provider", "cookies", "json"], default-features = false }
 urlencoding = "2"
 scraper = "0.29"
 base64 = "0.23"
-dirs = "7"
-# Détection de la langue système.
+# Detects the system language.
 sys-locale = "0.3"
 tauri-plugin-notification = "2.3.3"
 
-# Voix native — moteur LiveKit unique depuis le retrait de LiveKit JS.
-# TLS en rustls/webpki-roots comme reqwest ci-dessus (pas d'OpenSSL requis).
-sion-native-audio = { path = "native-audio", optional = true }
-sion-camera-effects = { path = "camera-effects", optional = true }
-webrtc-sys = { version = "=0.4.0", features = ["sion-audio"], optional = true }
-livekit = { version = "0.13.0", default-features = false, features = ["tokio", "rustls-tls-webpki-roots"], optional = true }
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"], optional = true }
-futures-util = { version = "0.3", optional = true }
-# JPEG seul (rendu partage d'écran natif) : pas de décodeurs/format lourds.
-
-# Encodeur JPEG SIMD pur Rust (~5× l'encodeur scalaire de `image` sur x86,
-# 4:4:4 pour du texte net) : le pont JPEG du partage d'écran y passe.
-jpeg-rusturbo = { version = "0.9", optional = true }
-# WebSocket local du partage reçu (`native_video_transport`).
-tungstenite = "0.30"
-# QR codes dessinés en SVG (connexion d'un téléphone, vérification) : même
-# version que celle de matrix-sdk (fonction `qrcode`).
+# Native voice, the only LiveKit engine. TLS with rustls/webpki-roots as for
+# reqwest above (no OpenSSL needed).
+sion-native-audio = { path = "native-audio" }
+sion-camera-effects = { path = "camera-effects" }
+webrtc-sys = { version = "=0.4.0", features = ["sion-audio"] }
+livekit = { version = "0.13.0", default-features = false, features = ["tokio", "rustls-tls-webpki-roots"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
+futures-util = { version = "0.3" }
+# SIMD JPEG encoder in pure Rust (~5× the scalar encoder of `image` on x86,
+# 4:4:4 for sharp text), used by the JPEG bridge of screen sharing.
+jpeg-rusturbo = { version = "0.9" }
+# QR codes drawn as SVG (connecting a phone, verification): same version as
+# matrix-sdk (`qrcode` feature).
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 
-# Cœur Matrix en Rust (docs/plan-matrix-rust-sdk.md), feature
-# `moteur-matrix-rust` (docs/plan-android-2.1.md) ; GPUI s'en sert aussi.
-sion-matrix = { path = "sion-matrix", optional = true }
-# Moteur Matrix Rust : matrix-sdk active rustls avec aws-lc-rs, l'appli et
-# LiveKit avec ring — deux fournisseurs, rustls ne choisit plus seul et la
-# connexion de LiveKit paniquait. `run()` installe ring par défaut.
-rustls = { version = "0.23.46", default-features = false, features = ["ring", "std"], optional = true }
+# Matrix core in Rust (docs/plan-matrix-rust-sdk.md), shared with GPUI.
+sion-matrix = { path = "sion-matrix" }
+# matrix-sdk enables rustls with aws-lc-rs, the application and LiveKit with
+# ring: with two providers, rustls no longer picks one by itself and the LiveKit
+# connection panicked. `run()` installs ring as the default.
+rustls = { version = "0.23.46", default-features = false, features = ["ring", "std"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.21"
-# Vérification TLS du système pour matrix-sdk (reqwest 0.13) : initialisée au
-# démarrage par `android_natif.rs`. Même version que celle de matrix-sdk ; le
-# composant Kotlin assorti vient de Gradle (voir app/build.gradle.kts).
+# TLS verification by the system for matrix-sdk (reqwest 0.13), initialised at
+# startup by `android_natif.rs`. Same version as matrix-sdk; the matching Kotlin
+# component comes from Gradle (see app/build.gradle.kts).
 rustls-platform-verifier = "0.7"
-# L'API de `rustls-platform-verifier` est en jni 0.22 (Tauri et libwebrtc
-# restent en 0.21).
+# The API of `rustls-platform-verifier` uses jni 0.22 (Tauri and libwebrtc stay
+# on 0.21).
 jni22 = { package = "jni", version = "0.22" }
 
 [dev-dependencies]
 tempfile = "3"
-# Décodeur de référence du test d'encodage JPEG (`voice_engine`).
+# Reference decoder of the JPEG encoding test (`voice_engine`).
 image = { version = "0.25", default-features = false, features = ["jpeg"] }
-
-[features]
-# Voix native et moteur Matrix Rust : fonctions par défaut de l'APK Android.
-default = ["native-voice", "moteur-matrix-rust"]
-native-voice = ["dep:sion-native-audio", "dep:webrtc-sys", "dep:livekit", "dep:tokio", "dep:futures-util", "dep:jpeg-rusturbo", "dep:sion-camera-effects"]
-# Moteur Matrix Rust : actif par défaut ; SION_MATRIX_MOTEUR=js relance
-# l'ancien moteur (secours), =rust-apercu l'écran de diagnostic du cœur.
-moteur-matrix-rust = ["dep:sion-matrix", "dep:rustls"]
 
 # serde_json is on the IPC hot path; keep it optimized even in dev builds.
 [profile.dev.package.serde_json]
 opt-level = 3
 
-# Pont vidéo du partage d'écran : l'encodage JPEG tourne dans le binaire dev
-# (non optimisé) — sans ça, ~300 ms/frame mesurés en prod contre ~15 ms
-# attendus (SIMD inutilisable sans optimisation). Même logique que serde_json.
+# Video bridge of screen sharing: without optimisation, SIMD is useless and a
+# frame takes ~300 ms instead of ~15 ms. Same reasoning as serde_json.
 [profile.dev.package.jpeg-rusturbo]
 opt-level = 3
 [profile.dev.package.image]
 opt-level = 3
 
 [patch.crates-io]
-# Pile vocale partagée avec GPUI (Android compris) : LiveKit, libwebrtc et
-# webrtc-sys générés depuis crates.io + vendor-patches/sion-gpui/. Un seul jeu
-# de correctifs WebRTC pour les deux applications.
+# Voice stack shared with GPUI (Android included): LiveKit, libwebrtc and
+# webrtc-sys generated from crates.io + vendor-patches/sion-gpui/. One set of
+# WebRTC patches for both applications.
 livekit = { path = "../sion-gpui/vendor/livekit" }
 libwebrtc = { path = "../sion-gpui/vendor/libwebrtc" }
 webrtc-sys = { path = "../sion-gpui/vendor/webrtc-sys" }

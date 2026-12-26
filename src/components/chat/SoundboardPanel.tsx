@@ -3,7 +3,7 @@ import { useCompteurPanneau } from "../layout/panneauxCompteurs";
 import { SoundboardIcon } from "../icons";
 import { ActionsCarteBoard } from "./ActionsCarteBoard";
 import { ConfirmationSuppressionBoard } from "./ConfirmationSuppressionBoard";
-import { useEffect, useState, useMemo, useRef } from "react";
+import { useEffect, useState, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { useAppStore } from "../../stores/useAppStore";
 import { useSettingsStore } from "../../stores/useSettingsStore";
@@ -19,21 +19,20 @@ import {
   SOUNDBOARD_MAX_FILE_SIZE,
   type SoundEntry,
 } from "../../services/soundboardService";
-import { canSendMessage, getMatrixClient } from "../../services/matrixService";
-import { moteurRust } from "../../services/moteur";
+import { canSendMessage } from "../../services/matrixService";
 import { SoundboardUploadModal } from "./SoundboardUploadModal";
 import { TTS_MODEL_LABELS } from "../../services/ttsService";
 import { buildTree, findNode, sortedChildren, parentPath } from "../../utils/categories";
 import { FiltreBoardCompact } from "./FiltreBoardCompact";
 import "./BoardPanel.css";
+import { useContenuBoard } from "../../hooks/useContenuBoard";
 
 type FilterMode = "all" | "top";
 
 export function SoundboardPanel() {
   const { t } = useTranslation();
   const connectedVoice = useAppStore((s) => s.connectedVoiceChannel);
-  const [sounds, setSounds] = useState<SoundEntry[]>([]);
-  const [roomId, setRoomId] = useState<string | null>(null);
+  const { elements: sounds, salon: roomId, relire } = useContenuBoard(getSoundboardRoomId, listSounds, "soundboard");
   const [search, setSearch] = useState("");
   // Restore the last active view (filter + category) from the persisted store.
   const [selectedCat, setSelectedCat] = useState<string | null>(() => useSettingsStore.getState().soundboardView.category);
@@ -51,7 +50,6 @@ export function SoundboardPanel() {
   const toggleCategoryHidden = useSettingsStore((s) => s.toggleCategoryHidden);
   const playCounts = useSettingsStore((s) => s.soundboardPlayCounts);
   const incrementPlay = useSettingsStore((s) => s.incrementSoundboardPlay);
-  const refreshRef = useRef<() => void>(() => {});
 
   // Apply volume on first render so receivers pick it up
   useEffect(() => {
@@ -62,96 +60,6 @@ export function SoundboardPanel() {
   useEffect(() => {
     setSoundboardView({ mode: filterMode, category: selectedCat });
   }, [filterMode, selectedCat, setSoundboardView]);
-
-  // Refresh sound list on demand + when soundboard room timeline changes.
-  // (See the long comment history: must filter on the soundboard room id and
-  // debounce, or busy-room scrollback sature le pool de connexions du webview.)
-  useEffect(() => {
-    let cancelled = false;
-    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
-    let cachedRoomId: string | null = null;
-    let loading = false;
-    let requested = false;
-
-    const refresh = async () => {
-      if (cancelled) return;
-      if (loading) { requested = true; return; }
-      loading = true;
-      try {
-        const rid = await getSoundboardRoomId();
-        if (cancelled) return;
-        cachedRoomId = rid;
-        setRoomId(rid);
-        const list = await listSounds();
-        if (!cancelled) setSounds(list);
-      } catch (err) {
-        if (!cancelled) console.warn("[Sion][soundboard] rafraîchissement impossible", err);
-      } finally {
-        loading = false;
-        if (requested && !cancelled) { requested = false; void refresh(); }
-      }
-    };
-    refreshRef.current = refresh;
-    refresh();
-
-    if (moteurRust()) {
-      // Le fil du salon de la soundboard, republié par le cœur à chaque
-      // changement (ajout, édition, suppression).
-      let arreter: (() => void) | null = null;
-      void import("../../services/matrixCore").then(({ surMessages }) =>
-        surMessages((fil) => {
-          if (!cachedRoomId || fil.salon !== cachedRoomId) return;
-          if (debounceTimer) clearTimeout(debounceTimer);
-          debounceTimer = setTimeout(() => { void refresh(); }, 200);
-        }).then((stop) => {
-          if (cancelled) stop();
-          else arreter = stop;
-        }),
-      );
-      return () => {
-        cancelled = true;
-        if (debounceTimer) clearTimeout(debounceTimer);
-        arreter?.();
-      };
-    }
-
-    const client = getMatrixClient();
-    if (!client) return () => { cancelled = true; };
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const onTimeline = (_event: any, room: any) => {
-      if (!room || !cachedRoomId || room.roomId !== cachedRoomId) return;
-      if (debounceTimer) clearTimeout(debounceTimer);
-      debounceTimer = setTimeout(() => { void refresh(); }, 200);
-    };
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const onRedaction = (event: any, room: any) => {
-      if (!room || !cachedRoomId || room.roomId !== cachedRoomId) {
-        if (event?.getRoomId?.() !== cachedRoomId) return;
-      }
-      if (debounceTimer) clearTimeout(debounceTimer);
-      debounceTimer = setTimeout(() => { void refresh(); }, 200);
-    };
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const cl = client as any;
-    cl.on("Room.timeline", onTimeline);
-    cl.on("Room.redaction", onRedaction);
-    return () => {
-      cancelled = true;
-      if (debounceTimer) clearTimeout(debounceTimer);
-      cl.off("Room.timeline", onTimeline);
-      cl.off("Room.redaction", onRedaction);
-    };
-  }, []);
-
-  // Le salon soundboard peut ne pas être connu au premier essai (panneau
-  // monté tôt — au boot ou juste après un changement de salon, sync Matrix en
-  // cours) : on retente tant qu'il manque. L'intervalle meurt avec le
-  // démontage du panneau (il n'est monté que si un salon soundboard existe).
-  useEffect(() => {
-    if (roomId) return;
-    const id = setInterval(() => { void refreshRef.current(); }, 2000);
-    return () => clearInterval(id);
-  }, [roomId]);
 
   const canUpload = roomId ? canSendMessage(roomId) : false;
 
@@ -168,8 +76,8 @@ export function SoundboardPanel() {
     return false;
   };
 
-  // Les extraits de référence TTS vivent dans la même room mais ne sont pas des
-  // sons jouables : ils sont exclus de la grille, des catégories et du compteur.
+  // The TTS reference excerpts live in the same room but are not playable
+  // sounds: they are excluded from the grid, the categories and the counter.
   const playable = useMemo(() => sounds.filter((s) => s.kind !== "voice"), [sounds]);
 
   const tree = useMemo(() => buildTree(Array.from(new Set(playable.map((s) => s.category)))), [playable]);
@@ -215,9 +123,8 @@ export function SoundboardPanel() {
     if (!enabled) return;
     incrementPlay(s.eventId);
     try {
-      // Durée mesurée à la lecture : `info.duration` peut manquer (sonde
-      // d'upload en échec) ou mentir, et c'est elle qui règle la fin du rond
-      // chez tout le monde.
+      // Duration measured at playback: `info.duration` may be missing (failed
+      // upload probe) or wrong, and it decides when the ring ends for everyone.
       const measuredMs = await playSoundLocal(s.mxcUrl, s.gain);
       if (connectedVoice) broadcastSound(s.mxcUrl, s.emoji, measuredMs ?? s.duration, s.gain);
     } catch (err) {
@@ -232,7 +139,7 @@ export function SoundboardPanel() {
   const handleDelete = async (s: SoundEntry) => {
     await deleteSound(s.eventId);
     invalidateSoundCache(s.mxcUrl);
-    refreshRef.current();
+    relire.current();
   };
 
   // Translate vertical wheel into horizontal scroll so the pill rows are
@@ -268,7 +175,6 @@ export function SoundboardPanel() {
     >{label}</button>
   );
 
-
   useCompteurPanneau("soundboard", playable.length);
 
   const volumeControl = (
@@ -294,7 +200,7 @@ export function SoundboardPanel() {
           cursor: enabled ? 'pointer' : 'not-allowed',
           '--sion-range-progress': `${Math.round(volume * 100)}%`,
         } as React.CSSProperties}
-        aria-label={t("soundboard.volume")} title={t("soundboard.volume")}
+        aria-label={t("common.volume")} title={t("common.volume")}
       />
       <span style={{ minWidth: 30, textAlign: 'right', fontSize: 11, opacity: enabled ? 1 : 0.4 }}>{Math.round(volume * 100)}%</span>
     </div>
@@ -317,13 +223,11 @@ export function SoundboardPanel() {
       {roomId && (
         <>
           <div className="sion-board-outils" onWheel={onPillWheel}>
-          {/* Recherche et ajout réunis dans un même champ. */}
-          {(
-            <div className="sion-board-recherche">
-              <RecherchePanneau valeur={search} onChange={setSearch} libelle={t("soundboard.searchPlaceholder")}
-                ajout={canUpload ? { libelle: t("soundboard.upload"), onClick: () => setShowUpload(true) } : undefined} />
-            </div>
-          )}
+          {/* Search and add grouped in a single field. */}
+          <div className="sion-board-recherche">
+            <RecherchePanneau valeur={search} onChange={setSearch} libelle={t("soundboard.searchPlaceholder")}
+              ajout={canUpload ? { libelle: t("soundboard.upload"), onClick: () => setShowUpload(true) } : undefined} />
+          </div>
 
           {/* Quick-filter + top-level category pills */}
           <div className="sb-pills sion-board-filtres-larges" onWheel={onPillWheel} style={{ display: 'flex', gap: 8, padding: '4px 16px 8px', overflowX: 'auto', flexShrink: 0 }}>
@@ -348,7 +252,7 @@ export function SoundboardPanel() {
               <button
                 type="button"
                 onClick={() => setSelectedCat(parentPath(anchorNode.fullPath))}
-                title={t("soundboard.back")}
+                title={t("common.back")}
                 style={{ flexShrink: 0, width: 30, height: 30, borderRadius: 999, border: '1px solid var(--color-border)', background: 'transparent', color: 'var(--color-on-surface-variant)', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
               >
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="15 18 9 12 15 6" /></svg>
@@ -426,7 +330,7 @@ export function SoundboardPanel() {
                       {canUpload && (
                         <ActionsCarteBoard
                           modifier={{ libelle: t("soundboard.editHint"), onClick: () => setEditTarget(s) }}
-                          supprimer={{ libelle: t("soundboard.deleteHint"), onClick: () => setDeleteTarget(s) }}
+                          supprimer={{ libelle: t("common.delete"), onClick: () => setDeleteTarget(s) }}
                         />
                       )}
                     </div>
@@ -436,15 +340,13 @@ export function SoundboardPanel() {
             )}
           </div>
 
-          {/* Volume en pied de panneau. */}
-          {(
-            <div className="sion-pied-panneau" style={{
-              padding: '8px 16px', marginTop: 'auto', flexShrink: 0,
-              display: 'flex', alignItems: 'center', gap: 8, fontSize: 11, color: 'var(--color-on-surface-variant)',
-            }}>
-              {volumeControl}
-            </div>
-          )}
+          {/* Volume at the foot of the panel. */}
+          <div className="sion-pied-panneau" style={{
+            padding: '8px 16px', marginTop: 'auto', flexShrink: 0,
+            display: 'flex', alignItems: 'center', gap: 8, fontSize: 11, color: 'var(--color-on-surface-variant)',
+          }}>
+            {volumeControl}
+          </div>
         </>
       )}
 
@@ -457,7 +359,7 @@ export function SoundboardPanel() {
 
       {deleteTarget && (
         <ConfirmationSuppressionBoard
-          titre={t("soundboard.deleteTitle", { defaultValue: "Supprimer ce son ?" })}
+          titre={t("soundboard.deleteTitle")}
           description={t("soundboard.deleteConfirm", { label: deleteTarget.label })}
           messageErreur={t("soundboard.deleteError")}
           onConfirmer={() => handleDelete(deleteTarget)}
@@ -470,7 +372,7 @@ export function SoundboardPanel() {
           existingCategories={Array.from(new Set(playable.map((s) => s.category)))}
           maxSize={SOUNDBOARD_MAX_FILE_SIZE}
           onClose={() => setShowUpload(false)}
-          onUploaded={() => { setShowUpload(false); refreshRef.current(); }}
+          onUploaded={() => { setShowUpload(false); relire.current(); }}
         />
       )}
 
@@ -480,7 +382,7 @@ export function SoundboardPanel() {
           maxSize={SOUNDBOARD_MAX_FILE_SIZE}
           editing={editTarget}
           onClose={() => setEditTarget(null)}
-          onUploaded={() => { setEditTarget(null); refreshRef.current(); }}
+          onUploaded={() => { setEditTarget(null); relire.current(); }}
         />
       )}
     </div>

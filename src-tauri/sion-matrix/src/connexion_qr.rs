@@ -1,15 +1,15 @@
-//! Connexion d'un ordinateur en scannant son QR code depuis un téléphone
-//! (MSC4108 et MSC4388 ; l'autorisation passe par OAuth 2.0, RFC 8628).
+//! Sign-in of a computer by scanning its QR code with a phone (MSC4108 and
+//! MSC4388; the authorisation goes through OAuth 2.0, RFC 8628).
 //!
-//! - L'ordinateur ([`CoeurMatrix::entrer_par_qr`]) affiche un QR code, demande
-//!   le code à deux chiffres montré par le téléphone, puis reçoit sa session et
-//!   les clés de signature : il est vérifié dès son arrivée.
-//! - Le téléphone ([`CoeurMatrix::autoriser_par_qr`]), déjà vérifié, scanne,
-//!   montre ce code et ouvre la page du serveur où la personne accepte.
+//! - The computer ([`CoeurMatrix::entrer_par_qr`]) displays a QR code, asks for
+//!   the two-digit code shown by the phone, then receives its session and the
+//!   signing keys: it is verified from the start.
+//! - The phone ([`CoeurMatrix::autoriser_par_qr`]), already verified, scans,
+//!   shows this code and opens the page of the server where the person accepts.
 //!
-//! Les deux se parlent par un canal chiffré déposé sur un serveur de rencontre,
-//! qui n'est pas forcément celui du compte : c'est le téléphone qui donne ce
-//! dernier. Ni QR code, ni code, ni adresse d'autorisation n'est journalisé.
+//! Both talk through an encrypted channel left on a rendezvous server, not
+//! necessarily the one of the account: the phone gives the latter. Neither the
+//! QR code, nor the code, nor the authorisation address is logged.
 use std::future::{Future, IntoFuture};
 use std::pin::{pin, Pin};
 use std::time::Duration;
@@ -34,30 +34,31 @@ use crate::{CoeurMatrix, Erreur, Resultat};
 
 const DELAI_RENCONTRE: Duration = Duration::from_secs(5);
 
-/// Le SDK interroge le serveur de rencontre chaque seconde. Continuwuity n'en
-/// accepte que 30 par minute et par adresse, que l'ordinateur et le téléphone
-/// d'un même foyer se partagent : tant qu'on attend une personne, l'échange
-/// n'avance que par tranches de moins d'une seconde, soit une requête par tour.
+/// The SDK queries the rendezvous server every second. Continuwuity only
+/// accepts 30 requests per minute and address, shared by the computer and the
+/// phone of one home: while waiting for a person, the exchange only advances in
+/// slices of less than a second, that is one request per turn.
 const TRANCHE: Duration = Duration::from_millis(900);
 const PAUSE: Duration = Duration::from_millis(2100);
 
-/// Un QR code que personne ne scanne est remplacé. La rencontre dure 5 minutes
-/// chez Continuwuity : il doit en rester assez pour accepter sur le téléphone.
+/// A QR code nobody scans is replaced. The rendezvous lasts 5 minutes on
+/// Continuwuity: enough must remain to accept on the phone.
 const RENOUVELLEMENT: Duration = Duration::from_secs(120);
 
-/// Où en est l'autorisation, côté téléphone.
+/// Progress of the authorisation, on the phone.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum SuiviAutorisation {
     #[default]
     Repos,
-    /// QR code lu, les deux appareils se rejoignent.
+    /// QR code read, the two devices are joining.
     Rencontre,
-    /// Code à écrire sur l'ordinateur, toujours sur deux chiffres.
+    /// Code to type on the computer, always two digits.
     Code { code: String },
-    /// Page du serveur où accepter l'ordinateur. L'adresse ne se journalise pas.
+    /// Page of the server where the computer is accepted. The address is not
+    /// logged.
     Page { url: String },
-    /// Accepté : les clés partent vers l'ordinateur.
+    /// Accepted: the keys are on their way to the computer.
     Finalisation,
 }
 
@@ -65,7 +66,7 @@ pub enum SuiviAutorisation {
 pub(crate) struct Autorisation {
     suivi: watch::Sender<SuiviAutorisation>,
     annulations: watch::Sender<u64>,
-    /// Une seule à la fois : la précédente remet son suivi au repos d'abord.
+    /// One at a time: the previous one resets its progress first.
     seule: tokio::sync::Mutex<()>,
 }
 
@@ -74,8 +75,8 @@ enum Pas<E, R> {
     Fin(R),
 }
 
-/// Mène l'échange jusqu'à sa prochaine étape ou sa fin. `econome` : on attend
-/// une personne, le serveur est interrogé moins souvent.
+/// Runs the exchange until its next step or its end. `econome`: waiting for a
+/// person, the server is queried less often.
 async fn avancer<T, S>(mut travail: Pin<&mut T>, mut etapes: Pin<&mut S>, econome: bool) -> Pas<S::Item, T::Output>
 where
     T: Future + ?Sized,
@@ -101,7 +102,7 @@ where
     }
 }
 
-/// Un refus que l'interface sait expliquer.
+/// A refusal the interface can explain.
 fn refus(code: &str, detail: impl std::fmt::Display) -> Erreur {
     Erreur::Autre(format!("{code} {detail}"))
 }
@@ -140,8 +141,8 @@ fn erreur_telephone(e: QRCodeGrantLoginError) -> Erreur {
     }
 }
 
-/// QR code d'un ordinateur qui veut se connecter ; tout autre est refusé avant
-/// de toucher au réseau.
+/// QR code of a computer that wants to sign in; any other is refused before
+/// touching the network.
 fn lire_qr(octets: &[u8]) -> Resultat<QrCodeData> {
     let qr = QrCodeData::from_bytes(octets).map_err(|e| refus("M_SION_QR_ILLISIBLE", e))?;
     match qr.intent() {
@@ -150,14 +151,14 @@ fn lire_qr(octets: &[u8]) -> Resultat<QrCodeData> {
     }
 }
 
-/// Code de contrôle tel que la personne l'écrit : deux chiffres, rien d'autre.
+/// Check code as typed: two digits, nothing else.
 fn lire_code(texte: &str) -> Option<u8> {
     let texte = texte.trim();
     (texte.len() == 2 && texte.bytes().all(|b| b.is_ascii_digit())).then(|| texte.parse().ok()).flatten()
 }
 
-/// Le serveur accepte-t-il d'héberger la rencontre ? Un serveur muet ne doit
-/// pas retarder l'affichage du QR code.
+/// Does the server agree to host the rendezvous? A silent server must not delay
+/// the QR code.
 async fn heberge_la_rencontre(serveur: &str) -> bool {
     let question = async {
         let base = adresse_serveur(serveur).await.ok()?;
@@ -168,15 +169,15 @@ async fn heberge_la_rencontre(serveur: &str) -> bool {
     tokio::time::timeout(DELAI_RENCONTRE, question).await.ok().flatten() == Some(true)
 }
 
-/// Le premier de la liste qui répond présent, tous interrogés à la fois.
+/// The first of the list that answers, all queried at once.
 async fn choisir_rencontre(serveurs: &[String]) -> Option<&String> {
     let presents = futures_util::future::join_all(serveurs.iter().map(|s| heberge_la_rencontre(s))).await;
     serveurs.iter().zip(presents).find_map(|(serveur, present)| present.then_some(serveur))
 }
 
 impl CoeurMatrix {
-    /// Affiche un QR code et attend qu'un téléphone déjà connecté l'autorise.
-    /// `rencontres` : serveurs essayés dans l'ordre comme point de rencontre.
+    /// Displays a QR code and waits for a signed-in phone to authorise it.
+    /// `rencontres`: servers tried in order as the rendezvous point.
     pub async fn entrer_par_qr(&self, rencontres: &[String]) -> Resultat<()> {
         Box::pin(self.entrer_par_qr_(rencontres)).await
     }
@@ -198,7 +199,8 @@ impl CoeurMatrix {
         match resultat {
             Ok(client) => self.ouvrir_session_autorisee(client, phrase).await,
             Err(e) => {
-                // Autorisé puis interrompu : l'appareil ne reste pas au compte.
+                // Authorised, then interrupted: the device does not stay on the
+                // account.
                 if let Some(client) = ouvert.as_ref().filter(|c| c.session_meta().is_some()) {
                     let _ = client.logout().await;
                 }
@@ -246,15 +248,15 @@ impl CoeurMatrix {
             };
             match resultat {
                 Ok(()) => return Ok(()),
-                // Personne n'a scanné à temps : un nouveau QR remplace l'ancien.
+                // Nobody scanned in time: a new QR code replaces the old one.
                 Err(QRCodeLoginError::NotFound) if !scanne => {}
                 Err(e) => return Err(erreur_ordinateur(e)),
             }
         }
     }
 
-    /// Code à deux chiffres lu sur le téléphone. `false` s'il est mal formé ou
-    /// si aucun ordinateur ne l'attend ; un code faux arrête la connexion.
+    /// Two-digit code read on the phone. `false` when malformed or when no
+    /// computer waits for it; a wrong code stops the sign-in.
     pub async fn envoyer_code_qr(&self, code: &str) -> bool {
         let Some(code) = lire_code(code) else { return false };
         let envoi: Option<CheckCodeSender> = self.passage.code_qr.lock().unwrap().take();
@@ -268,13 +270,13 @@ impl CoeurMatrix {
         self.autorisation.suivi.subscribe()
     }
 
-    /// Abandonne l'autorisation en cours ; elle rend [`Erreur::Annulee`].
+    /// Gives up the current authorisation, which returns [`Erreur::Annulee`].
     pub fn annuler_autorisation(&self) {
         self.autorisation.annulations.send_modify(|n| *n += 1);
     }
 
-    /// Connecte l'ordinateur dont on vient de scanner le QR code. Rend la main
-    /// quand il a reçu les clés du compte.
+    /// Signs in the computer whose QR code has just been scanned. Returns once
+    /// it has received the keys of the account.
     pub async fn autoriser_par_qr(&self, octets: &[u8]) -> Resultat<()> {
         Box::pin(self.autoriser_par_qr_(octets)).await
     }
@@ -313,13 +315,14 @@ impl CoeurMatrix {
                         let _ = continuation_sender.cancel().await;
                         return Err(refus("M_SION_QR_ECHEC", "le serveur donne une adresse d'autorisation invalide"));
                     }
-                    // Accord de principe : la vraie décision se prend sur la page.
+                    // Agreement in principle: the real decision is made on the
+                    // page.
                     let _ = continuation_sender.confirm().await;
                     SuiviAutorisation::Page { url: verification_uri.into() }
                 }
                 GrantLoginProgress::SyncingSecrets | GrantLoginProgress::Done => SuiviAutorisation::Finalisation,
             };
-            // Code à recopier, page à accepter : la personne prend son temps.
+            // Code to copy, page to accept: the person takes their time.
             econome = suivi != SuiviAutorisation::Finalisation;
             self.autorisation.suivi.send_replace(suivi);
         }
@@ -330,7 +333,7 @@ impl CoeurMatrix {
 mod tests {
     use super::*;
 
-    /// Dix secondes d'attente d'une personne : pas plus d'une requête par tour.
+    /// Ten seconds waiting for a person: no more than one request per turn.
     #[tokio::test]
     async fn attente_econome() {
         let requetes = std::cell::Cell::new(0);

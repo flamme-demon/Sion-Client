@@ -79,8 +79,8 @@ impl SionApp {
     ) -> Stateful<Div> {
         self.asset_button(id, kind, model, true, cx)
     }
-    /// `asset_control` ; sans `prefixed`, le libellé ne répète pas
-    /// « Moteur » ou « Modèle » quand la ligne qui le porte les nomme déjà.
+    /// `asset_control`; without `prefixed`, the label does not repeat "Engine"
+    /// or "Model" when the line that carries it already names them.
     pub(super) fn asset_button(
         &self,
         id: impl Into<SharedString>,
@@ -102,13 +102,13 @@ impl SionApp {
         let label = t(if unsupported {
             "gpui.models.unavailable"
         } else if loading {
-            "gpui.models.checking"
+            "common.checking"
         } else if busy {
             "gpui.models.working"
         } else if installed {
-            "settings.assetDelete"
+            "common.delete"
         } else {
-            "settings.assetDownload"
+            "common.download"
         });
         let action = if loading || busy || unsupported {
             UiAction::Noop
@@ -131,7 +131,7 @@ impl SionApp {
             "summary-engine" | "tts-engine" if prefixed => {
                 format!("{} · {label}", t("gpui.models.engine"))
             }
-            "summary-model" if prefixed => format!("{} · {label}", t("gpui.models.model")),
+            "summary-model" if prefixed => format!("{} · {label}", t("settings.transcribeModel")),
             _ => label.to_owned(),
         };
         let state = if unsupported {
@@ -248,7 +248,7 @@ impl SionApp {
                 .child(
                     self.settings_small_button(
                         "model-delete-cancel",
-                        t("camera.cancel"),
+                        t("common.cancel"),
                         UiAction::CancelModelDelete,
                         cx,
                     )
@@ -257,7 +257,7 @@ impl SionApp {
                 .child(
                     self.settings_small_button(
                         "model-delete-confirm",
-                        t("settings.assetDelete"),
+                        t("common.delete"),
                         UiAction::ConfirmModelDelete,
                         cx,
                     )

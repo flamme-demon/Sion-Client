@@ -10,10 +10,10 @@ import { boutonInvitation } from "./invitationStyle";
 const date = (ms: number) => new Date(ms).toLocaleDateString(i18n.language, { day: "numeric", month: "short" });
 
 /**
- * Administration › demandes d'invitation des membres : « Créer le lien »
- * (token à usage unique, valable 7 jours, qui mène à l'espace demandé) ou
- * « Refuser », avec un mot facultatif. La réponse part dans le salon de
- * demandes du membre.
+ * Administration › invitation requests of the members: "Create the link"
+ * (single-use token, valid for 7 days, leading to the requested space) or
+ * "Refuse", with an optional note. The answer goes to the request room of the
+ * member.
  */
 export function DemandesInvitation({ onCree }: { onCree?: () => void }) {
   const { t } = useTranslation();
@@ -72,7 +72,7 @@ export function DemandesInvitation({ onCree }: { onCree?: () => void }) {
       {erreur && <div style={{ fontSize: 12, color: "var(--color-error)" }}>{erreur}</div>}
       {!visibles.length && (
         <div style={{ fontSize: 12, lineHeight: 1.45, color: "var(--color-on-surface-variant)" }}>
-          {demandes === null && chargement ? t("admin.asks.loading") : t("admin.asks.none")}
+          {demandes === null && chargement ? t("common.loading") : t("admin.asks.none")}
         </div>
       )}
       {visibles.map((d) => (
@@ -106,7 +106,7 @@ export function DemandesInvitation({ onCree }: { onCree?: () => void }) {
             <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
               {refus?.id === d.event_id ? (
                 <>
-                  <button type="button" onClick={() => setRefus(null)} style={petit(false)}>{t("admin.asks.cancel")}</button>
+                  <button type="button" onClick={() => setRefus(null)} style={petit(false)}>{t("common.cancel")}</button>
                   <button type="button" disabled={occupe !== null} onClick={() => void repondre(d, false, refus.note.trim())} style={petit(false, true)}>
                     {t("admin.asks.refuseConfirm")}
                   </button>
@@ -114,7 +114,7 @@ export function DemandesInvitation({ onCree }: { onCree?: () => void }) {
               ) : (
                 <>
                   <button type="button" disabled={occupe !== null} onClick={() => setRefus({ id: d.event_id, note: "" })} style={petit(false, true)}>
-                    {t("admin.asks.refuse")}
+                    {t("common.decline")}
                   </button>
                   <button type="button" disabled={occupe !== null} onClick={() => void repondre(d, true)} style={{ ...petit(true), opacity: occupe ? 0.6 : 1 }}>
                     {occupe === d.event_id ? t("admin.invite.creating") : t("admin.asks.createLink")}

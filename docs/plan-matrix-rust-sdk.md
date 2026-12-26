@@ -1,11 +1,19 @@
 # Passage à matrix-rust-sdk — plan de l'étape 2
 
+## Update — 2026-12-24
+
+The JavaScript engine is gone: `matrix-js-sdk`, its WebAssembly crypto, the
+`moteur-matrix-rust` feature and the `SION_MATRIX_MOTEUR` switch were removed,
+with the four benches that compared both engines (`parite-moteurs.sh`,
+`aller-retour.sh`, `verification-croisee.sh`, `voix-croisee.sh`). Everything
+below about the JS engine is history. Benches still in use: `banc_local.rs`,
+`voix_locale.rs`, `compte_reel.rs`, `gestion_reelle.rs`.
+
 ## Update — 2026-10-13
 
 The 1.x JS-to-Rust session/key-store migration has been retired. Supported
 upgrades start at 2.0.0-beta.6. The migration references below describe the
 historical rollout; current native sign-in and resume use the Rust stores directly.
-The browser/development Matrix JS runtime remains separate and available.
 
 *Document de conception, ouvert le 26/09/2026. À tenir à jour : il doit
 permettre de reprendre le travail sans rien savoir de la discussion qui l'a

@@ -1,39 +1,39 @@
-//! jemalloc, l'allocateur des allocations Rust de ce binaire (`main.rs`).
+//! jemalloc, the allocator of the Rust allocations of this binary (`main.rs`).
 //!
-//! Le relevé `[resources]` en publie les totaux : ce que le code Rust tient
-//! vraiment (`allocated`) et ce que jemalloc garde résident autour.
+//! The `[resources]` report publishes its totals: what the Rust code really
+//! holds (`allocated`) and what jemalloc keeps resident around it.
 //!
-//! Pour savoir *qui* tient cette mémoire : lancer Sion avec
-//! `_RJEM_MALLOC_CONF=prof:true` (jemalloc n'échantillonne les allocations
-//! qu'à cette condition) et `SION_HEAP_PROFILE=<dossier>`. Un profil du tas y
-//! est alors écrit deux minutes après le lancement puis toutes les cinq
-//! minutes, à lire avec `jeprof --text --inuse_space <binaire> <profil>`.
-//! Écrire un nom dans `<dossier>/demande` donne aussitôt `<nom>.heap` et
-//! `<nom>.json` (le relevé `[resources]`) : un avant et un après chaque geste
-//! répété disent si ce geste laisse de la mémoire derrière lui.
+//! To know *who* holds this memory: start Sion with
+//! `_RJEM_MALLOC_CONF=prof:true` (jemalloc only samples the allocations under
+//! this condition) and `SION_HEAP_PROFILE=<folder>`. A heap profile is then
+//! written there two minutes after the start, then every five minutes, to read
+//! with `jeprof --text --inuse_space <binary> <profile>`. Writing a name in
+//! `<folder>/demande` gives `<name>.heap` and `<name>.json` (the `[resources]`
+//! report) at once: a before and an after for each repeated action tell whether
+//! it leaves memory behind.
 use serde::Serialize;
 use std::ffi::{CStr, CString, c_char};
 use std::path::Path;
 
-/// Totaux de jemalloc pour le `[resources]`.
+/// Totals of jemalloc for the `[resources]` lines.
 #[derive(Serialize)]
 pub struct Heap {
-    /// Octets alloués par le code Rust et pas encore libérés.
+    /// Bytes allocated by the Rust code and not freed yet.
     allocated_bytes: u64,
-    /// Pages occupées par ces allocations, fragmentation comprise.
+    /// Pages taken by these allocations, fragmentation included.
     active_bytes: u64,
-    /// Pages résidentes tenues par jemalloc : actives, métadonnées et pages
-    /// libérées qu'il n'a pas encore rendues à l'OS.
+    /// Resident pages held by jemalloc: active ones, metadata and freed pages
+    /// it has not given back to the system yet.
     resident_bytes: u64,
-    /// Métadonnées internes de jemalloc.
+    /// Internal metadata of jemalloc.
     metadata_bytes: u64,
 }
 
 fn read(name: &CStr) -> Option<u64> {
     let mut value = 0usize;
     let mut size = size_of::<usize>();
-    // SAFETY: `name` désigne une statistique `size_t` en lecture seule ; la
-    // taille passée est celle de `value`.
+    // SAFETY: `name` designates a read-only `size_t` statistic; the given size
+    // is that of `value`.
     let status = unsafe {
         tikv_jemalloc_sys::mallctl(
             name.as_ptr(),
@@ -47,11 +47,11 @@ fn read(name: &CStr) -> Option<u64> {
 }
 
 pub fn sample() -> Option<Heap> {
-    // jemalloc fige ses statistiques à chaque « epoch » : l'avancer les
-    // rafraîchit.
+    // jemalloc freezes its statistics at each "epoch": advancing it refreshes
+    // them.
     let mut epoch = 1u64;
     let mut size = size_of::<u64>();
-    // SAFETY: `epoch` se lit et s'écrit comme un `uint64_t`.
+    // SAFETY: `epoch` is read and written as a `uint64_t`.
     unsafe {
         tikv_jemalloc_sys::mallctl(
             c"epoch".as_ptr(),
@@ -69,16 +69,16 @@ pub fn sample() -> Option<Heap> {
     })
 }
 
-/// Écrit le profil du tas dans `path`. Échoue (`false`) si Sion n'a pas été
-/// lancé avec `_RJEM_MALLOC_CONF=prof:true`.
+/// Writes the heap profile to `path`. Fails (`false`) when Sion was not started
+/// with `_RJEM_MALLOC_CONF=prof:true`.
 pub fn dump_profile(path: &Path) -> bool {
     use std::os::unix::ffi::OsStrExt;
     let Ok(path) = CString::new(path.as_os_str().as_bytes()) else {
         return false;
     };
     let mut pointer: *const c_char = path.as_ptr();
-    // SAFETY: `prof.dump` reçoit un `const char *` vers un chemin terminé par
-    // NUL, vivant pendant tout l'appel.
+    // SAFETY: `prof.dump` receives a `const char *` to a NUL-terminated path,
+    // alive during the whole call.
     unsafe {
         tikv_jemalloc_sys::mallctl(
             c"prof.dump".as_ptr(),
@@ -90,10 +90,10 @@ pub fn dump_profile(path: &Path) -> bool {
     }
 }
 
-/// Minutes après le lancement où `SION_HEAP_PROFILE` reçoit un profil : le
-/// démarrage (deux minutes), puis toutes les cinq minutes.
+/// Minutes after the start when `SION_HEAP_PROFILE` receives a profile: the
+/// startup (two minutes), then every five minutes.
 pub fn profile_due(minute: u64) -> bool {
-    minute == 2 || (minute > 0 && minute % 5 == 0)
+    minute == 2 || (minute > 0 && minute.is_multiple_of(5))
 }
 
 #[cfg(test)]

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Corrèle trace application (.render) et trace gpui (D/P/E) d'un glisser."""
+"""Correlates the application trace (.render) and the gpui trace (D/P/E) of a drag."""
 import json
 import sys
 from pathlib import Path

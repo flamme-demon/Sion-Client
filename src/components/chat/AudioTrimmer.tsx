@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { decodeAudioFile, computePeaks, computePeaksRange, playSlice } from "../../services/audioTrim";
+import { decodeAudioFile, computePeaks, playSlice } from "../../services/audioTrim";
 import { themeColor } from "../../utils/themeColor";
 
 const CANVAS_W = 600;
@@ -151,13 +151,13 @@ export function AudioTrimmer({ file, maxSec, onChange, gain = 1 }: Props) {
         setRegion({ start: 0, end });
         onChangeRef.current(0, end, buf);
       })
-      .catch(() => { if (!cancelled) setError("Impossible de décoder cet audio"); });
+      .catch(() => { if (!cancelled) setError(t("soundboard.decodeFailed")); });
     return () => {
       cancelled = true;
       playerRef.current?.stop();
       playerRef.current = null;
     };
-  }, [file, maxSec]);
+  }, [file, maxSec, t]);
 
   const dur = buffer?.duration ?? 0;
 
@@ -170,7 +170,7 @@ export function AudioTrimmer({ file, maxSec, onChange, gain = 1 }: Props) {
   const zoomEnd = Math.min(dur, Math.ceil(region.end + ZOOM_PAD));
   const showZoom = dur > 0 && zoomEnd - zoomStart < dur - 0.5;
   const zoomPeaks = useMemo(
-    () => (buffer && showZoom ? computePeaksRange(buffer, CANVAS_W, zoomStart, zoomEnd) : []),
+    () => (buffer && showZoom ? computePeaks(buffer, CANVAS_W, zoomStart, zoomEnd) : []),
     [buffer, showZoom, zoomStart, zoomEnd],
   );
 
@@ -310,7 +310,7 @@ export function AudioTrimmer({ file, maxSec, onChange, gain = 1 }: Props) {
       <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
         {showZoom && (
           <span style={{ fontSize: 10, color: "var(--color-outline)" }}>
-            Vue d'ensemble — clique pour positionner, glisse la zone
+            {t("soundboard.trim.overview")}
           </span>
         )}
         <WaveLane
@@ -328,7 +328,7 @@ export function AudioTrimmer({ file, maxSec, onChange, gain = 1 }: Props) {
       {showZoom && (
         <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
           <span style={{ fontSize: 10, color: "var(--color-outline)" }}>
-            Zoom ({fmt(zoomStart)}–{fmt(zoomEnd)}) — clique pour placer le curseur (●), ▶ Lire / ⏸ Pause pour le caler à l'oreille, puis fixe le début/la fin · ou glisse les bords
+            {t("soundboard.trim.zoom", { range: `${fmt(zoomStart)}–${fmt(zoomEnd)}` })}
           </span>
           <WaveLane
             peaks={zoomPeaks}
@@ -351,22 +351,22 @@ export function AudioTrimmer({ file, maxSec, onChange, gain = 1 }: Props) {
           onClick={togglePlay}
           style={{ flex: 1, padding: "6px 12px", borderRadius: 16, border: "none", cursor: "pointer", fontSize: 12, fontFamily: "inherit", background: isPlaying ? "var(--color-error-container)" : "var(--color-primary)", color: isPlaying ? "var(--color-error)" : "var(--color-on-primary)" }}
         >
-          {isPlaying ? "⏸ Pause" : "▶ Lire (curseur)"}
+          {isPlaying ? `⏸ ${t("chat.pause")}` : `▶ ${t("soundboard.trim.playCursor")}`}
         </button>
         <button type="button" onClick={playSelection} style={{ flex: 1, padding: "6px 12px", borderRadius: 16, border: "none", cursor: "pointer", fontSize: 12, fontFamily: "inherit", background: "var(--color-surface-container-highest)", color: "var(--color-on-surface)" }}>
-          ▶ Sélection
+          ▶ {t("soundboard.trim.playSelection")}
         </button>
       </div>
       <div style={{ display: "flex", gap: 8 }}>
-        <button type="button" onClick={fixStart} disabled={!hasCursor} title={hasCursor ? "Caler le début sur le curseur" : "Clique dans la waveform d'abord"} style={{ ...fixBtn(hasCursor), flex: 1 }}>
-          ⇤ Fixer le début
+        <button type="button" onClick={fixStart} disabled={!hasCursor} title={t(hasCursor ? "soundboard.trim.fixHint" : "soundboard.trim.noCursor")} style={{ ...fixBtn(hasCursor), flex: 1 }}>
+          ⇤ {t("soundboard.trim.fixStart")}
         </button>
-        <button type="button" onClick={fixEnd} disabled={!hasCursor} title={hasCursor ? "Caler la fin sur le curseur" : "Clique dans la waveform d'abord"} style={{ ...fixBtn(hasCursor), flex: 1 }}>
-          Fixer la fin ⇥
+        <button type="button" onClick={fixEnd} disabled={!hasCursor} title={t(hasCursor ? "soundboard.trim.fixHint" : "soundboard.trim.noCursor")} style={{ ...fixBtn(hasCursor), flex: 1 }}>
+          {t("soundboard.trim.fixEnd")} ⇥
         </button>
       </div>
       <span style={{ fontSize: 12, color: overLimit ? "var(--color-error)" : "var(--color-outline)", textAlign: "center" }}>
-        {fmt(region.start)}–{fmt(region.end)} · {selLen.toFixed(1)} s / {maxSec} s max
+        {t("soundboard.trim.length", { range: `${fmt(region.start)}–${fmt(region.end)}`, length: selLen.toFixed(1), max: maxSec })}
         {hasCursor && <span style={{ color: "var(--color-amber)" }}> · ● {fmt(cursor!)}</span>}
       </span>
     </div>

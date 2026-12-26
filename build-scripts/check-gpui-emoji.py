@@ -102,8 +102,8 @@ def exercise(window,process,log,destination):
         base="preview-4" if scenario=="parity-emoji-reaction-authors" else "album-1"
         event=f"${base}"
         if base=="album-1":
-            # Même saut que `check-gpui-albums.py` : garantit que la tuile
-            # qui porte les deux pastilles est peinte dans la vue.
+            # Same jump as `check-gpui-albums.py`: guarantees that the tile with
+            # both badges is painted in the view.
             key("F2")
             wait(lambda:"reaction-authors-album-1-🎉" in layout(),"Tuile d’album non peinte")
         trace=profile/"preview-reaction-tooltip.json"
@@ -117,23 +117,22 @@ def exercise(window,process,log,destination):
                 return first is not None and layout().get(bounds_key)==first
             wait(settled,f"Pastille {emoji} non stabilisée")
             b=bounds(bounds_key)
-            # Même scène, souris au repos juste sous la rangée : la référence
-            # ne contient ni survol de la pastille ni infobulle.
+            # Same scene, mouse at rest just under the row: the reference holds
+            # neither the hover of the badge nor a tooltip.
             point(max(20,b[0]-60),b[1]+b[3]+60)
             time.sleep(.3)
             before=capture(f"tooltip-{base}-{index}-baseline")
             if trace.exists(): trace.unlink()
-            # Vraie souris au centre de la pastille : l'infobulle n'est
-            # construite qu'après le délai de survol de GPUI.
+            # Real mouse at the centre of the badge: the tooltip is only built
+            # after the hover delay of GPUI.
             point(b[0]+b[2]/2,b[1]+b[3]/2)
             want={"key":f"{base}-{emoji}","message":base,"emoji":emoji,"text":text_value}
             wait(lambda:read("preview-reaction-tooltip.json")==want,f"Pas d’infobulle exacte pour {emoji}")
             data=read("preview-reaction-tooltip.json")
             assert data==want,("Texte d’infobulle inattendu",emoji,data)
-            # Preuve pixel : le constructeur peut écrire sa sonde une frame
-            # avant que la bulle soit peinte. On compare la même scène avec et
-            # sans bulle jusqu'à voir une différence large et proche de la
-            # pastille ; une capture trop précoce ne prouverait rien.
+            # Proof by pixels: the builder may write its probe one frame before
+            # the bubble is painted. The same scene is compared with and without
+            # the bubble until a wide difference appears near the badge.
             after=None
             diff=None
             for _ in range(8):
@@ -142,9 +141,9 @@ def exercise(window,process,log,destination):
                 scene=ImageChops.difference(
                     Image.open(before).convert("RGB"),Image.open(after).convert("RGB")
                 )
-                # Restreint la comparaison à la zone de la pastille : le survol
-                # d'une tuile d'album révèle aussi ses actions en haut à droite,
-                # qui ne sont pas l'infobulle.
+                # Limits the comparison to the area of the badge: hovering an
+                # album tile also reveals its actions at the top right, which
+                # are not the tooltip.
                 left=max(0,int(b[0]-120)); top=max(0,int(b[1]-20))
                 local=scene.crop((
                     left,top,
@@ -158,7 +157,7 @@ def exercise(window,process,log,destination):
             assert diff is not None,("Infobulle non peinte dans la capture",base,emoji)
             assert diff[2]-diff[0]>=80 and diff[3]-diff[1]>=18,("Infobulle trop petite ou absente",base,emoji,diff)
             assert diff[0]<=b[0]+b[2]+8 and diff[1]>=b[1]-6,("Infobulle loin de la pastille",base,emoji,diff,b)
-            # Le clic reste celui de la pastille : même événement, même emoji.
+            # The click stays that of the badge: same event, same emoji.
             xdo("click",1);time.sleep(.12)
             wait(lambda:(profile/"preview-reaction.json").exists(),f"Clic non dispatché pour {emoji}")
             assert read("preview-reaction.json")=={"room":"!preview-0:sion.test","event":event,"emoji":emoji},("Dispatch inattendu",emoji,read("preview-reaction.json"))

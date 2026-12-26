@@ -20,14 +20,13 @@
 //! complete trailer: a sibling temporary file is renamed, so a failed or
 //! cancelled call never leaves a partial output.
 use crate::abi::*;
+use crate::shared::*;
 use anyhow::{Context, Result};
 use ffmpeg_next as ffmpeg;
 use ffmpeg_next::{ChannelLayout, Rational, Rescale};
 use std::{
     ffi::c_void,
-    fs,
-    path::{Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
+    path::Path,
 };
 
 /// Software encoders in the order the import policy tries them.
@@ -54,36 +53,10 @@ const PIXEL: ffmpeg::format::Pixel = ffmpeg::format::Pixel::YUV420P;
 const SAMPLE: ffmpeg::format::Sample =
     ffmpeg::format::Sample::F32(ffmpeg::format::sample::Type::Planar);
 
+/// How far past the end of a range its last audio packets are looked for.
+const LATE_AUDIO_US: i64 = 10_000_000;
+
 type Resampler = ffmpeg::software::resampling::Context;
-
-unsafe extern "C" fn never_cancel(_: *mut c_void) -> i32 {
-    0
-}
-
-unsafe extern "C" fn never_progress(_: *mut c_void, _: u64, _: u64) {}
-
-fn input_start(input: &ffmpeg::format::context::Input) -> i64 {
-    // SAFETY: the input context is open for this synchronous call.
-    let value = unsafe { (*input.as_ptr()).start_time };
-    if value == ffmpeg::ffi::AV_NOPTS_VALUE {
-        0
-    } else {
-        value
-    }
-}
-
-fn sibling_temporary(output: &Path) -> PathBuf {
-    static COUNTER: AtomicU64 = AtomicU64::new(0);
-    let name = output
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or("encode");
-    output.with_file_name(format!(
-        ".{name}.{}.{}.part",
-        std::process::id(),
-        COUNTER.fetch_add(1, Ordering::Relaxed)
-    ))
-}
 
 /// MP4 for everything except an explicit Matroska extension.
 fn container(output: &Path) -> &'static str {
@@ -404,14 +377,6 @@ impl Muxer<'_> {
     }
 }
 
-/// Outcome of one filtered frame: keep reading, the range is complete, or the
-/// caller cancelled. Range completion is a normal end, not an interruption.
-enum Step {
-    More,
-    Done,
-    Cancelled,
-}
-
 /// Video side of one conversion: filter a decoded frame, keep the cadence
 /// under `max_fps`, renumber timestamps from the cut and feed the encoder.
 struct VideoTrack {
@@ -422,7 +387,6 @@ struct VideoTrack {
     rate: Rational,
     start_us: i64,
     end_us: Option<i64>,
-    source: (u32, u32, ffmpeg::format::Pixel),
     target: (u32, u32),
     scaler: Option<ffmpeg::software::scaling::Context>,
     scaler_source: Option<(u32, u32, ffmpeg::format::Pixel)>,
@@ -445,11 +409,10 @@ impl VideoTrack {
         if stamp < self.start_us {
             return Ok(Step::More);
         }
-        if let Some(end) = self.end_us {
-            if stamp >= end {
+        if let Some(end) = self.end_us
+            && stamp >= end {
                 return Ok(Step::Done);
             }
-        }
         let relative = stamp - self.start_us;
         // One output tick per source frame; when `max_fps` is lower the ticks
         // collapse and the surplus frames are dropped, never duplicated.
@@ -459,9 +422,14 @@ impl VideoTrack {
             return Ok(Step::More);
         }
         let input = (frame.width(), frame.height(), frame.format());
-        if input != self.source || self.target != (input.0, input.1) {
-            // A stream can change resolution mid-way; the scaler follows the
-            // frame it is handed, not only the declared stream size.
+        // The encoders only take `PIXEL`: a 4:4:4, 10-bit or palette source is
+        // converted even when its size already fits. A stream can also change
+        // size or format mid-way, so the frame itself decides.
+        let mut output = if input == (self.target.0, self.target.1, PIXEL) {
+            let mut output = frame.clone();
+            output.set_kind(ffmpeg::picture::Type::None);
+            output
+        } else {
             if self.scaler_source != Some(input) {
                 self.scaler = Some(
                     ffmpeg::software::scaling::Context::get(
@@ -483,16 +451,11 @@ impl VideoTrack {
                 .context("Missing video scaler")?
                 .run(frame, &mut output)
                 .context("Scale decoded frame")?;
-            output.set_pts(Some(slot));
-            self.next = slot + 1;
-            muxer.video_frame(&mut self.encoder, self.stream, self.encoder_base, &output)?;
-        } else {
-            let mut output = frame.clone();
-            output.set_pts(Some(slot));
-            output.set_kind(ffmpeg::picture::Type::None);
-            self.next = slot + 1;
-            muxer.video_frame(&mut self.encoder, self.stream, self.encoder_base, &output)?;
-        }
+            output
+        };
+        output.set_pts(Some(slot));
+        self.next = slot + 1;
+        muxer.video_frame(&mut self.encoder, self.stream, self.encoder_base, &output)?;
         let done = relative.max(0);
         if self
             .last_report_us
@@ -501,7 +464,7 @@ impl VideoTrack {
             self.last_report_us = Some(done);
             muxer.report(done as u64);
         }
-        Ok(if unsafe { cancel(user) } != 0 {
+        Ok(if stopped(cancel, user) {
             Step::Cancelled
         } else {
             Step::More
@@ -531,6 +494,13 @@ struct AudioTrack {
 }
 
 impl AudioTrack {
+    /// Whether the range is over for a packet shown at `pts`.
+    fn ends_before(&self, pts: Option<i64>) -> bool {
+        pts.map(|pts| pts.rescale(self.time_base, (1, 1_000_000)))
+            .zip(self.end_us)
+            .is_some_and(|(stamp, end)| stamp >= end)
+    }
+
     fn push(&mut self, frame: &mut ffmpeg::frame::Audio, muxer: &mut Muxer<'_>) -> Result<()> {
         let stamp = frame
             .pts()
@@ -539,9 +509,14 @@ impl AudioTrack {
         if stamp < self.start_us {
             return Ok(());
         }
-        if let Some(end) = self.end_us {
-            if stamp >= end {
-                return Ok(());
+        if self.end_us.is_some_and(|end| stamp >= end) {
+            return Ok(());
+        }
+        if self.resampler.is_none() {
+            // Sound that starts after the picture keeps its place.
+            let late = (stamp - self.start_us) as f64 * f64::from(self.rate) / 1_000_000.;
+            for buffer in &mut self.buffer {
+                buffer.resize(late.round() as usize, 0.);
             }
         }
         if frame.channel_layout().is_empty() {
@@ -633,13 +608,8 @@ fn drain_video(
 ) -> Result<Step> {
     let mut frame = ffmpeg::frame::Video::empty();
     loop {
-        match decoder.receive_frame(&mut frame) {
-            Err(ffmpeg::Error::Eof) => return Ok(Step::More),
-            Err(ffmpeg::Error::Other { errno }) if errno == ffmpeg::error::EAGAIN => {
-                return Ok(Step::More);
-            }
-            Err(error) => return Err(anyhow::Error::from(error).context("Receive decoded frame")),
-            Ok(()) => {}
+        if !receive(decoder, &mut frame)? {
+            return Ok(Step::More);
         }
         match track.push(&frame, muxer, cancel, user)? {
             Step::More => {}
@@ -657,18 +627,11 @@ fn drain_audio(
 ) -> Result<bool> {
     let mut frame = ffmpeg::frame::Audio::empty();
     loop {
-        if unsafe { cancel(user) } != 0 {
+        if stopped(cancel, user) {
             return Ok(false);
         }
-        match decoder.receive_frame(&mut frame) {
-            Err(ffmpeg::Error::Eof) => return Ok(true),
-            Err(ffmpeg::Error::Other { errno }) if errno == ffmpeg::error::EAGAIN => {
-                return Ok(true);
-            }
-            Err(error) => {
-                return Err(anyhow::Error::from(error).context("Receive decoded audio frame"));
-            }
-            Ok(()) => {}
+        if !receive(decoder, &mut frame)? {
+            return Ok(true);
         }
         track.push(&mut frame, muxer)?;
     }
@@ -784,7 +747,6 @@ fn encode_into(
         rate,
         start_us,
         end_us,
-        source: (source_width, source_height, source_format),
         target,
         scaler: None,
         scaler_source: None,
@@ -800,8 +762,8 @@ fn encode_into(
 
     let mut audio_input: Option<AudioInput> = None;
     let mut audio_track: Option<AudioTrack> = None;
-    if let Some(name) = audio_codec.filter(|name| !name.is_empty()) {
-        if let Some(stream) = input_context.streams().best(ffmpeg::media::Type::Audio) {
+    if let Some(name) = audio_codec.filter(|name| !name.is_empty())
+        && let Some(stream) = input_context.streams().best(ffmpeg::media::Type::Audio) {
             let index = stream.index();
             let time_base = stream.time_base();
             let mut context = ffmpeg::codec::Context::from_parameters(stream.parameters())?;
@@ -862,7 +824,6 @@ fn encode_into(
             });
             audio_input = Some(AudioInput { index, decoder });
         }
-    }
 
     let mut options = ffmpeg::Dictionary::new();
     if container == "mp4" {
@@ -879,18 +840,28 @@ fn encode_into(
         total_us,
     };
 
-    let mut range_done = false;
-    loop {
-        if unsafe { cancel(cancel_user) } != 0 {
+    // Files are rarely interleaved packet by packet: when the last picture of
+    // the range is read, up to a second of its sound may still follow.
+    let mut video_done = false;
+    let mut audio_done = audio_track.is_none();
+    while !(video_done && audio_done) {
+        if stopped(cancel, cancel_user) {
             return Ok(false);
         }
-        let mut packet = ffmpeg::Packet::empty();
-        match packet.read(&mut input_context) {
-            Err(ffmpeg::Error::Eof) => break,
-            Err(error) => return Err(anyhow::Error::from(error).context("Read packet")),
-            Ok(()) => {}
-        }
+        let Some(packet) = read_packet(&mut input_context)? else {
+            break;
+        };
         if packet.stream() == video_index {
+            if video_done {
+                let stamp = packet
+                    .dts()
+                    .map(|dts| dts.rescale(video_time_base, (1, 1_000_000)));
+                if stamp.zip(end_us).is_some_and(|(stamp, end)| stamp > end + LATE_AUDIO_US) {
+                    // The sound ended before the range did.
+                    break;
+                }
+                continue;
+            }
             video_decoder
                 .send_packet(&packet)
                 .context("Send video packet")?;
@@ -902,14 +873,15 @@ fn encode_into(
                 cancel_user,
             )? {
                 Step::Cancelled => return Ok(false),
-                Step::Done => {
-                    range_done = true;
-                    break;
-                }
+                Step::Done => video_done = true,
                 Step::More => {}
             }
         } else if let (Some(input), Some(track)) = (audio_input.as_mut(), audio_track.as_mut()) {
-            if packet.stream() != input.index {
+            if packet.stream() != input.index || audio_done {
+                continue;
+            }
+            if track.ends_before(packet.pts()) {
+                audio_done = true;
                 continue;
             }
             input
@@ -921,7 +893,7 @@ fn encode_into(
             }
         }
     }
-    if !range_done {
+    if !video_done {
         video_decoder.send_eof().context("Finish video decoder")?;
         if matches!(
             drain_video(
@@ -944,7 +916,7 @@ fn encode_into(
         track.finish(&mut muxer)?;
     }
     video.finish(&mut muxer)?;
-    if unsafe { cancel(cancel_user) } != 0 {
+    if stopped(cancel, cancel_user) {
         return Ok(false);
     }
     if total_us > 0 {
@@ -1011,105 +983,36 @@ pub fn encode(
         "Invalid side limit"
     );
     anyhow::ensure!(max_fps <= 240, "Invalid frame rate limit");
-    if let (Ok(source), Ok(target)) = (fs::canonicalize(input), fs::canonicalize(output)) {
-        anyhow::ensure!(source != target, "Input and output must differ");
-    }
-    let cancel = if (cancel as usize) == 0 {
-        never_cancel
-    } else {
-        cancel
-    };
-    let progress = if (progress as usize) == 0 {
-        never_progress
-    } else {
-        progress
-    };
-    let temporary = sibling_temporary(output);
-    let completed = encode_into(
-        input,
-        &temporary,
-        container(output),
-        video_codec,
-        bitrate_kbps,
-        max_side,
-        max_fps,
-        start_ms,
-        duration_ms,
-        (!silent).then_some(audio_codec),
-        audio_kbps,
-        progress,
-        progress_user,
-        cancel,
-        cancel_user,
-    );
-    let completed = match completed {
-        Ok(value) => value,
-        Err(_) if unsafe { cancel(cancel_user) } != 0 => {
-            // Opening or reading a local input also polls the cancel callback;
-            // an interrupt error is a clean cancellation, not a user failure.
-            let _ = fs::remove_file(&temporary);
-            return Ok(());
-        }
-        Err(error) => {
-            let _ = fs::remove_file(&temporary);
-            return Err(error);
-        }
-    };
-    if !completed {
-        let _ = fs::remove_file(&temporary);
-        return Ok(());
-    }
-    fs::rename(&temporary, output).with_context(|| {
-        format!(
-            "Publish encoded video {} -> {}",
-            temporary.display(),
-            output.display()
+    distinct(input, output)?;
+    let cancel = cancel_or_never(cancel);
+    let progress = progress_or_silent(progress);
+    publish(output, cancel, cancel_user, |temporary| {
+        encode_into(
+            input,
+            temporary,
+            container(output),
+            video_codec,
+            bitrate_kbps,
+            max_side,
+            max_fps,
+            start_ms,
+            duration_ms,
+            (!silent).then_some(audio_codec),
+            audio_kbps,
+            progress,
+            progress_user,
+            cancel,
+            cancel_user,
         )
-    })?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(output, fs::Permissions::from_mode(0o600))
-            .context("Restrict encoded video permissions")?;
-    }
-    Ok(())
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
+    use crate::shared::testing::{Scratch, collect, fixture};
     use std::sync::Mutex;
-
-    struct Scratch(PathBuf);
-
-    impl Scratch {
-        fn new() -> Self {
-            static COUNTER: AtomicU64 = AtomicU64::new(0);
-            let path = std::env::temp_dir().join(format!(
-                "sion-encode-test-{}-{}",
-                std::process::id(),
-                COUNTER.fetch_add(1, Ordering::Relaxed)
-            ));
-            fs::create_dir_all(&path).unwrap();
-            Self(path)
-        }
-
-        fn path(&self) -> &Path {
-            &self.0
-        }
-    }
-
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
-
-    fn fixture(name: &str) -> PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures")
-            .join(name)
-    }
 
     struct Events {
         progress: Mutex<Vec<(u64, u64)>>,
@@ -1242,6 +1145,45 @@ mod tests {
             let mode = fs::metadata(&target).unwrap().permissions().mode() & 0o777;
             assert_eq!(mode, 0o600);
         }
+    }
+
+    /// In this file the sound starts one second after the picture, and is
+    /// stored up to one second after the pictures of the same instant.
+    #[test]
+    fn an_excerpt_keeps_its_sound_in_place_and_complete() {
+        let directory = Scratch::new();
+        let target = directory.path().join("cut.mp4");
+        convert(&fixture("fixture-late-sound.mp4"), &target, "mpeg4", 400, 0, 0, 500, 2_000);
+        let mut samples = Vec::<i16>::new();
+        crate::audio::decode(
+            &target,
+            0,
+            10_000,
+            1,
+            8_000,
+            collect,
+            never_cancel,
+            (&raw mut samples).cast(),
+        )
+        .unwrap();
+        let loudest = |from_ms: usize, to_ms: usize| {
+            samples[from_ms * 8..to_ms * 8]
+                .iter()
+                .map(|sample| sample.unsigned_abs())
+                .max()
+                .unwrap()
+        };
+        assert!(loudest(0, 420) < 300, "the sound starts too early");
+        assert!(loudest(600, 700) > 1_000, "the sound starts too late");
+        assert!(loudest(1_850, 1_950) > 1_000, "the end of the sound is missing");
+    }
+
+    #[test]
+    fn converts_the_colours_of_a_source_that_already_fits() {
+        let directory = Scratch::new();
+        let target = directory.path().join("still-fits.mp4");
+        convert(&fixture("meme-transparent.gif"), &target, "mpeg4", 400, 0, 0, 0, 0);
+        assert!(crate::decode::info(&target).unwrap().duration_ms > 0);
     }
 
     /// MPEG-4 honours a target its content can reach; AV1 on a 320x180

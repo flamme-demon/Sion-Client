@@ -1,23 +1,23 @@
-//! Entrer sur un serveur : ce qu'il propose pour se connecter et pour créer un
-//! compte, puis le chemin choisi mené jusqu'à la session ouverte. Commun à
-//! l'ordinateur et à Android.
+//! Entering a server: what it offers to sign in and to create an account, then
+//! the chosen way carried through to the open session. Shared by the computer
+//! and Android.
 //!
-//! - **Sonde** ([`CoeurMatrix::sonder_entrees`]) : un serveur annonce plusieurs
-//!   suites d'étapes d'inscription. Sion en tire des *portes*, une par façon
-//!   d'entrer réellement différente : une suite dont les exigences contiennent
-//!   celles d'une autre n'apporte rien et disparaît (Synapse propose par
-//!   exemple l'e-mail facultatif à côté de l'inscription libre).
-//! - **Inscription** ([`CoeurMatrix::inscrire`]) : les étapes passent dans un
-//!   ordre fixe, le token en DERNIER. Continuwuity le consomme dès qu'il lui
-//!   est présenté : un captcha raté ensuite brûlerait l'invitation.
-//! - **Navigateur** ([`CoeurMatrix::entrer_par_navigateur`]) : OAuth 2.0
-//!   (Matrix Authentication Service, Continuwuity) ou SSO classique (Synapse).
-//!   La page rend la main à Sion par une adresse locale sur ordinateur, par
-//!   un lien d'application sur Android.
+//! - **Probe** ([`CoeurMatrix::sonder_entrees`]): a server announces several
+//!   flows of registration stages. Sion turns them into *doors*, one per really
+//!   different way in: a flow whose requirements include those of another adds
+//!   nothing and disappears (Synapse for instance offers the optional e-mail
+//!   next to open registration).
+//! - **Registration** ([`CoeurMatrix::inscrire`]): the stages go in a fixed
+//!   order, the token LAST. Continuwuity consumes it as soon as it is
+//!   presented: a captcha failed afterwards would burn the invitation.
+//! - **Browser** ([`CoeurMatrix::entrer_par_navigateur`]): OAuth 2.0 (Matrix
+//!   Authentication Service, Continuwuity) or classic SSO (Synapse). The page
+//!   hands back to Sion through a local address on a computer, through an
+//!   application link on Android.
 //!
-//! Tout ce qui attend une personne (lien d'un e-mail, page web) est annulable
-//! et publié dans [`SuiviEntree`]. Aucun jeton, code ni mot de passe n'est
-//! journalisé.
+//! Everything that waits for a person (link in an e-mail, web page) can be
+//! cancelled and is published in [`SuiviEntree`]. No token, code or password is
+//! logged.
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::pin::pin;
@@ -41,36 +41,36 @@ use crate::gestion::{adresse_serveur, http, ReponseServeur};
 use crate::session;
 use crate::{CoeurMatrix, Erreur, Resultat};
 
-/// Étape du token d'inscription (spec Matrix 1.2).
+/// Registration token stage (Matrix specification 1.2).
 const ETAPE_TOKEN: &str = "m.login.registration_token";
-/// Étape vide qui clôt une suite.
+/// Empty stage that closes a flow.
 const ETAPE_FACTICE: &str = "m.login.dummy";
 const ETAPE_CAPTCHA: &str = "m.login.recaptcha";
 const ETAPE_COURRIEL: &str = "m.login.email.identity";
 const ETAPE_CONDITIONS: &str = "m.login.terms";
 
-/// Longueur minimale d'un mot de passe créé ou changé dans Sion, quel que soit
-/// le serveur (Continuwuity n'a aucune règle). Jamais opposée à la connexion.
+/// Minimum length of a password created or changed in Sion, whatever the server
+/// (Continuwuity has no rule). Never applied when signing in.
 pub const LONGUEUR_MOT_DE_PASSE: usize = 8;
-/// Page d'accueil du client annoncée aux serveurs OAuth. Les adresses de
-/// retour doivent en découler (nom de domaine inversé).
+/// Home page of the client announced to OAuth servers. The return addresses
+/// must derive from it (reversed domain name).
 const PAGE_CLIENT: &str = "https://join.sionchat.fr/";
-/// Adresse de retour d'Android (`AndroidManifest.xml`).
+/// Return address on Android (`AndroidManifest.xml`).
 pub const RETOUR_APPLICATION: &str = "fr.sionchat.join.sion:/retour";
-/// Une question facultative (version, règles…) ne retarde pas l'écran.
+/// An optional question (version, rules…) does not delay the screen.
 const DELAI_FACULTATIF: Duration = Duration::from_secs(6);
-/// Relecture d'une étape qui dépend de la personne (e-mail, captcha).
+/// Checks again a stage that depends on the person (e-mail, captcha).
 const PAUSE_ETAPE: Duration = Duration::from_millis(if cfg!(test) { 40 } else { 3000 });
-/// Passé ce délai, le serveur a oublié l'essai.
+/// After this delay, the server has forgotten the attempt.
 const DELAI_PERSONNE: Duration = Duration::from_secs(3600);
 
-// ── Ce que le serveur propose ───────────────────────────────────────────────
+// --- What the server offers ---
 
-/// Fournisseur de compte annoncé par le serveur (Keycloak, GitHub…).
+/// Account provider announced by the server (Keycloak, GitHub…).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Fournisseur {
-    /// `None` : le serveur délègue sans dire à qui.
+    /// `None`: the server delegates without saying to whom.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -81,12 +81,12 @@ pub struct Fournisseur {
 #[serde(rename_all = "camelCase")]
 pub struct EntreeConnexion {
     pub mot_de_passe: bool,
-    /// Page de connexion du serveur (OAuth 2.0), sans mot de passe dans Sion.
+    /// Sign-in page of the server (OAuth 2.0), without a password in Sion.
     pub navigateur: bool,
     pub fournisseurs: Vec<Fournisseur>,
 }
 
-/// Ce qu'une porte demande en plus de l'identifiant et du mot de passe.
+/// What a door asks for besides the identifier and the password.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Exigences {
@@ -97,7 +97,7 @@ pub struct Exigences {
 }
 
 impl Exigences {
-    /// `None` : la suite contient une étape que Sion ne mène pas (SMS…).
+    /// `None`: the flow holds a stage Sion cannot carry out (SMS…).
     fn de_la_suite(suite: &Value) -> Option<Self> {
         let mut exigences = Self::default();
         for etape in suite.get("stages")?.as_array()? {
@@ -128,19 +128,19 @@ impl Exigences {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum GenrePorte {
-    /// Lien ou token donné par un admin.
+    /// Link or token given by an administrator.
     Invitation,
-    /// Un identifiant et un mot de passe suffisent.
+    /// An identifier and a password are enough.
     Libre,
     Courriel,
     Captcha,
-    /// Le compte se crée sur la page du serveur (OAuth 2.0).
+    /// The account is created on the page of the server (OAuth 2.0).
     Navigateur,
-    /// Le compte se crée à la première connexion par un fournisseur (SSO).
+    /// The account is created at the first sign-in through a provider (SSO).
     Fournisseur,
 }
 
-/// Une façon de créer un compte.
+/// A way to create an account.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Porte {
@@ -168,19 +168,19 @@ impl Porte {
     }
 }
 
-/// Pourquoi aucune porte n'est ouverte.
+/// Why no door is open.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Refus {
-    /// Le serveur n'accepte pas de nouveau compte. Continuwuity répond aussi
-    /// cela quand il ne reste aucun token valable.
+    /// The server accepts no new account. Continuwuity also answers this when
+    /// no valid token is left.
     Fermee,
-    /// Il en accepte, par une étape que Sion ne mène pas.
+    /// It accepts some, through a stage Sion cannot carry out.
     EtapeInconnue,
 }
 
-/// Règles de mot de passe à la création et au changement : celles de Sion et
-/// celles du serveur (`password_policy`, Synapse) réunies.
+/// Password rules when creating and changing: those of Sion and those of the
+/// server (`password_policy`, Synapse) together.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PolitiqueMotDePasse {
@@ -220,7 +220,7 @@ impl PolitiqueMotDePasse {
         }
     }
 
-    /// Chaque règle en vigueur, et si ce mot de passe la respecte.
+    /// Each rule in force, and whether this password follows it.
     pub fn verifier(&self, mot_de_passe: &str) -> Vec<(RegleMotDePasse, bool)> {
         let contient = |test: fn(char) -> bool| mot_de_passe.chars().any(test);
         let mut regles = vec![(RegleMotDePasse::Longueur, mot_de_passe.chars().count() >= self.longueur)];
@@ -244,7 +244,7 @@ impl PolitiqueMotDePasse {
     }
 }
 
-/// Un document à accepter, dans les langues où le serveur le publie.
+/// A document to accept, in the languages the server publishes.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Document {
@@ -259,30 +259,30 @@ pub struct TexteDocument {
 }
 
 impl Document {
-    /// Version dans la langue demandée, sinon en anglais, sinon la première.
+    /// Version in the requested language, else in English, else the first one.
     pub fn pour(&self, langue: &str) -> Option<&TexteDocument> {
         self.langues.get(langue).or_else(|| self.langues.get("en")).or_else(|| self.langues.values().next())
     }
 }
 
-/// Tout ce que l'écran d'entrée doit savoir d'un serveur.
+/// All the sign-in screen must know about a server.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Entrees {
     pub joignable: bool,
-    /// « Continuwuity 26.11.1 », lu sur la version de fédération.
+    /// "Continuwuity 26.11.1", read from the federation version.
     pub logiciel: Option<String>,
     pub connexion: EntreeConnexion,
     pub portes: Vec<Porte>,
-    /// Renseigné seulement sans aucune porte.
+    /// Set only without any door.
     pub refus: Option<Refus>,
-    /// Domaine de la page de connexion du serveur (`account.matrix.org`).
+    /// Domain of the sign-in page of the server (`account.matrix.org`).
     pub page: Option<String>,
     pub politique: PolitiqueMotDePasse,
     pub conditions: Vec<Document>,
 }
 
-/// Portes ouvertes par les suites d'étapes, l'invitation d'abord.
+/// Doors opened by the flows, the invitation first.
 fn portes_formulaire(suites: &Value, captcha_possible: bool) -> Vec<Porte> {
     let mut retenues: Vec<Exigences> = Vec::new();
     for suite in suites.as_array().into_iter().flatten() {
@@ -305,7 +305,7 @@ fn demande_un_captcha(suites: &Value) -> bool {
         .any(|suite| suite["stages"].as_array().is_some_and(|etapes| etapes.iter().any(|e| e == ETAPE_CAPTCHA)))
 }
 
-/// Seule une page web s'ouvre depuis une adresse donnée par un serveur.
+/// Only a web page is opened from an address given by a server.
 pub(crate) fn adresse_web(texte: &str) -> Option<Url> {
     Url::parse(texte).ok().filter(|url| matches!(url.scheme(), "https" | "http") && url.host_str().is_some())
 }
@@ -330,7 +330,7 @@ fn lire_conditions(params: &Value) -> Vec<Document> {
         .collect()
 }
 
-/// Ce que `auth_metadata` dit du serveur d'autorisation.
+/// What `auth_metadata` says of the authorisation server.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct PageServeur {
     domaine: Option<String>,
@@ -343,9 +343,9 @@ fn lire_page(corps: &Value) -> Option<PageServeur> {
     Some(PageServeur { domaine: autorisation.host_str().map(str::to_owned), creation })
 }
 
-/// Connexions possibles d'après `/login` et la page OAuth du serveur. Un
-/// serveur qui délègue ses comptes l'annonce sur son SSO : c'est sa page qui
-/// compte alors, le reste n'est là que pour les anciens clients.
+/// Possible sign-ins from `/login` and the OAuth page of the server. A server
+/// that delegates its accounts says so on its SSO: only its page counts then,
+/// the rest is there for older clients.
 fn lire_connexion(corps: &Value, page: Option<&PageServeur>) -> EntreeConnexion {
     let suites = corps["flows"].as_array().map(Vec::as_slice).unwrap_or_default();
     let mot_de_passe = suites.iter().any(|s| s["type"] == "m.login.password");
@@ -383,7 +383,7 @@ fn logiciel_serveur(corps: &Value) -> Option<String> {
     })
 }
 
-/// Question facultative : une absence ou une lenteur vaut « ne dit rien ».
+/// Optional question: missing or slow means "says nothing".
 async fn facultatif(methode: &str, url: String, corps: Option<Value>) -> Option<ReponseServeur> {
     tokio::time::timeout(DELAI_FACULTATIF, http(methode, &url, None, corps.as_ref())).await.ok()?.ok()
 }
@@ -401,8 +401,8 @@ async fn page_du_serveur(base: &str) -> Option<PageServeur> {
     lire_page(&si_ok(facultatif("GET", ancien, None).await)?)
 }
 
-/// Étapes d'inscription (`POST /register` sans authentification). Un serveur
-/// qui limite la cadence est redemandé une fois : le dire fermé serait faux.
+/// Registration stages (`POST /register` without authentication). A server that
+/// limits the rate is asked once more: calling it closed would be wrong.
 async fn etapes_annoncees(base: &str) -> Option<ReponseServeur> {
     let url = format!("{base}/_matrix/client/v3/register");
     let demande = || facultatif("POST", url.clone(), Some(json!({ "kind": "user" })));
@@ -420,8 +420,8 @@ fn page_de_secours(base: &str, etape: &str, session: &str) -> Option<Url> {
     Url::parse_with_params(&url, &[("session", session)]).ok()
 }
 
-/// Le captcha se passe sur la page de secours du serveur : Continuwuity n'en a
-/// pas, Synapse si.
+/// The captcha is done on the fallback page of the server: Continuwuity has
+/// none, Synapse does.
 async fn captcha_faisable(base: &str, session: &str) -> bool {
     let Some(url) = page_de_secours(base, ETAPE_CAPTCHA, session) else { return false };
     facultatif("GET", url.into(), None).await.is_some_and(|r| r.status == 200)
@@ -439,7 +439,7 @@ async fn sonder(serveur: &str) -> Entrees {
         page_du_serveur(&base),
         facultatif("GET", format!("{base}/_matrix/client/v3/password_policy"), None),
     );
-    // `/login` muet : le mot de passe reste proposé, le serveur tranchera.
+    // Silent `/login`: the password stays offered, the server will decide.
     let connexion = match si_ok(connexions) {
         Some(corps) => lire_connexion(&corps, page.as_ref()),
         None => EntreeConnexion { mot_de_passe: true, ..EntreeConnexion::default() },
@@ -457,8 +457,8 @@ async fn sonder(serveur: &str) -> Entrees {
     if !connexion.fournisseurs.is_empty() {
         portes.push(Porte::page(GenrePorte::Fournisseur));
     }
-    // La page du serveur ne sert que si rien ne se fait dans Sion : les
-    // serveurs hybrides (Continuwuity) proposent les deux.
+    // The page of the server only serves when nothing can be done in Sion:
+    // hybrid servers (Continuwuity) offer both.
     if portes.is_empty() && page.as_ref().is_some_and(|p| p.creation) {
         portes.push(Porte::page(GenrePorte::Navigateur));
     }
@@ -479,15 +479,14 @@ async fn sonder(serveur: &str) -> Entrees {
 
 // ── Identifiant ─────────────────────────────────────────────────────────────
 
-/// Partie locale d'un compte à créer : « @Léa:serveur » → « léa », « Narkow »
-/// → « narkow ». Les claviers de téléphone mettent une majuscule au début, que
-/// le serveur refuse (M_INVALID_USERNAME).
+/// Local part of an account to create: "@Léa:serveur" → "léa". Phone keyboards
+/// start with a capital letter, which the server refuses (M_INVALID_USERNAME).
 pub fn nom_inscription(identifiant: &str) -> String {
     identifiant.trim().trim_start_matches('@').split(':').next().unwrap_or_default().to_lowercase()
 }
 
-/// Caractères refusés dans un nouvel identifiant (spec, « user identifiers »),
-/// une fois chacun, dans l'ordre de saisie.
+/// Characters refused in a new identifier (specification, "user identifiers"),
+/// once each, in the order typed.
 pub fn caracteres_refuses(nom: &str) -> Vec<char> {
     let mut refuses = Vec::new();
     for c in nom.chars() {
@@ -499,8 +498,8 @@ pub fn caracteres_refuses(nom: &str) -> Vec<char> {
     refuses
 }
 
-/// Une adresse e-mail a l'air complète. Volontairement large (`+`, points,
-/// accents, sous-domaines) : c'est le lien reçu qui la vérifie.
+/// An e-mail address looks complete. Broad on purpose (`+`, dots, accents,
+/// subdomains): the received link verifies it.
 pub fn courriel_complet(adresse: &str) -> bool {
     let adresse = adresse.trim();
     let Some((nom, domaine)) = adresse.split_once('@') else { return false };
@@ -517,9 +516,9 @@ pub fn courriel_complet(adresse: &str) -> bool {
 pub enum Disponibilite {
     Libre,
     Pris,
-    /// Refusé par une règle propre au serveur.
+    /// Refused by a rule of the server.
     Refuse { message: String },
-    /// Le serveur n'a pas su répondre : l'inscription tranchera.
+    /// The server could not answer: the registration will decide.
     Inconnue,
 }
 
@@ -540,9 +539,9 @@ async fn demander_disponibilite(base: &str, nom: &str) -> Resultat<ReponseServeu
     http("GET", url.as_str(), None, None).await
 }
 
-/// Réponse de `/register/available` : un refus explicite (nom pris, mal formé,
-/// réservé) arrête l'inscription avant le token ; un serveur qui ne connaît
-/// pas la route laisse l'inscription trancher.
+/// Answer of `/register/available`: an explicit refusal (name taken, malformed,
+/// reserved) stops the registration before the token; a server that does not
+/// know the route lets the registration decide.
 fn nom_disponible(r: &ReponseServeur) -> Resultat<()> {
     match r.corps.get("errcode").and_then(Value::as_str) {
         Some(code @ ("M_USER_IN_USE" | "M_INVALID_USERNAME" | "M_EXCLUSIVE" | "M_FORBIDDEN")) => Err(Erreur::Autre(format!(
@@ -553,9 +552,9 @@ fn nom_disponible(r: &ReponseServeur) -> Resultat<()> {
     }
 }
 
-// ── Création du compte, étape par étape ─────────────────────────────────────
+// --- Creation of the account, stage by stage ---
 
-/// Ce que la personne a rempli pour créer son compte.
+/// What the person filled in to create the account.
 #[derive(Clone, Default)]
 pub struct DemandeInscription {
     pub identifiant: String,
@@ -576,20 +575,20 @@ impl DemandeInscription {
     }
 }
 
-/// Réponse à une étape.
+/// Answer to a stage.
 #[derive(Clone, Debug, PartialEq)]
 enum Issue {
-    /// Compte créé.
+    /// Account created.
     Cree,
-    /// Étape admise, il en reste.
+    /// Stage accepted, some remain.
     Suite { session: String, suites: Value, faites: Vec<String> },
     Refus { code: String, message: String },
 }
 
 impl Issue {
-    /// 200 = compte créé, 401 + session sans erreur = étape suivante. Un 401
-    /// qui porte `errcode` est une étape refusée (spec, User-Interactive
-    /// Authentication) ; le reste est une erreur.
+    /// 200 = account created, 401 + session without an error = next stage. A
+    /// 401 carrying `errcode` is a refused stage (specification,
+    /// User-Interactive Authentication); anything else is an error.
     fn lire(r: &ReponseServeur) -> Self {
         let code = r.corps.get("errcode").and_then(Value::as_str);
         match (r.status, r.corps.get("session").and_then(Value::as_str), code) {
@@ -606,7 +605,7 @@ impl Issue {
         }
     }
 
-    /// Session de l'étape suivante, `None` si le compte est créé.
+    /// Session of the next stage, `None` when the account is created.
     fn suivante(self) -> Resultat<Option<String>> {
         match self {
             Self::Cree => Ok(None),
@@ -616,8 +615,8 @@ impl Issue {
     }
 }
 
-/// Suite à mener avec ce que la personne a donné : celle qui s'en sert le
-/// plus, puis la plus courte.
+/// Flow to carry out with what the person gave: the one that uses most of it,
+/// then the shortest.
 fn choisir_suite(suites: &Value, demande: &DemandeInscription) -> Option<Exigences> {
     let (jeton, courriel) = (demande.jeton.is_some(), demande.courriel.is_some());
     suites
@@ -628,13 +627,13 @@ fn choisir_suite(suites: &Value, demande: &DemandeInscription) -> Option<Exigenc
         .min_by_key(|e| (e.jeton != jeton, e.courriel != courriel, e.captcha, e.nombre()))
 }
 
-/// L'étape de l'e-mail attend encore que la personne ouvre le lien.
+/// The e-mail stage still waits for the person to open the link.
 fn courriel_en_attente(code: &str) -> bool {
     matches!(code, "M_UNAUTHORIZED" | "M_THREEPID_AUTH_FAILED" | "M_THREEPID_NOT_FOUND" | "M_LIMIT_EXCEEDED")
 }
 
-/// Token refusé : Continuwuity répond M_FORBIDDEN, Synapse M_UNAUTHORIZED,
-/// que rien ne distinguerait d'un autre refus.
+/// Refused token: Continuwuity answers M_FORBIDDEN, Synapse M_UNAUTHORIZED,
+/// which nothing would tell from another refusal.
 fn refus_du_token(e: Erreur) -> Erreur {
     match e {
         Erreur::Autre(texte) if texte.starts_with("M_FORBIDDEN") || texte.starts_with("M_UNAUTHORIZED") => {
@@ -660,7 +659,8 @@ impl Inscription<'_> {
         Ok(Issue::lire(&r))
     }
 
-    /// Fait envoyer (ou renvoyer) l'e-mail ; rend l'identifiant de l'essai.
+    /// Has the e-mail sent (or sent again); returns the identifier of the
+    /// attempt.
     async fn envoyer_courriel(&self, adresse: &str, secret: &str, essai: u32) -> Resultat<String> {
         let corps = json!({ "client_secret": secret, "email": adresse, "send_attempt": essai });
         let url = format!("{}/_matrix/client/v3/register/email/requestToken", self.base);
@@ -698,7 +698,7 @@ impl Inscription<'_> {
             match self.etape(Some(auth)).await {
                 Ok(Issue::Refus { code, .. }) if courriel_en_attente(&code) => {}
                 Ok(issue) => return issue.suivante(),
-                // Coupure passagère : la personne est peut-être dans sa boîte mail.
+                // Passing cut: the person may be in their mailbox.
                 Err(e) => log::warn!("[Sion][matrix] e-mail d'inscription, relecture impossible : {e}"),
             }
         }
@@ -723,7 +723,8 @@ impl Inscription<'_> {
         let premiere = self.etape(None).await?;
         let (session, suites) = match premiere {
             Issue::Suite { session, suites, .. } => (session, suites),
-            // Continuwuity ferme l'inscription quand plus aucun token ne vaut.
+            // Continuwuity closes the registration when no token is valid any
+            // more.
             autre if demande.jeton.is_some() => return autre.suivante().map(|_| ()).map_err(refus_du_token),
             autre => return autre.suivante().map(|_| ()),
         };
@@ -756,7 +757,7 @@ impl Inscription<'_> {
     }
 }
 
-// ── Suivi, annulation et retour du navigateur ───────────────────────────────
+// --- Progress, cancellation and return from the browser ---
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -766,30 +767,30 @@ pub enum MotifPage {
     Captcha,
 }
 
-/// Où en est l'entrée quand elle attend la personne.
+/// Progress of the sign-in when it waits for the person.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum SuiviEntree {
     #[default]
     Repos,
-    /// Page à ouvrir dans le navigateur. L'adresse ne se journalise pas.
+    /// Page to open in the browser. The address is not logged.
     Page { url: String, motif: MotifPage },
-    /// Lien envoyé ; `envois` compte l'original et les renvois.
+    /// Link sent; `envois` counts the original and the resends.
     Courriel { adresse: String, envois: u32 },
-    /// QR code à scanner avec un téléphone déjà connecté (`connexion_qr`).
+    /// QR code to scan with a signed-in phone (`connexion_qr`).
     Qr { octets: Vec<u8> },
-    /// Scanné : le code à deux chiffres du téléphone est attendu.
+    /// Scanned: the two-digit code of the phone is expected.
     QrCode,
-    /// La personne accepte sur la page ouverte par le téléphone, qui peut
-    /// montrer ce `code` : il doit être le même.
+    /// The person accepts on the page opened by the phone, which may show this
+    /// `code`: it must be the same.
     QrAutorisation { code: String },
-    /// Accepté : session et clés arrivent.
+    /// Accepted: session and keys are arriving.
     QrFinalisation,
 }
 
 struct RetourAttendu {
-    /// Aléa propre à Sion, pour le SSO dont le protocole n'en a pas : sans
-    /// lui, une page web pourrait connecter Sion au compte d'un autre.
+    /// Random value of Sion's own, for the SSO whose protocol has none: without
+    /// it, a web page could sign Sion in to someone else's account.
     suivi: Option<String>,
     envoi: oneshot::Sender<String>,
 }
@@ -800,10 +801,10 @@ pub(crate) struct Passage {
     annulations: watch::Sender<u64>,
     renvois: Notify,
     retour: std::sync::Mutex<Option<RetourAttendu>>,
-    /// Tenu tant qu'une page OAuth attend : son client a déjà ouvert les
-    /// magasins SQLite, qu'une autre connexion devra effacer.
+    /// Held while an OAuth page waits: its client already opened the SQLite
+    /// stores, which another sign-in will have to delete.
     pub(crate) magasins: Mutex<()>,
-    /// Attend le code lu sur le téléphone (`connexion_qr`).
+    /// Waits for the code read on the phone (`connexion_qr`).
     pub(crate) code_qr: std::sync::Mutex<Option<matrix_sdk::authentication::oauth::qrcode::CheckCodeSender>>,
 }
 
@@ -822,10 +823,10 @@ impl Passage {
         self.annulations.send_modify(|n| *n += 1);
     }
 
-    /// Mène `travail`, sauf annulation ou abandon par la personne.
+    /// Runs `travail`, unless cancelled or given up by the person.
     pub(crate) async fn annulable<T>(&self, travail: impl Future<Output = Resultat<T>>) -> Resultat<T> {
         let mut annulations = self.annulations.subscribe();
-        // Un renvoi demandé pendant un essai précédent ne vaut plus.
+        // A resend asked during a previous attempt no longer counts.
         let _ = futures_util::FutureExt::now_or_never(self.renvois.notified());
         let borne = tokio::time::timeout(DELAI_PERSONNE, travail);
         let resultat = match select(pin!(borne), pin!(annulations.changed())).await {
@@ -839,27 +840,27 @@ impl Passage {
     }
 }
 
-/// Par où entrer sur la page du serveur.
+/// Which way in on the page of the server.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EntreeNavigateur {
-    /// OAuth 2.0 ; `creer` ouvre directement la création de compte.
+    /// OAuth 2.0; `creer` opens the account creation directly.
     Serveur { creer: bool },
-    /// SSO classique, avec ou sans fournisseur choisi dans Sion.
+    /// Classic SSO, with or without a provider chosen in Sion.
     Fournisseur { id: Option<String>, creer: bool },
 }
 
-/// Par où la page rend la main à Sion.
+/// How the page hands back to Sion.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Retour {
-    /// Adresse locale (ordinateur) ; `titre` et `texte` s'affichent dans le
-    /// navigateur une fois l'entrée faite.
+    /// Local address (computer); `titre` and `texte` are shown in the browser
+    /// once signed in.
     Local { titre: String, texte: String },
-    /// Lien de l'application (Android), transmis par
+    /// Link of the application (Android), given by
     /// [`CoeurMatrix::recevoir_retour`].
     Application,
 }
 
-/// Écoute locale : une seule adresse, une seule réponse utile, puis fermée.
+/// Local listening: a single address, a single useful answer, then closed.
 struct EcouteLocale {
     adresse: Url,
     tache: tokio::task::JoinHandle<()>,
@@ -875,8 +876,8 @@ fn echapper_html(texte: &str) -> String {
     texte.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
 }
 
-/// Page montrée au retour. Le script retire le code de l'adresse, qui sinon
-/// resterait dans l'historique du navigateur.
+/// Page shown on return. The script removes the code from the address, which
+/// would otherwise stay in the history of the browser.
 fn page_de_retour(titre: &str, texte: &str) -> String {
     let (titre, texte) = (echapper_html(titre), echapper_html(texte));
     format!(
@@ -889,8 +890,8 @@ fn page_de_retour(titre: &str, texte: &str) -> String {
     )
 }
 
-/// Cible de la première ligne d'une requête (`GET /?code=… HTTP/1.1`), si
-/// c'est bien le retour attendu.
+/// Target of the first line of a request (`GET /?code=… HTTP/1.1`), when it is
+/// the expected return.
 fn cible_du_retour<'a>(ligne: &'a str, chemin: &str) -> Option<&'a str> {
     let mut morceaux = ligne.split_ascii_whitespace();
     let (methode, cible) = (morceaux.next()?, morceaux.next()?);
@@ -927,8 +928,8 @@ async fn ecouter_retour(chemin: String, page: String, envoi: oneshot::Sender<Str
     let origine = format!("http://{}", ecoute.local_addr()?);
     let adresse = Url::parse(&format!("{origine}{chemin}")).map_err(|e| Erreur::Autre(e.to_string()))?;
     let tache = tokio::spawn(async move {
-        // Les navigateurs ouvrent des connexions d'avance, sans rien demander :
-        // chacune est servie à part, aucune ne retient les suivantes.
+        // Browsers open connections in advance without asking for anything:
+        // each is served apart, none holds back the next ones.
         let (trouve, mut trouvees) = tokio::sync::mpsc::channel(1);
         let mut connexions = tokio::task::JoinSet::new();
         let cible = loop {
@@ -957,8 +958,9 @@ async fn ecouter_retour(chemin: String, page: String, envoi: oneshot::Sender<Str
     Ok(EcouteLocale { adresse, tache })
 }
 
-/// Présentation de Sion à un serveur OAuth. L'adresse locale s'annonce sans
-/// port : le vrai, tiré à chaque fois, est accepté à l'usage (RFC 8252).
+/// Presentation of Sion to an OAuth server. The local address is announced
+/// without a port: the real one, drawn each time, is accepted in use (RFC
+/// 8252).
 pub(crate) fn presentation_client(entrees: Vec<OAuthGrantType>) -> Resultat<Raw<ClientMetadata>> {
     let accueil = Url::parse(PAGE_CLIENT).map_err(|e| Erreur::Autre(e.to_string()))?;
     let mut client = ClientMetadata::new(
@@ -974,30 +976,30 @@ fn parametre(url: &Url, cle: &str) -> Option<String> {
     url.query_pairs().find(|(nom, _)| nom == cle).map(|(_, valeur)| valeur.into_owned())
 }
 
-/// Refus donné par la page elle-même (« annuler », compte bloqué…).
+/// Refusal given by the page itself (cancelled, account locked…).
 fn refus_de_la_page(retour: &Url) -> Option<Erreur> {
     let code = parametre(retour, "error")?;
     let detail = parametre(retour, "error_description").unwrap_or(code);
     Some(Erreur::Autre(format!("M_SION_NAVIGATEUR {}", detail.chars().take(200).collect::<String>())))
 }
 
-/// Ce que la personne veut faire de son compte sur la page du serveur.
+/// What the person wants to do with their account on the page of the server.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ActionCompte {
-    /// Profil et mot de passe.
+    /// Profile and password.
     Profil,
     SupprimerAppareil(String),
     SupprimerCompte,
 }
 
 impl CoeurMatrix {
-    /// Ce qu'un serveur propose pour entrer. Ne rend jamais d'erreur : un
-    /// serveur muet est `joignable: false`.
+    /// What a server offers to come in. Never returns an error: a silent server
+    /// is `joignable: false`.
     pub async fn sonder_entrees(serveur: &str) -> Entrees {
         Box::pin(sonder(serveur)).await
     }
 
-    /// L'identifiant est-il encore libre ? Une panne vaut « on ne sait pas ».
+    /// Is the identifier still free? A failure means "unknown".
     pub async fn verifier_nom(serveur: &str, nom: &str) -> Disponibilite {
         let Ok(base) = adresse_serveur(serveur).await else { return Disponibilite::Inconnue };
         match demander_disponibilite(&base, nom).await {
@@ -1006,9 +1008,9 @@ impl CoeurMatrix {
         }
     }
 
-    /// Validité d'un token d'inscription avant de créer le compte
-    /// (`m.login.registration_token/validity`). Une erreur veut dire « pas
-    /// vérifiable ici » : l'inscription tranchera.
+    /// Validity of a registration token before creating the account
+    /// (`m.login.registration_token/validity`). An error means "cannot be
+    /// checked here": the registration will decide.
     pub async fn jeton_inscription_valide(serveur: &str, jeton: &str) -> Resultat<bool> {
         let base = adresse_serveur(serveur).await?;
         let url = format!("{base}/_matrix/client/v1/register/m.login.registration_token/validity");
@@ -1024,7 +1026,7 @@ impl CoeurMatrix {
         }
     }
 
-    /// Règles de mot de passe du serveur de la session en cours.
+    /// Password rules of the server of the current session.
     pub async fn politique_mot_de_passe(&self) -> PolitiqueMotDePasse {
         let Some(client) = self.client().await else { return PolitiqueMotDePasse::default() };
         let base = client.homeserver().to_string();
@@ -1032,12 +1034,12 @@ impl CoeurMatrix {
         si_ok(facultatif("GET", url, None).await).map_or_else(PolitiqueMotDePasse::default, |c| PolitiqueMotDePasse::lire(&c))
     }
 
-    /// Entrée en attente d'une personne : page à ouvrir, e-mail à confirmer.
+    /// Sign-in waiting for a person: page to open, e-mail to confirm.
     pub fn suivi_entree(&self) -> watch::Receiver<SuiviEntree> {
         self.passage.suivi.subscribe()
     }
 
-    /// Abandonne l'entrée en cours ; elle rend [`Erreur::Annulee`].
+    /// Gives up the current sign-in, which returns [`Erreur::Annulee`].
     pub fn annuler_entree(&self) {
         self.passage.annuler();
     }
@@ -1046,8 +1048,8 @@ impl CoeurMatrix {
         self.passage.renvois.notify_one();
     }
 
-    /// Lien d'application reçu du navigateur. `false` si aucune entrée ne
-    /// l'attend.
+    /// Application link received from the browser. `false` when no sign-in
+    /// waits for it.
     pub fn recevoir_retour(&self, lien: &str) -> bool {
         let Some(url) = lien.starts_with(RETOUR_APPLICATION).then(|| Url::parse(lien).ok()).flatten() else { return false };
         let mut garde = self.passage.retour.lock().unwrap();
@@ -1055,9 +1057,9 @@ impl CoeurMatrix {
         attendu && garde.take().is_some_and(|r| r.envoi.send(lien.to_owned()).is_ok())
     }
 
-    /// Crée un compte puis ouvre une session comme nouvel appareil.
-    /// L'inscription elle-même n'en crée pas (`inhibit_login`) : elle
-    /// laisserait un appareil orphelin.
+    /// Creates an account, then opens a session as a new device. The
+    /// registration itself creates none (`inhibit_login`): it would leave an
+    /// orphan device.
     pub async fn inscrire(&self, serveur: &str, demande: DemandeInscription) -> Resultat<()> {
         Box::pin(self.inscrire_(serveur, demande)).await
     }
@@ -1069,8 +1071,9 @@ impl CoeurMatrix {
                 return Err(Erreur::Autre("M_PASSWORD_TOO_SHORT mot de passe trop court".into()));
             }
             let base = adresse_serveur(serveur).await?;
-            // Continuwuity consomme le token avant de vérifier le nom : un nom
-            // pris ou mal formé brûlerait l'invitation sans créer de compte.
+            // Continuwuity consumes the token before checking the name: a taken
+            // or malformed name would burn the invitation without creating an
+            // account.
             if let Ok(r) = demander_disponibilite(&base, &nom).await {
                 nom_disponible(&r)?;
             }
@@ -1081,8 +1084,8 @@ impl CoeurMatrix {
         self.connecter(serveur, &nom, &demande.mot_de_passe).await
     }
 
-    /// Entre par la page du serveur ou d'un fournisseur, et revient avec une
-    /// session ouverte.
+    /// Comes in through the page of the server or of a provider, and returns
+    /// with an open session.
     pub async fn entrer_par_navigateur(&self, serveur: &str, entree: EntreeNavigateur, retour: Retour) -> Resultat<()> {
         match entree {
             EntreeNavigateur::Serveur { creer } => Box::pin(self.entrer_par_oauth(serveur, creer, retour)).await,
@@ -1092,8 +1095,8 @@ impl CoeurMatrix {
         }
     }
 
-    /// Prépare le retour : l'adresse à donner à la page, ce qui la fait
-    /// revenir, et l'écoute locale à garder ouverte.
+    /// Prepares the return: the address to give to the page, what brings it
+    /// back, and the local listening to keep open.
     async fn preparer_retour(&self, retour: Retour, suivi: Option<String>) -> Resultat<(Url, oneshot::Receiver<String>, Option<EcouteLocale>)> {
         match retour {
             Retour::Local { titre, texte } => {
@@ -1147,7 +1150,7 @@ impl CoeurMatrix {
     }
 
     async fn entrer_par_oauth(&self, serveur: &str, creer: bool, retour: Retour) -> Resultat<()> {
-        // Une page restée ouverte d'un essai précédent tient les magasins.
+        // A page left open by a previous attempt holds the stores.
         self.passage.annuler();
         let _magasins = self.passage.magasins.lock().await;
         drop(self.repartir_a_neuf().await?);
@@ -1157,7 +1160,7 @@ impl CoeurMatrix {
             let client = ouvert.insert(self.construire_oauth(serveur, &phrase).await?).clone();
             let (adresse, reception, _ecoute) = self.preparer_retour(retour, None).await?;
             let mut annoncee = adresse.clone();
-            // Refusé seulement par les adresses sans hôte, qui n'ont pas de port.
+            // Refused only by addresses without a host, which have no port.
             let _ = annoncee.set_port(None);
             let mut page = client.oauth().login(adresse, None, Some(presentation_client(vec![OAuthGrantType::AuthorizationCode { redirect_uris: vec![annoncee] }])?.into()), None);
             if creer {
@@ -1176,9 +1179,9 @@ impl CoeurMatrix {
         }
     }
 
-    /// Page du serveur pour gérer ce compte, quand la session est passée par
-    /// le navigateur : son mot de passe et ses appareils n'existent que là.
-    /// `None` pour une session par mot de passe.
+    /// Page of the server to manage this account, when the session came through
+    /// the browser: its password and devices only exist there. `None` for a
+    /// password session.
     pub async fn page_compte(&self, action: ActionCompte) -> Resultat<Option<String>> {
         Box::pin(self.page_compte_(action)).await
     }
@@ -1223,14 +1226,14 @@ mod tests {
         use GenrePorte::*;
         assert_eq!(genres(&suites(&[&[ETAPE_TOKEN]]), false), [Invitation]);
         assert_eq!(genres(&suites(&[&[ETAPE_FACTICE]]), false), [Libre]);
-        // Synapse ajoute l'e-mail et le SMS facultatifs à l'inscription libre.
+        // Synapse adds the optional e-mail and SMS to open registration.
         let facultatifs = suites(&[&[ETAPE_FACTICE], &[ETAPE_COURRIEL], &["m.login.msisdn"], &["m.login.msisdn", ETAPE_COURRIEL]]);
         assert_eq!(genres(&facultatifs, false), [Libre]);
-        // Libre et token : le token n'apporte rien.
+        // Open and token: the token adds nothing.
         assert_eq!(genres(&suites(&[&[ETAPE_TOKEN], &[ETAPE_FACTICE]]), false), [Libre]);
-        // Continuwuity avec ses deux suites : l'invitation passe devant.
+        // Continuwuity with its two flows: the invitation goes first.
         assert_eq!(genres(&suites(&[&[ETAPE_CONDITIONS, ETAPE_COURRIEL], &[ETAPE_TOKEN]]), false), [Invitation, Courriel]);
-        // SMS obligatoire : Sion ne sait pas faire.
+        // Mandatory SMS: Sion cannot do it.
         assert_eq!(genres(&suites(&[&["m.login.msisdn"]]), true), []);
         assert_eq!(genres(&Value::Null, true), []);
         assert_eq!(genres(&json!([{ "autre": 1 }]), true), []);
@@ -1255,10 +1258,10 @@ mod tests {
         assert_eq!(choisir_suite(&deux, &jeton), Some(Exigences { jeton: true, ..Default::default() }));
         let courriel = DemandeInscription { courriel: Some("neo@exemple.org".into()), conditions_acceptees: true, ..Default::default() };
         assert_eq!(choisir_suite(&deux, &courriel), Some(Exigences { courriel: true, conditions: true, ..Default::default() }));
-        // Conditions non acceptées : rien ne part en son nom.
+        // Terms not accepted: nothing is sent on the person's behalf.
         assert_eq!(choisir_suite(&deux, &DemandeInscription { conditions_acceptees: false, ..courriel }), None);
         assert_eq!(choisir_suite(&deux, &DemandeInscription::default()), None);
-        // Token donné à un serveur qui offre aussi une suite plus courte.
+        // Token given to a server that also offers a shorter flow.
         let mixte = suites(&[&[ETAPE_FACTICE], &[ETAPE_TOKEN, ETAPE_FACTICE]]);
         assert!(choisir_suite(&mixte, &jeton).unwrap().jeton);
     }
@@ -1267,15 +1270,15 @@ mod tests {
     fn la_connexion_suit_ce_que_le_serveur_annonce() {
         let mdp = json!({ "type": "m.login.password" });
         let page = PageServeur { domaine: Some("account.matrix.org".into()), creation: true };
-        // Continuwuity hybride (sionchat.fr) : le mot de passe reste dans Sion.
+        // Hybrid Continuwuity: the password stays in Sion.
         let hybride = json!({ "flows": [mdp, { "type": "m.login.application_service" }, { "type": "m.login.token", "get_login_token": true }] });
         assert_eq!(lire_connexion(&hybride, Some(&page)), EntreeConnexion { mot_de_passe: true, ..Default::default() });
-        // matrix.org : comptes délégués, la page du serveur seule.
+        // matrix.org: delegated accounts, only the page of the server.
         let delegue = json!({ "flows": [mdp, { "type": "m.login.sso", "oauth_aware_preferred": true, "identity_providers": [] }] });
         assert_eq!(lire_connexion(&delegue, Some(&page)), EntreeConnexion { navigateur: true, ..Default::default() });
-        // Continuwuity exclusif : plus de mot de passe du tout.
+        // Exclusive Continuwuity: no password at all any more.
         assert!(lire_connexion(&json!({ "flows": [] }), Some(&page)).navigateur);
-        // Synapse et ses fournisseurs, à côté du mot de passe.
+        // Synapse and its providers, next to the password.
         let synapse = json!({ "flows": [mdp, { "type": "m.login.sso", "identity_providers": [
             { "id": "oidc-keycloak", "name": "Keycloak" }, { "id": "oidc-github", "name": " " }, { "name": "sans id" }
         ] }] });
@@ -1312,7 +1315,7 @@ mod tests {
         assert!(!sion.accepte("1234567") && sion.accepte("12345678"));
         assert!(sion.accepte("éàüöéàüö"), "les caractères comptent, pas les octets");
         assert!(!sion.accepte("éàüö"));
-        // Un serveur plus souple ne descend pas sous le minimum de Sion.
+        // A more lenient server does not go below the minimum of Sion.
         assert_eq!(PolitiqueMotDePasse::lire(&json!({ "m.minimum_length": 4 })).longueur, 8);
         let strict = PolitiqueMotDePasse::lire(&json!({
             "m.minimum_length": 12, "m.require_digit": true, "m.require_symbol": true, "m.require_lowercase": true, "m.require_uppercase": true
@@ -1348,7 +1351,7 @@ mod tests {
             let refus = nom_disponible(&reponse(400, json!({ "errcode": code, "error": "non" })));
             assert!(matches!(refus, Err(Erreur::Autre(ref t)) if t.starts_with(code)), "{code}");
         }
-        // Route inconnue ou limite de débit : l'inscription tranchera.
+        // Unknown route or rate limit: the registration will decide.
         assert!(nom_disponible(&reponse(404, json!({ "errcode": "M_UNRECOGNIZED" }))).is_ok());
         assert!(nom_disponible(&reponse(429, json!({ "errcode": "M_LIMIT_EXCEEDED" }))).is_ok());
         assert_eq!(lire_disponibilite(&reponse(200, json!({ "available": true }))), Disponibilite::Libre);
@@ -1362,20 +1365,20 @@ mod tests {
         assert_eq!(Issue::lire(&reponse(200, json!({}))), Issue::Cree);
         let suite = json!({ "flows": [{ "stages": [ETAPE_TOKEN] }], "session": "s", "completed": ["m.login.terms"] });
         assert!(matches!(Issue::lire(&reponse(401, suite)), Issue::Suite { session, faites, .. } if session == "s" && faites == ["m.login.terms"]));
-        // Token déjà servi : 401 avec session ET errcode.
+        // Token already used: 401 with a session AND errcode.
         let refus = json!({ "errcode": "M_FORBIDDEN", "error": "Invalid registration token", "session": "s", "flows": [] });
         let refus = Issue::lire(&reponse(401, refus)).suivante();
         assert!(matches!(refus.map_err(refus_du_token), Err(Erreur::Autre(t)) if t == "M_INVALID_TOKEN Invalid registration token"));
         assert!(Issue::lire(&reponse(403, json!({ "errcode": "M_FORBIDDEN" }))).suivante().is_err());
-        // Un nom pris au même moment ne se fait pas passer pour un token usé.
+        // A name taken in the meantime does not pass for a used token.
         assert!(matches!(refus_du_token(Erreur::Autre("M_USER_IN_USE pris".into())), Erreur::Autre(t) if t == "M_USER_IN_USE pris"));
     }
 
-    // ── Face à un serveur factice ──────────────────────────────────────────
+    // --- Against a fake server ---
 
     type Requete = (String, String, Value);
 
-    /// Serveur HTTP minimal : `repondre` reçoit méthode, chemin et corps.
+    /// Minimal HTTP server: `repondre` receives method, path and body.
     async fn serveur(repondre: impl Fn(&str, &str, &Value) -> (u16, Value) + Send + Sync + 'static) -> (String, Arc<Verrou<Vec<Requete>>>) {
         let ecoute = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", ecoute.local_addr().unwrap());
@@ -1445,7 +1448,7 @@ mod tests {
         assert_eq!(entrees.portes, [Porte { genre: GenrePorte::Courriel, exigences: Exigences { jeton: false, courriel: true, captcha: true, conditions: true } }]);
         assert_eq!(entrees.politique.longueur, 12);
         assert_eq!(entrees.conditions.len(), 1);
-        // La forme que lit Android.
+        // The form Android reads.
         let v = serde_json::to_value(&entrees).unwrap();
         assert_eq!(v["portes"][0], json!({ "genre": "courriel", "jeton": false, "courriel": true, "captcha": true, "conditions": true }));
         assert_eq!(v["connexion"], json!({ "motDePasse": true, "navigateur": false, "fournisseurs": [] }));
@@ -1470,11 +1473,11 @@ mod tests {
         let refus = || (403, json!({ "errcode": "M_FORBIDDEN" }));
         let ferme = sonder(false, refus()).await;
         assert_eq!((ferme.portes.len(), ferme.refus), (0, Some(Refus::Fermee)));
-        // Ce que Sion disait fermé sur matrix.org : le compte s'y crée sur la page.
+        // matrix.org: the account is created on the page.
         let page = sonder(true, refus()).await;
         assert_eq!(page.portes, [Porte::page(GenrePorte::Navigateur)]);
         assert_eq!(page.page.as_deref(), Some("compte.exemple.org"));
-        // Hybride : ce qui se fait dans Sion l'emporte.
+        // Hybrid: what can be done in Sion wins.
         let hybride = sonder(true, (401, json!({ "session": "s", "flows": [{ "stages": [ETAPE_TOKEN] }] }))).await;
         assert_eq!(hybride.portes, [Porte::formulaire(Exigences { jeton: true, ..Default::default() })]);
         let sms = sonder(false, (401, json!({ "session": "s", "flows": [{ "stages": ["m.login.msisdn"] }] }))).await;
@@ -1577,7 +1580,7 @@ mod tests {
 
     #[tokio::test]
     async fn un_token_use_se_dit_comme_tel() {
-        // Continuwuity ferme tout quand il ne reste aucun token valable.
+        // Continuwuity closes everything when no valid token is left.
         let (base, _) = serveur(|_, _, _| (403, json!({ "errcode": "M_FORBIDDEN", "error": "not accepting registrations" }))).await;
         let passage = Passage::default();
         let jeton = inscription(&base, &passage).mener(&DemandeInscription::par_jeton("neo", "x", "t")).await;
@@ -1620,7 +1623,7 @@ mod tests {
         let (envoi, reception) = oneshot::channel();
         let ecoute = ecouter_retour("/".into(), page_de_retour("Fini", "Reviens dans Sion"), envoi).await.unwrap();
         let adresse = ecoute.adresse.clone();
-        // Connexion d'avance d'un navigateur, muette : elle ne bloque rien.
+        // Connection opened in advance by a browser, silent: it blocks nothing.
         let _muette = tokio::net::TcpStream::connect(("127.0.0.1", adresse.port().unwrap())).await.unwrap();
         let icone = http("GET", &format!("{adresse}favicon.ico"), None, None).await.unwrap();
         assert_eq!(icone.status, 404);
@@ -1651,7 +1654,7 @@ mod tests {
         assert_eq!(v["redirect_uris"], json!(["http://127.0.0.1/"]));
         assert_eq!(v["client_uri"], PAGE_CLIENT);
         assert_eq!(v["application_type"], "native");
-        // Domaine inversé de la page, plus un segment : exigé par MAS.
+        // Reversed domain of the page, plus one segment: required by MAS.
         assert!(RETOUR_APPLICATION.starts_with("fr.sionchat.join.") && !RETOUR_APPLICATION.contains("//"));
         let refus = refus_de_la_page(&Url::parse("http://127.0.0.1/?error=access_denied&error_description=Non").unwrap());
         assert!(matches!(refus, Some(Erreur::Autre(t)) if t == "M_SION_NAVIGATEUR Non"));

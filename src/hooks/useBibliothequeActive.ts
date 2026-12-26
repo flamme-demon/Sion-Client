@@ -9,8 +9,8 @@ export function useBibliothequeActive() {
   const hierarchies = useEspacesStore((s) => s.hierarchies);
   const conserve = useEspacesStore((s) => s.espaceVocalConserve);
   const vocal = useAppStore((s) => s.connectedVoiceChannel);
-  // Les changements de présence et de parole ne doivent pas repeindre les
-  // cartes. Ne s'abonner qu'au contexte résolu et à son identité de compte.
+  // The changes of presence and of speech must not repaint the cards. Only
+  // subscribe to the resolved context and its account identity.
   return useMatrixStore(useShallow(({ channels, currentUserId: compte }) => {
     const contexte = contexteBibliotheque(channels, espace, vocal, hierarchies, conserve);
     const parent = channels.find((c) => c.id === contexte.espaceId)

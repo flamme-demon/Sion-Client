@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# AppImage de Sion Client 3.0 (client GPUI), faite à partir de l'archive de
+# AppImage of Sion Client 3.0 (GPUI client), made from the archive of
 # package-gpui.sh.
 #
-#   build-scripts/package-gpui-appimage.sh [archive.tar.gz] [sortie.AppImage]
+#   build-scripts/package-gpui-appimage.sh [archive.tar.gz] [output.AppImage]
 #
-# Le paquet est repris tel quel sous usr/lib/sion-gpui : le binaire y trouve
-# sion-gpui-libs par son RUNPATH ($ORIGIN/sion-gpui-libs), AppRun pose le même
-# environnement que lancer.sh. Le client se met à jour en remplaçant ce fichier
-# à son emplacement (sion-gpui/src/updater.rs).
+# The package is taken as it is under usr/lib/sion-gpui: the binary finds
+# sion-gpui-libs there through its RUNPATH ($ORIGIN/sion-gpui-libs), AppRun sets
+# the same environment as lancer.sh. The client updates itself by replacing this
+# file where it is (sion-gpui/src/updater.rs).
 set -euo pipefail
 repo_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 archive="${1:-$repo_dir/dist/gpui/sion-gpui-linux-x86_64.tar.gz}"
@@ -30,8 +30,8 @@ fetch appimagetool-x86_64.AppImage \
 fetch runtime-x86_64 \
   https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64
 
-# AppImageLauncher (binfmt) intercepterait appimagetool et le contrôle final
-# pour proposer son intégration, et attendrait un clic.
+# AppImageLauncher (binfmt) would intercept appimagetool and the final check to
+# offer its integration, and would wait for a click.
 export APPIMAGELAUNCHER_DISABLE=1
 
 staging="$(mktemp -d "${TMPDIR:-/tmp}/sion-gpui-appimage-XXXXXX")"
@@ -40,14 +40,14 @@ tar -xzf "$archive" -C "$staging"
 appdir="$staging/Sion-GPUI.AppDir"
 mkdir -p "$appdir/usr/lib" "$appdir/usr/share/applications" "$appdir/usr/share/icons/hicolor/256x256/apps"
 mv "$staging/sion-gpui" "$appdir/usr/lib/sion-gpui"
-# AppRun le remplace ; le garder laisserait croire à un dossier portable.
+# AppRun replaces it; keeping it would suggest a portable folder.
 rm -f "$appdir/usr/lib/sion-gpui/lancer.sh"
 
 cp "$repo_dir/src-tauri/icons/128x128@2x.png" "$appdir/sion-gpui.png"
 cp "$repo_dir/src-tauri/icons/128x128@2x.png" "$appdir/usr/share/icons/hicolor/256x256/apps/sion-gpui.png"
 ln -s sion-gpui.png "$appdir/.DirIcon"
-# StartupWMClass = app_id de la fenêtre (main.rs) : l'icône du lanceur et
-# celle de la fenêtre se regroupent.
+# StartupWMClass = app_id of the window (main.rs): the launcher icon and that of
+# the window are grouped.
 cat > "$appdir/sion-gpui.desktop" <<'DESKTOP'
 [Desktop Entry]
 Type=Application
@@ -63,8 +63,8 @@ StartupWMClass=com.sion.gpui
 DESKTOP
 cp "$appdir/sion-gpui.desktop" "$appdir/usr/share/applications/"
 cat > "$appdir/AppRun" <<'APPRUN'
-#!/bin/sh
-# Même environnement que lancer.sh : les DLL ASR chargées par nom.
+#! /bin/sh
+#! # Same environment as lancer.sh: the ASR libraries are loaded by name.
 here=$(dirname "$(readlink -f "$0")")/usr/lib/sion-gpui
 LD_LIBRARY_PATH="$here/sion-gpui-libs${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 export LD_LIBRARY_PATH
@@ -74,12 +74,13 @@ chmod +x "$appdir/AppRun"
 
 mkdir -p "$(dirname "$output")"
 rm -f "$output"
-# APPIMAGE_EXTRACT_AND_RUN : appimagetool est lui-même une AppImage, et les
-# runners CI n'ont pas FUSE.
+# APPIMAGE_EXTRACT_AND_RUN: appimagetool is itself an AppImage, and the CI
+# runners have no FUSE.
 APPIMAGE_EXTRACT_AND_RUN=1 ARCH=x86_64 nice -n 15 "$tools/appimagetool-x86_64.AppImage" \
   --no-appstream --comp zstd --runtime-file "$tools/runtime-x86_64" "$appdir" "$output"
 
-# Contrôle : le contenu se relit et porte le binaire, son module vidéo et AppRun.
+# Check: the content can be read again and holds the binary, its video module and
+# AppRun.
 check="$staging/check"
 mkdir -p "$check"
 (cd "$check" && "$output" --appimage-extract >/dev/null)

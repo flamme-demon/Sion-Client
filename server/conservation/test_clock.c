@@ -1,6 +1,8 @@
-/* Horloge murale du seul processus de test ; aucun changement système.
- * Cette bibliothèque n'est jamais exportée dans le paquet serveur. Les
- * horloges monotones et les temporisations restent celles du système. */
+/*
+ * Wall clock of the test process only; no system change. This library is never
+ * part of the server package. Monotonic clocks and timers stay those of the
+ * system.
+ */
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <errno.h>

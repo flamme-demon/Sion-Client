@@ -48,9 +48,9 @@ export function useMutedSpeakDetection(onSpeakWhileMuted: () => void) {
     // they don't need an alert that they're muted because they already know.
     if (!isMuted || isDeafened || !connectedVoice || !mutedSpeakAlert) return;
 
-    // Le moteur Rust dispose déjà du RMS issu de son APM. Maintenir l'ADM en
-    // capture pendant le mute permet l'alerte sans ouvrir un getUserMedia
-    // concurrente et sans republier la moindre piste LiveKit.
+    // The Rust engine already has the RMS from its APM. Keeping the capture
+    // open while muted allows the warning without a competing getUserMedia and
+    // without publishing any LiveKit track.
     let stopped = false;
     let timer: ReturnType<typeof setTimeout>;
     let previousSequence = -1;

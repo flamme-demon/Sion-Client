@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
-"""Contrôle les réglages de partage d'écran dans Paramètres → Partage d'écran
-(et les aperçus de liens dans Paramètres → Liens et GIF).
+"""Checks the screen share settings in Settings → Screen share (and the link
+previews in Settings → Links and GIFs).
 
-Reproduit l'ordre, les libellés partagés et la visibilité conditionnelle du
-modal Tauri (`ScreenShareOptionsModal.tsx`) : qualité automatique, codec,
-résolution/cadence seulement en mode personnalisé, son du partage, curseurs
-des spectateurs. Deux scénarios, FR et EN, capturent la carte.
+Order, shared labels and conditional visibility: automatic quality, codec,
+resolution/frame rate in custom mode only, sound of the share, cursors of the
+viewers. Two scenarios, FR and EN, capture the card.
 """
 import importlib.util
 import json
@@ -49,13 +48,13 @@ def exercise(window, process, log, destination):
                 and inner[1] + inner[3] <= outer[1] + outer[3] + 1)
 
     def snapshot(*names, timeout=8.0):
-        """Lit une image cohérente de la trace avec toutes les clés demandées.
+        """Reads a consistent image of the trace with all the requested keys.
 
-        `preview-layout.json` est réécrit plusieurs fois par image : la purge
-        des clés volatiles passe d'abord, puis `record_bounds` les réinscrit au
-        fil de la peinture. Une lecture peut donc tomber entre les deux et
-        paraître incomplète (constaté : 2 lectures sur 50 sans la carte) : on
-        relit jusqu'à obtenir un instant où toutes les clés sont là.
+        `preview-layout.json` is rewritten several times per image: the purge of
+        the volatile keys comes first, then `record_bounds` writes them again
+        during the paint. A reading may therefore fall between the two and look
+        incomplete (observed: 2 readings out of 50 without the card): read again
+        until all the keys are there at the same time.
         """
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
@@ -71,7 +70,7 @@ def exercise(window, process, log, destination):
         raise AssertionError(f"Contrôles absents de la trace : {missing}")
 
     def assert_absent(names, message, duration=1.5):
-        """Absence prouvée sur plusieurs lectures : même raison de bruit."""
+        """Absence proved over several readings: same noise."""
         deadline = time.monotonic() + duration
         while time.monotonic() < deadline:
             present = [name for name in names if name in layout()]
@@ -84,9 +83,9 @@ def exercise(window, process, log, destination):
             data = snapshot(name, "settings-scroll-area")
             b, p = data[name], data["settings-scroll-area"]
             if b[1] >= p[1] + 4 and b[1] + b[3] <= p[1] + p[3] - 4:
-                # La trace est publiée à la peinture : après le dernier cran de
-                # molette, il faut une image de plus pour que le rect se pose,
-                # sinon le clic part à côté (mesuré : 63 px trop bas).
+                # The trace is published at paint: after the last wheel notch,
+                # one more image is needed for the rectangle to settle, or the
+                # click misses (measured: 63 px too low).
                 time.sleep(.25)
                 if snapshot(name, "settings-scroll-area")[name] == b:
                     return b
@@ -101,13 +100,13 @@ def exercise(window, process, log, destination):
         f.click(name)
 
     def choose(name, steps, expected=None):
-        # Même précaution que le check des paramètres : un clic synthétique
-        # peut partir avant l'image d'ouverture du menu, trois essais bornés.
+        # Same precaution as the check of the settings: a synthetic click may
+        # leave before the opening image of the menu, three attempts at most.
         for attempt in range(3):
             click(name)
             time.sleep(.6)
-            # Le menu de GPUI Kit peut s'ouvrir sous le pointeur (recalé dans
-            # la fenêtre) : son survol déplacerait la sélection clavier.
+            # The menu of GPUI Kit may open under the pointer (kept inside the
+            # window): its hover would move the keyboard selection.
             panel = f.bounds("settings-panel")
             f.point(panel[0] + panel[2] / 2, panel[1] + 60)
             for _ in range(steps):
@@ -168,7 +167,7 @@ def exercise(window, process, log, destination):
 
     f.xdo("windowactivate", "--sync", window)
     go("links")
-    # Aperçus de liens : mêmes contrôles et mêmes défauts en FR et EN.
+    # Link previews: same controls and same defaults in FR and EN.
     assert prefs()["link_previews"] is True, "Aperçus désactivés par défaut"
     assert prefs()["preview_source"] == "server_then_client", "Source d'aperçu par défaut inattendue"
     assert prefs()["previews_in_encrypted_rooms"] is False, "Aperçus chiffrés actifs par défaut"
@@ -186,8 +185,8 @@ def exercise(window, process, log, destination):
     during = snapshot("share-during-card", *DURING_KEYS)
     for key in DURING_KEYS:
         assert contains(during["share-during-card"], during[key]), f"{key} hors du groupe « Pendant le partage »"
-    # Le libellé du codec est coupé par une ellipse à l'intérieur du champ, et
-    # aligné à gauche : la boîte du texte n'occupe pas toute la largeur.
+    # The label of the codec is cut by an ellipsis inside the field, and aligned
+    # on the left: the box of the text does not take the whole width.
     field, label = data["settings-share-codec"], data["settings-share-codec-label"]
     assert contains(field, label), "Libellé du codec hors de son champ"
     assert label[0] <= field[0] + 14, f"Libellé du codec non aligné à gauche : {label} vs {field}"
@@ -225,8 +224,8 @@ def exercise(window, process, log, destination):
            "Retour en automatique impossible")
     assert_absent(ADVANCED_KEYS, "Les plafonds restent affichés en automatique", duration=3)
 
-    # Mode d'affichage et hauteur du partage (ex-page Disposition) : la
-    # rubrique « Partage d'écran » les porte.
+    # Display mode and height of the share: the "Screen share" section carries
+    # them.
     show("share-dock-floating")
     ensure("share-dock-floating", lambda: prefs()["layout"]["share_floating"] is True,
            "Carte flottante non choisie")
@@ -237,9 +236,9 @@ def exercise(window, process, log, destination):
            "Hauteur du partage non modifiée")
     assert "share-dock-floating" in layout() and "share-dock-inline" in layout(), \
         "Contrôles du mode de partage absents de la rubrique"
-    # Les deux segments tiennent dans le groupe sans se chevaucher, et rien ne
-    # dépasse de la colonne de contenu. Le groupe est amené entièrement dans
-    # le viewport avant de comparer.
+    # Both segments fit in the group without overlapping, and nothing leaves the
+    # content column. The group is brought whole into the viewport before
+    # comparing.
     show("share-dock-card")
     data = snapshot("share-dock-card", "settings-content", *DOCK_KEYS)
     dock, panel = data["share-dock-card"], data["settings-content"]

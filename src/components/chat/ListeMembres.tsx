@@ -3,8 +3,10 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 const MARGE = 4;
 const SEUIL = 40;
 
-/** Ne monte que les membres proches de la vue. Le défilement reste celui du
- * panneau latéral, ou celui de chaque groupe dans une dock haute/basse. */
+/**
+ * Only mounts the members close to the view. The scrolling stays that of the
+ * side panel, or that of each group in a top/bottom dock.
+ */
 export function ListeMembres<T>({ elements, render }: { elements: readonly T[]; render: (element: T) => ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   const [fenetre, setFenetre] = useState({ debut: 0, fin: 20, horizontal: false, pas: 54, ecart: 0 });
@@ -35,7 +37,7 @@ export function ListeMembres<T>({ elements, render }: { elements: readonly T[]; 
       frame = requestAnimationFrame(() => { frame = 0; mesurer(); });
     };
     mesurer();
-    // Capture aussi les défilements des listes de chaque colonne.
+    // Also captures the scrolling of the lists of each column.
     groupes.addEventListener("scroll", planifier, true);
     window.addEventListener("resize", planifier);
     const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(planifier);

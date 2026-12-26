@@ -10,9 +10,9 @@ import { CarteLien } from "../admin/InviterQuelquun";
 import { boutonInvitation, type LienCree } from "../admin/invitationStyle";
 
 /**
- * Fenêtre d'un espace › Membres : « Pas encore de compte ? ». Un admin du
- * serveur crée un lien qui mène à cet espace ; un membre le demande aux
- * admins publiés par le serveur, et le lien revient ici.
+ * Window of a space › Members: "No account yet?". A server admin creates a link
+ * that leads to this space; a member asks the admins published by the server
+ * for it, and the link comes back here.
  */
 export function PasEncoreDeCompte({ espaceId, espaceNom }: { espaceId: string; espaceNom: string }) {
   const { t } = useTranslation();
@@ -26,7 +26,8 @@ export function PasEncoreDeCompte({ espaceId, espaceNom }: { espaceId: string; e
   const [erreur, setErreur] = useState<string | null>(null);
   const [note, setNote] = useState("");
   const [lienRecu, setLienRecu] = useState<LienCree | null>(null);
-  // Heure de la dernière lecture : un lien revenu échu ne se présente plus.
+  // Time of the last reading: a returned link that has expired is no longer
+  // offered.
   const [maintenant, setMaintenant] = useState(() => Math.floor(Date.now() / 1000));
 
   useEffect(() => {
@@ -37,7 +38,7 @@ export function PasEncoreDeCompte({ espaceId, espaceNom }: { espaceId: string; e
   const affichee = demande && !ecartees.includes(demande.event_id) ? demande : undefined;
   const pret = affichee ? lienPret(affichee, maintenant) : null;
 
-  // Le lien revenu : son serveur et son échéance viennent du lien lui-même.
+  // The returned link: its server and its expiry come from the link itself.
   useEffect(() => {
     let actif = true;
     if (!pret) {
@@ -135,7 +136,7 @@ export function PasEncoreDeCompte({ espaceId, espaceNom }: { espaceId: string; e
         />
         {erreur && <div style={{ fontSize: 12, color: "var(--color-error)" }}>{erreur}</div>}
         <button type="button" disabled={occupe || demandes === null || chargement} onClick={() => void envoyer()} style={{ ...boutonInvitation(true), opacity: occupe ? 0.6 : 1 }}>
-          {occupe ? t("spaces.newcomer.sending") : t("spaces.newcomer.send")}
+          {occupe ? t("common.sending") : t("spaces.newcomer.send")}
         </button>
       </>
     );

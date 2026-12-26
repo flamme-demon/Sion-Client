@@ -49,9 +49,9 @@ impl Settings {
 static SETTINGS: AtomicU32 = AtomicU32::new(7 | (65535 << 3));
 static CAPTURE_RMS: AtomicU32 = AtomicU32::new(0);
 static CAPTURE_SEQUENCE: AtomicU64 = AtomicU64::new(0);
-/// Porte de capture du push-to-talk : fermée, la capture sort du silence.
-/// La piste reste ouverte côté serveur — aucune signalisation à chaque appui,
-/// la voix part à l'instant (29/09). Ouverte par défaut (hors push-to-talk).
+/// Capture gate of push-to-talk: closed, the capture outputs silence. The track
+/// stays open on the server, so there is no signalling at each press and the
+/// voice leaves at once. Open by default (without push-to-talk).
 static PORTE_OUVERTE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
 pub fn set_capture_gate(ouverte: bool) {
@@ -75,7 +75,7 @@ pub fn device_interrupt_generation() -> u64 { DEVICE_INTERRUPT_GENERATION.load(O
 pub fn set_device_capture_allowed(value: bool) { DEVICE_CAPTURE_ALLOWED.store(value, Ordering::Release); }
 pub fn device_capture_allowed() -> bool { DEVICE_CAPTURE_ALLOWED.load(Ordering::Acquire) }
 
-/// Silence la trame quand la porte est fermée.
+/// Silences the frame when the gate is closed.
 fn appliquer_porte(samples: &mut [f32], ouverte: bool) {
     if !ouverte {
         samples.fill(0.0);
@@ -123,30 +123,30 @@ pub fn clear_soundboard_audio() {
         .clear();
 }
 
-/// Rythme des passages du rendu WebRTC, en ms depuis `ORIGINE_RENDU`.
+/// Rhythm of the WebRTC playout, in ms since `ORIGINE_RENDU`.
 ///
-/// WebRTC rend des trames de 10 ms, mais par salves : une par demande du
-/// serveur de son. Sous PulseAudio/PipeWire, sa réserve grossit pendant
-/// l'appel et les salves s'espacent (560 ms de réserve, une salve toutes les
-/// 280 ms le 11/12). Un délai fixe de 250 ms prenait alors chaque intervalle
-/// pour un arrêt : les clips changeaient de sortie plusieurs fois par seconde
-/// et ne sortaient nulle part. Le délai suit donc le plus grand écart récent.
+/// WebRTC renders 10 ms frames, but in bursts: one per request of the sound
+/// server. Under PulseAudio/PipeWire its reserve grows during the call and the
+/// bursts spread out (560 ms of reserve, one burst every 280 ms). A fixed 250
+/// ms delay then took each interval for a stop: clips changed output several
+/// times a second and came out nowhere. The delay therefore follows the largest
+/// recent gap.
 struct RythmeRendu {
     /// Dernier passage (0 : jamais).
     dernier: AtomicU64,
-    /// Plus grand écart de la fenêtre en cours et de la précédente : deux
-    /// fenêtres, sinon l'écart retomberait à zéro au début de chacune.
+    /// Largest gap of the current window and of the previous one: with a single
+    /// window the gap would fall back to zero at the start of each.
     ecart: AtomicU64,
     ecart_precedent: AtomicU64,
     debut_fenetre: AtomicU64,
 }
 
 impl RythmeRendu {
-    /// Silence toléré quand le rendu est régulier.
+    /// Silence tolerated when the playout is regular.
     const SILENCE_MIN_MS: u64 = 250;
-    /// Au-delà, le rendu s'était arrêté : ce n'est pas un écart entre salves.
+    /// Beyond this, the playout had stopped: it is not a gap between bursts.
     const ECART_MAX_MS: u64 = 1_000;
-    /// Plus long que `ECART_MAX_MS` : chaque fenêtre voit au moins une salve.
+    /// Longer than `ECART_MAX_MS`: each window sees at least one burst.
     const FENETRE_MS: u64 = 2_000;
 
     const fn new() -> Self {
@@ -158,7 +158,7 @@ impl RythmeRendu {
         }
     }
 
-    /// Appelé par le seul fil de rendu, sans verrou ni allocation.
+    /// Called by the playout thread only, without a lock or allocation.
     fn passage(&self, maintenant: u64) {
         let dernier = self.dernier.load(Ordering::Relaxed);
         let ecart = maintenant.saturating_sub(dernier);
@@ -169,8 +169,8 @@ impl RythmeRendu {
         } else {
             let debut = self.debut_fenetre.load(Ordering::Relaxed);
             if maintenant.saturating_sub(debut) >= Self::FENETRE_MS {
-                // L'ordre compte : un lecteur qui voit la fenêtre vidée voit
-                // aussi la précédente à jour.
+                // The order matters: a reader that sees the emptied window also
+                // sees the previous one up to date.
                 self.ecart_precedent
                     .store(self.ecart.load(Ordering::Relaxed), Ordering::Relaxed);
                 self.ecart.store(ecart, Ordering::Release);
@@ -200,12 +200,10 @@ fn ms_depuis_origine() -> u64 {
     ORIGINE_RENDU.get_or_init(Instant::now).elapsed().as_millis() as u64 + 1
 }
 
-/// Le rendu WebRTC tourne-t-il, c'est-à-dire un clip mis en file ici
-/// sortira-t-il ? WebRTC ne rend l'audio que s'il reçoit au moins une piste
-/// distante : seul dans un appel (comme en sourdine), le rendu s'arrête et un
-/// clip est accepté puis jamais joué — soundboard, sons du salon et test du
-/// haut-parleur muets (27/09). L'appelant se replie alors sur une sortie
-/// locale.
+/// Is the WebRTC playout running, that is, would a clip queued here be heard?
+/// WebRTC only renders audio when it receives at least one remote track: alone
+/// in a call (or deafened), the playout stops and a clip is accepted but never
+/// played. The caller then falls back to a local output.
 pub fn rendu_actif() -> bool {
     RENDU.actif(ms_depuis_origine())
 }
@@ -305,24 +303,24 @@ impl ChannelProcessor {
     }
 }
 
-/// Tap PCM post-APM pour la transcription locale.
+/// PCM tap after the APM, for local transcription.
 ///
-/// Alimenté par le thread de capture APM (`CaptureProcessor::process_channel`
-/// après AEC/NS/AGC), consommé par `transcribe.rs`. Le callback normalise en
-/// -1..1 (l'APM travaille en f32 échelle i16) et rééchantillonne à 16 kHz par
-/// décimation de blocs — 10 ms par trame, donc 160/320/480 échantillons pour
-/// 16/32/48 kHz : la longueur suffit à déduire le taux, aucun état partagé.
+/// Fed by the APM capture thread (`CaptureProcessor::process_channel`, after
+/// AEC/NS/AGC). The callback normalises to -1..1 (the APM works in f32 on the
+/// i16 scale) and resamples to 16 kHz by decimating blocks: 10 ms per frame, so
+/// 160/320/480 samples for 16/32/48 kHz; the length alone gives the rate,
+/// without shared state.
 pub mod transcription_tap {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::mpsc::{Receiver, SyncSender, TrySendError};
     use std::sync::{LazyLock, Mutex};
 
-    /// 10 ms à 16 kHz.
+    /// 10 ms at 16 kHz.
     const TARGET_FRAME: usize = 160;
 
     static ENABLED: AtomicBool = AtomicBool::new(false);
-    /// Micro non muet (mute/sourdine) : coupé dans le callback, sans attendre
-    /// le prochain poll du worker.
+    /// Microphone not muted: cut in the callback, without waiting for the next
+    /// poll of the worker.
     static MIC_ENABLED: AtomicBool = AtomicBool::new(true);
     static SENDER: LazyLock<Mutex<Option<SyncSender<Vec<f32>>>>> =
         LazyLock::new(|| Mutex::new(None));
@@ -335,12 +333,12 @@ pub mod transcription_tap {
         ENABLED.store(false, Ordering::Release);
     }
 
-    /// État micro : `false` bloque immédiatement le forward (mute/sourdine).
+    /// Microphone state: `false` blocks the forwarding at once.
     pub fn set_mic_enabled(enabled: bool) {
         MIC_ENABLED.store(enabled, Ordering::Release);
     }
 
-    /// Abonne le consommateur (un seul à la fois : le moteur ASR).
+    /// Subscribes the consumer (one at a time: the transcription engine).
     pub fn subscribe() -> Receiver<Vec<f32>> {
         let (tx, rx) = std::sync::mpsc::sync_channel(64);
         *SENDER.lock().unwrap_or_else(|e| e.into_inner()) = Some(tx);
@@ -351,7 +349,7 @@ pub mod transcription_tap {
         *SENDER.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
 
-    /// Trame 10 ms → 16 kHz mono, normalisée -1..1.
+    /// 10 ms frame → 16 kHz mono, normalised to -1..1.
     fn resample_16k(samples: &[f32]) -> Vec<f32> {
         const SCALE: f32 = 1.0 / 32768.0;
         if samples.len() == TARGET_FRAME {
@@ -377,8 +375,8 @@ pub mod transcription_tap {
         out
     }
 
-    /// Appelé sur le thread de capture : ne bloque jamais (try_lock + canal
-    /// borné ; une trame perdue vaut mieux qu'une glitch audio).
+    /// Called on the capture thread: never blocks (try_lock + bounded channel;
+    /// a lost frame is better than an audio glitch).
     pub fn forward(samples: &[f32]) {
         if !ENABLED.load(Ordering::Acquire) || !MIC_ENABLED.load(Ordering::Acquire) {
             return;
@@ -424,8 +422,8 @@ impl CaptureProcessor {
             } else {
                 0.0
             };
-            // Après la mesure : le niveau reste celui de la vraie voix (alerte
-            // « vous parlez micro coupé »), mais rien ne part.
+            // After the measurement: the level stays that of the real voice
+            // ("you are talking while muted" warning), but nothing is sent.
             appliquer_porte(samples, PORTE_OUVERTE.load(Ordering::Relaxed)
                 && DEVICE_CAPTURE_ALLOWED.load(Ordering::Acquire) && !device_interrupted());
             if channel == 0 {
@@ -507,13 +505,13 @@ mod tests {
         assert!(!rendu.actif(3_001 + 250), "plus de passage depuis 250 ms : rendu arrêté");
     }
 
-    /// Salves de `periode` ms de trames, une par demande du serveur de son.
-    /// Rend l'instant de la dernière.
+    /// Bursts of frames every `periode` ms, one per request of the sound
+    /// server. Returns the time of the last one.
     fn salves(rendu: &RythmeRendu, debut: u64, periode: u64, combien: u64) -> u64 {
         for salve in 0..combien {
             let instant = debut + salve * periode;
             if salve > 1 {
-                // La boucle de lecture regarde toutes les 10 ms.
+                // The playing loop looks every 10 ms.
                 for ms in (instant - periode..instant).step_by(10) {
                     assert!(rendu.actif(ms), "salves de {periode} ms : arrêt vu à {ms} ms");
                 }
@@ -527,7 +525,7 @@ mod tests {
 
     #[test]
     fn des_salves_espacees_ne_passent_pas_pour_un_arret() {
-        // Le rythme mesuré le 11/12 (280 ms), puis pire, sur plusieurs fenêtres.
+        // The measured rhythm (280 ms), then worse, over several windows.
         for periode in [20, 240, 280, 500, 900] {
             let rendu = RythmeRendu::new();
             let fin = salves(&rendu, 1, periode, 60);
@@ -537,7 +535,7 @@ mod tests {
 
     #[test]
     fn la_reserve_qui_grossit_en_cours_d_appel_reste_suivie() {
-        // Chaque coupure ajoute 20 ms de réserve, donc 10 ms entre deux salves.
+        // Each interruption adds 20 ms of reserve, so 10 ms between two bursts.
         let rendu = RythmeRendu::new();
         let mut instant = salves(&rendu, 1, 20, 200);
         for periode in (30..=600).step_by(10) {
@@ -555,7 +553,7 @@ mod tests {
     fn apres_une_sourdine_le_delai_court_revient() {
         let rendu = RythmeRendu::new();
         let fin = salves(&rendu, 1, 280, 20);
-        // Sourdine de 2 s : elle ne compte pas comme un écart entre salves.
+        // Deafened for 2 s: it does not count as a gap between bursts.
         let fin = salves(&rendu, fin + 2_000, 20, 10);
         assert!(rendu.actif(fin + 249));
         assert!(!rendu.actif(fin + 250));
@@ -706,12 +704,12 @@ mod tests {
         use crate::transcription_tap as tap;
         use std::time::Duration;
         let rx = tap::subscribe();
-        // Désactivé : rien ne passe.
+        // Disabled: nothing goes through.
         tap::forward(&[0.0; 480]);
         assert!(rx.recv_timeout(Duration::from_millis(20)).is_err());
 
         tap::enable();
-        // 48 kHz (480 éch.) → 16 kHz (160 éch.), échelle i16 → -1..1.
+        // 48 kHz (480 samples) → 16 kHz (160 samples), i16 scale → -1..1.
         tap::forward(&[32768.0; 480]);
         let frame = rx
             .recv_timeout(Duration::from_secs(1))
@@ -727,7 +725,7 @@ mod tests {
         assert_eq!(frame.len(), 160);
         assert!((frame[0] - 0.5).abs() < 1e-3);
 
-        // Micro muet : le tap se tait sans désactiver la session.
+        // Muted: the tap goes silent without ending the session.
         tap::set_mic_enabled(false);
         tap::forward(&[32768.0; 480]);
         assert!(rx.recv_timeout(Duration::from_millis(20)).is_err());

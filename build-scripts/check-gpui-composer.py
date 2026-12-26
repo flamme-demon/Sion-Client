@@ -90,9 +90,9 @@ def exercise(window, process, log, destination):
             if p:
                 f.point(p[0]+p[2]/2,p[1]+p[3]/2);f.xdo("click",5 if not b or b[1]>p[1] else 4)
             else:
-                # Tracé réécrit en cours de frame (purge des clés volatiles,
-                # puis chaque `record_bounds`) : sans cette attente la boucle
-                # épuisait ses essais avant le rendu suivant.
+                # Trace rewritten in the middle of a frame (purge of the
+                # volatile keys, then each `record_bounds`): without this wait
+                # the loop used up its attempts before the next render.
                 time.sleep(.05)
         else:raise AssertionError("Retrait inaccessible : "+file["id"])
         f.click(key)
@@ -104,7 +104,7 @@ def exercise(window, process, log, destination):
         for file in files():
             box=data.get("pending-file-"+file["id"])
             if box:
-                # Une carte en erreur s'élargit pour lire son message en entier.
+                # A card in error widens to show its message in full.
                 wide=file["stage"]=="error"
                 assert box[2] <= (281 if wide else 209) and 63 <= box[3] <= (120 if wide else 100),(file,box)
                 thumb=data.get("draft-thumbnail-"+file["id"]);meta=data.get("draft-meta-"+file["id"])
@@ -117,11 +117,11 @@ def exercise(window, process, log, destination):
         try:
             f.wait(ready_file.exists,"Source du presse-papiers absente")
             if click_composer:
-                # `paste_attachment` exige que le composeur détienne le focus
-                # (`composer_files.rs:387`) : un clic perdu faisait échouer le
-                # collage avec « Pièces jointes non prêtes », ce qui se lisait
-                # comme un défaut MIME. Le clic doit donc être suivi d'un rendu
-                # puis d'une preuve de focus (frappe XTest, retirée aussitôt).
+                # `paste_attachment` requires the composer to hold the focus: a
+                # lost click made the paste fail with "attachments not ready",
+                # which looked like a MIME defect. The click must therefore be
+                # followed by a render, then by a proof of focus (XTest key
+                # press, removed at once).
                 frame=f.status()["frame"]
                 f.click("composer-input")
                 f.wait(lambda:f.status()["frame"]>frame,"Aucun rendu après le clic dans le composeur")
@@ -182,9 +182,9 @@ def exercise(window, process, log, destination):
     select(["missing","directory","oversized"])
     f.wait(lambda:len(files())==3 and all(x["stage"]=="error" for x in files()),"Validation de fichier absente")
     assert all(x["error"] for x in files());verify("validation-errors")
-    # Trop lourd mais compressible : « Compresser pour l’envoyer » remplace
-    # la pièce jointe par une archive .zip, sous le même identifiant, sans
-    # toucher au fichier d’origine.
+    # Too large but compressible: "Compress to send" replaces the attachment
+    # with a .zip archive, under the same identifier, without touching the
+    # original file.
     big=next(x for x in files() if x["name"]=="trop-grand.bin")
     assert big["compression"]=="archive",big
     assert all(x["compression"] is None for x in files() if x["id"]!=big["id"]),files()
@@ -218,8 +218,8 @@ def exercise(window, process, log, destination):
     command(op="readonly",enabled=True)
     command(op="drop",keys=["image"]);assert not files()
     command(op="readonly",enabled=False)
-    # La fenêtre Paramètres est une modale : son fond intercepte le dépôt, et
-    # un collage reste dans sa recherche, jamais dans le composeur.
+    # The Settings window is modal: its background intercepts the drop, and a
+    # paste stays in its search, never in the composer.
     f.click("composer-input")
     f.key("ctrl+comma")
     f.wait(lambda:f.status()["settings"] is not None,"Fenêtre Paramètres absente")
@@ -235,13 +235,12 @@ def exercise(window, process, log, destination):
     command(op="page",page="close")
     f.wait(lambda:f.status()["settings"] is None,"Fenêtre Paramètres toujours affichée")
 
-    # Panneau latéral non modal (Compte) : Tauri laisse le chat utilisable,
-    # donc le dépôt et le collage d'image joignent le fichier au lieu de
-    # laisser le presse-papiers retomber sur le collage texte `file:///` du
-    # gestionnaire de fichiers.
-    # Compte : un clic dans le chat referme le popover, donc le composeur est
-    # focalisé avant l'ouverture et le lot de pièces jointes s'accumule pour ne
-    # rien cliquer entre l'ouverture et les collages.
+    # Non-modal side panel (Account): the chat stays usable, so dropping and
+    # pasting a picture attach the file instead of letting the clipboard fall
+    # back to pasting the `file:///` text of the file manager. A click in the
+    # chat closes the popover, so the composer is focused before opening it and
+    # the attachments pile up without clicking anything between the opening and
+    # the pastes.
     f.click("composer-input")
     command(op="page",page="account")
     f.wait(lambda:"account-popover" in f.load("preview-layout.json"),"Panneau Compte absent")
@@ -256,12 +255,12 @@ def exercise(window, process, log, destination):
     f.capture("account-panel-attachments")
     clear()
     command(op="page",page="close")
-    # `account-popover` n'est pas purgée non plus : le clic droit sur la ligne
-    # du salon qui suit prouve que le popover ne recouvre plus la colonne.
+    # `account-popover` is not purged either: the right click on the room line
+    # that follows proves that the popover no longer covers the column.
 
-    # Une vraie modale (Paramètres du salon) bloque toujours : le fond plein
-    # écran intercepte le dépôt, et le collage reste dans le champ focalisé de
-    # la fenêtre, jamais dans le composeur.
+    # A real dialog (room settings) always blocks: the full-screen background
+    # intercepts the drop, and the paste stays in the focused field of the
+    # window, never in the composer.
     row=f.bounds(f"channel-row-{room}")
     f.point(row[0]+row[2]/2,row[1]+row[3]/2);f.xdo("click",3)
     f.wait(lambda:"room-menu-settings" in f.load("preview-layout.json"),"Menu contextuel du salon absent")
@@ -274,8 +273,8 @@ def exercise(window, process, log, destination):
     clipboard_paste("text/uri-list",Path(manifest["image"]).as_uri().encode(),count=0,click_composer=False)
     assert not files(),"Fichier joint sous une modale"
     assert f.status()["composer"]==composer_before,"Collage détourné vers le composeur sous une modale"
-    # Le bouton croix n'a pas de sonde de rectangle ; le fond de la modale
-    # ferme la fenêtre sur clic gauche (`modal_backdrop`).
+    # The close button has no rectangle probe; the background of the dialog
+    # closes the window on a left click (`modal_backdrop`).
     f.point(20,20);f.xdo("click",1)
     f.wait(lambda:"roomdlg-dialog" not in f.load("preview-layout.json"),"Paramètres du salon toujours ouverts")
     select(["video"]);ready(1)

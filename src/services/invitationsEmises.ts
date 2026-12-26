@@ -1,16 +1,16 @@
 /**
- * Invitations créées par cet admin (Administration › Tokens) : un token à
- * usage unique (`!admin token issue --once`) mis dans un lien de la page Sion.
+ * Invitations created by this admin (Administration › Tokens): a single-use
+ * token (`!admin token issue --once`) put in a link of the Sion page.
  *
- * Continuwuity n'accepte qu'une limite par token (`--once` OU `--max-age`) :
- * Sion note l'échéance choisie et révoque lui-même l'invitation échue, à la
- * relecture suivante de la liste des tokens sur cet appareil. Même règle que
- * l'ordinateur (sion-gpui/src/ui/admin_menu/invite.rs).
+ * Continuwuity only accepts one limit per token (`--once` OR `--max-age`): Sion
+ * records the chosen expiry and revokes the expired invitation itself, the next
+ * time the list of the tokens is read on this device. Same rule as on the
+ * computer (sion-gpui/src/ui/admin_menu/invite.rs).
  *
- * Une invitation peut mener à un espace. L'avis d'inscription du serveur ne
- * dit pas quel token a servi : une invitation pour un espace qui disparaît de
- * la liste avant son échéance est notée « utilisée », et la validation du
- * compte suivant propose cet espace pendant 30 jours.
+ * An invitation may lead to a space. The sign-up notice of the server does not
+ * say which token was used: an invitation for a space that disappears from the
+ * list before its expiry is recorded as "used", and the next account approval
+ * offers this space for 30 days.
  */
 import { sendAdminCommand } from "./adminCommandService";
 import { lienInvitation } from "./matrixCore";
@@ -20,13 +20,13 @@ const TOKEN = /^[A-Za-z0-9._~-]{1,64}$/;
 
 export interface InvitationEmise {
   token: string;
-  /** Échéance, en secondes UNIX. */
+  /** Expiry, in UNIX seconds. */
   expire: number;
-  /** Espace où mène le lien. */
+  /** Space the link leads to. */
   espace?: string;
-  /** Vue absente de la liste avant son échéance (secondes UNIX) : elle a servi. */
+  /** Seen missing from the list before its expiry (UNIX seconds): it was used. */
   utilisee?: number;
-  /** Compte validé dans cet espace grâce à cette invitation. */
+  /** Account approved in this space thanks to this invitation. */
   admis?: string;
 }
 
@@ -51,13 +51,15 @@ function ecrire(liste: InvitationEmise[]): void {
   else localStorage.removeItem(CLE);
 }
 
-export function noterInvitation(invitation: InvitationEmise): void {
+function noterInvitation(invitation: InvitationEmise): void {
   ecrire([...lire().filter((e) => e.token !== invitation.token), invitation]);
 }
 
-/** Fiches à garder et tokens à révoquer : une invitation échue encore listée
- *  est due. Une fiche dont le token n'est plus listé est oubliée, sauf une
- *  invitation pour un espace disparue avant son échéance : elle a servi. */
+/**
+ * Records to keep and tokens to revoke: an expired invitation still listed is
+ * due. A record whose token is no longer listed is forgotten, except an
+ * invitation for a space that disappeared before its expiry: it was used.
+ */
 export function trier(liste: InvitationEmise[], listes: string[], maintenant: number) {
   const gardees: InvitationEmise[] = [];
   const dues: string[] = [];
@@ -77,8 +79,10 @@ export function trier(liste: InvitationEmise[], listes: string[], maintenant: nu
   return { gardees, dues };
 }
 
-/** Espace à proposer à la validation : celui de l'invitation utilisée le plus
- *  récemment, pas encore attribuée, parmi les espaces rejoints. */
+/**
+ * Space to offer at the approval: that of the most recently used invitation,
+ * not attributed yet, among the joined spaces.
+ */
 export function espaceSuggere(rejoints: string[], liste: InvitationEmise[] = lire()): string | null {
   let choisi: InvitationEmise | null = null;
   for (const e of liste) {
@@ -88,8 +92,10 @@ export function espaceSuggere(rejoints: string[], liste: InvitationEmise[] = lir
   return choisi?.espace ?? null;
 }
 
-/** Compte validé dans `espace` : l'invitation utilisée la plus récente pour
- *  cet espace lui est attribuée. */
+/**
+ * Account approved in `espace`: the most recent used invitation for this space
+ * is attributed to it.
+ */
 export function attribuer(liste: InvitationEmise[], espace: string, utilisateur: string): InvitationEmise[] | null {
   let index = -1;
   liste.forEach((e, i) => {
@@ -105,11 +111,13 @@ export function marquerAdmis(espace: string, utilisateur: string): void {
   if (liste) ecrire(liste);
 }
 
-export const SECONDES_DUREE = { day: 86_400, week: 7 * 86_400, month: 30 * 86_400 } as const;
+const SECONDES_DUREE = { day: 86_400, week: 7 * 86_400, month: 30 * 86_400 } as const;
 export type DureeInvitation = keyof typeof SECONDES_DUREE;
 
-/** Crée une invitation à usage unique (admin du serveur) : token, fiche
- *  locale et lien de la page Sion, qui mène à `espace` s'il est donné. */
+/**
+ * Creates a single-use invitation (server admin): token, local record and link
+ * of the Sion page, which leads to `espace` when given.
+ */
 export async function creerInvitation(utilisateur: string, duree: DureeInvitation, espace?: string) {
   const serveur = utilisateur.slice(utilisateur.indexOf(":") + 1);
   if (!utilisateur.includes(":") || !serveur) throw new Error("compte invalide");
@@ -122,8 +130,11 @@ export async function creerInvitation(utilisateur: string, duree: DureeInvitatio
   return { lien, serveur, expire };
 }
 
-/** Après une lecture de la liste des tokens : révoque les invitations échues.
- *  Rend vrai si au moins une révocation a abouti (la liste est à relire). */
+/**
+ * After reading the list of the tokens: revokes the expired invitations.
+ * Returns true when at least one revocation succeeded (the list must be read
+ * again).
+ */
 export async function revoquerInvitationsEchues(listes: string[]): Promise<boolean> {
   const { gardees, dues } = trier(lire(), listes, Date.now() / 1000);
   ecrire(gardees);
@@ -140,9 +151,11 @@ export async function revoquerInvitationsEchues(listes: string[]): Promise<boole
   return revoque;
 }
 
-/** Token lu dans la réponse du robot à `!admin token issue` : « New
- *  registration token issued: `<token>`. … » (comme `extract_issued_token`
- *  de l'ordinateur). Jamais une valeur saisie : seul le serveur le génère. */
+/**
+ * Token read in the answer of the bot to `!admin token issue`: "New
+ * registration token issued: `<token>`. …" (like `extract_issued_token` on the
+ * computer). Never a typed value: only the server generates it.
+ */
 export function tokenEmis(reponse: string): string | null {
   const texte = reponse.replace(/<[^>]+>/g, " ");
   const position = texte.toLowerCase().indexOf("issued:");

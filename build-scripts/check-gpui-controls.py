@@ -21,10 +21,10 @@ def exercise(window, process, log, destination):
     def load(name):
         return json.loads((profile / name).read_text())
     def bounds(key):
-        # La trace est réécrite plusieurs fois par frame (purge des clés
-        # volatiles puis chaque `record_bounds`) et une frame de rendu logiciel
-        # dure ~100 ms : deux lectures identiques donnent le rectangle stabilisé,
-        # sinon un clic part de la position d'avant le défilement.
+        # The trace is rewritten several times per frame (purge of the volatile
+        # keys, then each `record_bounds`) and a software-rendered frame lasts
+        # ~100 ms: two identical readings give the settled rectangle, or a click
+        # would leave from the position before the scroll.
         previous = None
         deadline = time.monotonic()+5
         while time.monotonic() < deadline:
@@ -48,13 +48,13 @@ def exercise(window, process, log, destination):
             time.sleep(0.03)
         raise AssertionError(message)
     def attendre_frappe(cible, message):
-        """Attend la valeur finale d'une saisie synthétique.
+        """Waits for the final value of a synthetic input.
 
-        Les événements clavier synthétiques sont drainés au rythme des
-        frames (mesuré : ~13 caractères/s en rendu logiciel, donc plus que
-        les 5 s du délai générique pour un nom de 28 caractères sous
-        charge). On n'allonge pas un délai au hasard : on échoue dès que le
-        champ cesse de progresser, en nommant le nombre de caractères reçus.
+        Synthetic keyboard events are drained at the rate of the frames (about
+        13 characters/s in software rendering, hence more than the 5 s of the
+        generic delay for a name of 28 characters under load). Instead of a
+        longer arbitrary delay, it fails as soon as the field stops progressing
+        and names the number of characters received.
         """
         precedent = None
         immobile = 0
@@ -96,8 +96,7 @@ def exercise(window, process, log, destination):
         assert abs(rect[2]-width)<2 and rect[3]<450, "L’éditeur utilise encore la grande modale"
         assert not (profile/"preview-submission.json").exists()
         if scenario.endswith("sound"):
-            # Tauri enregistre un son même sans changement
-            # (`SoundboardUploadModal.tsx:161`).
+            # A sound can be saved even without a change.
             click("save-board-edit")
             wait(lambda:(profile/"preview-submission.json").exists(),"Un son inchangé ne peut pas être enregistré")
             submission=load("preview-submission.json")
@@ -132,21 +131,21 @@ def exercise(window, process, log, destination):
         assert not (profile/"preview-chat-menu-opened").exists(), "Le clic traverse encore vers le menu du message"
         if scenario.endswith("admin"):
             assert "member-kick" in load("preview-layout.json"), "La modération autorisée n’est pas proposée"
-            # Carte de profil : la bannière occupe toute la largeur du menu.
+            # Profile card: the banner takes the whole width of the menu.
             band=bounds("member-menu-banner"); menu=bounds("member-menu")
             assert abs(band[2]-menu[2])<=1 and abs(band[2]/band[3]-3)<0.05, f"Bannière du menu non 3:1 : {band} dans {menu}"
-            # Kick en accès rapide, dans la rangée des boutons rapides.
+            # Kick within easy reach, in the row of quick buttons.
             kick=bounds("member-kick"); message=bounds("member-direct-message")
             assert abs(kick[1]-message[1])<=1 and abs(kick[3]-message[3])<=1, f"Kick hors de la rangée rapide : {kick} / {message}"
             assert menu[0] <= kick[0] and kick[0]+kick[2] <= menu[0]+menu[2], f"Kick hors du menu : {kick} / {menu}"
         else:
             assert "member-kick" not in load("preview-layout.json"), "La modération est proposée sans droits"
-        # Placé d'après sa taille réelle : tout le contenu tient, sans
-        # défilement, et le menu reste dans la fenêtre.
+        # Placed from its real size: the whole content fits, without scrolling,
+        # and the menu stays in the window.
         menu=bounds("member-menu"); inner=bounds("member-menu-content")
         assert inner[3] <= menu[3]+1, f"Menu rogné (défilement) : contenu {inner} dans {menu}"
-        # Et rien à faire défiler : la marge intérieure n'est plus comptée deux
-        # fois dans la hauteur défilable (sondes au bord de la marge).
+        # And nothing to scroll: the inner margin is counted once in the
+        # scrollable height (probes at the edge of the margin).
         point(bounds("member-menu")); time.sleep(0.3)
         vue=bounds("scroll-view-member-menu"); total=bounds("scroll-total-member-menu")
         assert total[3]-vue[3] < 0.5, f"Le menu défile de {total[3]-vue[3]:.1f} px alors que tout tient"
@@ -155,8 +154,8 @@ def exercise(window, process, log, destination):
         hauteur=int(subprocess.run(["identify","-format","%h",str(destination/f"controls-{name}.png")],check=True,capture_output=True,text=True,timeout=8).stdout)
         assert menu[1] >= 7 and menu[1]+menu[3] <= hauteur-7, f"Menu hors de la fenêtre ({hauteur} px) : {menu}"
         if scenario.endswith("admin"):
-            # Expulser, bannir et le rôle vivent dans le sous-menu Modération,
-            # ouvert à côté du menu et aligné sur son bas.
+            # Kick, ban and the role live in the Moderation submenu, opened next
+            # to the menu and aligned with its bottom.
             click("member-moderation")
             wait(lambda:"member-moderation-menu" in load("preview-layout.json"),"Le sous-menu Modération ne s’ouvre pas")
             time.sleep(0.3)
@@ -190,8 +189,7 @@ def exercise(window, process, log, destination):
     assert load("preview-interactions.json")["settings"]["section"]=="shortcuts","Raccourcis n’ouvre pas sa rubrique"
     click("record-shortcut-mute");key("ctrl+alt+m")
     wait(lambda:load("preferences.json")["mute_shortcut"]=="ctrl-alt-m","La combinaison du micro n’est pas enregistrée")
-    # Les extensions du port (maintien pour parler, raccourcis en arrière-plan)
-    # vivent désormais dans le même onglet Raccourcis.
+    # Push to talk and background shortcuts live in the same Shortcuts tab.
     assert "setting-global-shortcuts" in load("preview-layout.json"), "Raccourcis globaux absents de l’onglet"
     click("record-shortcut-push");key("ctrl+alt+space")
     wait(lambda:load("preferences.json")["push_shortcut"]=="ctrl-alt-space","La combinaison de maintien n’est pas enregistrée")

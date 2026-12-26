@@ -1,13 +1,12 @@
-//! Appareils et sessions du compte, et logique pure du parcours QR.
+//! Devices and sessions of the account, and pure logic of the QR path.
 //!
-//! Le moteur sérialise `Appareil` en snake_case (`device_id`, `display_name`,
-//! `last_seen_ts`) : c'est cette forme que la page doit lire, jamais le
-//! camelCase de l'ancien client JS. Les décisions (appareil courant, ligne
-//! supprimable, compte à rebours du QR) sont isolées ici pour être testées
-//! sans interface.
+//! The engine serialises `Appareil` in snake_case (`device_id`, `display_name`,
+//! `last_seen_ts`): this is the form the page must read. The decisions (current
+//! device, removable line, QR countdown) are isolated here so that they can be
+//! tested without an interface.
 use super::*;
 
-/// Un appareil prêt à peindre.
+/// A device ready to paint.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct DeviceRow {
     pub id: String,
@@ -18,15 +17,14 @@ pub(super) struct DeviceRow {
 }
 
 impl DeviceRow {
-    /// Le bouton de suppression n'est proposé que sur un autre appareil
-    /// identifié : Tauri documente la régression « on pouvait le supprimer
-    /// soi-même » corrigée en 2.0 beta 2.
+    /// The delete button is only offered on another, identified device: one
+    /// must not be able to delete one's own.
     pub(super) fn removable(&self) -> bool {
         !self.current && !self.id.is_empty()
     }
 }
 
-/// Lit la réponse de `Query::Devices` (tableau d'`Appareil` snake_case).
+/// Reads the answer of `Query::Devices` (array of snake_case `Appareil`).
 pub(super) fn parse_devices(data: &Value, current: &str) -> Vec<DeviceRow> {
     let Some(devices) = data.as_array() else {
         return Vec::new();
@@ -53,13 +51,13 @@ pub(super) fn parse_devices(data: &Value, current: &str) -> Vec<DeviceRow> {
         .collect()
 }
 
-/// Tauri n'affiche « Aucune autre session active » que si la liste ne contient
-/// rien d'autre que l'appareil courant.
+/// "No other active session" only shows when the list contains nothing but the
+/// current device.
 pub(super) fn only_current_device(rows: &[DeviceRow]) -> bool {
     rows.iter().all(|row| row.current)
 }
 
-/// Libellé « Dernière activité : date » ; vide si le serveur ne l'a pas fourni.
+/// "Last activity: date" label; empty when the server did not provide it.
 pub(super) fn last_seen_label(timestamp: Option<u64>) -> String {
     timestamp
         .and_then(|timestamp| chrono::DateTime::from_timestamp_millis(timestamp as i64))
@@ -71,12 +69,11 @@ pub(super) fn last_seen_label(timestamp: Option<u64>) -> String {
         .unwrap_or_default()
 }
 
-/// Les trois étapes numérotées de `ConnexionTelephoneModal.tsx`.
-pub(super) const QR_STEPS: [&'static str; 3] =
-    ["gpui.loginQr.step1", "gpui.loginQr.step2", "gpui.loginQr.step3"];
+/// The three numbered steps of the sign-in with a phone.
+pub(super) const QR_STEPS: [&str; 3] =
+    ["entry.qr.step1", "gpui.loginQr.step2", "gpui.loginQr.step3"];
 
-/// Secondes restantes avant expiration, arrondies au supérieur comme Tauri
-/// (`Math.ceil`) ; jamais négatives.
+/// Seconds left before expiry, rounded up; never negative.
 pub(super) fn qr_remaining_seconds(expires_at: Option<i64>, now_ms: i64) -> u64 {
     match expires_at {
         Some(expires_at) if expires_at > now_ms => ((expires_at - now_ms) as u64).div_ceil(1000),
@@ -84,8 +81,9 @@ pub(super) fn qr_remaining_seconds(expires_at: Option<i64>, now_ms: i64) -> u64 
     }
 }
 
-/// Part de validité restante du QR (1 = tout neuf, 0 = expiré), pour la
-/// barre sous le code. Sans date d'émission connue : pleine tant qu'il vaut.
+/// Remaining share of the validity of the QR code (1 = brand new, 0 = expired),
+/// for the bar under the code. Without a known issue date: full as long as it
+/// is valid.
 pub(super) fn qr_progress(issued_at: Option<i64>, expires_at: Option<i64>, now_ms: i64) -> f32 {
     let Some(expires_at) = expires_at.filter(|&expires| expires > now_ms) else {
         return 0.;
@@ -96,12 +94,12 @@ pub(super) fn qr_progress(issued_at: Option<i64>, expires_at: Option<i64>, now_m
     }
 }
 
-/// « 2:05 » — minutes puis secondes sur deux chiffres.
+/// "2:05": minutes then seconds on two digits.
 pub(super) fn qr_time_label(seconds: u64) -> String {
     format!("{}:{:02}", seconds / 60, seconds % 60)
 }
 
-/// Une vérification est en cours (demande entrante ou flux lancé).
+/// A verification is in progress (incoming request or started flow).
 pub(super) fn verification_active(step: &str) -> bool {
     !matches!(
         step,
@@ -110,7 +108,7 @@ pub(super) fn verification_active(step: &str) -> bool {
 }
 
 impl SionApp {
-    /// Page « Mes appareils et sessions » du panneau Compte.
+    /// "My devices and sessions" page of the Account panel.
     pub(super) fn render_account_devices(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
         let data = self
@@ -139,7 +137,7 @@ impl SionApp {
             );
         }
         if loading {
-            body = body.child(self.caption(t("settings.loadingSessions")));
+            body = body.child(self.caption(t("common.loading")));
         } else if only_current_device(&rows) {
             body = body.child(self.caption(t("settings.noOtherSessions")));
         } else {
@@ -226,7 +224,7 @@ impl SionApp {
         body.into_any_element()
     }
 
-    /// Ferme la modale QR et oublie le mot de passe conservé.
+    /// Closes the QR dialog and forgets the kept password.
     pub(super) fn close_login_qr(&mut self, window: &mut Window) {
         if let Some(image) = self.login_qr.take() {
             let _ = window.drop_image(image);
@@ -243,7 +241,7 @@ impl SionApp {
         }
     }
 
-    /// QR factice de l'aperçu : même rendu que le vrai, aucun serveur.
+    /// Fake QR code of the preview: same rendering as the real one, no server.
     pub(super) fn preview_login_qr(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         #[cfg(debug_assertions)]
         {
@@ -376,7 +374,7 @@ mod tests {
     #[test]
     fn les_trois_etapes_du_qr_sont_numerotees() {
         assert_eq!(QR_STEPS.len(), 3);
-        assert_eq!(QR_STEPS[0], "gpui.loginQr.step1");
+        assert_eq!(QR_STEPS[0], "entry.qr.step1");
         assert_eq!(QR_STEPS[1], "gpui.loginQr.step2");
         assert_eq!(QR_STEPS[2], "gpui.loginQr.step3");
     }

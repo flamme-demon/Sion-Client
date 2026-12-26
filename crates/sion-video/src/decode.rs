@@ -1,4 +1,5 @@
 use crate::abi::*;
+use crate::shared::*;
 use anyhow::{Context, Result};
 use ffmpeg_next as ffmpeg;
 use std::{
@@ -81,23 +82,15 @@ pub(crate) fn open_input(
     options.set("protocol_whitelist", "file");
     options.set("threads", "1");
     let address = user as usize;
-    Ok(ffmpeg::format::input_with_interrupt_and_dictionary(
+    ffmpeg::format::input_with_interrupt_and_dictionary(
         path,
         move || {
             // SAFETY: the synchronous decode call keeps the callback context alive.
-            unsafe { cancel(address as *mut c_void) != 0 }
+            stopped(cancel, address as *mut c_void)
         },
         options,
     )
-    .context("Open local input")?)
-}
-
-fn input(path: &Path, cancel: Cancel, user: *mut c_void) -> Result<ffmpeg::format::context::Input> {
-    open_input(path, cancel, user)
-}
-
-unsafe extern "C" fn never_cancel(_: *mut c_void) -> i32 {
-    0
+    .context("Open local input")
 }
 
 fn rotation(stream: &ffmpeg::Stream<'_>) -> Result<i32> {
@@ -130,7 +123,7 @@ fn rotation(stream: &ffmpeg::Stream<'_>) -> Result<i32> {
 }
 
 pub fn info(path: &Path) -> Result<Info> {
-    let input = input(path, never_cancel, std::ptr::null_mut())?;
+    let input = open_input(path, never_cancel, std::ptr::null_mut())?;
     let mut result = Info {
         duration_ms: input.duration().max(0) as u64 / 1000,
         ..Info::default()
@@ -420,10 +413,10 @@ fn play(path: &Path, output: Output, cancel: Cancel, user: *mut c_void) -> Resul
     let mut filter = None;
     let mut last = None;
     loop {
-        if unsafe { cancel(user) != 0 } {
+        if stopped(cancel, user) {
             return Ok(());
         }
-        let mut input = input(path, cancel, user)?;
+        let mut input = open_input(path, cancel, user)?;
         let stream = input
             .streams()
             .best(output.kind())
@@ -440,13 +433,7 @@ fn play(path: &Path, output: Output, cancel: Cancel, user: *mut c_void) -> Resul
         context.set_threading(ffmpeg::codec::threading::Config::count(1));
         let codec = ffmpeg::decoder::find(context.id()).context("Codec unavailable")?;
         let mut decoder = context.decoder().open_as(codec).context("Open decoder")?;
-        // SAFETY: initialized ABI checked above; AV_NOPTS_VALUE is not a start.
-        let start_us = unsafe { (*input.as_ptr()).start_time };
-        let start_us = if start_us == ffmpeg::ffi::AV_NOPTS_VALUE {
-            0
-        } else {
-            start_us
-        };
+        let start_us = input_start(&input);
         if output.offset() > 0 {
             let target = start_us
                 .saturating_add(output.offset().saturating_mul(1000).min(i64::MAX as u64) as i64);
@@ -456,20 +443,13 @@ fn play(path: &Path, output: Output, cancel: Cancel, user: *mut c_void) -> Resul
         let declared_duration_us = input.duration().max(stream_duration_us).max(0);
         let mut decoded_end_us = 0i64;
         let mut frame = unsafe { ffmpeg::Frame::empty() };
-        let mut receive = |decoder: &mut ffmpeg::decoder::Opened| -> Result<bool> {
+        let mut decoded = |decoder: &mut ffmpeg::decoder::Opened| -> Result<bool> {
             loop {
-                if unsafe { cancel(user) != 0 } {
+                if stopped(cancel, user) {
                     return Ok(false);
                 }
-                match decoder.receive_frame(&mut frame) {
-                    Err(ffmpeg::Error::Eof) => return Ok(true),
-                    Err(ffmpeg::Error::Other { errno }) if errno == ffmpeg::error::EAGAIN => {
-                        return Ok(true);
-                    }
-                    Err(error) => {
-                        return Err(anyhow::Error::from(error).context("Receive decoded frame"));
-                    }
-                    Ok(()) => {}
+                if !receive(decoder, &mut frame)? {
+                    return Ok(true);
                 }
                 let pts = frame.timestamp().or(frame.pts());
                 if let Some(pts) = pts {
@@ -505,27 +485,24 @@ fn play(path: &Path, output: Output, cancel: Cancel, user: *mut c_void) -> Resul
             }
         };
         loop {
-            if unsafe { cancel(user) != 0 } {
+            if stopped(cancel, user) {
                 return Ok(());
             }
-            let mut packet = ffmpeg::Packet::empty();
-            match packet.read(&mut input) {
-                Err(ffmpeg::Error::Eof) => break,
-                Err(error) => return Err(anyhow::Error::from(error).context("Read packet")),
-                Ok(()) => {}
-            }
+            let Some(packet) = read_packet(&mut input)? else {
+                break;
+            };
             if packet.stream() != index {
                 continue;
             }
             decoder
                 .send_packet(&packet)
                 .context("Send decoder packet")?;
-            if !receive(&mut decoder)? {
+            if !decoded(&mut decoder)? {
                 return Ok(());
             }
         }
         decoder.send_eof().context("Finish decoder")?;
-        if !receive(&mut decoder)? {
+        if !decoded(&mut decoder)? {
             return Ok(());
         }
         if matches!(&output, Output::Video(_, options) if options.looping != 0)

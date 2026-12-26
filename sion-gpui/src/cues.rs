@@ -9,18 +9,17 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// Un pair peut être annoncé « parti » deux fois (reconnexion déclenchée par un
-/// chien de garde, réémission après `full-reconnect`) : seul le premier départ
-/// compte, dans cette fenêtre.
+/// A peer may be announced "gone" twice (reconnection triggered by a watchdog,
+/// sent again after `full-reconnect`): only the first departure counts, within
+/// this window.
 const LEAVE_DEDUP_MS: u64 = 2500;
-/// Fenêtre de grâce d'un départ : si le pair revient avant, départ **et**
-/// retour sont tus — une reconnexion n'est pas un événement sonore.
+/// Grace window of a departure: when the peer comes back before, departure
+/// **and** return stay silent: a reconnection is not a sound event.
 pub const LEAVE_GRACE_MS: u64 = 1800;
-/// [`LEAVE_GRACE_MS`] sous forme de durée, pour le réveil différé.
+/// [`LEAVE_GRACE_MS`] as a duration, for the delayed wake-up.
 pub const LEAVE_GRACE: Duration = Duration::from_millis(LEAVE_GRACE_MS);
-/// Un retour annoncé en double juste après un clignotement ne sonne pas ;
-/// au-delà, la marque est périmée (sinon une vraie arrivée plus tard serait
-/// tue, cf. téléphone de flamme du 01/10).
+/// A return announced twice right after a flicker does not ring; beyond that,
+/// the mark is stale (otherwise a real arrival later would be silenced).
 const BOUNCE_DUP_MS: u64 = 3000;
 
 #[derive(Clone, Copy, Debug)]
@@ -107,16 +106,16 @@ impl Player {
     pub fn cancel_automatic(&self) {
         self.automatic.fetch_add(1, Ordering::AcqRel);
     }
-    /// Époque courante des cues automatiques : un départ différé ne joue que
-    /// si aucune annulation n'est survenue entre-temps.
+    /// Current epoch of the automatic cues: a delayed departure only plays when
+    /// no cancellation happened in the meantime.
     pub fn automatic_epoch(&self) -> u64 {
         self.automatic.load(Ordering::Acquire)
     }
     pub fn play(self: &Arc<Self>, cue: Cue, preferences: &Preferences, deafened: bool) {
         self.play_with_detail(cue, preferences, deafened, None);
     }
-    /// Comme [`Player::play`], en ajoutant un détail (`pair=… raison=…`) aux
-    /// lignes de journal « demandé » et « refusé ».
+    /// Like [`Player::play`], adding a detail (`pair=… raison=…`) to the
+    /// "requested" and "refused" log lines.
     pub fn play_with_detail(
         self: &Arc<Self>,
         cue: Cue,
@@ -157,14 +156,13 @@ impl Player {
                 .ok()?;
             (!bytes.is_empty() && bytes.len() <= 5 * 48000 * 2).then_some(bytes)
         });
-        if let Some(path) = custom_path {
-            if custom_bytes.is_none() {
+        if let Some(path) = custom_path
+            && custom_bytes.is_none() {
                 log::info!(
                     "[Sion][cue] {} #{id}: fichier perso ignoré, repli sur le son par défaut ({path})",
                     cue.key()
                 );
             }
-        }
         let from_custom = custom_bytes.is_some();
         let bytes = custom_bytes.as_deref().unwrap_or_else(|| cue.bytes());
         let samples: Vec<i16> = bytes
@@ -206,24 +204,24 @@ impl Player {
     }
 }
 
-/// Anti-clignotement des reconnexions, déterministe et testable : un départ de
-/// pair est retardé de [`LEAVE_GRACE`] et un retour dans la fenêtre annule les
-/// deux cues. L'appelant fournit `now`, aucun sommeil ici.
+/// Anti-flicker of the reconnections, deterministic and testable: the departure
+/// of a peer is delayed by [`LEAVE_GRACE`] and a return within the window
+/// cancels both cues. The caller provides `now`, nothing sleeps here.
 #[derive(Default)]
 pub struct AntiRebond {
-    /// Départs en attente de la fenêtre de grâce : identité -> jeton.
+    /// Departures waiting for the grace window: identity -> token.
     pending: HashMap<String, u64>,
-    /// Dernier départ enregistré par identité (annonces en double).
+    /// Last departure recorded per identity (duplicate announcements).
     recent_leaves: HashMap<String, Instant>,
-    /// Pairs revenus pendant leur grâce, et quand.
+    /// Peers who came back during their grace, and when.
     bounced_back: HashMap<String, Instant>,
     next_token: u64,
 }
 
 impl AntiRebond {
-    /// Enregistre un départ et rend le jeton à présenter à [`Self::fire`].
-    /// `None` : départ déjà annoncé (dans les [`LEAVE_DEDUP_MS`]) ou déjà en
-    /// attente — rien de neuf à sonner.
+    /// Records a departure and returns the token to give to [`Self::fire`].
+    /// `None`: departure already announced (within the [`LEAVE_DEDUP_MS`]) or
+    /// already waiting, so nothing new to ring.
     pub fn on_left(&mut self, id: &str, now: Instant) -> Option<u64> {
         if self
             .recent_leaves
@@ -242,9 +240,9 @@ impl AntiRebond {
         Some(token)
     }
 
-    /// Faut-il annoncer le retour de `id` ? Un retour dans la fenêtre de grâce
-    /// annule le départ en attente et reste tu ; un retour annoncé en double
-    /// juste après un clignotement aussi.
+    /// Should the return of `id` be announced? A return within the grace window
+    /// cancels the waiting departure and stays silent; so does a return
+    /// announced twice right after a flicker.
     pub fn on_joined(&mut self, id: &str, now: Instant) -> bool {
         let depuis_depart = self.recent_leaves.remove(id);
         if self.pending.remove(id).is_some() {
@@ -265,8 +263,8 @@ impl AntiRebond {
         true
     }
 
-    /// Le départ différé arrive à échéance : `true` s'il est toujours celui
-    /// qui a été programmé (le pair n'est pas revenu, rien ne l'a remplacé).
+    /// The delayed departure is due: `true` when it is still the one that was
+    /// scheduled (the peer did not come back, nothing replaced it).
     pub fn fire(&mut self, id: &str, token: u64) -> bool {
         if self.pending.get(id) != Some(&token) {
             return false;
@@ -275,7 +273,7 @@ impl AntiRebond {
         true
     }
 
-    /// Quitte le salon : plus aucun départ en attente ni marque de rebond.
+    /// Leaves the room: no waiting departure nor bounce mark any more.
     pub fn reset(&mut self) {
         self.pending.clear();
         self.recent_leaves.clear();
@@ -326,7 +324,7 @@ mod tests {
         let mut anti = AntiRebond::default();
         let depart = Instant::now();
         let jeton = anti.on_left(TEL, depart).expect("départ programmé");
-        // LiveKit : déconnecté puis reconnecté dans les 2 ms.
+        // LiveKit: disconnected then reconnected within 2 ms.
         let retour = depart + Duration::from_millis(2);
         assert!(!anti.on_joined(TEL, retour), "clignotement : retour tu");
         assert!(anti.recent_leaves.is_empty() && anti.pending.is_empty());
@@ -353,8 +351,8 @@ mod tests {
         let mut anti = AntiRebond::default();
         let depart = Instant::now();
         let jeton = anti.on_left(TEL, depart).expect("départ programmé");
-        // Deuxième ParticipantDisconnected du même pair : ignoré, même après
-        // la grâce, tant qu'on reste dans les 2500 ms.
+        // Second ParticipantDisconnected of the same peer: ignored, even after
+        // the grace, as long as it is within the 2500 ms.
         assert!(anti.on_left(TEL, depart + Duration::from_millis(2)).is_none());
         assert!(anti.fire(TEL, jeton));
         assert!(anti.on_left(TEL, depart + Duration::from_millis(2400)).is_none());
@@ -386,14 +384,14 @@ mod tests {
         assert!(anti.on_left(TEL, depart).is_some());
         let rebond = depart + Duration::from_millis(5);
         assert!(!anti.on_joined(TEL, rebond));
-        // 3000 ms pile : la marque est périmée (comparaison stricte).
+        // Exactly 3000 ms: the mark is stale (strict comparison).
         assert!(anti.on_joined(TEL, rebond + Duration::from_millis(3000)));
     }
 
     #[test]
     fn un_vrai_depart_deux_secondes_apres_une_reconnexion_n_est_pas_avale() {
-        // Téléphone de flamme, 01/10 : arrivée, reconnexion, vrai départ 2 s
-        // après, vrai retour 20 s plus tard.
+        // Case seen with a real phone: arrival, reconnection, real departure 2
+        // s later, real return 20 s after that.
         let mut anti = AntiRebond::default();
         let arrivee = Instant::now();
         assert!(anti.on_joined(TEL, arrivee));

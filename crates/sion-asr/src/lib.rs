@@ -1,43 +1,35 @@
 //! Local meeting transcription (desktop only).
 //!
-//! Architecture: each participant transcribes their OWN microphone locally —
-//! per-speaker attribution comes for free and no audio ever leaves the
-//! machine (the JS side publishes only the resulting text into the Matrix
-//! room, encrypted when the room is).
+//! Each participant transcribes their OWN microphone locally: per-speaker
+//! attribution comes for free and no audio ever leaves the machine. Only the
+//! resulting text is published into the Matrix room (encrypted when the room is).
 //!
-//! Pipeline (moteur natif) : le tap post-APM de `sion-native-audio` pousse le
-//! micro traité en 16 kHz mono f32 (`transcription_tap`) → VAD Silero
-//! (earshot en repli) segmente la parole (pre-roll + hangover) → whisper/parakeet
-//! transcrit chaque segment fermé → `{"type":"segment",...}` JSON diffusé sur
-//! le WebSocket local → le front publie un événement Matrix
-//! `com.sion.transcript` dans le salon.
+//! Pipeline: the post-APM tap of `sion-native-audio` pushes the processed
+//! microphone as 16 kHz mono f32 (`transcription_tap`) → Silero VAD (earshot as
+//! a fallback) segments speech (pre-roll + hangover) → whisper/parakeet
+//! transcribes each closed segment → one JSON line (`ready`, `error` or
+//! `segment`) goes to the receiver returned by [`start`].
 //!
-//! Le WS reste aussi alimenté en PCM par le front pour `transcribeRef` (texte
-//! de référence TTS d'un fichier) : ce mode crée un segmenter par connexion,
-//! le mode natif utilise le segmenter global du tap.
+//! Mute: the tap is cut inside the audio callback and the open segment is
+//! closed at the next poll, so nothing said before the mute is lost and nothing
+//! said after it reaches the model.
 //!
-//! Mute : le tap est coupé dans le callback audio (`mic_enabled=false`) et le
-//! segment en cours est fermé au prochain poll pour ne rien perdre avant la
-//! coupure. Rien de muet n'atteint le modèle.
-//!
-//! The WS server boots once and lives for the process (same pattern as
-//! `system_audio.rs`); the engine (model in RAM) starts/stops with
-//! `transcribe_start`/`transcribe_stop` so the ~200 MB–1 GB model is only
-//! resident during a meeting.
+//! The model (~200 MB to 1 GB of RAM) only lives between [`start`] and
+//! [`shutdown`].
 
 #![cfg(not(target_os = "android"))]
 
-use std::net::TcpListener;
-use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TrySendError};
-use std::sync::Mutex;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError, SyncSender, TrySendError};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use sion_native_audio::transcription_tap;
 use transcribe_cpp::{
     CancelToken, Model, RunExtension, RunOptions, SessionOptions, TimestampKind, WhisperRunOptions,
 };
-use tungstenite::Message;
 
 const SAMPLE_RATE: usize = 16_000;
 mod vad;
@@ -66,35 +58,61 @@ fn segment_complete(segment_ms: usize, silence_ms: usize) -> bool {
 /// transcribe reliably, and the main source of hallucinated punctuation.
 const MIN_SPEECH_MS: usize = 350;
 
-static WS_PORT: AtomicU16 = AtomicU16::new(0);
-static ENGINE_RUNNING: AtomicBool = AtomicBool::new(false);
-static VAD_MODEL_PATH: Mutex<Option<std::path::PathBuf>> = Mutex::new(None);
-/// Micro non muet pendant une session native (mis à jour par `voice_engine`).
-static NATIVE_MIC_ENABLED: AtomicBool = AtomicBool::new(false);
-/// Flag d'arrêt du thread d'ingestion natif (None = pas de session native).
-static NATIVE_INGEST_STOP: Mutex<Option<std::sync::Arc<AtomicBool>>> = Mutex::new(None);
-static NATIVE_INGEST_THREAD: Mutex<Option<thread::JoinHandle<()>>> = Mutex::new(None);
-static ENGINE_CANCEL: Mutex<Option<CancelToken>> = Mutex::new(None);
-static ENGINE_THREAD: Mutex<Option<thread::JoinHandle<()>>> = Mutex::new(None);
-/// Serialize the full start/stop lifecycle outside audio callbacks.
-static ENGINE_LIFECYCLE: Mutex<()> = Mutex::new(());
-static NATIVE_MODE: AtomicBool = AtomicBool::new(false);
-/// Jobs (closed speech segments) from the segmenter to the whisper worker.
-static SEG_TX: Mutex<Option<SyncSender<SegJob>>> = Mutex::new(None);
-/// Outgoing JSON lines, one sender per connected WS client (broadcast).
-struct OutputClients {
-    status: Option<String>,
-    senders: Vec<SyncSender<String>>,
+/// Lines a stalled reader may leave pending before it is dropped.
+const OUTPUT_QUEUE: usize = 32;
+
+/// Microphone open during a session (updated at every mute/unmute/deafen).
+static MIC_ENABLED: AtomicBool = AtomicBool::new(false);
+/// The running engine. The lock serializes the whole start/stop lifecycle and
+/// is never taken from an audio callback.
+static ENGINE: Mutex<Option<Engine>> = Mutex::new(None);
+
+struct Engine {
+    stop_ingest: Arc<AtomicBool>,
+    ingest: thread::JoinHandle<()>,
+    cancel: CancelToken,
+    asr: thread::JoinHandle<()>,
 }
-static OUTPUT: Mutex<OutputClients> = Mutex::new(OutputClients {
-    status: None,
-    senders: Vec::new(),
-});
+
+impl Engine {
+    /// Joins both workers: the model is unloaded when this returns.
+    fn stop(self) {
+        transcription_tap::disable();
+        note_native_mic_enabled(false);
+        self.stop_ingest.store(true, Ordering::Release);
+        transcription_tap::unsubscribe();
+        let _ = self.ingest.join();
+        self.cancel.cancel();
+        let _ = self.asr.join();
+        log::info!("[Sion][transcribe] engine stopped");
+    }
+}
+
+fn engine() -> MutexGuard<'static, Option<Engine>> {
+    ENGINE.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 struct SegJob {
     samples: Vec<f32>,
     t0_ms: u64,
     t1_ms: u64,
+}
+
+/// JSON lines for the reader of this engine. The queue is bounded and never
+/// blocks: a reader that stops draining it is dropped.
+struct Output(Option<SyncSender<String>>);
+
+impl Output {
+    fn send(&mut self, line: String) {
+        if self.0.as_ref().is_some_and(|tx| tx.try_send(line).is_err()) {
+            self.0 = None;
+        }
+    }
+
+    fn error(&mut self, message: &str) {
+        log::error!("[Sion][transcribe] {message}");
+        self.send(serde_json::json!({ "type": "error", "message": message }).to_string());
+    }
 }
 
 fn now_ms() -> u64 {
@@ -104,42 +122,14 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
-fn broadcast_json(line: &str) {
-    OUTPUT
-        .lock()
-        .unwrap()
-        .senders
-        .retain(|tx| tx.try_send(line.to_string()).is_ok());
-}
-
-fn broadcast_status(line: &str) {
-    let mut output = OUTPUT.lock().unwrap();
-    output.status = Some(line.to_string());
-    output
-        .senders
-        .retain(|tx| tx.try_send(line.to_string()).is_ok());
-}
-
-pub fn subscribe_output() -> Receiver<String> {
-    let (tx, rx) = std::sync::mpsc::sync_channel(32);
-    let mut output = OUTPUT.lock().unwrap();
-    // The model may be ready before the frontend opens its WebSocket.
-    if let Some(status) = output.status.as_ref() {
-        let _ = tx.try_send(status.clone());
-    }
-    output.senders.push(tx);
-    rx
-}
-
 // ---------------------------------------------------------------------------
 // Segmenter: VAD state machine turning a continuous 16 kHz stream into
-// discrete speech segments. One instance per WS connection, fed on the WS
-// reader thread, outside the real-time audio callback.
+// discrete speech segments, fed on the ingest thread, outside the real-time
+// audio callback.
 // ---------------------------------------------------------------------------
 
 struct Segmenter {
-    /// Keep this segmenter attached to its own worker across engine restarts.
-    tx: Option<SyncSender<SegJob>>,
+    tx: SyncSender<SegJob>,
     vad: vad::SpeechDetector,
     /// Samples not yet forming a full VAD frame.
     pending: Vec<f32>,
@@ -156,18 +146,10 @@ struct Segmenter {
 }
 
 impl Segmenter {
-    fn new() -> Self {
-        Self::with_sender(SEG_TX.lock().unwrap().clone())
-    }
-
-    fn with_sender(tx: Option<SyncSender<SegJob>>) -> Self {
-        let vad_path = VAD_MODEL_PATH
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone();
+    fn new(tx: SyncSender<SegJob>, vad_path: Option<&Path>) -> Self {
         Self {
             tx,
-            vad: vad::SpeechDetector::new(vad_path.as_deref()),
+            vad: vad::SpeechDetector::new(vad_path),
             pending: Vec::with_capacity(VAD_FRAME * 4),
             pre_roll: Vec::with_capacity(PRE_ROLL_MS * SAMPLE_RATE / 1000),
             segment: Vec::new(),
@@ -225,9 +207,8 @@ impl Segmenter {
         }
     }
 
-    /// Close and ship the current segment (no-op when idle). Also invoked by
-    /// the JS `flush` control message on mute, so speech right before the
-    /// mute still gets transcribed.
+    /// Closes and ships the current segment (no-op when idle). Also called on
+    /// mute, so speech right before the mute still gets transcribed.
     fn close_segment(&mut self) {
         if self.segment.is_empty() {
             return;
@@ -247,17 +228,11 @@ impl Segmenter {
             t0_ms: self.t0_ms,
             t1_ms: t1,
         };
-        if let Some(tx) = self.tx.as_ref() {
-            // Bounded queue: if whisper falls behind (undersized machine),
-            // drop THIS segment rather than
-            // ballooning memory — the transcript loses a sentence instead of
-            // the app dying. try_send keeps the audio thread non-blocking.
-            match tx.try_send(job) {
-                Ok(()) | Err(TrySendError::Disconnected(_)) => {}
-                Err(TrySendError::Full(_)) => {
-                    log::warn!("[Sion][transcribe] worker backlog full — dropping a segment");
-                }
-            }
+        // Bounded queue: when the model falls behind (undersized machine), drop
+        // THIS segment rather than ballooning memory. The transcript loses a
+        // sentence instead of the app dying.
+        if let Err(TrySendError::Full(_)) = self.tx.try_send(job) {
+            log::warn!("[Sion][transcribe] worker backlog full — dropping a segment");
         }
     }
 }
@@ -289,49 +264,38 @@ fn looks_hallucinated(text: &str) -> bool {
     HALLUCINATION_MARKERS.iter().any(|m| lower.contains(m))
 }
 
-fn json_escape(s: &str) -> String {
-    serde_json::to_string(s).unwrap_or_else(|_| "\"\"".into())
-}
-
-/// Enregistre les modules de calcul avant tout chargement de modèle.
+/// Registers the compute modules before any model is loaded.
 ///
-/// La construction en `dynamic-backends` compile une variante du noyau CPU par
-/// palier SIMD et les livre en bibliothèques séparées : sans cet appel, aucun
-/// périphérique n'est enregistré et le chargement échoue sur « backend error
-/// (status 8) ». `init_backends_default` résout lui-même le dossier de
-/// libtranscribe, où le build les dépose.
+/// The `dynamic-backends` build compiles one CPU kernel variant per SIMD level
+/// and ships them as separate libraries: without this call no device is
+/// registered and loading fails with "backend error (status 8)".
+/// `init_backends_default` finds the libtranscribe folder by itself.
 ///
-/// L'appel est idempotent mais NON rejouable dans le même processus, d'où le
-/// `Once` — et c'est un no-op en construction statique.
+/// It must not run twice in one process, hence the `Once`; it does nothing in a
+/// static build.
 fn ensure_backends() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| match transcribe_cpp::init_backends_default() {
         Ok(()) => log::info!(
-            "[Sion][transcribe] backends enregistrés ({} périphérique(s))",
+            "[Sion][transcribe] backends registered ({} device(s))",
             transcribe_cpp::device_count()
         ),
         Err(e) => log::error!("[Sion][transcribe] init_backends_default: {e}"),
     });
 }
 
-fn asr_worker(model_path: String, lang: String, rx: Receiver<SegJob>, cancel: CancelToken) {
+fn asr_worker(
+    model_path: String,
+    lang: String,
+    rx: Receiver<SegJob>,
+    cancel: CancelToken,
+    mut output: Output,
+) {
     ensure_backends();
     let model = match Model::load(&model_path) {
-        Ok(m) => m,
-        Err(e) => {
-            if cancel.is_cancelled() {
-                return;
-            }
-            log::error!("[Sion][transcribe] model load failed: {e}");
-            broadcast_status(&format!(
-                "{{\"type\":\"error\",\"message\":{}}}",
-                json_escape(&format!("model load failed: {e}"))
-            ));
-            if !cancel.is_cancelled() {
-                ENGINE_RUNNING.store(false, Ordering::Relaxed);
-            }
-            return;
-        }
+        Ok(model) => model,
+        Err(_) if cancel.is_cancelled() => return,
+        Err(e) => return output.error(&format!("model load failed: {e}")),
     };
     let threads = thread::available_parallelism()
         .map(|n| n.get().min(4))
@@ -340,18 +304,9 @@ fn asr_worker(model_path: String, lang: String, rx: Receiver<SegJob>, cancel: Ca
         n_threads: threads,
         ..Default::default()
     }) {
-        Ok(s) => s,
-        Err(e) => {
-            log::error!("[Sion][transcribe] session init failed: {e}");
-            if !cancel.is_cancelled() {
-                broadcast_status(&format!(
-                    "{{\"type\":\"error\",\"message\":{}}}",
-                    json_escape(&format!("session init failed: {e}"))
-                ));
-                ENGINE_RUNNING.store(false, Ordering::Relaxed);
-            }
-            return;
-        }
+        Ok(session) => session,
+        Err(_) if cancel.is_cancelled() => return,
+        Err(e) => return output.error(&format!("session init failed: {e}")),
     };
     session.set_cancel_token(&cancel);
     if cancel.is_cancelled() {
@@ -379,24 +334,18 @@ fn asr_worker(model_path: String, lang: String, rx: Receiver<SegJob>, cancel: Ca
         }));
     }
     log::info!("[Sion][transcribe] model ready ({model_path}), lang={lang}, threads={threads}, whisper={is_whisper}");
-    broadcast_status("{\"type\":\"ready\"}");
+    output.send(serde_json::json!({ "type": "ready" }).to_string());
 
     loop {
         let job = match rx.recv_timeout(Duration::from_millis(300)) {
-            Ok(j) => j,
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                if cancel.is_cancelled() || !ENGINE_RUNNING.load(Ordering::Relaxed) {
-                    break;
-                }
-                continue;
-            }
-            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+            Ok(job) => job,
+            Err(RecvTimeoutError::Timeout) if !cancel.is_cancelled() => continue,
+            Err(_) => break,
         };
-        if cancel.is_cancelled() || !ENGINE_RUNNING.load(Ordering::Relaxed) {
+        if cancel.is_cancelled() {
             break;
         }
 
-        let seg_secs = job.samples.len() as f32 / SAMPLE_RATE as f32;
         let started = std::time::Instant::now();
         let text = match session.run(&job.samples, &opts) {
             Ok(res) => res.text.trim().to_string(),
@@ -410,246 +359,110 @@ fn asr_worker(model_path: String, lang: String, rx: Receiver<SegJob>, cancel: Ca
         }
         log::info!(
             "[Sion][transcribe] {:.1}s audio → {} chars in {} ms",
-            seg_secs,
+            job.samples.len() as f32 / SAMPLE_RATE as f32,
             text.len(),
             started.elapsed().as_millis()
         );
         if text.is_empty() || looks_hallucinated(&text) {
             continue;
         }
-        broadcast_json(&format!(
-            "{{\"type\":\"segment\",\"text\":{},\"t0\":{},\"t1\":{}}}",
-            json_escape(&text),
-            job.t0_ms,
-            job.t1_ms
-        ));
+        output.send(
+            serde_json::json!({ "type": "segment", "text": text, "t0": job.t0_ms, "t1": job.t1_ms })
+                .to_string(),
+        );
     }
     log::info!("[Sion][transcribe] worker stopped, model unloaded");
 }
 
 // ---------------------------------------------------------------------------
-// WebSocket server (boot once, lives for the process).
+// Lifecycle
 // ---------------------------------------------------------------------------
 
-fn ensure_ws_server() {
-    if WS_PORT.load(Ordering::Relaxed) != 0 {
-        return;
+/// Stops the previous engine, loads the model on a worker thread and returns
+/// the output of the new one (`ready` or `error` once the model is loaded, then
+/// one `segment` per closed phrase).
+///
+/// Capture starts **closed**: the caller checks the room, the session and the
+/// consent again, then calls [`note_native_mic_enabled`].
+pub fn start(
+    model_path: String,
+    lang: String,
+    vad_path: Option<PathBuf>,
+) -> Result<Receiver<String>, String> {
+    if !Path::new(&model_path).exists() {
+        return Err(format!("modèle introuvable: {model_path}"));
     }
-    let listener = match TcpListener::bind("127.0.0.1:0") {
-        Ok(l) => l,
-        Err(e) => {
-            log::error!("[Sion][transcribe] WS bind failed: {e}");
-            return;
-        }
-    };
-    let port = listener.local_addr().map(|a| a.port()).unwrap_or(0);
-    WS_PORT.store(port, Ordering::Relaxed);
-    log::info!("[Sion][transcribe] WS server on 127.0.0.1:{port}");
+    let mut engine = engine();
+    if let Some(previous) = engine.take() {
+        previous.stop();
+    }
 
-    thread::spawn(move || {
-        for stream in listener.incoming().flatten() {
-            let _ = stream.set_nodelay(true);
-            let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
-            let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
-            let Ok(mut ws) = tungstenite::accept(stream) else {
-                continue;
-            };
-            let (out_rx, mut input_tx) = {
-                let _lifecycle = ENGINE_LIFECYCLE.lock().unwrap_or_else(|e| e.into_inner());
-                (subscribe_output(), SEG_TX.lock().unwrap().clone())
-            };
-            log::info!("[Sion][transcribe] WS client connected");
+    let (output_tx, output) = sync_channel(OUTPUT_QUEUE);
+    // A handful of pending segments, about one minute of speech at most.
+    let (jobs_tx, jobs) = sync_channel::<SegJob>(6);
+    let cancel = CancelToken::new();
+    let asr = thread::Builder::new()
+        .name("sion-transcribe-asr".into())
+        .spawn({
+            let cancel = cancel.clone();
+            move || asr_worker(model_path, lang, jobs, cancel, Output(Some(output_tx)))
+        })
+        .map_err(|e| format!("thread ASR: {e}"))?;
 
-            thread::spawn(move || {
-                let _ = ws
-                    .get_ref()
-                    .set_read_timeout(Some(Duration::from_millis(20)));
-                // A meeting output client does not need a second VAD.
-                let mut segmenter: Option<Segmenter> = None;
-                loop {
-                    // Push whisper results queued for this client.
-                    loop {
-                        match out_rx.try_recv() {
-                            Ok(line) => {
-                                if ws.send(Message::Text(line.into())).is_err() {
-                                    return;
-                                }
-                            }
-                            Err(std::sync::mpsc::TryRecvError::Empty) => break,
-                            Err(std::sync::mpsc::TryRecvError::Disconnected) => return,
-                        }
-                    }
-                    match ws.read() {
-                        Ok(Message::Binary(data)) => {
-                            if !ENGINE_RUNNING.load(Ordering::Relaxed)
-                                || NATIVE_MODE.load(Ordering::Acquire)
-                            {
-                                continue;
-                            }
-                            // Mono 16 kHz f32le from a file, never from another microphone.
-                            let samples: Vec<f32> = data
-                                .chunks_exact(4)
-                                .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
-                                .collect();
-                            segmenter
-                                .get_or_insert_with(|| Segmenter::with_sender(input_tx.take()))
-                                .feed(&samples);
-                        }
-                        Ok(Message::Text(t)) => {
-                            // End of file: retain the final phrase.
-                            if t.as_str().contains("flush") {
-                                if let Some(segmenter) = segmenter.as_mut() {
-                                    segmenter.close_segment();
-                                }
-                            }
-                        }
-                        Ok(Message::Ping(data)) => {
-                            let _ = ws.send(Message::Pong(data));
-                        }
-                        Ok(Message::Close(_)) => return,
-                        Err(tungstenite::Error::Io(ref e))
-                            if e.kind() == std::io::ErrorKind::WouldBlock
-                                || e.kind() == std::io::ErrorKind::TimedOut => {}
-                        Err(_) => return,
-                        _ => {}
-                    }
-                }
-            });
-        }
-    });
-}
-
-// ---------------------------------------------------------------------------
-// Tauri commands
-// ---------------------------------------------------------------------------
-
-/// Démarre l'ingestion du tap micro natif : le post-APM de
-/// `sion-native-audio` alimente le segmenter global, dont les résultats
-/// partent sur le WS (sortie `ready`/`segment`). `mic_enabled` reflète l'état
-/// au démarrage (armement muet = tap fermé jusqu'au prochain unmute).
-
-pub fn start_native(
-    model_path: String,
-    lang: String,
-    mic_enabled: bool,
-    vad_path: Option<std::path::PathBuf>,
-) -> Result<u16, String> {
-    let _lifecycle = ENGINE_LIFECYCLE.lock().unwrap_or_else(|e| e.into_inner());
-    start_native_locked(model_path, lang, mic_enabled, vad_path).map(|(port, _output)| port)
-}
-
-/// Démarre l'ingestion native pour un client **direct** (GPUI) et rend, dans
-/// la même section de cycle de vie, le récepteur de sortie du moteur qui vient
-/// d'être installé.
-///
-/// `start_engine_locked` arrête le moteur précédent et vide `OUTPUT.senders` :
-/// un abonnement pris **avant** ce démarrage est donc détruit et son lecteur
-/// sort aussitôt sur `Disconnected`. Ici l'abonnement est pris après l'arrêt
-/// et l'installation, sous `ENGINE_LIFECYCLE`, donc le récepteur appartient
-/// bien au moteur rendu. Le statut `ready`/`error` diffusé plus tard est mis
-/// en cache par `broadcast_status` et rejoué par `subscribe_output` s'il est
-/// arrivé avant l'abonnement.
-///
-/// La capture démarre **fermée** : l'appelant doit revalider salon, session et
-/// consentement puis appeler `note_native_mic_enabled` avant d'ouvrir la
-/// publication. Ce contrat est distinct de `start_native` (Tauri), inchangé.
-pub fn start_native_with_output(
-    model_path: String,
-    lang: String,
-    vad_path: Option<std::path::PathBuf>,
-) -> Result<(u16, Receiver<String>), String> {
-    let _lifecycle = ENGINE_LIFECYCLE.lock().unwrap_or_else(|e| e.into_inner());
-    start_native_locked(model_path, lang, false, vad_path)
-}
-
-/// Corps commun de `start_native`/`start_native_with_output` : à appeler avec
-/// `ENGINE_LIFECYCLE` déjà tenu. `mic_enabled` n'est exposé qu'au contrat
-/// Tauri ; le client direct démarre toujours capture fermée.
-fn start_native_locked(
-    model_path: String,
-    lang: String,
-    mic_enabled: bool,
-    vad_path: Option<std::path::PathBuf>,
-) -> Result<(u16, Receiver<String>), String> {
-    *VAD_MODEL_PATH.lock().unwrap_or_else(|e| e.into_inner()) = vad_path;
-    let port = start_engine_locked(model_path, lang)?;
-    // Abonnement APRÈS le stop/start : le démarrage a déjà vidé les anciens
-    // diffuseurs, donc ce récepteur survit à l'installation du moteur.
-    let output = subscribe_output();
-    NATIVE_MODE.store(true, Ordering::Release);
-    let rx = sion_native_audio::transcription_tap::subscribe();
-    sion_native_audio::transcription_tap::enable();
-    sion_native_audio::transcription_tap::set_mic_enabled(mic_enabled);
-    NATIVE_MIC_ENABLED.store(mic_enabled, Ordering::Release);
-    let stop = std::sync::Arc::new(AtomicBool::new(false));
-    *NATIVE_INGEST_STOP.lock().unwrap_or_else(|e| e.into_inner()) = Some(stop.clone());
-    let handle = match thread::Builder::new()
+    note_native_mic_enabled(false);
+    let samples = transcription_tap::subscribe();
+    transcription_tap::enable();
+    let stop_ingest = Arc::new(AtomicBool::new(false));
+    let ingest = thread::Builder::new()
         .name("sion-transcribe-native".into())
-        .spawn(move || native_ingest_worker(rx, stop))
-    {
-        Ok(handle) => handle,
+        .spawn({
+            let stop = stop_ingest.clone();
+            move || {
+                ingest_worker(
+                    &samples,
+                    &stop,
+                    Segmenter::new(jobs_tx, vad_path.as_deref()),
+                )
+            }
+        });
+    let ingest = match ingest {
+        Ok(ingest) => ingest,
         Err(e) => {
-            stop_engine_locked();
+            transcription_tap::disable();
+            transcription_tap::unsubscribe();
+            cancel.cancel();
+            let _ = asr.join();
             return Err(format!("thread transcription: {e}"));
         }
     };
-    *NATIVE_INGEST_THREAD
-        .lock()
-        .unwrap_or_else(|e| e.into_inner()) = Some(handle);
-    log::info!(
-        "[Sion][transcribe] ingestion native démarrée (micro={})",
-        mic_enabled
-    );
-    Ok((port, output))
+    *engine = Some(Engine {
+        stop_ingest,
+        ingest,
+        cancel,
+        asr,
+    });
+    log::info!("[Sion][transcribe] native ingest started");
+    Ok(output)
 }
 
-/// État micro pour le tap natif (appelé par `voice_engine` à chaque
-/// mute/unmute/deafen). Le worker ferme le segment en cours au passage muet.
+/// Microphone state for the tap: the audio callback stops forwarding at once
+/// and the ingest thread closes the open segment at its next poll.
 pub fn note_native_mic_enabled(enabled: bool) {
-    // Coupe le forward immédiatement (callback audio) ET ferme le segment en
-    // cours au prochain poll du worker.
-    sion_native_audio::transcription_tap::set_mic_enabled(enabled);
-    NATIVE_MIC_ENABLED.store(enabled, Ordering::Release);
+    transcription_tap::set_mic_enabled(enabled);
+    MIC_ENABLED.store(enabled, Ordering::Release);
 }
 
-/// Coupe le tap et arrête le thread d'ingestion natif (idempotent).
-fn stop_native_ingest() {
-    sion_native_audio::transcription_tap::disable();
-    sion_native_audio::transcription_tap::set_mic_enabled(false);
-    NATIVE_MIC_ENABLED.store(false, Ordering::Release);
-    if let Some(stop) = NATIVE_INGEST_STOP
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .take()
-    {
-        stop.store(true, Ordering::Release);
-    }
-    sion_native_audio::transcription_tap::unsubscribe();
-    if let Some(handle) = NATIVE_INGEST_THREAD
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .take()
-    {
-        let _ = handle.join();
-    }
-}
-
-/// Segmenter global du tap natif : rééchantillonné en 16 kHz par
-/// `sion-native-audio`, il ferme le segment dès que le micro est coupé pour
-/// transcrire la fin de phrase sans jamais voir l'audio muet.
-fn native_ingest_worker(rx: Receiver<Vec<f32>>, stop: std::sync::Arc<AtomicBool>) {
-    let mut segmenter = Segmenter::new();
-    let mut mic_enabled = NATIVE_MIC_ENABLED.load(Ordering::Acquire);
-    loop {
-        if stop.load(Ordering::Acquire) {
-            break;
-        }
+/// Feeds the 16 kHz samples of the tap to the segmenter, and closes the open
+/// segment as soon as the microphone is muted.
+fn ingest_worker(rx: &Receiver<Vec<f32>>, stop: &AtomicBool, mut segmenter: Segmenter) {
+    let mut mic_enabled = MIC_ENABLED.load(Ordering::Acquire);
+    while !stop.load(Ordering::Acquire) {
         match rx.recv_timeout(Duration::from_millis(50)) {
             Ok(samples) => segmenter.feed(&samples),
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => break,
         }
-        let now = NATIVE_MIC_ENABLED.load(Ordering::Acquire);
+        let now = MIC_ENABLED.load(Ordering::Acquire);
         if mic_enabled && !now {
             segmenter.close_segment();
             segmenter.vad.reset();
@@ -657,87 +470,13 @@ fn native_ingest_worker(rx: Receiver<Vec<f32>>, stop: std::sync::Arc<AtomicBool>
         mic_enabled = now;
     }
     segmenter.close_segment();
-    log::info!("[Sion][transcribe] ingestion native arrêtée");
 }
 
-/// Start the transcription engine: boots the WS server if needed, loads the
-/// model on a worker thread (a `ready` message is pushed over the WS when
-/// loaded) and returns the WS port to stream audio to. Restarting with a
-/// different model/lang stops the previous worker first.
-
-pub fn start_engine(model_path: String, lang: String) -> Result<u16, String> {
-    let _lifecycle = ENGINE_LIFECYCLE.lock().unwrap_or_else(|e| e.into_inner());
-    start_engine_locked(model_path, lang)
-}
-
-fn start_engine_locked(model_path: String, lang: String) -> Result<u16, String> {
-    // Un seul moteur à la fois : le mode natif et le mode fichier (transcribeRef)
-    // partagent `SEG_TX`.
-    if !std::path::Path::new(&model_path).exists() {
-        return Err(format!("modèle introuvable: {model_path}"));
-    }
-    ensure_ws_server();
-    let port = WS_PORT.load(Ordering::Relaxed);
-    if port == 0 {
-        return Err("serveur WS indisponible".into());
-    }
-
-    // Cancel and join the previous worker before loading another model.
-    stop_engine_locked();
-
-    // Bounded to a handful of pending segments (~1 min of speech max) —
-    // see the try_send comment in `close_segment`.
-    let (tx, rx) = std::sync::mpsc::sync_channel::<SegJob>(6);
-    *SEG_TX.lock().unwrap() = Some(tx);
-    ENGINE_RUNNING.store(true, Ordering::Relaxed);
-    let cancel = CancelToken::new();
-    *ENGINE_CANCEL.lock().unwrap_or_else(|e| e.into_inner()) = Some(cancel.clone());
-    let handle = match thread::Builder::new()
-        .name("sion-transcribe-asr".into())
-        .spawn(move || asr_worker(model_path, lang, rx, cancel))
-    {
-        Ok(handle) => handle,
-        Err(e) => {
-            stop_engine_locked();
-            return Err(format!("thread ASR: {e}"));
-        }
-    };
-    *ENGINE_THREAD.lock().unwrap_or_else(|e| e.into_inner()) = Some(handle);
-    Ok(port)
-}
-
-/// Stop the engine and unload the model. The WS server stays up (cheap) so a
-/// later start reuses the same port.
-
+/// Stops the engine and unloads the model (no-op when idle).
 pub fn shutdown() {
-    let _lifecycle = ENGINE_LIFECYCLE.lock().unwrap_or_else(|e| e.into_inner());
-    stop_engine_locked();
-}
-
-fn stop_engine_locked() {
-    stop_native_ingest();
-    ENGINE_RUNNING.store(false, Ordering::Relaxed);
-    if let Some(cancel) = ENGINE_CANCEL
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .take()
-    {
-        cancel.cancel();
+    if let Some(engine) = engine().take() {
+        engine.stop();
     }
-    *SEG_TX.lock().unwrap() = None;
-    if let Some(handle) = ENGINE_THREAD
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .take()
-    {
-        let _ = handle.join();
-    }
-    NATIVE_MODE.store(false, Ordering::Release);
-    // Open WebSockets belong to the engine that just stopped.
-    let mut output = OUTPUT.lock().unwrap();
-    output.status = None;
-    output.senders.clear();
-    log::info!("[Sion][transcribe] stop requested");
 }
 
 #[cfg(test)]
@@ -757,211 +496,56 @@ mod tests {
     }
 
     #[test]
-    fn stop_joins_ingest_and_asr_and_releases_their_owners_repeatedly() {
-        let _lifecycle = ENGINE_LIFECYCLE.lock().unwrap();
-        stop_engine_locked();
-        *VAD_MODEL_PATH.lock().unwrap() = None;
-        for _ in 0..16 {
-            let (tx, rx) = std::sync::mpsc::sync_channel::<SegJob>(6);
-            *SEG_TX.lock().unwrap() = Some(tx);
-            let cancel = CancelToken::new();
-            *ENGINE_CANCEL.lock().unwrap() = Some(cancel.clone());
-            ENGINE_RUNNING.store(true, Ordering::Release);
-            let owner = std::sync::Arc::new(());
-            let weak = std::sync::Arc::downgrade(&owner);
-            *ENGINE_THREAD.lock().unwrap() = Some(thread::spawn(move || {
-                let _owner = owner;
-                while !cancel.is_cancelled() {
-                    if rx.recv_timeout(Duration::from_millis(5)).is_err() {
-                        continue;
-                    }
-                }
-            }));
-            let rx = sion_native_audio::transcription_tap::subscribe();
-            sion_native_audio::transcription_tap::enable();
-            let stop = std::sync::Arc::new(AtomicBool::new(false));
-            let weak_stop = std::sync::Arc::downgrade(&stop);
-            *NATIVE_INGEST_STOP.lock().unwrap() = Some(stop.clone());
-            *NATIVE_INGEST_THREAD.lock().unwrap() =
-                Some(thread::spawn(move || native_ingest_worker(rx, stop)));
-            stop_engine_locked();
-            assert!(
-                weak.upgrade().is_none(),
-                "le worker ASR doit être détruit avant le retour"
-            );
-            assert!(
-                weak_stop.upgrade().is_none(),
-                "le worker micro doit être détruit avant le retour"
-            );
-            assert!(ENGINE_THREAD.lock().unwrap().is_none());
-            assert!(NATIVE_INGEST_THREAD.lock().unwrap().is_none());
-            assert!(!ENGINE_RUNNING.load(Ordering::Acquire));
-        }
-    }
-
-    #[test]
-    fn late_listener_receives_ready_and_a_stalled_listener_is_bounded() {
-        let _lifecycle = ENGINE_LIFECYCLE.lock().unwrap();
-        stop_engine_locked();
-        broadcast_status("{\"type\":\"ready\"}");
-        let rx = subscribe_output();
-        assert_eq!(rx.try_recv().unwrap(), "{\"type\":\"ready\"}");
+    fn a_stalled_reader_is_bounded_then_dropped() {
+        let (tx, rx) = sync_channel(OUTPUT_QUEUE);
+        let mut output = Output(Some(tx));
         for _ in 0..100 {
-            broadcast_json("segment");
+            output.send("segment".into());
         }
-        assert_eq!(rx.try_iter().count(), 32);
-        assert!(OUTPUT.lock().unwrap().senders.is_empty());
-        stop_engine_locked();
+        assert!(output.0.is_none());
+        assert_eq!(rx.try_iter().count(), OUTPUT_QUEUE);
     }
 
     #[test]
-    fn an_old_segment_cannot_enter_a_replacement_workers_queue() {
-        let _lifecycle = ENGINE_LIFECYCLE.lock().unwrap();
-        stop_engine_locked();
-        *VAD_MODEL_PATH.lock().unwrap() = None;
-        let (old_tx, old_rx) = std::sync::mpsc::sync_channel(6);
-        *SEG_TX.lock().unwrap() = Some(old_tx);
-        let mut old = Segmenter::new();
-        let (new_tx, new_rx) = std::sync::mpsc::sync_channel(6);
-        *SEG_TX.lock().unwrap() = Some(new_tx);
-        old.segment = vec![0.2; SAMPLE_RATE];
-        old.speech_ms = 1000;
-        old.close_segment();
-        assert!(old_rx.try_recv().is_ok());
-        assert!(new_rx.try_recv().is_err());
-        stop_engine_locked();
+    fn a_phrase_open_at_mute_is_shipped() {
+        let (tx, rx) = sync_channel(6);
+        let mut segmenter = Segmenter::new(tx, None);
+        segmenter.segment = vec![0.2; SAMPLE_RATE];
+        segmenter.speech_ms = MIN_SPEECH_MS - 1;
+        segmenter.close_segment();
+        assert!(rx.try_recv().is_err(), "a breath is not worth an inference");
+        segmenter.segment = vec![0.2; SAMPLE_RATE];
+        segmenter.speech_ms = 1000;
+        segmenter.close_segment();
+        assert_eq!(rx.try_recv().unwrap().samples.len(), SAMPLE_RATE);
     }
 
-    /// Le bug de démarrage GPUI : `Session::start` s'abonnait **avant**
-    /// `start_native`, dont le `stop_engine_locked` vide `OUTPUT.senders` ;
-    /// le lecteur sortait aussitôt sur `Disconnected` et Parakeet tournait
-    /// sans personne pour recevoir ses segments. La route directe rend le
-    /// récepteur du moteur déjà installé, sous le même verrou de cycle de vie.
+    /// Each start replaces the engine, disconnects the previous reader and
+    /// gives the status of the new engine to the new one.
     #[test]
-    fn direct_output_subscription_survives_a_restart_and_stays_bounded() {
-        // Modèle existant mais invalide : le worker échoue vite et diffuse un
-        // statut `error`, sans charger un vrai GGUF.
-        let bad = std::env::temp_dir().join(format!(
-            "sion-asr-invalid-lifecycle-{}.gguf",
-            std::process::id()
-        ));
+    fn every_restart_disconnects_the_old_reader_and_reports_to_the_new_one() {
+        // An existing but invalid model: the worker fails fast with an `error`
+        // status, without loading a real GGUF.
+        let bad =
+            std::env::temp_dir().join(format!("sion-asr-invalid-{}.gguf", std::process::id()));
         std::fs::write(&bad, b"not a gguf").unwrap();
-        let model = bad.to_string_lossy().into_owned();
-
-        shutdown();
-
-        // Ancien ordre : l'abonnement est pris avant le démarrage. Le start
-        // suivant le détruit — preuve rouge du symptôme observé.
-        let old = subscribe_output();
-        let port = start_engine(model.clone(), "fr".into()).expect("démarrage accepté");
-        assert_ne!(port, 0);
-        assert!(matches!(
-            old.try_recv(),
-            Err(std::sync::mpsc::TryRecvError::Disconnected)
-        ));
-
-        // Nouvelle route directe : récepteur pris après l'arrêt/installation.
-        let (port, first) =
-            start_native_with_output(model.clone(), "fr".into(), None).expect("démarrage direct");
-        assert_ne!(port, 0);
-        let status = first
-            .recv_timeout(Duration::from_secs(20))
-            .expect("le récepteur direct doit recevoir le statut du moteur");
-        assert!(status.contains("\"error\""), "statut inattendu: {status}");
-
-        // Deuxième démarrage : le récepteur du premier est détruit, celui du
-        // second reçoit bien le statut du moteur qui vient d'être installé.
-        let (_, second) =
-            start_native_with_output(model, "fr".into(), None).expect("second démarrage");
-        assert!(matches!(
-            first.try_recv(),
-            Err(std::sync::mpsc::TryRecvError::Disconnected)
-        ));
-        let status = second
-            .recv_timeout(Duration::from_secs(20))
-            .expect("statut du second moteur");
-        assert!(status.contains("\"error\""), "statut inattendu: {status}");
-
-        // File bornée : un lecteur qui n'évacue pas ne bloque jamais le
-        // moteur ; le diffuseur est retiré après 32 lignes en attente.
-        for _ in 0..100 {
-            broadcast_json("{\"type\":\"segment\",\"text\":\"x\",\"t0\":1,\"t1\":2}");
+        let start = || start(bad.to_string_lossy().into_owned(), "fr".into(), None).expect("start");
+        let mut previous: Option<Receiver<String>> = None;
+        for _ in 0..3 {
+            let output = start();
+            if let Some(previous) = previous.take() {
+                assert!(matches!(previous.try_iter().count(), 0 | 1));
+                assert!(previous.recv().is_err());
+            }
+            let status = output
+                .recv_timeout(Duration::from_secs(20))
+                .expect("status of the engine just started");
+            assert!(status.contains("\"error\""), "unexpected status: {status}");
+            previous = Some(output);
         }
-        assert_eq!(second.try_iter().count(), 32);
-        assert!(OUTPUT.lock().unwrap().senders.is_empty());
-
         shutdown();
+        assert!(engine().is_none());
+        assert!(previous.unwrap().recv().is_err());
         let _ = std::fs::remove_file(bad);
-    }
-
-    /// E2E local : `SION_TEST_ASR_MODEL` = GGUF, `SION_TEST_ASR_PCM` = f32le
-    /// mono 48 kHz (ex. `espeak-ng` + ffmpeg). Vérifie que le tap natif →
-    /// segmenter → ASR produit un segment. Ignoré par défaut (modèle lourd).
-    #[test]
-    #[ignore = "nécessite SION_TEST_ASR_MODEL et SION_TEST_ASR_PCM"]
-    fn native_tap_end_to_end() {
-        let model = std::env::var("SION_TEST_ASR_MODEL").expect("SION_TEST_ASR_MODEL");
-        let pcm_path = std::env::var("SION_TEST_ASR_PCM").expect("SION_TEST_ASR_PCM");
-        let bytes = std::fs::read(&pcm_path).expect("lecture PCM");
-        let samples: Vec<f32> = bytes
-            .chunks_exact(4)
-            .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
-            .collect();
-        assert!(samples.len() > 48_000, "PCM trop court");
-
-        let vad_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("resources/silero-vad-v6.2-F32.gguf");
-        let port = start_native(model, "fr".into(), true, Some(vad_path)).expect("start");
-        let (mut ws, _) =
-            tungstenite::connect(format!("ws://127.0.0.1:{port}")).expect("connexion WS");
-        if let tungstenite::stream::MaybeTlsStream::Plain(stream) = ws.get_ref() {
-            stream
-                .set_read_timeout(Some(Duration::from_secs(60)))
-                .unwrap();
-        }
-
-        let mut ready = false;
-        while !ready {
-            match ws.read() {
-                Ok(Message::Text(t)) => ready = t.contains("\"ready\""),
-                Ok(_) => {}
-                Err(e) => panic!("attente ready: {e}"),
-            }
-        }
-        println!(
-            "[test] moteur prêt, injection de {} éch. @48 kHz",
-            samples.len()
-        );
-
-        for frame in samples.chunks(480) {
-            if frame.len() == 480 {
-                let scaled: Vec<f32> = frame.iter().map(|s| s * 32768.0).collect();
-                sion_native_audio::transcription_tap::forward(&scaled);
-            }
-            // Use real-time pacing to avoid artificially saturating the tap channel.
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        // Fin d'élocution : le worker ferme le segment (hangover simulé).
-        note_native_mic_enabled(false);
-
-        let mut segment: Option<String> = None;
-        let deadline = std::time::Instant::now() + Duration::from_secs(90);
-        while std::time::Instant::now() < deadline && segment.is_none() {
-            match ws.read() {
-                Ok(Message::Text(t)) => {
-                    if t.contains("\"segment\"") {
-                        segment = Some(t.to_string());
-                    }
-                }
-                Ok(_) => {}
-                Err(tungstenite::Error::Io(ref e))
-                    if e.kind() == std::io::ErrorKind::WouldBlock
-                        || e.kind() == std::io::ErrorKind::TimedOut => {}
-                Err(e) => panic!("lecture segment: {e}"),
-            }
-        }
-        shutdown();
-        let segment = segment.expect("aucun segment transcrit");
-        println!("[test] SEGMENT: {segment}");
     }
 }

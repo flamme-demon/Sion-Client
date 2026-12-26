@@ -1,19 +1,19 @@
 #!/usr/bin/env python3
-"""Galerie Soundboard → Voix : grille adaptative, portraits et repli emoji.
+"""Soundboard → Voices gallery: adaptive grid, portraits and emoji fallback.
 
-Scénarios `parity-board-voices*` sur fixtures locales uniquement :
-- 280 px de panneau : une colonne pleine largeur ;
-- 475 px : deux colonnes égales, la dernière rangée partielle ne s'étire pas ;
-- FR et EN ;
-- panneau en zone haute/basse : la barre d'onglets reste montée quand Voix
-  est ouverte, avec un aller/retour réel Voix → Sons → Voix ;
-- portrait PNG synthétique injecté sous `cache/imports` (vrai chargeur) et
-  repli emoji ; modèle lisible affiché seulement quand il existe.
+`parity-board-voices*` scenarios on local fixtures only:
+- 280 px panel: one full-width column;
+- 475 px: two equal columns, the last partial row does not stretch;
+- FR and EN;
+- panel in the top/bottom zone: the tab bar stays mounted when Voices is open,
+  with a real round trip Voices → Sounds → Voices;
+- synthetic PNG portrait injected under `cache/imports` (real loader) and emoji
+  fallback; model name shown only when it exists.
 
-Les clics passent par les cartes réelles : une voix ouvre la génération avec
-son identifiant exact (le modèle pré-rempli le prouve), l'extrait local ouvre
-la même action avec une cible vide. Aucune synthèse, aucun clonage, aucun
-micro, aucun son privé et aucune action Matrix.
+The clicks go through the real cards: a voice opens the generation with its
+exact identifier (the prefilled model proves it), the local extract opens the
+same action with an empty target. No synthesis, no cloning, no microphone, no
+private sound and no Matrix action.
 """
 import importlib.util
 import os
@@ -39,7 +39,7 @@ VOICES = [f"$voice-{index}" for index in range(8)]
 
 
 def changed_pixels(before, after, threshold=16):
-    """Nombre de pixels visiblement différents entre deux captures."""
+    """Number of visibly different pixels between two captures."""
     a = Image.open(before).convert("L")
     b = Image.open(after).convert("L")
     assert a.size == b.size, (a.size, b.size)
@@ -55,7 +55,7 @@ def exercise(window, process, log, destination):
     suffix = "280" if narrow else "large"
     locale = "en" if scenario.endswith("-en") else "fr"
 
-    # Onglet Voix : le libellé vient de `tts.tab` (catalogue Tauri).
+    # Voices tab: the label comes from `tts.tab`.
     f.wait(
         lambda: "board-voices-tab" in f.load("preview-layout.json"),
         f"Onglet Voix absent ({scenario})",
@@ -73,7 +73,7 @@ def exercise(window, process, log, destination):
     cards = [layout[key] for key in keys]
     local = layout["voice-local-card"]
 
-    # Portraits ronds de 44 px, badge IA à droite, nom et modèle lisibles.
+    # Round 44 px portraits, AI badge on the right, readable name and model.
     for index, voice in enumerate(VOICES):
         portrait = layout[f"voice-portrait-{voice}"]
         assert abs(portrait[2] - 44) <= 1 and abs(portrait[3] - 44) <= 1, (
@@ -97,11 +97,10 @@ def exercise(window, process, log, destination):
     )
 
     if horizontal:
-        # Voix ouverte dans une zone haute/basse : la barre d'onglets vit dans
-        # `tools`, que la branche Voix court-circuite. Elle doit être montée
-        # seule pour permettre le retour vers Sons ; les deux clics sont réels,
-        # la différence de pixels prouve le changement d'onglet (les clés de
-        # layout, elles, ne sont jamais purgées).
+        # Voices open in a top/bottom zone: the tab bar lives in `tools`, which
+        # the Voices branch bypasses. It must be mounted alone to allow the
+        # return to Sounds; both clicks are real, and the difference in pixels
+        # proves the tab change (the layout keys are never purged).
         assert "board-sounds-tab" in layout and "board-voices-tab" in layout, (
             "Barre d'onglets absente en Voix horizontale"
         )
@@ -125,7 +124,7 @@ def exercise(window, process, log, destination):
         )
         return
 
-    # Cellules de largeur égale : la dernière rangée partielle ne s'étire pas.
+    # Cells of equal width: the last partial row does not stretch.
     widths = [round(card[2]) for card in cards + [local]]
     assert max(widths) - min(widths) <= 1, ("Cellules inégales", widths)
     if narrow:
@@ -150,8 +149,8 @@ def exercise(window, process, log, destination):
             gallery,
         )
     for card in cards + [local]:
-        # Les cartes hors du pli restent mesurées : on vérifie le débordement
-        # horizontal, le défilement étant prouvé par le clic plus bas.
+        # The cards below the fold are still measured: the horizontal overflow
+        # is checked, the scrolling being proved by the click further down.
         assert card[0] >= viewport[0] - 1 and card[0] + card[2] <= viewport[0] + viewport[2] + 1, (
             "Carte en débordement horizontal",
             card,
@@ -159,17 +158,17 @@ def exercise(window, process, log, destination):
         )
     f.capture(f"galerie-{suffix}-{locale}")
 
-    # Sons / Voix : les deux onglets restent cliquables. Les clés de layout ne
-    # sont jamais purgées, la capture est donc la preuve de l'onglet affiché.
+    # Sounds / Voices: both tabs can still be clicked. The layout keys are never
+    # purged, so the capture proves which tab is shown.
     f.click("board-sounds-tab")
     f.capture(f"onglet-sons-{suffix}-{locale}")
     f.click("board-voices-tab")
     f.capture(f"onglet-voix-{suffix}-{locale}")
 
-    # Une voix ouvre le formulaire **inline** avec son identifiant exact : la
-    # sonde `voice-panel-voix-<id>` prouve la carte cliquée sans dépendre du
-    # modèle sélectionné (le catalogue synthétique peut ne pas contenir Qwen).
-    # L'absence de `dialog` prouve que le parcours n'est plus modal.
+    # A voice opens the **inline** form with its exact identifier: the probe
+    # `voice-panel-voix-<id>` proves which card was clicked without depending on
+    # the selected model (the synthetic catalog may not hold Qwen). The absence
+    # of `dialog` proves that this is not a dialog.
     f.click("voice-card-$voice-1", parent="voice-library-viewport")
     f.wait(
         lambda: "voice-form" in f.load("preview-layout.json")
@@ -186,8 +185,8 @@ def exercise(window, process, log, destination):
         "Le formulaire inline ne se referme pas",
     )
 
-    # Extrait local : même action, cible vide (modèle par défaut), et carte
-    # atteignable par défilement dans la galerie.
+    # Local extract: same action, empty target (default model), and card
+    # reachable by scrolling in the gallery.
     f.click("voice-local-card", parent="voice-library-viewport")
     f.wait(
         lambda: "dialog" in f.load("preview-layout.json")

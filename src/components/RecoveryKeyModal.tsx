@@ -64,7 +64,7 @@ export function RecoveryKeyModal() {
         {bootstrapStep === "showRecoveryKey" && generatedRecoveryKey && (
           <>
             <div style={{ fontSize: 18, fontWeight: 700, color: "var(--color-on-surface)" }}>
-              {t("auth.recoveryKeyTitle")}
+              {t("auth.recoveryKey")}
             </div>
             <div style={{ fontSize: 13, color: "var(--color-on-surface-variant)", textAlign: "center", lineHeight: 1.5 }}>
               {t("auth.recoveryKeyDescription")}
@@ -145,7 +145,7 @@ export function RecoveryKeyModal() {
                 transition: "all 200ms",
               }}
             >
-              {t("auth.continue")}
+              {t("common.continue")}
             </button>
           </>
         )}

@@ -11,7 +11,6 @@ const appels = vi.hoisted(() => ({ lire: vi.fn(), demander: vi.fn(), lireInvitat
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (cle: string, valeurs?: Record<string, unknown>) => (valeurs ? `${cle} ${JSON.stringify(valeurs)}` : cle) }),
 }));
-vi.mock("../../i18n", () => ({ default: { language: "fr" } }));
 vi.mock("../../services/matrixCore", () => ({
   demandesInvitation: appels.lire,
   demanderInvitation: appels.demander,

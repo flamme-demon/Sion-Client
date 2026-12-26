@@ -20,13 +20,14 @@ impl SionApp {
             self.preferences.language = "en".into();
             self.refresh_language(window, cx);
         }
-        // Les fixtures ont un historique daté : tout compter comme non lu
-        // montre les pastilles dans les captures, sinon rien n'est récent.
+        // The fixtures have a dated history: counting everything as unread
+        // shows the badges in the captures, otherwise nothing is recent.
         self.started_at = 0;
         self.preview_label = !scenario.starts_with("parity-");
         if scenario == "parity-admin-error-banner" {
-            // Message synthétique volontairement long : il exerce le retour à
-            // la ligne et la hauteur bornée du bandeau, sans donnée privée.
+            // Synthetic message, long on purpose: it exercises the line
+            // wrapping and the limited height of the banner, without private
+            // data.
             self.set_error(
                 "La synchronisation avec le serveur a échoué : la réponse reçue \
                  est incomplète. Vérifiez votre connexion puis réessayez. Les \
@@ -34,9 +35,9 @@ impl SionApp {
                  jointe n'a été supprimée. "
                     .repeat(6),
             );
-            // Réinjection contrôlée par le harnais, sans passer par une
-            // réponse réseau : le bandeau doit pouvoir être testé plusieurs
-            // fois dans la même session (fermeture, clic extérieur, etc.).
+            // Injection controlled by the harness, without a network answer:
+            // the banner must be testable several times in the same session
+            // (closing, outside click, etc.).
             let command = self.backend.directory.join("preview-error-command.json");
             cx.spawn_in(window, async move |view, cx| {
                 loop {
@@ -119,8 +120,8 @@ impl SionApp {
             })
             .detach();
         }
-        // Les scénarios d'administration ouvrent aussi la fenêtre d'un
-        // espace (« Pas encore de compte ? » des invitations).
+        // The administration scenarios also open the window of a space ("No
+        // account yet?" of the invitations).
         if scenario.starts_with("parity-spaces") || scenario.starts_with("parity-admin-") {
             let command = self.backend.directory.join("preview-spaces-command.json");
             cx.spawn_in(window, async move |view, cx| {
@@ -148,8 +149,8 @@ impl SionApp {
             })
             .detach();
         }
-        // Modale « Ajouter un Espace » : commandes du harnais (position du
-        // rail, réouverture, erreurs injectées) sans toucher au compte réel.
+        // "Add a space" dialog: commands of the harness (position of the rail,
+        // reopening, injected errors) without touching the real account.
         if scenario.starts_with("parity-add-space") {
             let command = self
                 .backend
@@ -180,8 +181,8 @@ impl SionApp {
             })
             .detach();
         }
-        // Paramètres d'un salon : le vérificateur pilote la fenêtre par ce
-        // fichier quand un clic X n'atteint pas son contrôle.
+        // Settings of a room: the checker drives the window through this file
+        // when an X click does not reach its control.
         if scenario.starts_with("parity-room") {
             let command = self.backend.directory.join("preview-room-command.json");
             cx.spawn_in(window, async move |view, cx| {
@@ -209,8 +210,8 @@ impl SionApp {
             })
             .detach();
         }
-        // Sons du fil : le vérificateur ouvre la fenêtre du lecteur sur un
-        // fichier local et change de salon par ce fichier.
+        // Sounds of the timeline: the checker opens the player window on a
+        // local file and changes the room through this file.
         if scenario == "parity-chat-audio" {
             let command = self.backend.directory.join("preview-audio-command.json");
             cx.spawn_in(window, async move |view, cx| {
@@ -410,8 +411,9 @@ impl SionApp {
             })
             .detach();
         }
-        // Badges de son : le vérificateur peut les éteindre (disparition et
-        // retour de l'anneau vert) ou en rallumer un sans relancer la fenêtre.
+        // Sound badges: the checker can turn them off (disappearance and return
+        // of the green ring) or turn one on again without restarting the
+        // window.
         if scenario.starts_with("parity-voice-badges") || scenario.starts_with("parity-transcript") {
             let command = self.backend.directory.join("preview-voice-command.json");
             cx.spawn_in(window, async move |view, cx| {
@@ -439,8 +441,9 @@ impl SionApp {
             })
             .detach();
         }
-        // Réponses fabriquées de l'historique de transcription : même
-        // `Event::TranscriptHistory` que le backend, sans serveur ni micro.
+        // Made-up answers of the transcription history: same
+        // `Event::TranscriptHistory` as the backend, without a server nor a
+        // microphone.
         if scenario.starts_with("parity-transcript") {
             let command = self
                 .backend
@@ -484,7 +487,7 @@ impl SionApp {
             self.restoring = false;
             return;
         }
-        // Lancement avec une session enregistrée, figé pendant sa reprise.
+        // Start with a saved session, frozen while it is being resumed.
         if scenario == "session-opening" {
             self.restoring = true;
             self.saved_session = true;
@@ -516,49 +519,20 @@ impl SionApp {
                     }
                     .into(),
                 ),
-                icon: None,
                 has_voice: vocal,
-                voice_users: vec![],
                 created_at: index as i64,
-                last_activity: 0,
-                is_dm: false,
-                dm_user_id: None,
-                dm_avatar_url: None,
-                is_soundboard: false,
-                is_space: false,
-                space_children: vec![],
-                common_room_ids: vec![],
                 membership: "join".into(),
-                board_room_id: None,
-                is_transcript: false,
-                transcript_parent: None,
-                knock_requests: 0,
-                invited_by: None,
+                ..Salon::default()
             });
         }
         let room = rooms[0].id.clone();
         let space = Salon {
             id: "!preview-space:sion.test".into(),
             name: "La communauté".into(),
-            topic: None,
-            icon: None,
-            has_voice: false,
-            voice_users: vec![],
-            created_at: 0,
-            last_activity: 0,
-            is_dm: false,
-            dm_user_id: None,
-            dm_avatar_url: None,
-            is_soundboard: false,
             is_space: true,
             space_children: rooms.iter().map(|room| room.id.clone()).collect(),
-            common_room_ids: vec![],
             membership: "join".into(),
-            board_room_id: None,
-            is_transcript: false,
-            transcript_parent: None,
-            knock_requests: 0,
-            invited_by: None,
+            ..Salon::default()
         };
         rooms.push(space);
         self.rooms = rooms;
@@ -656,12 +630,13 @@ impl SionApp {
                 epingles: vec![],
             },
         );
-        // Profilage du glisser : un fil de taille réaliste sans toucher aux
-        // fixtures par défaut. `SION_PREVIEW_CHAT_MESSAGES=400` ajoute 400
-        // messages au salon actif (aucun effet si la variable est absente).
-        if let Ok(count) = std::env::var("SION_PREVIEW_CHAT_MESSAGES") {
-            if let Ok(count) = count.parse::<usize>() {
-                if let Some(timeline) = self.timelines.get_mut(&room) {
+        // Profiling of the dragging: a timeline of realistic size without
+        // touching the default fixtures. `SION_PREVIEW_CHAT_MESSAGES=400` adds
+        // 400 messages to the active room (no effect when the variable is
+        // missing).
+        if let Ok(count) = std::env::var("SION_PREVIEW_CHAT_MESSAGES")
+            && let Ok(count) = count.parse::<usize>()
+                && let Some(timeline) = self.timelines.get_mut(&room) {
                     let template = timeline.messages.last().unwrap().clone();
                     let base = template.ts;
                     for index in 0..count {
@@ -684,14 +659,12 @@ impl SionApp {
                         timeline.messages.push(message);
                     }
                 }
-            }
-        }
-        // Un salon non ouvert avec deux messages reçus : exerce la pastille de
-        // non-lus et son agrégation par espace, sans toucher au salon actif.
-        // Centre de téléchargements ouvert : mise à jour proposée et un
-        // exemple de chaque état (downloads.rs), données fictives.
-        // Bulle d'annonce d'une version bêta, panneau fermé (update_banner.rs) ;
-        // `-left`, `-top`, `-right` et `-bottom` déplacent la barre des espaces.
+        // A room that is not open with two received messages: exercises the
+        // unread badge and its aggregation per space, without touching the
+        // active room. Open download centre: offered update and an example of
+        // each state (downloads.rs), made-up data. Bubble that announces a beta
+        // version, closed panel (update_banner.rs); `-left`, `-top`, `-right`
+        // and `-bottom` move the bar of the spaces.
         if let Some(variant) = scenario.strip_prefix("update-announce") {
             if variant == "-en" {
                 self.preferences.language = "en".into();
@@ -733,8 +706,8 @@ impl SionApp {
                 super::downloads::Downloads::preview(&self.backend.directory.join("downloads"));
             self.downloads.open = true;
         }
-        if scenario == "workspace" {
-            if let Some(other) = self
+        if scenario == "workspace"
+            && let Some(other) = self
                 .rooms
                 .iter()
                 .find(|candidate| !candidate.is_space && !candidate.is_dm && candidate.id != room)
@@ -757,16 +730,15 @@ impl SionApp {
                     },
                 );
             }
-        }
-        // Capture du 17/11 : « Le Noobistant » affichait 4 alors qu'aucun salon
-        // visible n'avait de pastille ; les 4 venaient du Soundboard, un
-        // `m.space.child` caché du rail. `parity-unread-space-visible` ajoute
-        // deux non-lus dans un salon visible : la pastille d'espace vaut alors
-        // 2, la somme des pastilles affichées, et non 4 + 2.
+        // The badge of a space must not count a Soundboard, an `m.space.child`
+        // hidden from the rail, when no visible room has a badge.
+        // `parity-unread-space-visible` adds two unread messages in a visible
+        // room: the badge of the space is then 2, the sum of the displayed
+        // badges, and not 4 + 2.
         if scenario == "parity-unread-space" || scenario == "parity-unread-space-visible" {
             let template = self.timelines[&room].messages.last().unwrap().clone();
             let base = template.ts;
-            // Mes deux derniers messages dans le salon actif.
+            // The user's last two messages in the active room.
             let mut messages = self.timelines[&room].messages.clone();
             for (index, decalage) in [(0, 600_000), (1, 900_000)] {
                 let mut message = template.clone();
@@ -789,7 +761,7 @@ impl SionApp {
             );
             self.preferences.read_markers.insert(room.clone(), dernier);
             self.preferences.last_seen_at = dernier;
-            // Le Soundboard, enfant de l'espace mais absent du rail.
+            // The Soundboard, child of the space but missing from the rail.
             let mut soundboard = self.rooms[1].clone();
             soundboard.id = "!preview-soundboard:sion.test".into();
             soundboard.name = "Soundboard".into();
@@ -843,9 +815,9 @@ impl SionApp {
                 );
             }
         }
-        // Accueil : deux salons rangés dans aucun Espace, dont un avec deux
-        // non-lus. La maison apparaît avant le bouton MP, avec sa pastille,
-        // et liste ces deux salons-là seulement. Données fictives.
+        // Home: two rooms stored in no space, one of them with two unread
+        // messages. The house appears before the direct messages button, with
+        // its badge, and lists only these two rooms. Made-up data.
         if scenario == "parity-home" {
             let template = self.timelines[&room].messages.last().unwrap().clone();
             let dernier = template.ts;
@@ -883,23 +855,23 @@ impl SionApp {
                 self.rooms.push(libre);
             }
         }
-        // Rail des messages personnels : quatre MP sans logo ni avatar — les
-        // initiales colorées doivent se distinguer —, un MP dont l'avatar du
-        // correspondant est une image locale, et un MP à logo explicite qui
-        // prime sur cet avatar. Aucun profil ni compte réel n'est lu.
+        // Rail of the direct messages: four without a logo nor an avatar (the
+        // coloured initials must differ), one whose avatar of the other person
+        // is a local picture, and one with an explicit logo that wins over this
+        // avatar. No real profile nor account is read.
         if scenario.starts_with("parity-dm-avatars") {
             if scenario.ends_with("-en") {
                 self.preferences.language = "en".into();
                 crate::i18n::apply("en");
             }
-            // Le scénario démarre sur l'espace : le vérificateur ouvre les MP
-            // par le vrai bouton « Messages personnels ».
+            // The scenario starts on the space: the checker opens the direct
+            // messages through the real button.
             self.preferences.panels.clear();
-            // Les PNG passent par le vrai chargement local (`watch_image` →
-            // `request_sized_image` → `media::decode_image`) : les déposer dans
-            // `cache/imports` est la seule forme que `import_path` accepte. Ne
-            // pas préremplir `self.images` : ce raccourci sautait la conversion
-            // RGBA→BGRA de `decode_image` et peignait les canaux R/B inversés.
+            // The PNG files go through the real local loading (`watch_image` →
+            // `request_sized_image` → `media::decode_image`): putting them in
+            // `cache/imports` is the only form that `import_path` accepts. Do
+            // not prefill `self.images`: this shortcut would skip the RGBA→BGRA
+            // conversion of `decode_image` and paint swapped R/B channels.
             let dossier = self.backend.directory.join("cache/imports");
             std::fs::create_dir_all(&dossier).unwrap();
             let mut fichiers = Vec::new();
@@ -979,9 +951,9 @@ impl SionApp {
                 })
                 .collect();
         }
-        // Une suite de trois messages de moi (dont un avec aperçu de lien),
-        // puis deux messages de Camille : l'avatar et le nom ne doivent
-        // apparaître qu'au premier message de chaque suite.
+        // A run of three messages of the user (one with a link preview), then
+        // two messages of Camille: the avatar and the name must only appear at
+        // the first message of each run.
         if scenario == "parity-chat-grouping" {
             self.notice = None;
             self.preferences.panels.clear();
@@ -1040,12 +1012,12 @@ impl SionApp {
                 ),
             ];
         }
-        // Fils de discussion, mode Conversation : un fil de quatre réponses
-        // (deux replis `is_falling_back`, une vraie réponse à Lou, la
-        // dernière d'Alex), un message ordinaire au milieu, et une réponse
-        // dont le départ n'est pas chargé. Données fictives.
-        // `parity-threads-separate` : mêmes messages en affichage « Fils à
-        // part » (réponses retirées du salon, résumé sous le départ).
+        // Threads, Conversation mode: a thread of four replies (two
+        // `is_falling_back` ones, a real reply to Lou, the last one from Alex),
+        // an ordinary message in the middle, and a reply whose root is not
+        // loaded. Made-up data. `parity-threads-separate`: same messages in the
+        // "Separate threads" display (replies removed from the room, summary
+        // under the root).
         if matches!(
             scenario,
             "parity-threads"
@@ -1129,12 +1101,13 @@ impl SionApp {
                 root_text: None,
                 falling_back: true,
             });
-            // On m'y mentionne : fil suivi, « @ toi » tant qu'il n'est pas lu.
+            // The user is mentioned in it: followed thread, "@ you" as long as
+            // it is not read.
             ancien.formatted_body = Some(format!(
                 "<a href=\"https://matrix.to/#/{me}\">Aperçu</a> je reprends ce vieux fil : c’est réglé chez moi."
             ));
             ancien.text = "Aperçu je reprends ce vieux fil : c’est réglé chez moi.".into();
-            // Une réaction, une capture et un fichier dans le fil.
+            // A reaction, a capture and a file in the thread.
             let mut alex = dans_le_fil(suite(1, "@alex:sion.test", "Alex", "Oui, la mise à jour s’est bien passée."), depart, true);
             alex.reactions = Some(vec![sion_matrix::Reaction {
                 emoji: "👍".into(),
@@ -1158,9 +1131,9 @@ impl SionApp {
                 width: Some(640),
                 height: Some(360),
             }]);
-            // Plongée : une seconde image de Lou, sans légende, 30 s après
-            // la capture — un album dans le fil (la citation de repli ne le
-            // coupe pas).
+            // Inside the thread: a second picture of Lou, without a caption, 30
+            // s after the capture: an album in the thread (the fallback quote
+            // does not cut it).
             let mut album = capture.clone();
             album.id = "threads-album".into();
             album.event_id = "$threads-album".into();
@@ -1193,8 +1166,8 @@ impl SionApp {
                 height: None,
             }]);
             let derniere = dans_le_fil(suite(5, "@alex:sion.test", "Alex", "Top, merci, je préviens les autres."), depart, true);
-            // Lu jusqu'à ma réponse : la dernière d'Alex est nouvelle en
-            // « Fils à part », comme la mention du vieux fil.
+            // Read up to the user's reply: the last one from Alex is new in
+            // "Separate threads", like the mention of the old thread.
             let lu = template.ts + 3 * 60_000;
             self.preferences.thread_read_markers = [
                 ("$threads-0".to_string(), lu),
@@ -1203,8 +1176,8 @@ impl SionApp {
             .into_iter()
             .collect();
             self.preferences.thread_follow.clear();
-            // Cartes réduites : ma capture en portrait (bulle très étroite)
-            // et une question courte de Sam, chacune avec son fil.
+            // Reduced cards: a portrait capture (very narrow bubble) and a
+            // short question from Sam, each with its thread.
             let mut compact = vec![];
             if scenario == "parity-threads-compact" {
                 let fil = |mut message: Message, root: &str, root_sender: &str, root_user: &str| {
@@ -1283,11 +1256,11 @@ impl SionApp {
             .collect();
 
         }
-        // Messages en attente, peints dans le fil comme les autres bulles :
-        // une modification sur son message, un envoi en cours (en réponse,
-        // donc avec sa citation) et un envoi en échec avec ses deux boutons,
-        // après un « Ok » confirmé qui porte sa coche.
-        // Éjecté du vocal par Camille : bandeau au-dessus de la saisie.
+        // Waiting messages, painted in the timeline like the other bubbles: an
+        // edit on its message, a sending in progress (as a reply, so with its
+        // quote) and a failed sending with its two buttons, after a confirmed
+        // "Ok" that carries its tick. Kicked from the voice by Camille: banner
+        // above the composer.
         if scenario == "parity-voice-kicked" {
             self.voice_kick = Some((room.clone(), super::kick_label("Camille", Some("Trop de bruit"))));
         }
@@ -1316,7 +1289,7 @@ impl SionApp {
             self.timelines.get_mut(&room).unwrap().messages = vec![
                 suite(0, &me, "Aperçu", "Mon message, bientôt modifié."),
                 suite(1, "@camille:sion.test", "Camille", "Tu viens ce soir ?"),
-                // Message court déjà confirmé : l'heure et sa coche tiennent.
+                // Short message already confirmed: the time and its tick fit.
                 suite(2, &me, "Aperçu", "Ok"),
             ];
             let created = template.ts + 5 * 60_000;
@@ -1339,9 +1312,9 @@ impl SionApp {
                 pending("preview-failed", "Je ramène des chips.", None, None, Some("serveur injoignable")),
             ];
         }
-        // Un album de deux images qui prolonge un message de moi : sa ligne
-        // est `grouped`, donc ni avatar ni nom, mais la place de l'avatar est
-        // réservée comme pour un message simple.
+        // An album of two pictures that follows a message of the user: its line
+        // is `grouped`, so neither avatar nor name, but the place of the avatar
+        // is reserved as for a simple message.
         if scenario == "parity-chat-albums-grouped" {
             self.notice = None;
             self.preferences.panels.clear();
@@ -1372,7 +1345,7 @@ impl SionApp {
                 let url = format!("mxc://sion.test/album-grouped-{index}");
                 let bitmap = image::RgbaImage::from_fn(800, 400, |x, y| {
                     image::Rgba([
-                        (60 + (index * 40) as u8) as u8,
+                        (60 + (index * 40) as u8),
                         (80 + (x / 10) % 140) as u8,
                         (90 + (y / 8) % 120) as u8,
                         255,
@@ -1407,8 +1380,7 @@ impl SionApp {
                 .unwrap()
                 .voice_users = [
                 ("Camille", false, false, false),
-                // Lou est sur téléphone : la liste vocale peint son badge,
-                // comme `ChannelItem.tsx` (`u.mobileOnly`).
+                // Lou is on a phone: the voice list paints its badge.
                 ("Alex", true, false, false),
                 ("Lou", true, true, true),
             ]
@@ -1428,17 +1400,17 @@ impl SionApp {
             self.expanded_voice_rooms
                 .insert("!preview-3:sion.test".into());
         }
-        // Badges Soundboard/Memeboard : session LiveKit établie sur le salon
-        // de fixture (sans réseau), participants du SFU et deux sons en cours.
-        // L'identité de Camille porte un suffixe d'appareil : le badge doit se
-        // retrouver sur son id Matrix réduit. `-clear` montre le retour au vert
-        // sans badge, `-rail` la version compacte du rail.
-        #[cfg(feature = "native-voice")]
+        // Soundboard/Memeboard badges: LiveKit session established on the
+        // fixture room (without a network), participants of the SFU and two
+        // sounds in progress. The identity of Camille carries a device suffix:
+        // the badge must be found on their reduced Matrix id. `-clear` shows
+        // the return to green without a badge, `-rail` the compact version of
+        // the rail.
         if scenario.starts_with("parity-voice-badges") {
             self.voice.room = Some("!preview-3:sion.test".into());
             self.voice.connected = true;
-            // La déclaration de Camille porte son appareil : sans lui, une
-            // identité suffixée ambiguë n'est pas acceptée (garde du 19/11).
+            // The declaration of Camille carries their device: without it, an
+            // ambiguous suffixed identity is not accepted.
             if let Some(room) = self
                 .rooms
                 .iter_mut()
@@ -1482,11 +1454,10 @@ impl SionApp {
                 self.preferences.layout.sidebar_mode = crate::layout::SidebarMode::Rail;
             }
         }
-        // Fixture « appareils » du 19/11 : un compte en appel depuis son PC et
-        // son téléphone, un autre membre depuis son téléphone. En appel, le
-        // roster doit montrer une ligne par identité exacte ; hors appel, la
-        // projection Matrix agrégée d'une ligne par compte.
-        #[cfg(feature = "native-voice")]
+        // "Devices" fixture: an account in the call from its PC and its phone,
+        // another member from their phone. In the call, the roster must show
+        // one line per exact identity; outside a call, the aggregated Matrix
+        // projection of one line per account.
         if scenario.starts_with("parity-voice-devices") {
             let room = self
                 .rooms
@@ -1541,12 +1512,12 @@ impl SionApp {
                     "@picsou:sion.test:TEL".into(),
                     "@lou:sion.test:MOBILE".into(),
                 ];
-                // Le PC de Picsou parle ; son téléphone est micro coupé ; Lou
-                // est en AFK annoncé depuis son téléphone.
+                // The PC of Picsou speaks; their phone is muted; Lou is AFK,
+                // announced from their phone.
                 self.voice.speakers = vec!["@picsou:sion.test:PC".into()];
                 self.voice.afk = vec!["@lou:sion.test:MOBILE".into()];
-                // Son en cours sur le PC seulement : la pastille ne doit pas
-                // apparaître sur la ligne du téléphone.
+                // Sound in progress on the PC only: the badge must not appear
+                // on the line of the phone.
                 self.voice.sound_badges = vec![crate::voice::SoundBadge {
                     identity: "@picsou:sion.test:PC".into(),
                     emoji: "🎉".into(),
@@ -1554,10 +1525,10 @@ impl SionApp {
                 }];
             }
             if scenario == "parity-voice-devices-rail" {
-                // Cas utilisateur exact : les TROIS appareils du compte local
-                // `@apercu` — ce PC (identité locale), un autre PC et un
-                // téléphone — plus un autre compte. La carte de survol doit
-                // montrer quatre lignes et les statuts de chaque appareil.
+                // The THREE devices of the local account `@apercu` (this PC,
+                // the local identity, another PC and a phone) plus another
+                // account. The hover card must show four lines and the states
+                // of each device.
                 room.voice_users = vec![
                     sion_matrix::UtilisateurVocal {
                         id: "@apercu:sion.test".into(),
@@ -1603,7 +1574,6 @@ impl SionApp {
                 self.preferences.layout.sidebar_mode = crate::layout::SidebarMode::Rail;
             }
         }
-        #[cfg(feature = "native-voice")]
         if scenario == "parity-wave" {
             self.preferences.panels = vec!["members".into()];
             self.preferences
@@ -1624,9 +1594,9 @@ impl SionApp {
                 ]
                 .into_iter()
                 .map(|(name, power, presence)| sion_matrix::MembreSalon {
-                    // Le compte de l'aperçu est `@apercu` (sans cédille) :
-                    // sa ligne doit ouvrir son propre menu, pas celui d'un
-                    // homonyme.
+                    // The account of the preview is `@apercu` (without a
+                    // cedilla): its line must open its own menu, not that of a
+                    // namesake.
                     user_id: if name == "Aperçu" {
                         "@apercu:sion.test".into()
                     } else {
@@ -1649,10 +1619,11 @@ impl SionApp {
             })
         };
         self.details.insert(room.clone(), preview_details());
-        // Menu de message : les détails du salon actif sont remplacés par la
-        // réponse du moteur (client non authentifié : `moi = 0`). Le scénario
-        // injecte donc son niveau de suppression par commande, ce qui permet
-        // aussi de perdre la permission entre l'armement et le clic final.
+        // Message menu: the details of the active room are replaced by the
+        // answer of the engine (unauthenticated client: `moi = 0`). The
+        // scenario therefore injects its deletion level through a command,
+        // which also allows losing the permission between the arming and the
+        // final click.
         if scenario == "parity-message-delete" || scenario == "parity-message-delete-norights" {
             let command = self
                 .backend
@@ -1685,9 +1656,9 @@ impl SionApp {
             })
             .detach();
         }
-        // La liste vocale déployée tire la couronne/le bouclier des niveaux de
-        // ses membres : ses détails sont chargés comme ceux du salon actif,
-        // sinon le rôle retombe sur « user » et le badge ne peint jamais.
+        // The unfolded voice list draws the crown/the shield from the levels of
+        // its members: its details are loaded like those of the active room,
+        // otherwise the role falls back to "user" and the badge never paints.
         if matches!(
             scenario,
             "parity-voice-roster"
@@ -1701,9 +1672,9 @@ impl SionApp {
         ) {
             let mut details = preview_details();
             if scenario == "parity-voice-roster" {
-                // Membre ordinaire : `check-gpui-controls.py` exige que le menu
-                // du participant ne propose ni expulsion ni bannissement. Le
-                // scénario `-admin` garde les droits de `preview_details`.
+                // Ordinary member: `check-gpui-controls.py` requires that the
+                // menu of the participant offers neither a kick nor a ban. The
+                // `-admin` scenario keeps the rights of `preview_details`.
                 Arc::make_mut(&mut details).moi = 0;
             }
             self.details
@@ -1740,14 +1711,13 @@ impl SionApp {
         self.preferences.panel_positions.clear();
         self.board = Some("!preview-board:sion.test".into());
         self.board_can_upload = true;
-        // Galerie Voix : portraits et repli emoji, modèles lisibles, largeur
-        // réelle du panneau (280 px = une colonne, 475 px = deux colonnes).
-        // Le portrait est un PNG synthétique écrit sous cache/imports et lu
-        // par le vrai chargeur d'images local ; aucune donnée privée.
+        // Voice gallery: portraits and emoji fallback, readable models, real
+        // width of the panel (280 px = one column, 475 px = two columns). The
+        // portrait is a synthetic PNG written under cache/imports and read by
+        // the real local picture loader; no private data.
         if scenario.starts_with("parity-board-voices") {
-            // `panel_visible` (panels.rs) exige un salon vocal pour montrer
-            // les modules de boards, même en aperçu.
-            #[cfg(feature = "native-voice")]
+            // `panel_visible` (panels.rs) requires a voice room to show the
+            // board modules, even in preview mode.
             {
                 self.voice.room = Some("!preview-3:sion.test".into());
             }
@@ -1770,16 +1740,16 @@ impl SionApp {
                     Some(portrait.as_str()),
                     Some("Bonjour"),
                 ),
-                // Deux extraits synthétiques distincts : le harnais prouve que
-                // la transcription suit la voix ouverte, sans jamais réutiliser
-                // celle d'un autre extrait.
+                // Two distinct synthetic excerpts: the harness proves that the
+                // transcription follows the open voice, without ever reusing
+                // that of another excerpt.
                 ("Voix grave", Some("qwen3_tts"), Some("🎧"), None, Some("Bonjour")),
                 ("Chuchotement", None, None, None, Some("Bonjour")),
                 ("Écho", Some("higgs_v3"), Some("🔊"), None, Some("Bonsoir")),
                 ("Voix douce", None, Some("🌙"), None, Some("Bonjour")),
                 ("Voix claire", None, Some("☀️"), None, Some("Bonjour")),
-                // Variante sans transcription : le champ doit s'ouvrir avant
-                // le texte et rester peint pendant la saisie.
+                // Variant without a transcription: the field must open before
+                // the text and stay painted while typing.
                 ("Souffle", None, None, None, None),
                 ("Aiguë", None, None, None, Some("Bonjour")),
             ]
@@ -1807,16 +1777,16 @@ impl SionApp {
             }
             self.preferences.panel_positions.clear();
             if scenario.contains("-bottom") {
-                // Zone haute/basse : la barre d'onglets doit rester montée
-                // quand Voix est ouverte, sinon plus de retour vers Sons.
+                // Top/bottom zone: the tab bar must stay mounted when Voice is
+                // open, otherwise there is no way back to Sounds.
                 self.preferences
                     .panel_positions
                     .insert("soundboard".into(), "bottom".into());
                 self.preferences.layout.set_size("bottom", 300.);
             } else {
-                // La zone droite est bornée à 300 px par `layout.rs` ; le
-                // module mesure alors ~286 px, l'étroit ~280 px de la capture.
-                // 475 px reproduit la largeur pleine où deux colonnes tiennent.
+                // The right zone is limited to 300 px by `layout.rs`; the
+                // module then measures ~286 px. 475 px reproduces the full
+                // width where two columns fit.
                 self.preferences.layout.set_size(
                     "right",
                     if scenario.contains("-280") { 300. } else { 475. },
@@ -1827,10 +1797,10 @@ impl SionApp {
                 crate::i18n::apply("en");
             }
         }
-        // Volet Voix : canal DÉMO borné au seul scénario galerie et à une
-        // demande explicite (`SION_PREVIEW_VOICE_PANEL=1`). Le harnais fournit
-        // les réponses (catalogue, résultat local) ; le formulaire, lui, est
-        // le vrai. Aucune synthèse, aucun réseau, aucune Matrix.
+        // Voice pane: DEMO channel limited to the gallery scenario and to an
+        // explicit request (`SION_PREVIEW_VOICE_PANEL=1`). The harness provides
+        // the answers (catalogue, local result); the form is the real one. No
+        // synthesis, no network, no Matrix.
         if scenario.starts_with("parity-board-voices")
             && std::env::var("SION_PREVIEW_VOICE_PANEL").as_deref() == Ok("1")
         {
@@ -1871,10 +1841,10 @@ impl SionApp {
             })
             .detach();
         }
-        // Sion : lien long sous les modales (branche `--modal-links-only`).
-        // Un seul message dont tout le texte est un lien de plusieurs lignes
-        // couvre la zone des boutons « Annuler » / « Démarrer » : un clic sur
-        // la modale ne doit jamais ouvrir l'URL peinte derrière.
+        // Long link under the dialogs (`--modal-links-only` branch). A single
+        // message whose whole text is a link of several lines covers the area
+        // of the "Cancel" / "Start" buttons: a click on the dialog must never
+        // open the URL painted behind.
         if std::env::var("SION_PREVIEW_MODAL_LINK").as_deref() == Ok("1") {
             let url = std::env::var("SION_PREVIEW_MODAL_LINK_URL")
                 .unwrap_or_else(|_| "https://sion.example.org/lien-sous-modale".into());
@@ -1891,21 +1861,19 @@ impl SionApp {
             message.reactions = None;
             message.reply_to = None;
             self.timelines.get_mut(&room).unwrap().messages = vec![message];
-            // Aucune requête réseau : l'URL est déjà dans le cache (sans
-            // aperçu), donc `maybe_request_link_preview` ne la demande pas.
+            // No network request: the URL is already in the cache (without a
+            // preview), so `maybe_request_link_preview` does not ask for it.
             self.link_previews.insert(url, None);
             self.refresh_list();
         }
         self.refresh_list();
-        #[cfg(feature = "native-voice")]
         if scenario == "parity-share-stream" {
             self.preview_share_stream(window, cx);
         }
-        // Fenêtre d'options de partage : salon vocal connecté pour que
-        // l'en-tête affiche caméra / partage. Aucune session LiveKit réelle :
-        // « Démarrer » et « Appliquer » écrivent l'état attendu dans le rapport
-        // du harnais (voir `preview_share_started`).
-        #[cfg(feature = "native-voice")]
+        // Share options window: connected voice room so that the header shows
+        // camera / share. No real LiveKit session: "Start" and "Apply" write
+        // the expected state to the report of the harness (see
+        // `preview_share_started`).
         if scenario.starts_with("parity-share-options") {
             self.voice.room = Some(room.clone());
             self.voice.connected = true;
@@ -1914,10 +1882,9 @@ impl SionApp {
                 crate::i18n::apply("en");
             }
         }
-        // Modale caméra : salon vocal connecté, aucune webcam ni session
-        // LiveKit réelles. Les trames et la publication sont simulées par
-        // `preview_camera_*` et consignées dans `preview-camera.json`.
-        #[cfg(feature = "native-voice")]
+        // Camera dialog: connected voice room, no real webcam nor LiveKit
+        // session. The frames and the publication are simulated by
+        // `preview_camera_*` and recorded in `preview-camera.json`.
         if scenario == "parity-camera" || scenario == "parity-camera-en" {
             self.voice.room = Some(room.clone());
             self.voice.connected = true;
@@ -1937,9 +1904,9 @@ impl SionApp {
                 crate::i18n::apply("en");
             }
         }
-        // Bande caméra L3/L4 : deux caméras + un partage, pilotés par le canal
-        // `preview-camera-strip-command.json`. Aucune webcam ni session.
-        #[cfg(all(debug_assertions, feature = "native-voice"))]
+        // Camera strip: two cameras + a share, driven through the
+        // `preview-camera-strip-command.json` channel. No webcam nor session.
+        #[cfg(debug_assertions)]
         if scenario == "parity-camera-strip" || scenario == "parity-camera-strip-en" {
             self.voice.room = Some(room.clone());
             self.voice.connected = true;
@@ -1950,9 +1917,9 @@ impl SionApp {
             }
             self.preview_camera_strip(window, cx);
         }
-        // Réunion L7a : deux caméras et quatre partages, pilotés par
-        // `preview-meeting-command.json`. Aucune webcam ni session.
-        #[cfg(all(debug_assertions, feature = "native-voice"))]
+        // Meeting: two cameras and four shares, driven by
+        // `preview-meeting-command.json`. No webcam nor session.
+        #[cfg(debug_assertions)]
         if scenario == "parity-camera-meeting" || scenario == "parity-camera-meeting-en" {
             self.preferences.layout.share_floating = false;
             if scenario.ends_with("-en") {
@@ -1961,10 +1928,11 @@ impl SionApp {
             }
             self.preview_camera_meeting(window, cx);
         }
-        // L7b : neuf flux au catalogue, deux sans pixels (dont un 9e item
-        // cliquable), pilotés par `preview-suspended-command.json`. Le
-        // catalogue vient de `VoiceSnapshot.video_streams`, jamais de `videos`.
-        #[cfg(all(debug_assertions, feature = "native-voice"))]
+        // Nine streams in the catalogue, two without pixels (one of them a
+        // clickable ninth item), driven by `preview-suspended-command.json`.
+        // The catalogue comes from `VoiceSnapshot.video_streams`, never from
+        // `videos`.
+        #[cfg(debug_assertions)]
         if scenario == "parity-camera-suspended" || scenario == "parity-camera-suspended-en" {
             self.preferences.layout.share_floating = false;
             if scenario.ends_with("-en") {
@@ -2003,8 +1971,8 @@ impl SionApp {
                 self.preferences.layout.set_size("top", 160.);
                 self.preferences.layout.set_size("bottom", 240.);
             }
-            // Cinq modules dans la même colonne : 5 × 180 + 4 × 12 = 948 px
-            // pour une zone de ~852 px, le cas du P0 de l'audit disposition.
+            // Five modules in the same column: 5 × 180 + 4 × 12 = 948 px for a
+            // zone of ~852 px.
             "layout-stack" => {
                 self.preferences.panels = crate::layout::PANELS
                     .into_iter()
@@ -2094,7 +2062,6 @@ impl SionApp {
                     }
                 }
             }
-            #[cfg(feature = "native-voice")]
             "share" | "share-floating" => {
                 self.preferences.layout.share_floating = scenario == "share-floating";
                 let image = image::RgbaImage::from_fn(640, 360, |x, y| {
@@ -2166,12 +2133,12 @@ impl SionApp {
                     inventory.to_string(),
                 )
                 .unwrap();
-                // Les états de modèle se lisent dans « Transcription et IA ».
+                // The states of the models are read in "Transcription and AI".
                 self.open_settings_section(settings_window::SettingsSection::Transcription, window, cx);
             }
             "parity-onboarding" | "parity-onboarding-en" => {
-                // Juste après une inscription : profil vide, assistant ouvert
-                // avec le mot de passe de l'inscription.
+                // Right after a sign-up: empty profile, assistant open with the
+                // password of the sign-up.
                 if scenario.ends_with("-en") {
                     self.preferences.language = "en".into();
                     crate::i18n::apply("en");
@@ -2200,8 +2167,8 @@ impl SionApp {
                     self.preferences.language = "en".into();
                     crate::i18n::apply("en");
                 }
-                // La fenêtre remplace la page de boutons : même point d'entrée
-                // pour l'éditeur de logo (vérification de l'image).
+                // The window replaces the page of buttons: same entry point for
+                // the logo editor (check of the picture).
                 self.preferences.panels.clear();
                 self.open_room_dialog(room.clone(), room_settings::RoomTab::General, window, cx);
             }
@@ -2210,8 +2177,8 @@ impl SionApp {
                     self.preferences.language = "en".into();
                     crate::i18n::apply("en");
                 }
-                // Un salon sans droits et deux conversations privées vides :
-                // le menu, la fenêtre et le nettoyage se vérifient sans serveur.
+                // A room without rights and two empty direct messages: the menu,
+                // the window and the cleaning are checked without a server.
                 let mut no_rights = self.rooms[0].clone();
                 no_rights.id = "!preview-room-member:sion.test".into();
                 no_rights.name = "Salon sans droits".into();
@@ -2231,15 +2198,15 @@ impl SionApp {
                 empty.created_at = 92;
                 self.rooms.push(dm);
                 self.rooms.push(empty);
-                // La demande de Paul (onglet Accès du salon administré) se voit
-                // aussi sur la ligne du salon.
+                // The request of Paul (Access tab of the administered room)
+                // also shows on the line of the room.
                 self.rooms[0].knock_requests = 1;
                 if let Some(space) = self
                     .rooms
                     .iter_mut()
                     .find(|candidate| candidate.id == "!preview-space:sion.test")
                 {
-                    space.space_children.push(no_rights.id.clone());
+                    space.space_children.push(no_rights.id);
                 }
                 self.details.insert(
                     "!preview-room-member:sion.test".into(),
@@ -2331,8 +2298,8 @@ impl SionApp {
             "models" => self.open_page(Page::Models, window, cx),
             "emoji" => self.act(UiAction::EmojiPicker(String::new()), window, cx),
             "notifications" => self.open_page(Page::Notifications, window, cx),
-            // Fenêtres de modération ouvertes depuis le menu d'un membre (le
-            // menu de l'aperçu n'ouvre pas de formulaire).
+            // Moderation windows opened from the menu of a member (the menu of
+            // the preview opens no form).
             "moderation-voice-kick" | "moderation-kick" | "moderation-ban" => {
                 let kind = match scenario {
                     "moderation-voice-kick" => FormKind::VoiceKick,
@@ -2375,10 +2342,9 @@ impl SionApp {
             "Aperçu de développement · données fictives, aucune session ouverte".into(),
             Instant::now(),
         ));
-        // Transcription : deux sessions terminées, une session live, des
-        // segments sans session (clients d'avant les marqueurs) et un état
-        // « en attente d'un 2e participant ». Aucun micro, aucun réseau.
-        #[cfg(feature = "native-voice")]
+        // Transcription: two ended sessions, a live session, segments without a
+        // session (clients from before the markers) and a "waiting for a second
+        // participant" state. No microphone, no network.
         if scenario.starts_with("parity-transcript") {
             if scenario.ends_with("-en") {
                 self.preferences.language = "en".into();
@@ -2404,8 +2370,8 @@ impl SionApp {
                         room,
                         now_seed - 26 * 3600_000,
                     ),
-                    // Lié à un AUTRE vocal : ne doit jamais apparaître dans
-                    // l'historique de ce salon.
+                    // Tied to ANOTHER voice room: must never appear in the
+                    // history of this room.
                     (session_other, "Session ailleurs", other_voice, now_seed),
                 ] {
                     let mut session = template.clone();
@@ -2426,9 +2392,9 @@ impl SionApp {
                 "@alex:sion.test".into(),
                 "@lou:sion.test".into(),
             ];
-            // Le ruban vit dans le chat du vocal : ces deux scénarios ouvrent
-            // justement ce salon, les autres gardent « Général » pour prouver
-            // son absence ailleurs.
+            // The ribbon lives in the chat of the voice room: these two
+            // scenarios open this very room, the others keep "Général" to prove
+            // that it is absent elsewhere.
             if scenario.ends_with("-invite") || scenario.ends_with("-active-banner") {
                 self.preferences.active_room = Some(room.into());
             }
@@ -2459,8 +2425,8 @@ impl SionApp {
             self.voice.armed_peers.clear();
             self.voice.transcribing = false;
             self.voice.transcription_armed = scenario.ends_with("-armed");
-            // Fixtures de suppression : le starter a 100, un simple membre 0
-            // (« Supprimer la session » absent du rendu).
+            // Deletion fixtures: the starter has 100, a simple member 0
+            // ("Delete the session" missing from the render).
             #[cfg(debug_assertions)]
             {
                 self.preview_delete_power = if scenario.ends_with("-delete-member") {
@@ -2469,8 +2435,8 @@ impl SionApp {
                     100
                 };
             }
-            // La session live est liée et mon ASR tourne : la suppression ou
-            // un tombstone doivent l'arrêter localement.
+            // The live session is linked and the local ASR runs: the deletion
+            // or a tombstone must stop it locally.
             if scenario.contains("-delete") || scenario.ends_with("-delete-tombstone") {
                 self.voice.transcript_link = Some(crate::transcription::LinkedSession {
                     id: "session-live".into(),
@@ -2485,9 +2451,9 @@ impl SionApp {
                 self.voice.transcription_armed = true;
                 self.voice.transcribing = true;
             }
-            // Retardataire : session v2 liée, pas encore membre du salon de
-            // session. Le clic « Rejoindre » doit demander une invitation et
-            // peindre « En attente d'un participant… », sans armer le micro.
+            // Latecomer: linked v2 session, not a member of the session room
+            // yet. The "Join" click must ask for an invitation and paint
+            // "Waiting for a participant…", without arming the microphone.
             if scenario.ends_with("-late") {
                 self.voice.transcript_link = Some(crate::transcription::LinkedSession {
                     id: "session-live".into(),
@@ -2503,10 +2469,10 @@ impl SionApp {
                 self.voice.transcript_wait_retry = false;
                 self.voice.transcript_joined_at = None;
             }
-            // Le résolveur réel `model_storage::asr_path` exige un fichier
-            // existant pour le preset : l'aperçu crée donc un petit actif de
-            // fixture au lieu d'un chemin symbolique. Le scénario « attente »
-            // garde volontairement aucun modèle pour peindre le choix manuel.
+            // The real resolver `model_storage::asr_path` requires an existing
+            // file for the preset: the preview therefore creates a small
+            // fixture asset instead of a symbolic path. The "waiting" scenario
+            // keeps no model on purpose, to paint the manual choice.
             self.preferences.transcription_preset = "parakeet-v3".into();
             let fixture_model = self.backend.directory.join("parakeet-v3-fixture.gguf");
             let _ = std::fs::write(&fixture_model, b"fixture ASR model (preview only)");
@@ -2526,9 +2492,9 @@ impl SionApp {
                     content: json!({"action": action, "id": session, "ts": ts, "v": 1}),
                 }
             };
-            // Marqueur v2 du salon vocal : start sans salon, puis link
-            // autoritaire. La projection v1 ci-dessous est ce que l'UI
-            // affiche (bannière), elle ne vient jamais du moteur.
+            // v2 marker of the voice room: start without a room, then
+            // authoritative link. The v1 projection below is what the UI shows
+            // (banner), it never comes from the engine.
             let marker_v2 =
                 |id: &str, action: &str, session: &str, target: Option<&str>, ts: i64, sender: &str| {
                     let mut content = json!({"action": action, "id": session, "ts": ts, "v": 1});
@@ -2561,8 +2527,8 @@ impl SionApp {
             };
             let mut events = Vec::new();
             if scenario.ends_with("-retry") {
-                // Un segment déjà reçu en direct doit rester lisible pendant
-                // l'échec de la demande d'historique.
+                // A segment already received live must stay readable while the
+                // history request fails.
                 events.push(marker(
                     "$retry-start",
                     "start",
@@ -2578,9 +2544,9 @@ impl SionApp {
                     "Segment reçu avant l'échec.",
                 ));
             } else if scenario.ends_with("-invite") {
-                // Aucune réunion en cours : un ancien participant attend un
-                // second micro, le ruban du chat doit le nommer et « Rejoindre »
-                // ouvrir le module en attente.
+                // No meeting in progress: an earlier participant waits for a
+                // second microphone, the ribbon of the chat must name them and
+                // "Join" open the waiting module.
                 let old = now - 26 * 3600_000;
                 events.push(marker(
                     "$invite-old-start",
@@ -2634,8 +2600,8 @@ impl SionApp {
                     now - 6 * 60_000 + 1_500,
                     "@camille:sion.test",
                 ));
-                // Projection d'affichage du lien, identique à ce que produit
-                // `marker_as_session_event` sur le flux live.
+                // Display projection of the link, identical to what
+                // `marker_as_session_event` produces on the live stream.
                 events.push(marker(
                     "$live-start",
                     "start",
@@ -2664,9 +2630,9 @@ impl SionApp {
                     now - 3 * 60_000,
                     "Prochaine étape : relire le compte-rendu.",
                 ));
-                // Scénarios de suppression : un segment et un résumé qui
-                // m'appartiennent, pour prouver que « Retirer ma
-                // participation » ne redacte que mes ids.
+                // Deletion scenarios: a segment and a summary that belong to
+                // the user, to prove that "Remove my participation" only
+                // redacts their own ids.
                 if scenario.contains("-delete") {
                     events.push(segment(
                         "$live-mine",
@@ -2693,7 +2659,7 @@ impl SionApp {
                         }),
                     });
                 }
-                // Session terminée hier.
+                // Session ended yesterday.
                 let yesterday = now - 26 * 3600_000;
                 events.push(marker(
                     "$yesterday-start",
@@ -2723,8 +2689,8 @@ impl SionApp {
                     yesterday + 40 * 60_000,
                     "@lou:sion.test",
                 ));
-                // Cette session est en réalité un salon de session lié : les
-                // marqueurs v2 du vocal portent son id et son salon.
+                // This session is really a linked session room: the v2 markers
+                // of the voice room carry its id and its room.
                 events.push(marker_v2(
                     "$yesterday-v2-start",
                     "start",
@@ -2749,7 +2715,7 @@ impl SionApp {
                     yesterday + 40 * 60_000,
                     "@lou:sion.test",
                 ));
-                // Session terminée avant-hier.
+                // Session ended the day before yesterday.
                 let old = now - 2 * 86_400_000;
                 events.push(marker(
                     "$old-start",
@@ -2779,9 +2745,9 @@ impl SionApp {
                     old + 20 * 60_000,
                     "@alex:sion.test",
                 ));
-                // Anciennes lignes sans session : visibles uniquement dans le
-                // groupe « Anciennes transcriptions » de l'Historique, jamais
-                // attribuées à la réunion en cours.
+                // Older lines without a session: only visible in the "Older
+                // transcriptions" group of the History, never attributed to the
+                // meeting in progress.
                 events.push(segment(
                     "$legacy-1",
                     None,
@@ -2812,9 +2778,9 @@ impl SionApp {
                     "Segment isolé sans session.",
                 ));
             }
-            // Répartition : les segments/sessions d'une réunion v2 vivent dans
-            // leur salon de session ; le vocal ne garde que les marqueurs v2 et
-            // le legacy v1 (lecture seule).
+            // Split: the segments/sessions of a v2 meeting live in their
+            // session room; the voice room only keeps the v2 markers and the v1
+            // legacy (read-only).
             let mut voice_events = Vec::new();
             let mut live_events = Vec::new();
             let mut yesterday_events = Vec::new();
@@ -2825,8 +2791,8 @@ impl SionApp {
                 }
                 if event.event_id == "$live-start" {
                     event.content["com.sion.transcript.room"] = json!(session_live);
-                    // Projection d'affichage du vocal : elle reste dans son
-                    // cache, comme le fait `Event::Sion` en direct.
+                    // Display projection of the voice room: it stays in its
+                    // cache, as `Event::Sion` does live.
                     voice_events.push(event);
                     continue;
                 }
@@ -2840,8 +2806,8 @@ impl SionApp {
                     _ => voice_events.push(event),
                 }
             }
-            // Projection du lien d'hier, comme `marker_as_session_event` :
-            // l'id et le salon restent connus sans charger le salon.
+            // Projection of yesterday's link, like `marker_as_session_event`:
+            // the id and the room stay known without loading the room.
             voice_events.push(sion_matrix::EvenementSion {
                 salon: room.into(),
                 event_id: "$yesterday-link-projection".into(),
@@ -2856,8 +2822,8 @@ impl SionApp {
                     "com.sion.transcript.room": session_yesterday,
                 }),
             });
-            // Résumé publié partiel : il doit s'afficher avec son badge et
-            // entrer dans l'export Markdown, sans jamais passer par le chat.
+            // Partial published summary: it must show with its badge and enter
+            // the Markdown export, without ever going through the chat.
             yesterday_events.push(sion_matrix::EvenementSion {
                 salon: session_yesterday.into(),
                 event_id: "$yesterday-summary".into(),
@@ -2884,9 +2850,8 @@ impl SionApp {
         if let Some(scenario) = scenario.strip_prefix("parity-") {
             self.preferences.panels.clear();
             self.notice = None;
-            // Module Transcription : le même renderer sert la colonne de
-            // 280 px et la bande courte du haut ; le menu ⋯ doit sortir de la
-            // bande.
+            // Transcription module: the same renderer serves the 280 px column
+            // and the short strip at the top; the ⋯ menu must leave the strip.
             if scenario.starts_with("transcript")
                 && !scenario.ends_with("-invite")
                 && !scenario.ends_with("-active-banner")
@@ -2902,30 +2867,28 @@ impl SionApp {
                     .insert("transcription".into(), zone.into());
                 self.preferences.layout.set_size(zone, size);
             }
-            // Galerie Voix : le bloc de fixture plus haut a posé les sons, la
-            // position et la taille du module ; ce `clear()` générique les
-            // retirait, donc l'onglet Voix et la galerie n'étaient jamais
-            // montés. On remet uniquement le module.
+            // Voice gallery: the fixture block above set the sounds, the
+            // position and the size of the module, which this generic `clear()`
+            // removes. Only put the module back.
             if scenario.starts_with("board-voices") {
                 self.preferences.panels = vec!["soundboard".into()];
             }
-            // Autocomplétion du composeur : mêmes données que les autres
-            // scénarios de conversation (membres Camille, Alex, Aperçu, Lou,
-            // Sam), composeur vide et focalisable par le harnais.
+            // Autocompletion of the composer: same data as the other
+            // conversation scenarios (members Camille, Alex, Aperçu, Lou, Sam),
+            // composer empty and focusable by the harness.
             if scenario.starts_with("autocomplete") && scenario.ends_with("-en") {
                 self.preferences.language = "en".into();
                 crate::i18n::apply("en");
             }
-            // Deux modules empilés dans une colonne latérale à sa largeur
-            // minimale (300 px) : c'est là que l'en-tête doit céder par
-            // ellipse du titre et non se peindre par-dessus le compteur.
+            // Two modules stacked in a side column at its minimum width (300
+            // px): this is where the header must give way instead of being
+            // painted over the counter.
             let top_boards = matches!(scenario, "boards-top" | "boards-top-en");
             if top_boards || matches!(scenario, "boards-stack" | "boards-stack-en") {
                 if scenario.ends_with("-en") {
                     self.preferences.language = "en".into();
                     crate::i18n::apply("en");
                 }
-                #[cfg(feature = "native-voice")]
                 {
                     self.voice.room = Some("!preview-3:sion.test".into());
                 }
@@ -2940,8 +2903,8 @@ impl SionApp {
                     .layout
                     .set_size(zone, if top_boards { 164. } else { 300. });
                 self.board_can_upload = true;
-                // Autant d'entrées que dans la capture qui a révélé le défaut :
-                // la pastille doit être large pour que le titre doive céder.
+                // Enough entries for the badge to be wide, so that the title
+                // has to give way.
                 self.sounds = (0..225)
                     .map(|index| Son {
                         event_id: format!("$sound-stack-{index}"),
@@ -2979,22 +2942,20 @@ impl SionApp {
                     })
                     .collect();
             }
-            // Raccourcis des sons et des mèmes (board_shortcuts.rs) : deux
-            // modules à droite, quatre raccourcis posés, celui d'un mème
-            // refusé par le système, Couper la soundboard sur Ctrl+F7.
-            // Données fictives.
+            // Shortcuts of the sounds and memes (board_shortcuts.rs): two
+            // modules on the right, four shortcuts set, that of a meme refused
+            // by the system, Mute the soundboard on Ctrl+F7. Made-up data.
             if scenario == "board-shortcuts" || scenario == "board-shortcuts-en" {
                 if scenario.ends_with("-en") {
                     self.preferences.language = "en".into();
                     crate::i18n::apply("en");
                 }
-                #[cfg(feature = "native-voice")]
                 {
                     self.voice.room = Some("!preview-3:sion.test".into());
                 }
                 self.preferences.panels = vec!["soundboard".into(), "memeboard".into()];
-                // Soundboard seule à droite (toutes ses cartes visibles),
-                // memeboard dans la bande du bas.
+                // Soundboard alone on the right (all its cards visible),
+                // memeboard in the bottom strip.
                 self.preferences
                     .panel_positions
                     .insert("soundboard".into(), "right".into());
@@ -3070,7 +3031,6 @@ impl SionApp {
                 self.refused_shortcuts =
                     vec![crate::shortcuts::board_action(true, "$meme-sc-1")];
             }
-            #[cfg(feature = "native-voice")]
             if scenario.starts_with("soundboard") || scenario.starts_with("memeboard") {
                 self.voice.room = Some("!preview-3:sion.test".into());
                 let panel = if scenario.starts_with("memeboard") {
@@ -3127,23 +3087,22 @@ impl SionApp {
             if let Some(details) = self.details.get_mut(&room) {
                 Arc::make_mut(details).moi = 0;
             }
-            // Les captures de conversation montrent un membre ordinaire ; les
-            // deux scénarios de gestion du salon, eux, exigent les droits que
-            // la page et la fenêtre vérifient.
+            // The conversation captures show an ordinary member; both room
+            // management scenarios require the rights that the page and the
+            // window check.
             if matches!(
                 scenario,
                 "room-management" | "room-management-en" | "room-settings" | "room-settings-en"
-            ) {
-                if let Some(details) = self.details.get_mut(&room) {
+            )
+                && let Some(details) = self.details.get_mut(&room) {
                     Arc::make_mut(details).moi = 100;
                 }
-            }
             self.composer.update(cx, |input, cx| {
                 input.set_placeholder("Message #Général", window, cx)
             });
-            // `parity-threads-dive` : le fil de Camille ouvert dès le départ,
-            // comme s'il l'avait été avant le message de Sam (la pastille
-            // « 1 nouveau message dans … » le montre).
+            // `parity-threads-dive`: the thread of Camille open from the start,
+            // as if it had been before the message of Sam (the "1 new message
+            // in …" badge shows it).
             if scenario == "threads-dive" {
                 self.open_thread("$threads-0".into(), false, window, cx);
                 self.thread_panel.room_seen = Some("$threads-3".into());
@@ -3154,8 +3113,8 @@ impl SionApp {
                     self.preferences.layout.sidebar_mode = crate::layout::SidebarMode::Hidden
                 }
                 "sidebar-right" => self.preferences.layout.sidebar_side = "right".into(),
-                // Les réglages de disposition vivent désormais dans
-                // Paramètres → Général : le scénario ouvre cet onglet.
+                // The layout settings live in Settings → General: the scenario
+                // opens this tab.
                 "disposition" | "disposition-en" => {
                     if scenario.ends_with("-en") {
                         self.preferences.language = "en".into();
@@ -3169,7 +3128,6 @@ impl SionApp {
                 self.preferences.layout.navigation_position = zone.into();
             }
         }
-        #[cfg(feature = "native-voice")]
         if !scenario.starts_with("parity-")
             && self
                 .preferences
@@ -3185,7 +3143,6 @@ impl SionApp {
             assert!(origin.starts_with("http://127.0.0.1:"));
             self.notice = None;
             self.preferences.panels = vec!["memeboard".into()];
-            #[cfg(feature = "native-voice")]
             {
                 self.voice.room = Some("!preview-3:sion.test".into());
             }
@@ -3268,8 +3225,8 @@ impl SionApp {
             Arc::make_mut(self.details.get_mut(&room).unwrap()).moi = 100;
         }
         if scenario == "parity-member-menu-admin" || scenario.starts_with("parity-members-band") {
-            // Bannière 1500×500 (sortie de l'éditeur) : le menu doit la
-            // montrer en 3:1 exact, sans que sa taille propre l'agrandisse.
+            // 1500×500 banner (output of the editor): the menu must show it in
+            // exact 3:1, without its own size enlarging it.
             let bitmap = image::RgbaImage::from_fn(1500, 500, |x, y| {
                 image::Rgba([(40 + x / 8) as u8, (60 + y / 4) as u8, 150, 255])
             });
@@ -3291,13 +3248,10 @@ impl SionApp {
                 .insert("members".into(), zone.into());
             self.preferences.layout.set_size(zone, 100.);
             self.preferences.layout.sidebar_mode = crate::layout::SidebarMode::Rail;
-            #[cfg(feature = "native-voice")]
-            {
-                self.voice.room = Some("!preview-3:sion.test".into());
-            }
+            self.voice.room = Some("!preview-3:sion.test".into());
         }
-        // Un groupe tient dans sa colonne, les autres débordent : la barre ne
-        // doit apparaître que sur ceux qui ont réellement du contenu dehors.
+        // One group fits in its column, the others overflow: the bar must only
+        // appear on those that really have content outside.
         if scenario == "parity-members-band-mixed" {
             let details = Arc::make_mut(self.details.get_mut(&room).unwrap());
             details.moi = 0;
@@ -3331,8 +3285,8 @@ impl SionApp {
             }
             details.membres = membres;
         }
-        // Quatre colonnes verticales : la zone haute dépasse le seuil de la
-        // bande compacte (160 px), chaque groupe défile séparément.
+        // Four vertical columns: the top zone exceeds the threshold of the
+        // compact strip (160 px), each group scrolls separately.
         if scenario == "parity-members-columns-large" {
             self.notice = None;
             self.preferences.panels = vec!["members".into()];
@@ -3370,7 +3324,7 @@ impl SionApp {
                     })
                     .collect::<Vec<_>>()
             };
-            // 1. Ouvert, choix multiple, résultats en direct, échéance future.
+            // 1. Open, multiple choice, live results, future deadline.
             let mut ouvert = template.clone();
             ouvert.id = "poll-open".into();
             ouvert.event_id = "$poll-open".into();
@@ -3404,7 +3358,7 @@ impl SionApp {
                 ends_ts: Some(chrono::Utc::now().timestamp_millis() + 86_400_000),
             });
             ouvert.text = "Quel jour pour la session ?".into();
-            // 2. Clos et masqué : six votants sur une réponse, donc « +1 ».
+            // 2. Closed and hidden: six voters on one answer, so "+1".
             let mut clos = template.clone();
             clos.id = "poll-closed".into();
             clos.event_id = "$poll-closed".into();
@@ -3434,7 +3388,7 @@ impl SionApp {
                 ended: true,
                 ends_ts: Some(template.ts),
             });
-            // 3. Écho local en attente : aucun vote ni clôture possible.
+            // 3. Waiting local echo: neither a vote nor a closing is possible.
             let mut echo = template.clone();
             echo.id = "poll-echo".into();
             echo.event_id = "~poll-echo".into();
@@ -3464,7 +3418,6 @@ impl SionApp {
             assert!(origin.starts_with("http://127.0.0.1:"));
             self.notice = None;
             self.rooms[0].has_voice = true;
-            #[cfg(feature = "native-voice")]
             {
                 self.voice.room = None;
             }
@@ -3550,10 +3503,10 @@ impl SionApp {
                             255,
                         ])
                     });
-                    // Copie réelle sous Xvfb : une image du profil traverse
-                    // `Action::CopyImage` sans session Matrix (`local:`), donc
-                    // le libellé de confirmation est vérifiable. Les autres
-                    // images restent des `mxc://` pour la galerie.
+                    // Real copy under Xvfb: a picture of the profile goes
+                    // through `Action::CopyImage` without a Matrix session
+                    // (`local:`), so the confirmation label can be checked. The
+                    // other pictures stay `mxc://` for the gallery.
                     if index == 1 && !scenario.ends_with("-async") {
                         let dossier = self.backend.directory.join("cache/imports");
                         std::fs::create_dir_all(&dossier).unwrap();
@@ -3683,11 +3636,10 @@ impl SionApp {
             self.preferences.panels.clear();
             self.preferences.link_previews = true;
             self.preferences.preview_source = crate::links::PreviewSourceSetting::ServerThenClient;
-            if scenario.ends_with("-encrypted") {
-                if let Some(details) = self.details.get_mut(&room) {
+            if scenario.ends_with("-encrypted")
+                && let Some(details) = self.details.get_mut(&room) {
                     Arc::make_mut(details).encryption = Some("m.megolm.v1.aes-sha2".into());
                 }
-            }
             let url = std::env::var("SION_PREVIEW_LINK_URL")
                 .unwrap_or_else(|_| "https://example.org/apercu".into());
             let mut message = self.timelines[&room].messages[0].clone();
@@ -3797,12 +3749,10 @@ impl SionApp {
                 }
                 message
             }).collect();
-            // F8 servait d'injecteur de message entrant, mais c'est aussi le
-            // raccourci de sourdine par défaut (`config.rs` `mute_shortcut`) :
-            // sans champ de saisie focalisé, `on_key_down` consomme la touche
-            // (`cx.stop_propagation`) et l'action n'arrivait plus. Le canal de
-            // commandes de l'aperçu, déjà utilisé par les espaces, les salons
-            // et le compte, pilote donc l'injection.
+            // The injection of an incoming message goes through the command
+            // channel of the preview: F8 is also the default deafen shortcut,
+            // and without a focused input field `on_key_down` would consume the
+            // key.
             let command = self.backend.directory.join("preview-chat-command.json");
             cx.spawn_in(window, async move |view, cx| {
                 loop {
@@ -3866,9 +3816,9 @@ impl SionApp {
             );
         }
         if scenario.starts_with("parity-chat-formatted") {
-            // `formatted_body` Element : le HTML prime sur le texte (règle de
-            // `MarkdownRenderer.tsx`), la mention devient une pastille, un
-            // HTML vide retombe sur le texte et `mx-reply` disparaît.
+            // Element `formatted_body`: the HTML wins over the text, the
+            // mention becomes a badge, an empty HTML falls back to the text and
+            // `mx-reply` disappears.
             self.notice = None;
             self.preferences.panels.clear();
             if scenario.ends_with("-en") {
@@ -3950,13 +3900,12 @@ impl SionApp {
             self.preferences.emoji_counts.clear();
         }
         if scenario.starts_with("parity-import-") {
-            #[cfg(feature = "native-voice")]
             {
                 self.voice.room = Some("!preview-3:sion.test".into());
             }
-            // Fixture yt-dlp déterministe : présente pour les scénarios
-            // d'analyse/téléchargement, absente quand le check veut prouver le
-            // bouton « Installer yt-dlp ».
+            // Deterministic yt-dlp fixture: present for the analysis/download
+            // scenarios, missing when the check wants to prove the "Install
+            // yt-dlp" button.
             let ytdlp = std::env::var("SION_GPUI_TEST_YTDLP")
                 .unwrap_or_else(|_| "/nonexistent/yt-dlp".into());
             self.preferences.ytdlp_path = ytdlp.clone();
@@ -4009,9 +3958,9 @@ impl SionApp {
                 .collect();
             self.refresh_list();
         }
-        // Une voix Opus en `.ogx` (comme les synthèses vocales reçues), une
-        // tonalité AAC et une vidéo : carte de son, un seul média à la fois,
-        // fenêtre du lecteur. Fichiers locaux, aucune requête réseau.
+        // An Opus voice in `.ogx` (like the received synthesised voices), an
+        // AAC tone and a video: sound card, a single media at a time, player
+        // window. Local files, no network request.
         if scenario == "parity-chat-audio" {
             let directory = self.backend.directory.clone();
             if let Some(video) = std::env::var_os("SION_GPUI_PREVIEW_VIDEO") {
@@ -4080,8 +4029,8 @@ impl SionApp {
                                 123_456,
                             )
                         }),
-                        // Vidéo verticale (1440×2560) et sa petite miniature
-                        // portrait jointe par l'expéditeur.
+                        // Vertical video (1440×2560) and its small portrait
+                        // thumbnail attached by the sender.
                         5 => Some(sion_matrix::PieceJointe {
                             width: Some(1440),
                             height: Some(2560),
@@ -4103,8 +4052,8 @@ impl SionApp {
                     message
                 })
                 .collect();
-            // Miniature portrait 70×126 : bandes de couleur et damier pour voir
-            // le cadrage (haut rouge, bas bleu) et la netteté.
+            // Portrait thumbnail 70×126: strips of colour and checkerboard to
+            // see the framing (top red, bottom blue) and the sharpness.
             let thumb = image::RgbaImage::from_fn(70, 126, |x, y| {
                 let band = match y * 3 / 126 {
                     0 => [200, 60, 60],
@@ -4126,13 +4075,13 @@ impl SionApp {
         if scenario.starts_with("parity-composer-") || scenario.starts_with("parity-video-import") {
             self.preview_composer_files(scenario, window, cx);
         }
-        // Une pièce jointe envoyée depuis un fil ouvert part dans ce fil.
+        // An attachment sent from an open thread leaves in this thread.
         if scenario == "parity-threads-separate" {
             self.preview_attachment_fixture(window, cx);
         }
         if scenario.starts_with("parity-admin-") && self.server_admin() {
-            // Admissions vivantes : découverte initiale et pastille du bouton
-            // serveur, sans ouvrir le panneau.
+            // Live admissions: initial discovery and badge of the server
+            // button, without opening the panel.
             self.watch_admissions(window, cx);
         }
         if let Some(kind) = showcase {
@@ -4142,9 +4091,10 @@ impl SionApp {
         cx.notify();
     }
 
-    /// Un message d'un autre arrive dans le salon ouvert, comme une synchro :
-    /// sert à prouver qu'on reste où l'on est quand on lit l'historique et que
-    /// la flèche « aller tout en bas » s'allume (point rouge).
+    /// A message of someone else arrives in the open room, like a
+    /// synchronisation: proves that the view stays where it is while the
+    /// history is being read and that the "go to the bottom" arrow lights up
+    /// (red dot).
     pub(super) fn preview_chat_incoming(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(room) = self.preferences.active_room.clone() else {
             return;
@@ -4278,8 +4228,8 @@ impl SionApp {
         .detach();
     }
 
-    /// Une image de fond ne redessine plus l'interface : ses compteurs sont
-    /// reportés à part dans l'état lu par les contrôles.
+    /// A background picture does not draw the interface again: its counters are
+    /// reported separately in the state read by the checks.
     pub(super) fn preview_note_background_tick(&self) {
         let path = self.backend.directory.join("preview-interactions.json");
         let Some(mut state) = std::fs::read(&path)
@@ -4351,8 +4301,8 @@ impl SionApp {
 }
 
 impl SionApp {
-    /// Formulaire de sondage prérempli pour les captures : trois réponses,
-    /// choix multiples et échéance à une heure.
+    /// Prefilled poll form for the captures: three answers, multiple choices
+    /// and a one hour deadline.
     pub(super) fn preview_poll_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open_form(FormKind::Poll, String::new(), window, cx);
         self.act(UiAction::PollAnswerAdd, window, cx);
@@ -4378,8 +4328,8 @@ impl SionApp {
         cx.notify();
     }
 
-    /// Espaces de la vérification : un espace administré, un sans droits et une
-    /// invitation, plus le pilotage déterministe de la fenêtre.
+    /// Spaces of the check: an administered one, one without rights and an
+    /// invitation, plus the deterministic control of the window.
     pub(super) fn preview_spaces(
         &mut self,
         langue: &str,
@@ -4387,9 +4337,9 @@ impl SionApp {
         cx: &mut Context<Self>,
     ) {
         crate::i18n::apply(langue);
-        // Les champs de saisie gardent leur texte d'aide : sans ce passage, la
-        // capture EN montrait encore « Nom ou description… » dans la recherche
-        // de « Choisir des salons ».
+        // The input fields keep their help text: without this pass, the EN
+        // capture would still show the French one in the search of "Choose
+        // rooms".
         self.preferences.language = langue.to_owned();
         self.refresh_language(window, cx);
         self.palette = Palette::new(&self.preferences);
@@ -4414,7 +4364,7 @@ impl SionApp {
         invitation.space_children.clear();
         self.rooms.push(sans_droits);
         self.rooms.push(invitation);
-        // La demande de Paul (onglet Accès) se voit aussi dans le rail.
+        // The request of Paul (Access tab) also shows in the rail.
         if let Some(space) = self.rooms.iter_mut().find(|room| room.id == admin.id) {
             space.knock_requests = 1;
         }
@@ -4423,9 +4373,8 @@ impl SionApp {
         self.open_space_dialog(admin.id, spaces::SpaceTab::General, window, cx);
     }
 
-    /// Scénario « Ajouter un Espace » : rail vertical, aucun formulaire
-    /// ouvert. `premier` retire tous les Espaces pour exercer les migrations
-    /// de la première création.
+    /// "Add a space" scenario: vertical rail, no open form. `premier` removes
+    /// all the spaces to exercise the migrations of the first creation.
     pub(super) fn preview_add_space(
         &mut self,
         premier: bool,
@@ -4445,14 +4394,15 @@ impl SionApp {
         } else if let Some(space) = self.rooms.iter().find(|room| room.is_space) {
             self.preferences.active_space = Some(space.id.clone());
         }
-        // Aucune modale au démarrage : le harnais clique le vrai « + ».
+        // No dialog at startup: the harness clicks the real "+".
         self.add_space = None;
         self.space_dialog = None;
         self.space_browse = None;
         cx.notify();
     }
 
-    /// Commandes du harnais pour la modale, sans réseau ni compte.
+    /// Commands of the harness for the dialog, without a network nor an
+    /// account.
     pub(super) fn preview_add_space_command(
         &mut self,
         value: Value,
@@ -4492,9 +4442,9 @@ impl SionApp {
         cx.notify();
     }
 
-    /// Réponses fabriquées du harnais Voix. Elles empruntent les mêmes chemins
-    /// que le moteur (`voice_panel_complete`), donc la garde compte/board/voix
-    /// s'applique : une réponse tardive est bien rejetée.
+    /// Made-up answers of the Voice harness. They take the same paths as the
+    /// engine (`voice_panel_complete`), so the account/board/voice guard
+    /// applies: a late answer is rejected.
     pub(super) fn preview_voice_panel_command(
         &mut self,
         value: &Value,
@@ -4503,10 +4453,10 @@ impl SionApp {
     ) {
         match value.get("demo").and_then(Value::as_str).unwrap_or_default() {
             "models" => {
-                // Le harnais peut livrer un catalogue mis à jour après la
-                // première réponse : sans requête en vol (`requete_modeles`
-                // vaut None), ouvrir un id borné pour que `receive` applique
-                // la réponse comme celle du moteur. Aucun effet hors DÉMO.
+                // The harness can deliver an updated catalogue after the first
+                // answer: without a request in flight (`requete_modeles` is
+                // None), open a bounded id so that `receive` applies the answer
+                // like that of the engine. No effect outside the DEMO.
                 let id = match self.voice_panel.requete_modeles {
                     Some(id) => id,
                     None => {
@@ -4516,7 +4466,7 @@ impl SionApp {
                     }
                 };
                 if let Some(data) = value.get("data") {
-                    // Passe par `receive`, comme une vraie réponse du moteur.
+                    // Goes through `receive`, like a real answer of the engine.
                     self.receive(
                         Event::Completed {
                             id,
@@ -4531,7 +4481,7 @@ impl SionApp {
                 let Some(id) = value.get("request").and_then(Value::as_u64) else {
                     return;
                 };
-                // ID capturé : uniquement la génération réellement en vol.
+                // Captured ID: only the generation really in flight.
                 if self.voice_panel.generation.as_ref().map(|generation| generation.id)
                     != Some(id)
                 {
@@ -4553,8 +4503,9 @@ impl SionApp {
                 let Some(id) = value.get("request").and_then(Value::as_u64) else {
                     return;
                 };
-                // Uniquement une génération déjà fermée (ID retiré), et un WAV
-                // du profil : le volet doit consommer sans rien réafficher.
+                // Only a generation already closed (ID removed), and a WAV of
+                // the profile: the pane must consume without displaying
+                // anything again.
                 if !self.voice_panel.est_retire(id) {
                     return;
                 }
@@ -4575,8 +4526,8 @@ impl SionApp {
                 let Some(id) = value.get("request").and_then(Value::as_u64) else {
                     return;
                 };
-                // Uniquement une demande d'extrait déjà fermée, et un WAV du
-                // profil : aucune lecture ne doit démarrer après le Retour.
+                // Only an excerpt request already closed, and a WAV of the
+                // profile: no playback must start after Back.
                 if !self.voice_panel.est_reference_retire(id) {
                     return;
                 }
@@ -4598,8 +4549,8 @@ impl SionApp {
                 let Some(id) = value.get("request").and_then(Value::as_u64) else {
                     return;
                 };
-                // Lecteur déjà arrêté par le Retour : son échec tardif doit
-                // être consommé par le volet, jamais peint en erreur globale.
+                // Player already stopped by Back: the pane must consume its
+                // late failure, never paint it as a global error.
                 if !self.voice_panel.est_reference_lecteur_retire(id) {
                     return;
                 }
@@ -4638,8 +4589,8 @@ impl SionApp {
                 let Some(id) = value.get("request").and_then(Value::as_u64) else {
                     return;
                 };
-                // Progression non terminale d'une génération fermée : consommée
-                // sans retirer l'id, pour que le `Failed` suivant le trouve.
+                // Non-terminal progress of a closed generation: consumed
+                // without removing the id, so that the next `Failed` finds it.
                 if !self.voice_panel.est_retire(id) {
                     return;
                 }
@@ -4738,8 +4689,9 @@ impl SionApp {
         }
     }
 
-    /// Le harnais ne peut fournir qu'un WAV régulier **enfant du profil** du
-    /// scénario. Tout autre chemin est refusé : aucun fichier utilisateur.
+    /// The harness can only provide a regular WAV that is a **child of the
+    /// profile** of the scenario. Any other path is refused: no file of the
+    /// user.
     fn voix_demo_audio(&self, valeur: Option<&Value>) -> Option<std::path::PathBuf> {
         let chemin = valeur.and_then(Value::as_str)?;
         let profil = self.backend.directory.canonicalize().ok()?;
@@ -4756,7 +4708,7 @@ impl SionApp {
         Some(fichier)
     }
 
-    /// Commandes du scénario `parity-account`, écrites par le vérificateur.
+    /// Commands of the `parity-account` scenario, written by the checker.
     pub(super) fn preview_account_command(
         &mut self,
         value: &Value,
@@ -4784,8 +4736,8 @@ impl SionApp {
                 }
             }
             "devices-five" => {
-                // Cinq appareils : la dernière carte doit rester entièrement
-                // atteignable dans le panneau Compte, même en fenêtre basse.
+                // Five devices: the last card must stay entirely reachable in
+                // the Account panel, even in a low window.
                 let now = chrono::Utc::now().timestamp_millis();
                 if let Some(overlay) = &mut self.overlay {
                     overlay.data = json!([
@@ -4822,8 +4774,8 @@ impl SionApp {
             }
             "open-discover" => self.open_page(Page::Discover, window, cx),
             "banner-done" => {
-                // Bannière posée, transparente hors d'un disque central :
-                // l'invite ne doit pas transparaître à travers.
+                // Banner set, transparent outside a central disc: the prompt
+                // must not show through.
                 self.banner_uploading = false;
                 let bitmap = image::RgbaImage::from_fn(1500, 500, |x, y| {
                     let (dx, dy) = (x as f32 - 750., y as f32 - 250.);
@@ -4834,23 +4786,22 @@ impl SionApp {
                     PREVIEW_ACCOUNT_BANNER.into(),
                     Arc::new(RenderImage::new(vec![image::Frame::new(bitmap)])),
                 );
-                if let Some(overlay) = &mut self.overlay {
-                    if matches!(overlay.kind, OverlayKind::Page(Page::Profile)) {
+                if let Some(overlay) = &mut self.overlay
+                    && matches!(overlay.kind, OverlayKind::Page(Page::Profile)) {
                         overlay.data["banner"] = json!(PREVIEW_ACCOUNT_BANNER);
                     }
-                }
                 if let Some(onboarding) = &mut self.onboarding {
                     onboarding.banner = Some(PREVIEW_ACCOUNT_BANNER.into());
                 }
             }
             "banner-removed" => {
-                // Comme `Event::AccountBanner` sans adresse : bannière retirée.
+                // Like `Event::AccountBanner` without an address: banner
+                // removed.
                 self.banner_uploading = false;
-                if let Some(overlay) = &mut self.overlay {
-                    if matches!(overlay.kind, OverlayKind::Page(Page::Profile)) {
+                if let Some(overlay) = &mut self.overlay
+                    && matches!(overlay.kind, OverlayKind::Page(Page::Profile)) {
                         overlay.data["banner"] = Value::Null;
                     }
-                }
                 if let Some(onboarding) = &mut self.onboarding {
                     onboarding.banner = None;
                 }
@@ -4867,7 +4818,7 @@ impl SionApp {
             }
             "phone-scan" => {
                 self.login_qr_connected = Some("Sion sur Pixel 8".into());
-                // Comme `Event::PhoneConnected` : l'assistant le retient.
+                // Like `Event::PhoneConnected`: the assistant keeps it.
                 if let Some(onboarding) = &mut self.onboarding {
                     onboarding.phone = Some("Sion sur Pixel 8".into());
                 }
@@ -4936,7 +4887,7 @@ impl SionApp {
         cx.notify();
     }
 
-    /// Commandes du scénario `parity-spaces`, écrites par le vérificateur.
+    /// Commands of the `parity-spaces` scenario, written by the checker.
     pub(super) fn preview_spaces_command(
         &mut self,
         value: Value,
@@ -4983,7 +4934,7 @@ impl SionApp {
             "invite-search" => {
                 let terme = value["term"].as_str().unwrap_or_default().to_owned();
                 if let Some(dialog) = &mut self.space_dialog {
-                    dialog.directory_term = terme.clone();
+                    dialog.directory_term = terme;
                     dialog.directory = Some((
                         dialog.space.clone(),
                         json!({"utilisateurs": [
@@ -4997,8 +4948,8 @@ impl SionApp {
         cx.notify();
     }
 
-    /// Commandes du scénario `parity-room-settings`, écrites par le
-    /// vérificateur quand un clic X n'atteint pas le contrôle visé.
+    /// Commands of the `parity-room-settings` scenario, written by the checker
+    /// when an X click does not reach the target control.
     pub(super) fn preview_room_command(
         &mut self,
         value: Value,
@@ -5033,8 +4984,8 @@ impl SionApp {
                 }
             }
             "close" => self.close_room_dialog(window, cx),
-            // Opération en cours simulée : le vérificateur éprouve l'état
-            // désactivé de la fenêtre sans réseau.
+            // Simulated operation in progress: the checker tests the disabled
+            // state of the window without a network.
             "busy" => {
                 let control = value["control"]
                     .as_str()
@@ -5062,7 +5013,7 @@ impl SionApp {
             "invite-search" => {
                 let term = value["term"].as_str().unwrap_or_default().to_owned();
                 if let Some(dialog) = &mut self.room_dialog {
-                    dialog.directory_term = term.clone();
+                    dialog.directory_term = term;
                     dialog.directory = Some((
                         dialog.room.clone(),
                         json!({"utilisateurs": [
@@ -5076,9 +5027,9 @@ impl SionApp {
         cx.notify();
     }
 
-    /// Commandes des scénarios `parity-voice-badges*` : éteindre ou rallumer
-    /// les badges de son pour prouver la disparition et le retour de l'anneau
-    /// vert sans relancer la fenêtre.
+    /// Commands of the `parity-voice-badges*` scenarios: turn the sound badges
+    /// off or on again to prove the disappearance and the return of the green
+    /// ring without restarting the window.
     pub(super) fn preview_voice_command(
         &mut self,
         value: &Value,
@@ -5087,10 +5038,10 @@ impl SionApp {
     ) {
         match value["action"].as_str().unwrap_or_default() {
             "clear" => self.voice.sound_badges.clear(),
-            // Voile de la visionneuse au-dessus du rail : le harnais capture
-            // les pastilles puis rouvre la même frame sous le voile, pour
-            // prouver qu'elles ne percent plus la couche racine (0xe0, ~88 %
-            // de noir). L'image est petite : le rail reste sous le voile seul.
+            // Veil of the viewer above the rail: the harness captures the
+            // badges then opens the same frame again under the veil, to prove
+            // that they do not pierce the root layer (0xe0, ~88 % black). The
+            // picture is small: the rail stays under the veil alone.
             "viewer" => {
                 let bitmap = image::RgbaImage::from_fn(180, 90, |x, y| {
                     image::Rgba([(x % 180) as u8, (y * 2) as u8, 90, 255])
@@ -5111,8 +5062,8 @@ impl SionApp {
                     success: None,
                 });
             }
-            // Quitter le vocal depuis le harnais : le module doit se replier
-            // et un menu ⋯ resté ouvert ne doit plus pouvoir agir.
+            // Leave the voice from the harness: the module must fold and a ⋯
+            // menu left open must no longer be able to act.
             "transcript-leave" => {
                 self.voice.room = None;
                 self.voice.connected = false;
@@ -5135,8 +5086,8 @@ impl SionApp {
                     });
                 }
             }
-            // Invitation de transcription : le harnais remplace la liste des
-            // pairs armés sans toucher au micro local.
+            // Transcription invitation: the harness replaces the list of the
+            // armed peers without touching the local microphone.
             "transcript-invite" => {
                 self.voice.armed_peers = value["peers"]
                     .as_array()
@@ -5148,9 +5099,9 @@ impl SionApp {
                     })
                     .unwrap_or_default();
             }
-            // Fin de session injectée comme un événement Matrix durable. Le
-            // menu ⋯ n'est pas refermé ici : c'est le rendu qui doit constater
-            // la fin et retirer le menu flottant.
+            // End of session injected as a durable Matrix event. The ⋯ menu is
+            // not closed here: the render must notice the end and remove the
+            // floating menu.
             "transcript-end" => {
                 let Some(room) = self.transcript_voice_room() else {
                     return;
@@ -5171,8 +5122,8 @@ impl SionApp {
                     });
                 }
             }
-            // Change le chat actif pour prouver l'absence du ruban hors du
-            // salon vocal, sans toucher à l'appel en cours.
+            // Changes the active chat to prove that the ribbon is absent
+            // outside the voice room, without touching the call in progress.
             "chat" => {
                 if let Some(room) = value["room"].as_str() {
                     self.preferences.active_room = Some(room.to_owned());
@@ -5182,9 +5133,8 @@ impl SionApp {
         }
     }
 
-    /// Injecte une réponse d'historique comme le backend le ferait : le
-    /// harnais fournit l'id qu'il vient de lire et les événements à merger.
-    /// Aucun serveur, aucun micro.
+    /// Injects a history answer as the backend would: the harness provides the
+    /// id it has just read and the events to merge. No server, no microphone.
     pub(super) fn preview_transcript_command(
         &mut self,
         value: &Value,
@@ -5192,13 +5142,13 @@ impl SionApp {
         cx: &mut Context<Self>,
     ) {
         match value["action"].as_str().unwrap_or_default() {
-            // Arme un 429 simulé sur UN id : la file attend puis réussit le
-            // même id. Aucun serveur.
+            // Arms a simulated 429 on ONE id: the queue waits then succeeds
+            // with the same id. No server.
             "delete-rate" => {
                 self.preview_delete_rate = value["event"].as_str().map(str::to_owned);
             }
-            // Tombstone injecté comme un événement Matrix durable : le client
-            // doit arrêter l'ASR, quitter/oublier et retirer la session.
+            // Tombstone injected as a durable Matrix event: the client must
+            // stop the ASR, leave/forget and remove the session.
             "delete-tombstone" => {
                 let room = value["room"]
                     .as_str()
@@ -5255,10 +5205,10 @@ impl SionApp {
                     cx,
                 );
             }
-            // Invitation de transcription injectée : la règle 3.4 est la
-            // fonction pure réelle, tracée ici. Aucun serveur, aucun join
-            // Matrix ; seul l'état d'aperçu (membre/heure) est simulé après
-            // une décision « accept ».
+            // Injected transcription invitation: the rule is the real pure
+            // function, traced here. No server, no Matrix join; only the
+            // preview state (member/time) is simulated after an "accept"
+            // decision.
             "transcript-invite-facts" => {
                 let kind = value["kind"].as_str().unwrap_or("accept");
                 let parent_ok = kind != "forged";
@@ -5328,17 +5278,17 @@ impl SionApp {
                 }
                 cx.notify();
             }
-            // Événement Sion synthétique livré par le même `receive` que le
-            // flux Matrix : la vue Direct doit afficher le segment, ignorer un
-            // id rejoué et ne pas laisser entrer une autre session.
+            // Synthetic Sion event delivered through the same `receive` as the
+            // Matrix stream: the Live view must show the segment, ignore a
+            // replayed id and not let another session in.
             "sion" => {
                 if let Some(event) = preview_transcript_event(value) {
                     self.receive(Event::Sion(event), window, cx);
                     cx.notify();
                 }
             }
-            // Réponses synthétiques du compte-rendu local : même `receive`
-            // que le backend, ids corrélés lus dans le fichier de trace.
+            // Synthetic answers of the local summary: same `receive` as the
+            // backend, matched ids read from the trace file.
             "summary-progress" => self.receive(
                 Event::Progress {
                     id: value["request"].as_u64().unwrap_or_default(),
@@ -5369,8 +5319,8 @@ impl SionApp {
                 window,
                 cx,
             ),
-            // Preuve de câblage du lot 1, sans réseau : le start part avec le
-            // type v2 et le segment ne cible que le salon de session.
+            // Proof of wiring, without a network: the start leaves with the v2
+            // type and the segment only targets the session room.
             "dispatch-start" => {
                 let id = value["id"].as_str().unwrap_or("session-preview");
                 let ts = value["ts"].as_i64().unwrap_or(1);
@@ -5419,10 +5369,10 @@ impl SionApp {
         }
     }
 
-    /// Niveau de suppression du salon actif pour les scénarios de menu de
-    /// message : les détails de la fixture sont remplacés par la réponse du
-    /// moteur (client non authentifié), donc le harnais les réinjecte ici et
-    /// peut les retirer entre l'armement et la confirmation.
+    /// Deletion level of the active room for the message menu scenarios: the
+    /// details of the fixture are replaced by the answer of the engine
+    /// (unauthenticated client), so the harness injects them again here and can
+    /// remove them between the arming and the confirmation.
     fn preview_message_delete_power(&mut self, power: i64) {
         let Some(room) = self.preferences.active_room.clone() else {
             return;

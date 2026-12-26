@@ -1,14 +1,15 @@
-//! Cœur Matrix de Sion, bâti sur matrix-rust-sdk.
+//! Matrix core of Sion, built on matrix-rust-sdk.
 //!
-//! Ce crate ne connaît ni Tauri ni la webview : il possède le client Matrix,
-//! ses magasins SQLite chiffrés et la session, et publie un état de connexion
-//! observable. L'application lui fournit un [`Coffre`] pour les secrets.
-//! Plan et invariants : `docs/plan-matrix-rust-sdk.md`.
-// Les futurs de matrix-sdk sont si imbriqués que le compilateur ne sait plus
-// calculer la taille de ceux qui les attendent (« queries overflow the depth
-// limit »). La limite est relevée ICI seulement : les méthodes publiques de
-// `CoeurMatrix` rendent des futurs en boîte, que l'appli attend sans rien
-// changer de son côté.
+//! This crate knows neither Tauri nor the webview: it owns the Matrix client,
+//! its encrypted SQLite stores and the session, and publishes an observable
+//! connection state. The application gives it a [`Coffre`] for the secrets.
+//! Plan and invariants: `docs/plan-matrix-rust-sdk.md`.
+//!
+//! The futures of matrix-sdk are nested so deeply that the compiler can no
+//! longer compute the size of those that wait for them ("queries overflow the
+//! depth limit"). The limit is raised HERE only: the public methods of
+//! `CoeurMatrix` return boxed futures, which the application awaits without
+//! changing anything on its side.
 #![recursion_limit = "256"]
 mod acces;
 mod administration;
@@ -60,11 +61,11 @@ pub use differe::CHAMP_DEPART_DIFFERE;
 pub use envoi::{InfosMedia, MiniatureMedia};
 pub use epingles::ResumeEpingle;
 pub use fil::{FilSalon, Frappe, LecturesSalon, Personne};
-pub use fonctions_sion::{EtatSalon, EvenementSion, ResultatSoundboard, SonAjoute};
+pub use fonctions_sion::{EtatSalon, EvenementSion, SonAjoute};
 pub use gestion::{Appareil, DetailsSalon, MembreSalon, ReponseServeur, ResultatAnnuaire, UtilisateurAnnuaire};
 pub use medias::{plage_http, type_mime, FormatMedia, PREFIXE_PAR_DEFAUT};
-pub use messages::{DansFil, Message, PieceJointe, Reaction, Reponse, ReponseSondage, ResumeFil, Sondage};
-/// Erreur brute du SDK, pour classer un refus d'endpoint côté interface.
+pub use messages::{TEXTE_INDECHIFFRABLE, DansFil, Message, PieceJointe, Reaction, Reponse, ReponseSondage, ResumeFil, Sondage};
+/// Raw error of the SDK, to classify an endpoint refusal in the interface.
 pub use matrix_sdk::Error as MatrixError;
 pub use rtc::{CleMedia, identite_decomposee};
 pub use salons::Salon;
@@ -75,16 +76,16 @@ pub use transcription::{
 };
 pub use voix::ConnexionVoix;
 
-/// Erreurs du cœur, présentables telles quelles à l'interface.
+/// Errors of the core, which the interface can show as they are.
 #[derive(Debug, thiserror::Error)]
 pub enum Erreur {
     #[error("aucune session active")]
     PasDeSession,
-    /// Le trousseau du système ne répond pas (verrouillé, pas encore
-    /// démarré) : la session est intacte, il faut réessayer — pas l'effacer.
+    /// The system keyring does not answer (locked, not started yet): the
+    /// session is intact, retry instead of erasing it.
     #[error("trousseau du système indisponible : {0}")]
     CoffreIndisponible(String),
-    /// Abandonnée par la personne : rien à afficher.
+    /// Given up by the person: nothing to show.
     #[error("M_SION_ANNULEE connexion annulée")]
     Annulee,
     #[error("serveur Matrix : {0}")]

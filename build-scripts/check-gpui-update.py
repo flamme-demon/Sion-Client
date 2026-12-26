@@ -1,16 +1,15 @@
 #!/usr/bin/env python3
-"""Mise à jour en place de Sion Client 3.0 (GPUI), de bout en bout, sous Linux (AppImage).
+"""In-place update of Sion Client 3.0 (GPUI), from end to end, on Linux (AppImage).
 
-Une AppImage faite par package-gpui-appimage.sh, lancée pour de vrai (montage
-FUSE), trouve une version 9.9.9 sur un flux local, la télécharge à côté
-d'elle, vérifie sa signature (clé de test jetable produite par `tauri
-signer`), se remplace d'un renommage, relance la nouvelle et quitte ; la
-nouvelle attend sa fin. Un paquet signé par une autre clé est refusé sans
-toucher au fichier.
+An AppImage made by package-gpui-appimage.sh, really started (FUSE mount), finds a version
+9.9.9 on a local feed, downloads it next to itself, checks its signature (disposable test
+key made by `tauri signer`), replaces itself with a rename, starts the new one and quits;
+the new one waits for its end. A package signed by another key is refused without touching
+the file.
 
-À lancer sous Xvfb privé, après package-gpui.sh :
-    python3 build-scripts/run-gpui-headless.py -- python3 build-scripts/check-gpui-update.py
-Le profil est temporaire : aucun compte, aucun réseau hors 127.0.0.1.
+To run under a private Xvfb, after package-gpui.sh: python3
+build-scripts/run-gpui-headless.py -- python3 build-scripts/check-gpui-update.py The profile
+is temporary: no account, no network outside 127.0.0.1.
 """
 import argparse
 import functools
@@ -74,7 +73,7 @@ def sign(work, package):
 
 
 def ours(data):
-    """Processus sion-gpui de cet essai (jamais un Sion ouvert sur le bureau)."""
+    """sion-gpui processes of this run (never a Sion open on the desktop)."""
     marker = f"SION_GPUI_DATA_DIR={data}".encode()
     found = []
     for proc in Path("/proc").iterdir():
@@ -108,7 +107,7 @@ def main():
         appimage(args.package, installed)
         original = digest(installed)
 
-        # Nouvelle version : même paquet, un fichier en plus.
+        # New version: same package, one more file.
         staging = work / "staging"
         with tarfile.open(args.package) as archive:
             archive.extractall(staging, filter="tar")
@@ -137,7 +136,7 @@ def main():
             ],
         }]))
 
-        # Profil Tauri vide : l'essai ne doit jamais reprendre la vraie session.
+        # Empty Tauri profile: the run must never take over the real session.
         (work / "tauri-data").mkdir()
         (work / "tauri-webview").mkdir()
         environment = dict(os.environ, XDG_SESSION_TYPE="x11", RUST_LOG="info",
@@ -147,8 +146,9 @@ def main():
                            SION_GPUI_UPDATE_FEED=f"{base}/releases.json",
                            SION_GPUI_UPDATE_KEY=public_key,
                            SION_GPUI_UPDATE_AUTOINSTALL="1",
-                           # AppImageLauncher (binfmt) ouvrirait sa fenêtre
-                           # d'intégration à chaque lancement et à la relance.
+                           # AppImageLauncher (binfmt) would open its
+                           # integration window at each start and at the
+                           # restart.
                            APPIMAGELAUNCHER_DISABLE="1")
         environment.pop("WAYLAND_DISPLAY", None)
         for inherited in ("APPIMAGE", "APPDIR", "ARGV0", "OWD"):
@@ -159,7 +159,7 @@ def main():
                 args.captures.mkdir(parents=True, exist_ok=True)
                 window = subprocess.run(["xdotool", "search", "--onlyvisible", "--pid", str(pid)],
                                         capture_output=True, text=True, timeout=10).stdout.split()[-1]
-                # Sans gestionnaire de fenêtres, forcer un nouveau rendu (cf. check-gpui-ui.py).
+                # Without a window manager, force a new render (see check-gpui-ui.py).
                 values = subprocess.check_output(["xdotool", "getwindowgeometry", "--shell", window],
                                                  text=True, timeout=5)
                 geometry = dict(line.split("=", 1) for line in values.splitlines() if "=" in line)
@@ -176,8 +176,9 @@ def main():
             return "".join(p.read_text(errors="replace") for p in data.rglob("*.log"))
 
         def running(seconds, message, exclude=()):
-            """PID du sion-gpui de l'essai : le processus lancé est le runtime
-            AppImage, qui sert le montage FUSE pendant que son fils exécute AppRun."""
+            """PID of the sion-gpui of this run: the started process is the AppImage
+            runtime, which serves the FUSE mount while its child runs AppRun.
+            """
             found = []
             wait(lambda: found.extend(p for p in ours(data) if p not in exclude) or found, seconds, message)
             return found[0]
@@ -194,8 +195,8 @@ def main():
                     os.kill(pid, signal.SIGKILL)
 
         try:
-            # Sans installation automatique : la pastille des téléchargements
-            # signale la version (carte dans le panneau).
+            # Without automatic installation: the badge of the downloads
+            # announces the version (card in the panel).
             if args.captures:
                 shown = subprocess.Popen([str(installed)],
                                          env={k: v for k, v in environment.items() if k != "SION_GPUI_UPDATE_AUTOINSTALL"},
@@ -208,7 +209,8 @@ def main():
                     stop(shown.pid, *ours(data))
                     shown.wait()
 
-            # Paquet signé par une autre clé : refusé, l'AppImage ne bouge pas.
+            # Package signed by another key: refused, the AppImage does not
+            # change.
             foreign = subprocess.Popen([str(installed)],
                                        env=dict(environment, SION_GPUI_UPDATE_KEY=generate(work / "other.key")),
                                        stdout=(work / "foreign.log").open("w"), stderr=subprocess.STDOUT)
@@ -228,7 +230,7 @@ def main():
             log = (work / "first.log").open("w")
             subprocess.Popen([str(installed)], env=environment, stdout=log, stderr=log)
             first = running(30, "l'AppImage installée n'a pas démarré")
-            # Recherche 1 s après le démarrage, puis téléchargement et relance.
+            # Search 1 s after the start, then download and restart.
             wait(lambda: not alive(first), 240, "l'ancienne version n'a pas quitté après l'installation")
             assert digest(installed) == expected, "l'AppImage n'a pas été remplacée par la 9.9.9"
             assert os.access(installed, os.X_OK), "l'AppImage remplacée n'est pas exécutable"

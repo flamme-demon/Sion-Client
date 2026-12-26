@@ -58,7 +58,8 @@ struct Resolved {
     vk: u32,
     action: String,
     push: bool,
-    /// Muet, sourdine, parler : un refus fait tout repasser par la fenêtre.
+    /// Mute, deafen, talk: a refusal makes everything go through the window
+    /// again.
     essential: bool,
 }
 
@@ -209,8 +210,8 @@ fn run(
                     finish(thread_id);
                     return;
                 }
-                // Son, mème ou bascule pris par une autre application : les
-                // autres raccourcis restent actifs, la ligne est signalée.
+                // Sound, meme or toggle taken by another application: the other
+                // shortcuts stay active, the line is reported.
                 Err(error) => {
                     log::warn!(
                         "[Sion][raccourcis] {} refusé : RegisterHotKey: {error}",

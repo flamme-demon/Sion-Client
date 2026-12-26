@@ -5,9 +5,9 @@ import { useMatrixStore } from "../stores/useMatrixStore";
 interface PontValidation { setAttenteValidation?(attente: boolean): void }
 
 /**
- * « Ton compte est validé », Sion en arrière-plan ou fermé. Fermé, c'est le
- * service Android qui reçoit l'avis : il doit savoir qu'on attendait. En
- * arrière-plan, l'interface notifie elle-même.
+ * "Your account is approved", with Sion in the background or closed. Closed,
+ * the Android service receives the notice: it must know that it was awaited. In
+ * the background, the interface notifies by itself.
  */
 export function useAvisValidation(connecte: boolean, enAttente: boolean): void {
   const attendait = useRef(false);

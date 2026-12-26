@@ -1,8 +1,8 @@
 use super::*;
 
 impl SionApp {
-    /// Géométrie commune à la carte et à son témoin de clic (aperçu) : centre
-    /// de la zone de contenu, sous l'en-tête du salon, largeur bornée.
+    /// Geometry shared by the card and its click witness (preview): centre of
+    /// the content area, under the header of the room, limited width.
     pub(super) fn error_banner_geometry(&self, window: &Window) -> (f32, f32, f32) {
         let viewport = window.viewport_size();
         let viewport_width = f32::from(viewport.width);
@@ -20,17 +20,17 @@ impl SionApp {
                 )
             })
             .unwrap_or((0., viewport_width, 0.));
-        // Carte au centre de la zone de contenu, jamais une bande pleine
-        // largeur : 78 % au plus, 520 px au plus, avec 12 px de marge de
-        // chaque côté même dans une fenêtre étroite.
+        // Card at the centre of the content area, never a full-width strip: at
+        // most 78 % and 520 px, with a 12 px margin on each side even in a
+        // narrow window.
         let width = (content_width * 0.78)
             .clamp(240., 520.)
             .min((content_width - 24.).max(180.));
         let left = (content_left + (content_width - width) / 2.)
             .clamp(8., (viewport_width - width - 8.).max(8.));
-        // Sous l'en-tête du salon (donc sous la barre de titre de la fenêtre),
-        // pour ne pas recouvrir ses commandes ; repli sur le haut de la zone
-        // de contenu quand aucun en-tête n'est peint (connexion).
+        // Under the header of the room (so under the title bar of the window),
+        // so as not to cover its controls; falls back to the top of the content
+        // area when no header is painted (sign-in).
         let top = header
             .map(|area| f32::from(area.bottom()) + 8.)
             .unwrap_or(content_top + 8.)
@@ -39,18 +39,18 @@ impl SionApp {
         (left, top, width)
     }
 
-    /// Bandeau d'erreur global : une carte compacte, opaque et non modale,
-    /// posée en haut de la zone de contenu sous l'en-tête du salon.
+    /// Global error banner: a compact, opaque, non-modal card at the top of the
+    /// content area, under the header of the room.
     ///
-    /// Pose le message du bandeau. Chaque appel ouvre une génération : un
-    /// même message reposé (deuxième clic trop tôt) repart pour un délai
-    /// complet au lieu d'hériter du reste de l'ancien.
+    /// Sets the message of the banner. Each call opens a generation: the same
+    /// message set again (second click too early) starts a complete delay
+    /// instead of inheriting what was left of the old one.
     pub(super) fn set_error(&mut self, message: String) {
         self.error = Some(message);
         self.error_generation += 1;
     }
 
-    /// Retire le bandeau (Fermer ou fin du délai) et ses sondes d'aperçu.
+    /// Removes the banner (Close or end of the delay) and its preview probes.
     pub(super) fn dismiss_error(&mut self) {
         self.error = None;
         self.error_hovered = false;
@@ -60,9 +60,9 @@ impl SionApp {
         self.forget_preview_bounds("error-banner-witness");
     }
 
-    /// Minuteur de disparition, armé une fois par message affiché. Il
-    /// décompte par pas de 100 ms hors survol et s'arrête de lui-même si le
-    /// message change ou est fermé entre-temps.
+    /// Disappearance timer, armed once per displayed message. It counts down in
+    /// steps of 100 ms when not hovered and stops by itself when the message
+    /// changes or is closed in the meantime.
     fn schedule_error_dismissal(&mut self, error: &str, window: &mut Window, cx: &mut Context<Self>) {
         let key = (self.error_generation, error.to_owned());
         if self.error_timer.as_ref() == Some(&key) {
@@ -108,10 +108,10 @@ impl SionApp {
         .detach();
     }
 
-    /// Le clic dans la carte est intercepté au `mouse_down` avant le
-    /// gestionnaire racine qui referme l'administration hors de son panneau :
-    /// fermer l'erreur ne doit ni fermer une surface ouverte ni annuler une
-    /// requête. `DismissError` n'efface que `self.error`.
+    /// The click in the card is intercepted at `mouse_down`, before the root
+    /// handler that closes the administration outside its panel: closing the
+    /// error must neither close an open surface nor cancel a request.
+    /// `DismissError` only erases `self.error`.
     pub(super) fn render_error_banner(
         &mut self,
         window: &mut Window,
@@ -137,9 +137,9 @@ impl SionApp {
             .text_color(p.on_error)
             .shadow_lg()
             .occlude()
-            // Le gestionnaire racine ferme l'administration sur le
-            // `mouse_down` en phase bubble : l'arrêter ici empêche le clic
-            // dans la carte d'atteindre ce listener ou un ancêtre équivalent.
+            // The root handler closes the administration on `mouse_down` in the
+            // bubble phase: stopping it here keeps the click in the card from
+            // reaching this listener or an equivalent ancestor.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_scroll(|_, _, cx| cx.stop_propagation())
             .on_hover(cx.listener(|this, hovered: &bool, _, _| this.error_hovered = *hovered))
@@ -173,16 +173,16 @@ impl SionApp {
                     .text_size(px(12.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .hover(move |style| style.bg(p.on_error.opacity(0.88)))
-                    .child(t("update.close"))
+                    .child(t("common.close"))
                     .child(self.record_bounds("dismiss-error")),
             )
             .child(self.record_bounds("global-error"))
             .into_any_element()
     }
 
-    /// Témoin d'aperçu : bouton normal au même z, peint sous la carte. Le
-    /// harnais vérifie qu'aucun clic dans la carte ne l'atteint, donc qu'un
-    /// contrôle interactif placé dessous reste intact.
+    /// Preview witness: ordinary button at the same z, painted under the card.
+    /// The harness checks that no click in the card reaches it, so that an
+    /// interactive control placed below stays intact.
     #[cfg(debug_assertions)]
     pub(super) fn render_error_witness(&mut self, window: &mut Window) -> AnyElement {
         if !self.preview_mode || self.error.is_none() {
@@ -207,8 +207,8 @@ impl SionApp {
     }
 }
 
-/// Temps de lecture du bandeau : 6 s pour un message court, 60 ms par
-/// caractère au-delà, 15 s au plus. Le survol suspend le décompte.
+/// Reading time of the banner: 6 s for a short message, 60 ms per character
+/// beyond that, 15 s at most. Hovering suspends the countdown.
 pub(super) fn error_display_time(message: &str) -> Duration {
     let chars = message.chars().count() as u64;
     Duration::from_millis((4_000 + chars * 60).clamp(6_000, 15_000))

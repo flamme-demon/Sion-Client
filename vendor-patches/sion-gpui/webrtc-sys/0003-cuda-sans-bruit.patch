@@ -7,9 +7,9 @@ index 718dc4f..ca1f460 100644
              return path;
          }
 -        println!("cargo:warning=CUDA_HOME is set but cuda.h was not found under {}", path.display());
-+        // Sion : `sion-gpui/.cargo/config.toml` pose CUDA_HOME=/opt/cuda par
-+        // défaut. Sur une machine sans CUDA ce dossier n'existe pas : rien à
-+        // signaler. Un dossier sans cuda.h, lui, est une installation cassée.
++        // Sion: `sion-gpui/.cargo/config.toml` sets CUDA_HOME=/opt/cuda by
++        // default. On a machine without CUDA this folder does not exist:
++        // nothing to report. A folder without cuda.h is a broken installation.
 +        if path.is_dir() {
 +            println!("cargo:warning=CUDA_HOME is set but cuda.h was not found under {}", path.display());
 +        }
@@ -22,10 +22,10 @@ index 718dc4f..ca1f460 100644
                      );
 -                } else {
 +                } else if Path::new("/proc/driver/nvidia").exists() {
-+                    // Sion : seulement avec un pilote NVIDIA chargé. Ailleurs
-+                    // (AMD, Intel, CI) NVENC ne servirait pas sur cette
-+                    // machine, et la release vérifie elle-même que le binaire
-+                    // embarque les codecs NVIDIA.
++                    // Sion: only with a loaded NVIDIA driver.
++                    // Elsewhere (AMD, Intel, CI) NVENC would be of no
++                    // use on this machine, and the release checks by
++                    // itself that the binary embeds the NVIDIA codecs.
                      println!("cargo:warning=cuda.h not found; building without hardware accelerated video codec support for NVidia GPUs");
                  }
              }

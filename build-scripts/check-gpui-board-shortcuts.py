@@ -1,23 +1,21 @@
 #!/usr/bin/env python3
-"""Raccourcis des sons et des mèmes, et touches qui coupent les boards.
+"""Shortcuts of the sounds and memes, and keys that mute the boards.
 
-`parity-board-shortcuts` et `parity-board-shortcuts-en` : soundboard à droite,
-memeboard dans la bande du bas,
-quatre raccourcis posés (données fictives), Couper la soundboard sur Ctrl+F7.
+`parity-board-shortcuts` and `parity-board-shortcuts-en`: soundboard on the right, meme board in
+the bottom band, four shortcuts set (fictitious data), muting the soundboard on Ctrl+F7.
 
-- les touches s'affichent sur les cartes ;
-- clic droit → « Attribuer un raccourci… » ouvre la capture ; touche simple,
-  touche de Sourdine et raccourci de l'application refusés, touche d'un autre
-  son proposée en « Remplacer », touche libre enregistrée ;
-- « Remplacer » la retire à l'autre son, Échap ferme, « Retirer le raccourci »
-  du menu l'enlève, « Supprimer » figure au menu ;
-- dans la fenêtre (raccourcis globaux absents de l'aperçu), F6 joue son son,
-  Ctrl+F7 coupe puis rétablit la soundboard ;
-- Paramètres → Raccourcis : bascules, liste des sons et mèmes, refus du
-  système signalé, retrait d'une ligne, conflit refusé pour une bascule.
+- the keys are shown on the cards;
+- right click → "Assign a shortcut…" opens the capture; plain key, Mute key and shortcut of the
+  application refused, key of another sound offered as "Replace", free key saved;
+- "Replace" removes it from the other sound, Escape closes, "Remove the shortcut" of the menu
+  removes it, "Delete" is in the menu;
+- in the window (global shortcuts missing from the preview), F6 plays its sound, Ctrl+F7 mutes
+  then restores the soundboard;
+- Settings → Shortcuts: toggles, list of the sounds and memes, system refusal reported, removal of
+  a line, conflict refused for a toggle.
 
-À lancer sous Xvfb privé :
-    python3 build-scripts/run-gpui-headless.py python3 build-scripts/check-gpui-board-shortcuts.py
+To run under a private Xvfb: python3 build-scripts/run-gpui-headless.py python3
+build-scripts/check-gpui-board-shortcuts.py
 """
 import importlib.util
 import os
@@ -58,9 +56,10 @@ def exercise(window, process, log, destination):
         f.xdo("click", 3)
 
     def menu(card, item, shot=None):
-        """Clic droit sur la carte, puis l'entrée `item` du menu. Les sondes
-        d'un menu refermé restent dans la géométrie : attendre que celle de
-        l'entrée soit reposée près du nouveau clic droit."""
+        """Right click on the card, then the `item` entry of the menu. The probes
+        of a closed menu stay in the geometry: wait until that of the entry is
+        set again near the new right click.
+        """
         right_click(f"board-card-{card}")
         rect = layout()[f"board-card-{card}"]
         x, y = rect[0] + rect[2] / 2, rect[1] + min(rect[3] / 2, 24)
@@ -82,7 +81,7 @@ def exercise(window, process, log, destination):
         f.wait(lambda: state()["capture"] and state()["capture"]["key"] is not None
                and expected(issue()), message)
 
-    # Les touches sur les cartes.
+    # The keys on the cards.
     f.wait(lambda: all(f"board-keycap-{id}" in layout()
                        for id in ("$sound-sc-0", "$sound-sc-1", "$sound-sc-2", "$meme-sc-1")),
            "touches absentes des cartes")
@@ -114,7 +113,7 @@ def exercise(window, process, log, destination):
            "la touche libre n'est pas enregistrée")
     f.wait(lambda: "board-keycap-$sound-sc-3" in layout(), "la nouvelle touche n'apparaît pas sur la carte")
 
-    # Remplacer : Ctrl+2 passe de Bravo ! à Fanfare.
+    # Replace: Ctrl+2 goes from one sound to the other.
     menu("$sound-sc-4", "shortcut")
     f.wait(lambda: (state()["capture"] or {}).get("id") == "$sound-sc-4", "la capture ne s'ouvre pas")
     press("ctrl+2", lambda value: value and value.startswith("Taken"), "conflit non signalé")
@@ -123,7 +122,7 @@ def exercise(window, process, log, destination):
            and not any(id == "$sound-sc-1" for id, _ in keys()), "Remplacer ne retire pas l'ancienne touche")
     f.wait(lambda: "board-keycap-$sound-sc-1" not in layout(), "l'ancienne touche reste sur sa carte")
 
-    # Échap ferme sans rien changer ; le menu retire un raccourci.
+    # Escape closes without changing anything; the menu removes a shortcut.
     before = keys()
     menu("$sound-sc-5", "shortcut")
     f.wait(lambda: (state()["capture"] or {}).get("id") == "$sound-sc-5", "la capture ne s'ouvre pas")
@@ -134,7 +133,7 @@ def exercise(window, process, log, destination):
     f.wait(lambda: not any(id == "$sound-sc-0" for id, _ in keys()), "Retirer le raccourci sans effet")
     f.wait(lambda: "board-keycap-$sound-sc-0" not in layout(), "la touche retirée reste sur la carte")
 
-    # Dans la fenêtre : F6 joue Mission accomplie, Ctrl+F7 coupe et rétablit.
+    # In the window: F6 plays its sound, Ctrl+F7 mutes and restores.
     f.key("F6")
     f.wait(lambda: "board-sound:$sound-sc-2" in state()["log"], "F6 ne joue pas son son")
     f.key("ctrl+F7")
@@ -142,11 +141,11 @@ def exercise(window, process, log, destination):
     capture("soundboard-off")
     f.key("ctrl+F7")
     f.wait(lambda: state()["soundboard_enabled"] is True, "Ctrl+F7 ne rétablit pas la soundboard")
-    # Signal consigné, jamais joué par l'aperçu (sortie audio de la session).
+    # Cue recorded, never played by the preview (audio output of the session).
     cues = [entry for entry in state()["log"] if entry.startswith("cue:")]
     assert cues == ["cue:mute", "cue:unmute"], cues
 
-    # Paramètres → Raccourcis.
+    # Settings → Shortcuts.
     f.key("ctrl+comma")
     f.wait(lambda: f.status()["settings"] is not None, "Paramètres absents")
     name = "settings-nav-shortcuts"
@@ -165,7 +164,7 @@ def exercise(window, process, log, destination):
     f.click("settings-board-remove-sound-$sound-sc-3", parent="settings-scroll-area")
     f.wait(lambda: not any(id == "$sound-sc-3" for id, _ in keys()), "le retrait depuis les Paramètres échoue")
     f.wait(lambda: "settings-board-key-sound-$sound-sc-3" not in layout(), "la ligne retirée reste affichée")
-    # Une bascule ne prend pas la touche d'un son ni celle de l'autre bascule.
+    # A toggle takes neither the key of a sound nor that of the other toggle.
     f.click("record-shortcut-toggle-meme", parent="settings-scroll-area")
     f.wait(lambda: f.status()["recording"] == "toggle-meme", "capture de la bascule absente")
     f.key("ctrl+F7")

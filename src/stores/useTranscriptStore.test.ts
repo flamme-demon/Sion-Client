@@ -50,9 +50,9 @@ describe("addEntry", () => {
     const s = useTranscriptStore.getState();
     s.addEntry(entry({ id: "$1", t0: 10, text: "un" }));
     s.addEntry(entry({ id: "$3", t0: 30, text: "trois" }));
-    s.addEntry(entry({ id: "$2", t0: 20, text: "deux" })); // arrivé en retard
-    s.addEntry(entry({ id: "$0", t0: 5, text: "zéro" })); // plus ancien que tout
-    s.addEntry(entry({ id: "$2b", t0: 20, text: "deux bis" })); // même t0 : après
+    s.addEntry(entry({ id: "$2", t0: 20, text: "deux" })); // arrived late
+    s.addEntry(entry({ id: "$0", t0: 5, text: "zéro" })); // older than everything
+    s.addEntry(entry({ id: "$2b", t0: 20, text: "deux bis" })); // same t0: after
     const list = useTranscriptStore.getState().entries[ROOM];
     expect(list.map((e) => e.id)).toEqual(["$0", "$1", "$2", "$2b", "$3"]);
   });
@@ -112,17 +112,5 @@ describe("setSummary", () => {
     s.setSummary(ROOM, "s1", "v2", 2000);
     s.setSummary(ROOM, "s1", "stale", 500); // older posting must not win
     expect(useTranscriptStore.getState().summaries[ROOM]["s1"]).toEqual({ text: "v2", ts: 2000 });
-  });
-});
-
-describe("clearRoom", () => {
-  it("clears entries for the room only", () => {
-    const s = useTranscriptStore.getState();
-    s.addEntry(entry());
-    s.addEntry(entry({ roomId: "!other:sion", id: "$o" }));
-    s.clearRoom(ROOM);
-    const st = useTranscriptStore.getState();
-    expect(st.entries[ROOM]).toBeUndefined();
-    expect(st.entries["!other:sion"]).toHaveLength(1);
   });
 });

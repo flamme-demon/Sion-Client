@@ -1,4 +1,7 @@
-/** Le visuel existe dès le HTML, avant l'hydratation des stores et React. */
+/**
+ * The visual exists from the HTML, before the hydration of the stores and
+ * React.
+ */
 let terminer: (() => void) | undefined;
 
 export function initialiserDemarrage(): void {
@@ -18,8 +21,8 @@ export function initialiserDemarrage(): void {
   };
   const jouer = () => {
     if (pret || reduit.matches || document.hidden || video.ended || !video.hasAttribute("src")) return;
-    try { void video.play()?.catch(() => { /* Le poster reste visible. */ }); }
-    catch { /* Certains WebViews refusent la lecture automatique. */ }
+    try { void video.play()?.catch(() => { /* The poster stays visible. */ }); }
+    catch { /* Some WebViews refuse automatic playback. */ }
   };
   const visible = () => { if (document.hidden) video.pause(); else jouer(); };
   const joue = () => { if (!pret && !reduit.matches && video.hasAttribute("src")) cadre.dataset.videoPrete = "true"; };
@@ -53,7 +56,7 @@ export function initialiserDemarrage(): void {
   terminer = () => {
     if (pret) return;
     pret = true;
-    // Aucun délai imposé par la vidéo : l'interface est utilisable dès ce point.
+    // The video imposes no delay: the interface can be used from this point.
     cadre.style.pointerEvents = "none";
     if (document.hidden || reduit.matches) { enlever(); return; }
     frame = requestAnimationFrame(() => {
@@ -63,5 +66,5 @@ export function initialiserDemarrage(): void {
   };
 }
 
-/** Appelé après le rendu de la connexion ou de l'interface authentifiée. */
+/** Called once the sign-in or the authenticated interface is rendered. */
 export function terminerDemarrage(): void { terminer?.(); }

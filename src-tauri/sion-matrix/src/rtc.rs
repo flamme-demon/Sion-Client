@@ -1,18 +1,17 @@
-//! MatrixRTC, le protocole de la voix : port de `matrix-js-sdk/src/matrixrtc`
-//! (Apache-2.0), limité à ce que Sion emploie.
+//! MatrixRTC, the protocol of the voice: port of `matrix-js-sdk/src/matrixrtc`
+//! (Apache-2.0), limited to what Sion uses.
 //!
-//! - **Appartenance** : état `org.matrix.msc3401.call.member` du salon, à la
-//!   clé `_@moi:serveur_APPAREIL_m.call` (ancien format de MSC4143 : le
-//!   serveur n'a ni événements « collants » ni événements différés). Même
-//!   contenu que `MembershipManager.makeMyMembership` plus les champs de Sion
-//!   (`sion_muted`, `sion_deafened`, voir `buildCallMemberContent`).
-//! - **Identité LiveKit** d'un participant : `@utilisateur:serveur:APPAREIL`.
-//! - **Clés des médias** : to-device chiffré `io.element.call.encryption_keys`,
-//!   gérées comme `RTCEncryptionManager` — clé partagée aux arrivants,
-//!   renouvelée au départ d'un participant, utilisée une seconde après sa
-//!   distribution.
+//! - **Membership**: state `org.matrix.msc3401.call.member` of the room, at the
+//!   key `_@moi:serveur_APPAREIL_m.call` (old format of MSC4143: the server has
+//!   neither sticky nor delayed events). Same content as
+//!   `MembershipManager.makeMyMembership` plus the fields of Sion
+//!   (`sion_muted`, `sion_deafened`).
+//! - **LiveKit identity** of a participant: `@utilisateur:serveur:APPAREIL`.
+//! - **Media keys**: encrypted to-device `io.element.call.encryption_keys`,
+//!   managed like `RTCEncryptionManager`: key shared with newcomers, renewed
+//!   when a participant leaves, used one second after it was handed out.
 //!
-//! Pur : ni réseau ni horloge ; `voix.rs` fait les entrées-sorties.
+//! Pure: neither network nor clock; `voix.rs` does the input and output.
 use std::collections::{BTreeMap, HashMap};
 
 use base64::Engine as _;
@@ -21,47 +20,42 @@ use serde_json::{json, Value};
 use crate::appels::EvenementAppel;
 
 pub(crate) const TYPE_CLES: &str = "io.element.call.encryption_keys";
-/// Validité annoncée d'une appartenance (`membershipEventExpiryMs` de Sion).
+/// Announced validity of a membership.
 pub(crate) const EXPIRATION_MS: i64 = 3_600_000;
-/// Validité supposée quand `expires` manque (`DEFAULT_EXPIRE_DURATION`).
+/// Validity assumed when `expires` is missing.
 const EXPIRATION_PAR_DEFAUT_MS: i64 = 4 * 3_600_000;
-/// Renouvellement quand il reste moins que cela de validité.
+/// Renewed when less than this validity remains.
 pub(crate) const MARGE_RENOUVELLEMENT_MS: i64 = 10 * 60_000;
-/// Vérification de la validité au moins aussi souvent : un appareil sorti
-/// de veille renouvelle dans ces délais.
+/// The validity is checked at least this often: a device back from sleep renews
+/// within this delay.
 pub(crate) const VERIFICATION_VALIDITE_MS: i64 = 5 * 60_000;
 
-/// `expires` à annoncer : de la jonction (`created_ts`) jusqu'à une heure
-/// après maintenant, en temps RÉEL (horloge du serveur).
+/// `expires` to announce: from the time of joining (`created_ts`) to one hour
+/// from now, in REAL time (clock of the server).
 ///
-/// Il se comptait en heures d'horloge monotone depuis la jonction, qui ne
-/// court pas pendant une mise en veille : flammemob, PC en veille la nuit,
-/// annonçait 15 h de validité au bout de 24 h d'appel (03/10). Tout le
-/// monde, lui compris, l'écartait comme périmé, et chaque republication
-/// renvoyait la même durée, toutes les 31 s, sans jamais réparer.
+/// A monotonic clock does not run during sleep: counted with it, a computer
+/// asleep for a night announced a validity already over, and everyone dropped
+/// it as expired.
 pub(crate) fn expires_couvrant(cree: Option<i64>, maintenant: i64) -> i64 {
     match cree {
         Some(cree) => (maintenant - cree + EXPIRATION_MS).max(EXPIRATION_MS),
-        // Avant le retour de notre événement, `created_ts` est sa date.
+        // Before our event comes back, `created_ts` is its date.
         None => EXPIRATION_MS,
     }
 }
 
-/// Validité restante d'une appartenance annoncée (ms, négative si périmée).
+/// Remaining validity of an announced membership (ms, negative when expired).
 pub(crate) fn validite_restante(cree: Option<i64>, expires: i64, maintenant: i64) -> i64 {
     cree.map_or(expires, |cree| cree + expires - maintenant)
 }
-/// Délai avant de chiffrer avec une clé renouvelée, le temps qu'elle arrive
-/// chez les autres (`useKeyDelay`).
+/// Delay before encrypting with a renewed key, so that it reaches the others.
 pub(crate) const DELAI_CLE_MS: u64 = 1_000;
-/// Une clé plus jeune est simplement partagée aux arrivants, sans rotation
-/// (`keyRotationGracePeriodMs`).
+/// A younger key is simply shared with the newcomers, without rotation.
 const GRACE_ROTATION_MS: i64 = 10_000;
-/// Clés gardées par participant : l'émetteur peut chiffrer avec un index en
-/// retard (même borne que le `MatrixKeyProvider` du moteur JS).
+/// Keys kept per participant: the sender may encrypt with a late index.
 const TAILLE_ANNEAU: usize = 16;
 
-/// Clé d'état de notre appartenance (`makeMembershipStateKey`).
+/// State key of our membership.
 pub(crate) fn cle_etat(utilisateur: &str, appareil: &str, version_salon: &str) -> String {
     let cle = format!("{utilisateur}_{appareil}_m.call");
     if version_salon.starts_with("org.matrix.msc3757") || version_salon.starts_with("org.matrix.msc3779") {
@@ -71,17 +65,16 @@ pub(crate) fn cle_etat(utilisateur: &str, appareil: &str, version_salon: &str) -
     }
 }
 
-/// Identité d'un participant sur le serveur média (`rtcBackendIdentity`).
+/// Identity of a participant on the media server.
 pub(crate) fn identite(utilisateur: &str, appareil: &str) -> String {
     format!("{utilisateur}:{appareil}")
 }
 
-/// Inverse de `identite` : `@utilisateur:serveur:APPAREIL` →
-/// (`@utilisateur:serveur`, `APPAREIL`). Le dernier `:` sépare l'appareil, ce
-/// qui laisse passer un nom de serveur avec port. Un identifiant sans partie
-/// serveur (`@a:APPAREIL`) n'est pas un identifiant Matrix : `None`, comme le
-/// décomposeur du port GPUI (`call_witness::identite_decomposee`), qui
-/// réexporte celui-ci pour que les deux clients partagent la même règle.
+/// Reverse of `identite`: `@utilisateur:serveur:APPAREIL` →
+/// (`@utilisateur:serveur`, `APPAREIL`). The last `:` separates the device,
+/// which lets a server name with a port through. An identifier without a server
+/// part (`@a:APPAREIL`) is not a Matrix identifier: `None`. The GPUI client
+/// re-exports it so that both clients share the same rule.
 pub fn identite_decomposee(identite: &str) -> Option<(String, String)> {
     let (utilisateur, appareil) = identite.rsplit_once(':')?;
     if !utilisateur.starts_with('@') || !utilisateur[1..].contains(':') || appareil.is_empty() {
@@ -90,33 +83,33 @@ pub fn identite_decomposee(identite: &str) -> Option<(String, String)> {
     Some((utilisateur.to_owned(), appareil.to_owned()))
 }
 
-/// Le service LiveKit d'un salon et le nom de la salle sur ce service.
+/// The LiveKit service of a room and the name of the LiveKit room on it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Foyer {
     pub service: String,
     pub alias: String,
 }
 
-/// Notre appartenance, telle qu'écrite dans l'état du salon.
+/// Our membership, as written in the state of the room.
 pub(crate) struct Annonce<'a> {
     pub moi: &'a str,
     pub appareil: &'a str,
     pub foyer: &'a Foyer,
-    /// Échéance relative à `created_ts` (ms).
+    /// Deadline relative to `created_ts` (ms).
     pub expires: i64,
-    /// Date de la jonction, pour une mise à jour (absente à la jonction).
+    /// Date of joining, for an update (absent when joining).
     pub cree: Option<i64>,
     pub muet: bool,
     pub sourd: bool,
-    /// Un départ différé MSC4140 est déposé pour cette déclaration : le
-    /// serveur écrira `{}` tout seul, les autres clients Sion n'ont pas à
-    /// publier de témoin.
+    /// A delayed departure (MSC4140) is in place for this declaration: the
+    /// server will write `{}` by itself, the other Sion clients need not
+    /// publish a witness.
     pub depart_differe: bool,
 }
 
-/// Système de cet appareil (`sion_platform`) : la liste des participants
-/// distingue téléphone et ordinateur, par exemple quand on est en appel des
-/// deux (29/09). L'interface JS publie la même valeur (`plateformeLocale`).
+/// System of this device (`sion_platform`): the list of participants tells a
+/// phone from a computer, for instance when the same account is in the call
+/// from both.
 pub(crate) const PLATEFORME: &str = if cfg!(target_os = "android") {
     "android"
 } else if cfg!(target_os = "ios") {
@@ -149,20 +142,20 @@ pub(crate) fn contenu_appartenance(a: &Annonce) -> Value {
     if let Some(ts) = a.cree {
         contenu["created_ts"] = json!(ts);
     }
-    // Présent SEULEMENT quand le départ différé a bien été déposé : c'est ce
-    // champ que lisent les autres clients Sion pour ne pas publier de témoin.
+    // Present ONLY when the delayed departure is really in place: the other
+    // Sion clients read this field to avoid publishing a witness.
     if a.depart_differe {
         contenu[crate::differe::CHAMP_DEPART_DIFFERE] = json!(true);
     }
     contenu
 }
 
-/// Un participant de l'appel, d'après son appartenance.
+/// A participant of the call, from their membership.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Appartenance {
     pub utilisateur: String,
     pub appareil: String,
-    /// `created_ts`, sinon la date de l'événement.
+    /// `created_ts`, else the date of the event.
     pub cree: i64,
     pub identite: String,
 }
@@ -171,8 +164,8 @@ fn chaine(v: Option<&Value>) -> Option<&str> {
     v.and_then(Value::as_str)
 }
 
-/// Contenu d'appartenance valable au sens de `checkSessionsMembershipData`,
-/// pour l'appel du salon (`m.call`, `call_id` vide).
+/// Membership content valid in the sense of `checkSessionsMembershipData`, for
+/// the call of the room (`m.call`, empty `call_id`).
 fn appartenance_valable(c: &serde_json::Map<String, Value>) -> bool {
     let cles = c.keys().filter(|k| *k != "msc4354_sticky_key").count();
     if cles <= 1 || !c.contains_key("application") {
@@ -191,9 +184,8 @@ fn appartenance_valable(c: &serde_json::Map<String, Value>) -> bool {
         && c.get("created_ts").is_none_or(Value::is_number)
 }
 
-/// Participants de l'appel du salon, du plus ancien au plus récent
-/// (`sessionMembershipsForSlot`) : appartenance valable, non expirée, d'un
-/// membre présent dans le salon.
+/// Participants of the call of the room, oldest first: valid membership, not
+/// expired, of a member present in the room.
 pub(crate) fn appartenances(evenements: &[EvenementAppel], present: impl Fn(&str) -> bool, maintenant: i64) -> Vec<Appartenance> {
     let mut liste: Vec<Appartenance> = evenements
         .iter()
@@ -220,8 +212,7 @@ pub(crate) fn appartenances(evenements: &[EvenementAppel], present: impl Fn(&str
     liste
 }
 
-/// Service LiveKit annoncé dans un contenu d'appartenance
-/// (`extractFocus` de `livekitTokenService.ts`) : `service`, `alias`.
+/// LiveKit service announced in a membership content: `service`, `alias`.
 pub(crate) fn foyer_annonce(contenu: &Value) -> Option<(String, Option<String>)> {
     let livekit = |f: &Value| {
         let service = chaine(f.get("livekit_service_url")).filter(|s| !s.is_empty())?;
@@ -243,13 +234,14 @@ pub(crate) fn foyer_annonce(contenu: &Value) -> Option<(String, Option<String>)>
     }
 }
 
-/// `livekit:https://…` ou `https://…` → `https://…`.
+/// `livekit:https://…` or `https://…` → `https://…`.
 pub(crate) fn service_nu(service: &str) -> &str {
     service.strip_prefix("livekit:").unwrap_or(service)
 }
 
-/// Adresse WebSocket publique du serveur média, déduite du service (et non
-/// l'`url` renvoyée avec le jeton, parfois interne : `ws://127.0.0.1:7880`).
+/// Public WebSocket address of the media server, derived from the service (not
+/// the `url` returned with the token, sometimes internal:
+/// `ws://127.0.0.1:7880`).
 pub(crate) fn adresse_media(service: &str) -> String {
     let s = service_nu(service);
     if let Some(reste) = s.strip_prefix("https://") {
@@ -261,8 +253,8 @@ pub(crate) fn adresse_media(service: &str) -> String {
     }
 }
 
-/// Respecte les installations qui séparent JWT et SFU. Les adresses de boucle
-/// locale renvoyées par certains déploiements restent résolues via leur proxy public.
+/// Respects the installations that separate JWT and SFU. Loopback addresses returned
+/// by some deployments are still resolved through their public proxy.
 pub(crate) fn adresse_media_reponse(service: &str, reponse: Option<&str>) -> String {
     if let Some(url) = reponse {
         if let Some(reste) = url.strip_prefix("wss://").or_else(|| url.strip_prefix("ws://")) {
@@ -277,7 +269,7 @@ pub(crate) fn adresse_media_reponse(service: &str, reponse: Option<&str>) -> Str
     adresse_media(service)
 }
 
-/// Contenu d'un envoi de clé (`ToDeviceKeyTransport.sendKey`).
+/// Content of a key message.
 pub(crate) fn contenu_cle(salon: &str, moi: &str, appareil: &str, index: u8, cle: &[u8], envoye: i64) -> Value {
     json!({
         "keys": { "index": index, "key": base64::engine::general_purpose::STANDARD.encode(cle) },
@@ -288,7 +280,7 @@ pub(crate) fn contenu_cle(salon: &str, moi: &str, appareil: &str, index: u8, cle
     })
 }
 
-/// Clé reçue d'un autre appareil.
+/// Key received from another device.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct CleRecue {
     pub utilisateur: String,
@@ -297,8 +289,7 @@ pub(crate) struct CleRecue {
     pub cle: Vec<u8>,
 }
 
-/// Lit un envoi de clé (`getValidEventContent`) ; `None` s'il est mal formé
-/// ou d'un autre salon.
+/// Reads a key message; `None` when malformed or from another room.
 pub(crate) fn lire_cle(expediteur: &str, contenu: &Value, salon: &str) -> Option<CleRecue> {
     if expediteur.is_empty() || chaine(contenu.get("room_id")) != Some(salon) {
         return None;
@@ -319,8 +310,8 @@ pub(crate) fn lire_cle(expediteur: &str, contenu: &Value, salon: &str) -> Option
     })
 }
 
-/// Une clé à remettre au moteur média : `identite` chiffre (ou déchiffre)
-/// avec `cle` sous `index`.
+/// A key for the media engine: `identite` encrypts (or decrypts) with `cle`
+/// under `index`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CleMedia {
     pub identite: String,
@@ -328,7 +319,7 @@ pub struct CleMedia {
     pub cle: Vec<u8>,
 }
 
-/// Un appareil avec lequel la clé courante a été partagée.
+/// A device the current key was shared with.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Destinataire {
     pub utilisateur: String,
@@ -342,13 +333,13 @@ impl Destinataire {
     }
 }
 
-/// Un envoi de notre clé à faire.
+/// A sending of our key to be made.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Distribution {
     pub index: u8,
     pub cle: Vec<u8>,
     pub cibles: Vec<Destinataire>,
-    /// Clé neuve : à n'utiliser qu'après `DELAI_CLE_MS`.
+    /// New key: to be used only after `DELAI_CLE_MS`.
     pub nouvelle: bool,
 }
 
@@ -359,16 +350,15 @@ struct Sortante {
     partagee: Vec<Destinataire>,
 }
 
-/// Les clés d'un appel : la nôtre, sa rotation, et celles des autres
-/// (`RTCEncryptionManager`).
+/// The keys of a call: ours, its rotation, and those of the others.
 pub(crate) struct GestionCles {
     moi: String,
     appareil: String,
     sortante: Option<Sortante>,
     anneaux: BTreeMap<String, Vec<(u8, Vec<u8>)>>,
-    /// Clés arrivées avant l'appartenance de leur émetteur.
+    /// Keys that arrived before the membership of their sender.
     en_attente: Vec<CleRecue>,
-    /// Réception la plus récente par appareil et par index (`OutdatedKeyFilter`).
+    /// Most recent reception per device and per index.
     receptions: HashMap<(String, String), HashMap<u8, i64>>,
 }
 
@@ -388,8 +378,8 @@ impl GestionCles {
         identite(&self.moi, &self.appareil)
     }
 
-    /// Anneau d'un participant, dans l'ordre d'arrivée : la dernière clé est
-    /// la plus récente, même quand l'index a bouclé (255 → 0).
+    /// Ring of a participant, in order of arrival: the last key is the most
+    /// recent, even when the index wrapped (255 → 0).
     fn noter(&mut self, m: &CleMedia) {
         let anneau = self.anneaux.entry(m.identite.clone()).or_default();
         anneau.retain(|(i, _)| *i != m.index);
@@ -399,18 +389,18 @@ impl GestionCles {
         }
     }
 
-    /// Notre clé, à remettre au moteur média (aussitôt pour la première,
-    /// après `DELAI_CLE_MS` pour une clé renouvelée).
+    /// Our key, for the media engine (at once for the first one, after
+    /// `DELAI_CLE_MS` for a renewed one).
     pub fn utiliser(&mut self, index: u8, cle: &[u8]) -> CleMedia {
         let m = CleMedia { identite: self.identite_propre(), index, cle: cle.to_vec() };
         self.noter(&m);
         m
     }
 
-    /// Ce que les participants actuels demandent (`rolloutOutboundKey`) : la
-    /// première clé si l'on n'en a pas (à utiliser aussitôt), puis l'envoi à
-    /// faire — la clé courante aux seuls arrivants si elle est récente, une
-    /// clé neuve à tous si quelqu'un est parti ou si elle a vieilli.
+    /// What the current participants require: the first key when there is none
+    /// (to be used at once), then the sending to make: the current key to the
+    /// newcomers only when it is recent, a new key to everyone when someone
+    /// left or when it has aged.
     pub fn planifier(
         &mut self,
         membres: &[Appartenance],
@@ -430,7 +420,7 @@ impl GestionCles {
             .map(|m| Destinataire { utilisateur: m.utilisateur.clone(), appareil: m.appareil.clone(), cree: m.cree })
             .collect();
         let sortante = self.sortante.as_mut().expect("clé sortante créée ci-dessus");
-        // Un participant revenu (autre date de jonction) a perdu notre clé.
+        // A participant who came back (another joining date) has lost our key.
         sortante.partagee.retain(|x| !a_partager.iter().any(|o| x.meme_appareil(o) && x.cree != o.cree));
         let partis = sortante.partagee.iter().any(|x| !a_partager.contains(x));
         let arrivants: Vec<Destinataire> = a_partager.iter().filter(|x| !sortante.partagee.contains(x)).cloned().collect();
@@ -445,23 +435,23 @@ impl GestionCles {
             let index = sortante.index.wrapping_add(1);
             *sortante = Sortante { index, cle: aleatoire().to_vec(), cree: maintenant, partagee: Vec::new() };
         }
-        // Tout le monde parti : `cibles` vide, mais la clé neuve doit tout de
-        // même devenir la nôtre — elle sera partagée telle quelle au prochain
-        // arrivant dans la période de grâce.
+        // Everyone left: `cibles` is empty, but the new key must still become
+        // ours. It is shared as is with the next newcomer within the grace
+        // period.
         let cibles = if rotation { a_partager } else { arrivants };
         let d = Distribution { index: sortante.index, cle: sortante.cle.clone(), cibles, nouvelle: rotation };
         (premiere, Some(d))
     }
 
-    /// L'envoi a réussi : ses destinataires ont la clé.
+    /// Sent: its recipients have the key.
     pub fn distribuee(&mut self, d: &Distribution) {
         if let Some(s) = self.sortante.as_mut().filter(|s| s.index == d.index && s.cle == d.cle) {
             s.partagee.extend(d.cibles.iter().cloned());
         }
     }
 
-    /// Oublie à qui la clé a été partagée : le prochain `planifier` la
-    /// renouvelle pour tous (republication manuelle, « on ne m'entend pas »).
+    /// Forgets whom the key was shared with: the next `planifier` renews it for
+    /// everyone (manual republication, "nobody hears me").
     pub fn tout_repartager(&mut self) {
         if let Some(s) = self.sortante.as_mut() {
             s.partagee.clear();
@@ -479,8 +469,8 @@ impl GestionCles {
         Some(media)
     }
 
-    /// Clé reçue d'un participant (`onNewKeyReceived`) ; `None` si elle est
-    /// périmée, ou mise en attente de l'appartenance de son émetteur.
+    /// Key received from a participant; `None` when it is outdated, or put
+    /// aside until the membership of its sender arrives.
     pub fn recevoir(&mut self, cle: CleRecue, recue_a: i64, membres: &[Appartenance]) -> Option<CleMedia> {
         let par_index = self.receptions.entry((cle.utilisateur.clone(), cle.appareil.clone())).or_default();
         if par_index.get(&cle.index).is_some_and(|&ts| ts > recue_a) {
@@ -490,19 +480,17 @@ impl GestionCles {
         self.attribuer(cle, membres)
     }
 
-    /// Les participants ont changé : les clés en attente de leur émetteur
-    /// trouvent preneur (`checkKeysWithoutMatchingRTCMembership`).
+    /// The participants changed: the waiting keys find their sender.
     pub fn liberer(&mut self, membres: &[Appartenance]) -> Vec<CleMedia> {
         std::mem::take(&mut self.en_attente).into_iter().filter_map(|c| self.attribuer(c, membres)).collect()
     }
 
-    /// Les clés à remettre à un moteur média qui (re)démarre, ou à chaque
-    /// changement de participants (`reemitEncryptionKeys`) : celles des
-    /// autres dans leur ordre d'arrivée, et de la nôtre SEULEMENT celle en
-    /// usage. Le moteur chiffre avec la dernière clé qu'il reçoit pour nous :
-    /// rejouer les anciennes le ferait chiffrer un instant avec une clé que
-    /// les arrivants n'ont jamais eue (constaté le 27/09 : bascule 0 → 1 à
-    /// chaque arrivée), et l'ordre des index se trompe quand ils bouclent.
+    /// The keys for a media engine that (re)starts, or at each change of
+    /// participants: those of the others in their order of arrival, and of ours
+    /// ONLY the one in use. The engine encrypts with the last key it receives
+    /// for us: replaying the old ones would make it encrypt for a moment with a
+    /// key the newcomers never had, and the order of the indexes is wrong once
+    /// they wrap.
     pub fn toutes(&self) -> Vec<CleMedia> {
         let propre = self.identite_propre();
         let mut liste = Vec::new();
@@ -530,16 +518,16 @@ mod tests {
         use super::{expires_couvrant, validite_restante, EXPIRATION_MS};
         let h = 3_600_000;
         let cree = 1_000 * h;
-        // Jonction : une heure.
+        // Joining: one hour.
         assert_eq!(expires_couvrant(None, cree), EXPIRATION_MS);
         assert_eq!(expires_couvrant(Some(cree), cree), EXPIRATION_MS);
-        // 24 h plus tard, quelle que soit la veille entre-temps : de la
-        // jonction jusqu'à une heure après maintenant.
+        // 24 h later, whatever the sleep in between: from joining to one hour
+        // from now.
         let maintenant = cree + 24 * h;
         let expires = expires_couvrant(Some(cree), maintenant);
         assert_eq!(expires, 25 * h);
         assert_eq!(validite_restante(Some(cree), expires, maintenant), h);
-        // L'ancienne durée (15 h au bout de 24 h) était périmée depuis 9 h.
+        // 15 h after 24 h had been over for 9 h.
         assert_eq!(validite_restante(Some(cree), 15 * h, maintenant), -9 * h);
     }
 
@@ -610,9 +598,9 @@ mod tests {
                 "sion_muted": true, "sion_deafened": false, "sion_platform": PLATEFORME, "created_ts": T,
             })
         );
-        // À la jonction, pas de `created_ts` : c'est la date de l'événement.
+        // When joining there is no `created_ts`: the date of the event counts.
         assert!(annonce("@a:hs", "DEV", None).get("created_ts").is_none());
-        // Sans départ différé, le marqueur est ABSENT (pas `false`).
+        // Without a delayed departure, the marker is ABSENT (not `false`).
         assert!(annonce("@a:hs", "DEV", None)
             .get(crate::differe::CHAMP_DEPART_DIFFERE)
             .is_none());
@@ -632,10 +620,10 @@ mod tests {
         };
         let c = contenu_appartenance(&a);
         assert_eq!(c.get(crate::differe::CHAMP_DEPART_DIFFERE), Some(&json!(true)));
-        // La déclaration reste valable malgré le champ en plus.
+        // The declaration stays valid despite the extra field.
         let ev = ev("@a:hs", c.clone(), T);
         assert_eq!(appartenances(&[ev], |_| true, T).len(), 1);
-        // Et le marqueur suit la machine : plus de différé, plus de champ.
+        // And the marker follows the state machine: no delayed event, no field.
         a.depart_differe = false;
         assert!(contenu_appartenance(&a)
             .get(crate::differe::CHAMP_DEPART_DIFFERE)
@@ -647,15 +635,15 @@ mod tests {
         let evs = vec![
             ev("@b:hs", annonce("@b:hs", "B", None), T - 1000),
             ev("@a:hs", annonce("@a:hs", "A", Some(T - 5000)), T - 100),
-            // Départ : contenu vide.
+            // Departure: empty content.
             ev("@c:hs", json!({}), T),
-            // Ancien format (`memberships`) : ignoré, comme le SDK.
+            // Old format (`memberships`): ignored, as in the SDK.
             ev("@d:hs", json!({ "memberships": [{ "application": "m.call" }] }), T),
-            // Expiré : 1 h après sa jonction.
+            // Expired: 1 h after joining.
             ev("@e:hs", annonce("@e:hs", "E", None), T - EXPIRATION_MS - 1),
-            // Autre appel que celui du salon.
+            // Another call than that of the room.
             ev("@f:hs", { let mut c = annonce("@f:hs", "F", None); c["call_id"] = json!("autre"); c }, T),
-            // Plus membre du salon.
+            // No longer a member of the room.
             ev("@g:hs", annonce("@g:hs", "G", None), T),
         ];
         let liste = appartenances(&evs, |u| u != "@g:hs", T);
@@ -697,7 +685,7 @@ mod tests {
         let mut sans_appareil = c.clone();
         sans_appareil["member"] = json!({});
         assert_eq!(lire_cle("@a:hs", &sans_appareil, "!s:hs"), None);
-        // Base64 sans remplissage (autres clients) accepté.
+        // Base64 without padding (other clients) accepted.
         let mut nu = c;
         nu["keys"]["key"] = json!(base64::engine::general_purpose::STANDARD_NO_PAD.encode([7u8; 16]));
         assert_eq!(lire_cle("@a:hs", &nu, "!s:hs").unwrap().cle, vec![7; 16]);
@@ -718,12 +706,13 @@ mod tests {
         let moi = membre("@moi:hs", "M", T);
         let b = membre("@b:hs", "B", T + 1);
 
-        // Seul : la première clé, utilisée aussitôt, personne à qui l'envoyer.
+        // Alone: the first key, used at once, nobody to send it to.
         let (premiere, envoi) = g.planifier(std::slice::from_ref(&moi), T, &mut alea);
         assert_eq!(premiere, Some(CleMedia { identite: "@moi:hs:M".into(), index: 0, cle: vec![1; 16] }));
         assert_eq!(envoi, None);
 
-        // Un arrivant, clé récente : la même clé, à lui seul, sans rotation.
+        // A newcomer, recent key: the same key, for them only, without
+        // rotation.
         let (premiere, envoi) = g.planifier(&[moi.clone(), b.clone()], T + 2000, &mut alea);
         assert_eq!(premiere, None);
         let envoi = envoi.unwrap();
@@ -732,17 +721,17 @@ mod tests {
         g.distribuee(&envoi);
         assert_eq!(g.planifier(&[moi.clone(), b.clone()], T + 3000, &mut alea).1, None);
 
-        // Un second arrivant après la période de grâce : clé neuve pour tous.
+        // A second newcomer after the grace period: new key for everyone.
         let c = membre("@c:hs", "C", T + 20_000);
         let envoi = g.planifier(&[moi.clone(), b.clone(), c.clone()], T + 20_000, &mut alea).1.unwrap();
         assert_eq!((envoi.index, envoi.cle.clone(), envoi.nouvelle, envoi.cibles.len()), (1, vec![2; 16], true, 2));
         g.distribuee(&envoi);
 
-        // Départ de B : rotation, envoyée aux restants seulement.
+        // B leaves: rotation, sent only to those who remain.
         let envoi = g.planifier(&[moi.clone(), c.clone()], T + 21_000, &mut alea).1.unwrap();
         assert_eq!((envoi.index, envoi.nouvelle), (2, true));
         assert_eq!(envoi.cibles.iter().map(|d| d.utilisateur.as_str()).collect::<Vec<_>>(), vec!["@c:hs"]);
-        // Utilisée après le délai : notée comme les autres.
+        // Used after the delay: recorded like the others.
         assert_eq!(g.utiliser(envoi.index, &envoi.cle).identite, "@moi:hs:M");
     }
 
@@ -755,7 +744,7 @@ mod tests {
         g.distribuee(&d);
         let d = g.planifier(&[], T + 1000, &mut alea).1.unwrap();
         assert!(d.cibles.is_empty() && d.nouvelle && d.index == 1);
-        // Un arrivant aussitôt après reçoit CETTE clé, celle qu'on utilise.
+        // A newcomer right after receives THIS key, the one in use.
         let c = membre("@c:hs", "C", T + 2000);
         let d2 = g.planifier(std::slice::from_ref(&c), T + 2000, &mut alea).1.unwrap();
         assert_eq!((d2.index, d2.cle, d2.nouvelle), (1, d.cle, false));
@@ -768,8 +757,8 @@ mod tests {
         let b = membre("@b:hs", "B", T);
         let d = g.planifier(std::slice::from_ref(&b), T, &mut alea).1.unwrap();
         g.distribuee(&d);
-        // Même appareil, autre date de jonction (déconnexion-reconnexion) :
-        // traité en arrivant, clé récente donc renvoyée telle quelle.
+        // Same device, other joining date (left and came back): treated as a
+        // newcomer, recent key therefore sent again as is.
         let d = g.planifier(&[membre("@b:hs", "B", T + 500)], T + 600, &mut alea).1.unwrap();
         assert_eq!((d.index, d.nouvelle, d.cibles[0].cree), (0, false, T + 500));
     }
@@ -789,12 +778,12 @@ mod tests {
     fn cles_recues_attribuees_a_l_identite_du_participant() {
         let mut g = GestionCles::nouveau("@moi:hs", "M");
         let recue = CleRecue { utilisateur: "@b:hs".into(), appareil: "B".into(), index: 4, cle: vec![9; 16] };
-        // Avant son appartenance : mise de côté.
+        // Before its membership: put aside.
         assert_eq!(g.recevoir(recue.clone(), T, &[]), None);
         let membres = [membre("@b:hs", "B", T)];
         assert_eq!(g.liberer(&membres), vec![CleMedia { identite: "@b:hs:B".into(), index: 4, cle: vec![9; 16] }]);
         assert!(g.liberer(&membres).is_empty());
-        // Réception plus ancienne que la dernière pour cet index : ignorée.
+        // Older reception than the last one for this index: ignored.
         assert_eq!(g.recevoir(recue.clone(), T - 1, &membres), None);
         assert!(g.recevoir(recue, T + 1, &membres).is_some());
     }
@@ -809,10 +798,10 @@ mod tests {
         }
         let toutes = g.toutes();
         assert_eq!(toutes.len(), TAILLE_ANNEAU);
-        // Les plus anciennes reçues (index élevés) ont été évincées ; les
-        // autres dans l'ordre où elles sont arrivées.
+        // The oldest received (high indexes) were evicted; the others in the
+        // order they arrived.
         assert_eq!(toutes.iter().map(|c| c.index).collect::<Vec<_>>(), (0..16).rev().collect::<Vec<_>>());
-        // Une clé renvoyée à l'identique passe en dernier.
+        // A key sent again unchanged goes last.
         let c = CleRecue { utilisateur: "@b:hs".into(), appareil: "B".into(), index: 9, cle: vec![9; 16] };
         g.recevoir(c, T + 100, &membres);
         assert_eq!(g.toutes().last().map(|c| c.index), Some(9));
@@ -824,7 +813,7 @@ mod tests {
         g.utiliser(0, &[1; 16]);
         g.utiliser(1, &[2; 16]);
         assert_eq!(g.toutes(), vec![CleMedia { identite: "@moi:hs:M".into(), index: 1, cle: vec![2; 16] }]);
-        // L'index boucle : 0 vient APRÈS 255, c'est lui qui est en usage.
+        // The index wraps: 0 comes AFTER 255 and is the one in use.
         g.utiliser(255, &[3; 16]);
         g.utiliser(0, &[4; 16]);
         assert_eq!(g.toutes(), vec![CleMedia { identite: "@moi:hs:M".into(), index: 0, cle: vec![4; 16] }]);

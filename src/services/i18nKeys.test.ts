@@ -3,15 +3,14 @@ import fr from "../../public/locales/fr/translation.json";
 import en from "../../public/locales/en/translation.json";
 
 /**
- * Garde i18n : toute clé utilisée dans le code (`t("ns.clé")`) doit exister
- * dans fr **et** en. Les clés plurielles (`{ count }`) sont résolues via
- * `clé_one`/`clé_other` (i18next v4) — on accepte donc soit la clé exacte,
- * soit la paire de suffixes. Les clés construites dynamiquement (gabarits)
- * ne sont pas détectables ici : ce test couvre les littéraux, qui sont
- * l'immense majorité.
+ * i18n guard: every key used in the code (`t("ns.key")`) must exist in fr
+ * **and** en. The plural keys (`{ count }`) resolve through
+ * `key_one`/`key_other` (i18next v4), so either the exact key or the pair of
+ * suffixes is accepted. Keys built dynamically (templates) cannot be detected
+ * here: this test covers the literals, by far the most common.
  *
- * Les sources sont ramassées par `import.meta.glob` (Vite) : pas de fs, le
- * test reste identique en local et en CI.
+ * The sources are collected by `import.meta.glob` (Vite): no fs, the test is
+ * the same locally and in CI.
  */
 
 const SOURCES = import.meta.glob(["../**/*.ts", "../**/*.tsx"], {

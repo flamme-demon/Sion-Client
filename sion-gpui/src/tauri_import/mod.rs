@@ -1,18 +1,18 @@
-//! Reprise du profil du client Tauri (`com.sion.client`) dans GPUI.
+//! Imports the profile of the Tauri client (`com.sion.client`) into GPUI.
 //!
-//! Décision produit : on reprend tout ce qui peut l'être, mais la session
-//! Matrix est **déplacée**, jamais copiée — deux clients sur le même appareil
-//! avec deux bases de chiffrement divergentes cassent l'E2EE.
+//! Product decision: everything that can be is taken over, but the Matrix
+//! session is **moved**, never copied, since two clients on the same device
+//! with two diverging encryption databases break the E2EE.
 //!
-//! Ce module ne touche jamais le profil réel pendant les tests : tous les
-//! chemins passent par [`TauriProfile`], et les appelants de test fournissent
-//! des dossiers temporaires et un coffre en mémoire.
+//! This module never touches the real profile during the tests: all the paths
+//! go through [`TauriProfile`], and the test callers provide temporary folders
+//! and an in-memory vault.
 //!
-//! Secrets : seuls `sion_auth_credentials*` et le fichier `session.json` situé
-//! à la racine du profil Tauri en contiennent. Ils ne sont jamais lus, jamais
-//! journalisés, jamais recopiés. La session du moteur Rust est reprise par son
-//! propre fichier (sans jetons) et le secret du trousseau est déplacé
-//! directement d'une entrée `keyring` vers l'autre, sans passer par un journal.
+//! Secrets: only `sion_auth_credentials*` and the `session.json` file at the
+//! root of the Tauri profile contain some. They are never read, never logged,
+//! never copied. The session of the Rust engine is taken over through its own
+//! file (without tokens) and the keyring secret is moved directly from one
+//! `keyring` entry to the other, without going through a log.
 
 pub mod files;
 pub mod local_storage;
@@ -28,25 +28,25 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::Preferences;
 
-/// Nom du marqueur qui empêche de rejouer automatiquement la reprise.
+/// Name of the marker that prevents importing automatically twice.
 pub const MARQUEUR: &str = "tauri-import.json";
-/// Entrée du trousseau du moteur Rust de Tauri (`src-tauri/src/matrix_pont.rs`).
+/// Keyring entry of the Rust engine of Tauri (`src-tauri/src/matrix_pont.rs`).
 const SERVICE_TAURI: &str = "com.sion.client";
 const COMPTE_TAURI: &str = "session-matrix-rust";
 
-/// Emplacements du profil Tauri à reprendre.
+/// Locations of the Tauri profile to import.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TauriProfile {
-    /// `$XDG_DATA_HOME/com.sion.client` (Linux) ou `%APPDATA%\com.sion.client`.
+    /// `$XDG_DATA_HOME/com.sion.client` (Linux) or `%APPDATA%\com.sion.client`.
     pub data_dir: PathBuf,
-    /// Dossier qui contient le localStorage de la WebView :
-    /// `<data>/localstorage` (WebKitGTK) ou
-    /// `%LOCALAPPDATA%\com.sion.client\EBWebView\Default\Local Storage\leveldb`.
+    /// Folder that holds the localStorage of the WebView: `<data>/localstorage`
+    /// (WebKitGTK) or `%LOCALAPPDATA%\com.sion.client\EBWebView\Default\Local
+    /// Storage\leveldb`.
     pub webview_dir: PathBuf,
 }
 
 impl TauriProfile {
-    /// Profil fictif des tests ; l'application passe par `locate`.
+    /// Fictitious profile of the tests; the application goes through `locate`.
     #[cfg(test)]
     pub fn new(data_dir: PathBuf, webview_dir: PathBuf) -> Self {
         Self {
@@ -55,10 +55,10 @@ impl TauriProfile {
         }
     }
 
-    /// Profil réel de l'utilisateur, ou `None` s'il n'existe pas.
+    /// Real profile of the user, or `None` when there is none.
     ///
-    /// `SION_TAURI_DATA_DIR` et `SION_TAURI_WEBVIEW_DIR` remplacent les deux
-    /// chemins (tests et copies uniquement).
+    /// `SION_TAURI_DATA_DIR` and `SION_TAURI_WEBVIEW_DIR` replace both paths
+    /// (tests and copies only).
     pub fn locate() -> Option<Self> {
         let data_dir = match std::env::var_os("SION_TAURI_DATA_DIR") {
             Some(path) => PathBuf::from(path),
@@ -82,8 +82,8 @@ impl TauriProfile {
         })
     }
 
-    /// Dossier de la session du moteur Rust (jamais le `session.json` racine
-    /// du moteur JS, qui contient les jetons).
+    /// Session folder of the Rust engine (never the root `session.json` of the
+    /// JS engine, which contains the tokens).
     pub fn matrix_dir(&self) -> PathBuf {
         self.data_dir.join("matrix-rust")
     }
@@ -114,30 +114,30 @@ fn webview_par_defaut(data_dir: &Path) -> PathBuf {
     }
 }
 
-/// Une entrée écartée, avec sa raison (jamais de valeur secrète).
+/// An entry left out, with its reason (never a secret value).
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Ignored {
     pub key: String,
     pub reason: String,
 }
 
-/// Compte rendu de reprise, écrit dans `tauri-import.json`.
+/// Import report, written to `tauri-import.json`.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct ImportReport {
     pub version: u32,
     pub date: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
-    /// Clé Tauri → champ GPUI correspondant.
+    /// Tauri key → matching GPUI field.
     pub imported: BTreeMap<String, String>,
     pub ignored: Vec<Ignored>,
     pub notes: Vec<String>,
     pub session_moved: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_renamed_to: Option<String>,
-    /// Nombre de fichiers copiés par catégorie.
+    /// Number of copied files per category.
     pub files: BTreeMap<String, usize>,
-    /// Bandeau récapitulatif à afficher une fois.
+    /// Summary banner to show once.
     pub banner: bool,
 }
 
@@ -159,7 +159,7 @@ impl ImportReport {
         });
     }
 
-    /// Message court du bandeau, dans la langue courante.
+    /// Short message of the banner, in the current language.
     pub fn banner_message(&self) -> String {
         let reglages = self.imported.len();
         let fichiers: usize = self.files.values().sum();
@@ -183,17 +183,17 @@ impl ImportReport {
     }
 }
 
-/// Résultat d'une reprise, prêt à être appliqué à l'interface.
+/// Result of an import, ready to be applied to the interface.
 pub struct ImportOutcome {
     pub preferences: Preferences,
     pub report: ImportReport,
 }
 
-/// Lit le secret de session du moteur Rust de Tauri.
+/// Reads the session secret of the Rust engine of Tauri.
 ///
-/// Le secret n'est ni affiché ni journalisé. `Ok(None)` signifie « entrée
-/// absente » ; `Err` signifie « trousseau indisponible » (verrouillé, service
-/// arrêté), ce qui ne doit pas faire croire à une absence.
+/// The secret is neither shown nor logged. `Ok(None)` means "missing entry";
+/// `Err` means "keyring unavailable" (locked, stopped service), which must not
+/// be taken for an absence.
 pub fn tauri_secret() -> Result<Option<String>, String> {
     let entry = keyring::Entry::new(SERVICE_TAURI, COMPTE_TAURI)
         .map_err(|error| error.to_string())?;
@@ -204,16 +204,16 @@ pub fn tauri_secret() -> Result<Option<String>, String> {
     }
 }
 
-/// Un profil GPUI vierge n'a ni préférences ni session.
+/// A new GPUI profile has neither preferences nor a session.
 pub fn profil_gpui_vierge(directory: &Path) -> bool {
     !directory.join("preferences.json").is_file()
         && !directory.join("matrix").join("session.json").is_file()
 }
 
-/// Reprise automatique au premier lancement.
+/// Automatic import at the first start.
 ///
-/// Ne fait rien si le profil n'est pas vierge, si un marqueur existe déjà ou
-/// si Sion (Tauri) tourne : le prochain lancement réessaiera.
+/// Does nothing when the profile is not new, when a marker already exists or
+/// when Sion (Tauri) is running: the next start will try again.
 pub fn premier_lancement(directory: &Path) -> Result<Option<ImportOutcome>> {
     if !profil_gpui_vierge(directory) || directory.join(MARQUEUR).is_file() {
         return Ok(None);
@@ -242,8 +242,8 @@ pub fn premier_lancement(directory: &Path) -> Result<Option<ImportOutcome>> {
     }))
 }
 
-/// Reprise manuelle depuis Réglages › Avancé : réglages et fichiers, plus la
-/// session seulement si GPUI n'en a pas encore.
+/// Manual import from the settings: settings and files, plus the session only
+/// when GPUI has none yet.
 pub async fn reprise_manuelle(
     directory: &Path,
     mut preferences: Preferences,
@@ -259,8 +259,8 @@ pub async fn reprise_manuelle(
     preferences.normalize();
     preferences.save(directory)?;
     let mut report = report;
-    // La reprise manuelle affiche son compte rendu dans les réglages : pas de
-    // bandeau supplémentaire au prochain lancement.
+    // The manual import shows its report in the settings: no extra banner at
+    // the next start.
     report.banner = false;
     ecrire_marqueur(directory, &report)?;
     Ok(ImportOutcome {
@@ -269,7 +269,7 @@ pub async fn reprise_manuelle(
     })
 }
 
-/// Séquence commune : localStorage → réglages → fichiers → session.
+/// Common sequence: localStorage → settings → files → session.
 async fn import(
     profile: &TauriProfile,
     directory: &Path,
@@ -288,11 +288,11 @@ async fn import(
     };
     settings::map_tauri(&storage, preferences, &mut report);
 
-    // Fichiers : fonds de panneaux, fonds caméra, position PiP. Les chemins
-    // repris sont réécrits vers les copies GPUI.
+    // Files: panel backgrounds, camera backgrounds, PiP position. The paths
+    // taken over are rewritten to the GPUI copies.
     files::copy_assets(profile, directory, preferences, &mut report)?;
 
-    // Session : seulement si GPUI n'en a pas et si Tauri en a une.
+    // Session: only when GPUI has none and Tauri has one.
     let gpui_session = directory.join("matrix").join("session.json");
     if !gpui_session.is_file()
         && profile.has_rust_session()
@@ -375,11 +375,11 @@ mod tests {
         assert!(directory.path().join(MARQUEUR).is_file());
     }
 
-    /// Sur la machine Windows de test : vérifie seulement la présence et la
-    /// longueur du secret Tauri réel. Jamais sa valeur. Un trousseau
-    /// inaccessible (Windows par SSH : ERROR_NO_SUCH_LOGON_SESSION) est
-    /// signalé, pas considéré comme un échec : la reprise lit d'abord le
-    /// fichier de session et n'a pas besoin du trousseau.
+    /// On the Windows test machine: only checks the presence and the length of
+    /// the real Tauri secret. Never its value. An unreachable keyring (Windows
+    /// through SSH: ERROR_NO_SUCH_LOGON_SESSION) is reported, not taken for a
+    /// failure: the import reads the session file first and does not need the
+    /// keyring.
     #[test]
     fn keyring_probe_reads_presence_and_length_only() {
         if std::env::var_os("SION_TEST_REAL_KEYRING").is_none() {
@@ -402,8 +402,8 @@ mod tests {
         }
     }
 
-    /// Chaîne C1+C2 sur une COPIE du profil réel : seuls les noms de clés et
-    /// les compteurs sont affichés, jamais une valeur.
+    /// Settings chain on a COPY of the real profile: only the key names and the
+    /// counters are printed, never a value.
     #[test]
     fn real_profile_copy_maps_settings() {
         let (Ok(data), Ok(webview)) = (
@@ -430,9 +430,9 @@ mod tests {
         assert!(!preferences.mute_shortcut.is_empty());
     }
 
-    /// C3 : la session Tauri réelle porte son secret dans `session.json` tant
-    /// que `keyring-core` n'a pas de backend. On ne lit que sa présence et sa
-    /// longueur, jamais sa valeur.
+    /// The real Tauri session carries its secret in `session.json` as long as
+    /// `keyring-core` has no backend. Only its presence and its length are
+    /// read, never its value.
     #[test]
     fn real_profile_copy_has_a_session_secret() {
         let (Ok(data), Ok(webview)) = (
@@ -458,7 +458,7 @@ mod tests {
         }
     }
 
-    /// C4 sur une COPIE du profil réel : fonds, fonds caméra et PiP.
+    /// On a COPY of the real profile: backgrounds, camera backgrounds and PiP.
     #[test]
     fn real_profile_copy_copies_assets() {
         let (Ok(data), Ok(webview)) = (

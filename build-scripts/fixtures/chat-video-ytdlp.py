@@ -46,7 +46,7 @@ def note(value):
         stream.write(json.dumps(value)+'\n')
 note(record)
 if '--version' in args:
-    # Premier lancement réel de yt-dlp : 1 à 2 s avant de répondre.
+    # Real first start of yt-dlp: 1 to 2 s before answering.
     time.sleep(float(config.get('version_delay', 0)))
     print('2026.11.10-test')
     sys.exit(0)
@@ -58,14 +58,14 @@ instagram = (parts.scheme == 'https'
 segments = [part for part in parts.path.split('/') if part]
 shortcode = segments[1] if len(segments) > 1 else 'SyntheticReel1'
 if instagram and browser is None:
-    # Première sonde anonyme : texte exact du refus d'audience observé.
-    # Aucun cookie ni profil réel n'intervient ici.
+    # First anonymous probe: exact text of the observed refusal by audience. No
+    # cookie or real profile is involved here.
     print(f"ERROR: [Instagram] {shortcode}: This content isn't available to everyone: "
           "It can't be seen by certain audiences.", file=sys.stderr)
     sys.exit(1)
 if instagram and 'denied' in url:
-    # Même avec navigateur, l'extracteur refuse : le client ne doit jamais
-    # afficher ce stderr ni la valeur sentinelle.
+    # Even with a browser, the extractor refuses: the client must never show
+    # this stderr nor the sentinel value.
     print(f"ERROR: [Instagram] {shortcode}: This content isn't available to everyone: "
           "It can't be seen by certain audiences. cookie=SION_COOKIE_SECRET_9f3a",
           file=sys.stderr)
@@ -73,8 +73,8 @@ if instagram and 'denied' in url:
 tiktok = (parts.scheme == 'https'
           and parts.hostname in {'tiktok.com', 'www.tiktok.com', 'vm.tiktok.com', 'vt.tiktok.com'})
 if tiktok and browser is None:
-    # Refus TikTok tel que le formule yt-dlp (`raise_login_required`), avec
-    # l'indice de cookies qu'il ajoute toujours.
+    # TikTok refusal as yt-dlp words it (`raise_login_required`), with the
+    # cookie hint it always adds.
     print(f"ERROR: [TikTok] {segments[-1] if segments else '0'}: This post may not be comfortable "
           "for some audiences. Log in for access. Use --cookies-from-browser or --cookies for the "
           "authentication. See  https://github.com/yt-dlp/yt-dlp/wiki/FAQ#how-do-i-pass-cookies-to-yt-dlp"
@@ -84,8 +84,9 @@ x_status = (parts.scheme == 'https'
             and parts.hostname in {'x.com', 'www.x.com', 'twitter.com', 'www.twitter.com'}
             and '/status/' in parts.path)
 if x_status and browser is None:
-    # Pierre tombale muette que X sert aux visiteurs sans compte pour un
-    # tweet sensible ou restreint : yt-dlp ne cite ni connexion ni cookies.
+    # Silent tombstone that X serves to visitors without an account for a
+    # sensitive or restricted post: yt-dlp mentions neither a sign-in nor
+    # cookies.
     print(f"ERROR: [twitter] {segments[-1] if segments else '0'}: No video could be found in this tweet",
           file=sys.stderr)
     sys.exit(1)
@@ -116,8 +117,8 @@ def formats():
     for index, entry in enumerate(entries):
         entry['url'] = f'https://media.sion.test/format-{index}'
     if 'oversize' in url:
-        # Tous les formats connus dépassent le plafond de 20 Mio du contrôle :
-        # l'import automatique doit rendre la main à la liste de qualités.
+        # All the known formats exceed the 20 MiB limit of the check: the
+        # automatic import must give control back to the list of qualities.
         for entry in entries:
             if entry.get('filesize'):
                 entry['filesize'] = 250_000_000

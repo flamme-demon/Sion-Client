@@ -12,15 +12,15 @@ index 238b96a..c5a8624 100644
          publication: &LocalTrackPublication,
          track: &LocalTrack,
      ) -> EngineResult<()> {
-+        // Sion: mémoriser le transceiver avant que set_transceiver(None) ne le
-+        // largue, pour pouvoir l'arrêter après remove_track.
++        // Sion: remember the transceiver before set_transceiver(None)
++        // drops it, to be able to stop it after remove_track.
 +        let transceiver = track.transceiver();
          let sender = track.transceiver().unwrap().sender();
          let remove_result = self.inner.rtc_engine.remove_track(sender);
  
-+        // Sion: remove_track ne détruit pas le transceiver ; sans stop(), le
-+        // VideoSendStream et son encodeur VAAPI survivent à chaque partage.
-+        // Une erreur (PC déjà fermée) ne doit pas faire échouer l'unpublish.
++        // Sion: remove_track does not destroy the transceiver; without stop(),
++        // the VideoSendStream and its VAAPI encoder outlive each share. An
++        // error (PC already closed) must not make the unpublish fail.
 +        if let Some(transceiver) = transceiver.as_ref() {
 +            let sid = publication.sid();
 +            match transceiver.stop() {

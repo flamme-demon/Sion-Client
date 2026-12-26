@@ -8,10 +8,8 @@ import type { ChatMessage } from "../../types/matrix";
 
 const serveur = vi.hoisted(() => ({ supprimer: vi.fn() }));
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
-vi.mock("../../i18n", () => ({ default: { t: (key: string) => key } }));
 vi.mock("../../services/adminCommandService", () => ({ findAdminRoom: () => null }));
 vi.mock("../../hooks/useIsMobile", () => ({ useIsMobile: () => false }));
-vi.mock("../../services/moteur", () => ({ moteurRust: () => true }));
 vi.mock("../../services/matrixCore", () => ({ marquerLu: vi.fn() }));
 vi.mock("../../services/matrixService", () => ({
   getUserPowerLevel: () => 0, getStatePowerLevel: () => 50, getRedactPowerLevel: () => 50, getMemberPowerLevel: () => 0,

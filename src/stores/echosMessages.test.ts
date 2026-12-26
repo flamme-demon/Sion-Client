@@ -30,7 +30,7 @@ it("l'accusé arrivé avant la synchro garde le message, puis le remplace par so
   expect(fusionnerEchos(confirme, [])).toEqual(confirme);
   const serveur = { ...recu(), transactionId: undefined };
   expect(fusionnerEchos(confirme, [serveur])).toEqual([serveur]);
-  // Une suppression ultérieure ne ressuscite pas l'écho.
+  // A later deletion does not bring the echo back to life.
   expect(fusionnerEchos([serveur], [])).toEqual([]);
 });
 

@@ -1,52 +1,48 @@
 #!/usr/bin/env python3
-"""Module Transcription des salons vocaux (parité Tauri), sur fixtures.
+"""Transcription module of the voice rooms, on fixtures.
 
-Scénarios `parity-transcript*`, sans micro, réseau ni session Matrix :
+`parity-transcript*` scenarios, without a microphone, network or Matrix session:
 
-- `parity-transcript` (FR, colonne 280 px) : deux salons de session v2 liés au
-  vocal (live et hier), un troisième lié à un AUTRE vocal (jamais listé), une
-  session v1 et des segments sans session (legacy lecture seule). Onglets
-  Direct/Historique, menu ⋯ peint à la racine, bascule micro simulée à la
-  frontière du dispatch, historique trié (actif d'abord), détail isolé par
-  salon de session, Copier/Résumer ciblant le corpus affiché, puis sortie du
-  vocal (le menu ne peut plus agir).
-- `parity-transcript-en` : mêmes parcours en anglais.
-- `parity-transcript-band` : bande de 100 px ; le menu ⋯ doit sortir de la
-  bande, l'historique passe en rangée horizontale.
-- `parity-transcript-armed` : en attente d'un 2e participant (Annuler), choix
-  manuel du modèle visible, aucune action avant le clic.
-- `parity-transcript-retry` : échec de chargement de l'historique via une
-  réponse fabriquée sur `Event::TranscriptHistory`, erreur locale et bouton
-  Réessayer réel, ancienne réponse rejetée puis succès du nouvel id.
-- `live` (même fixture que `parity-transcript`) : segment Matrix synthétique
-  livré par le même `Event::Sion` que le vrai flux, affiché une seule fois
-  (id rejoué dédoublonné) et sans laisser entrer une autre session.
-- `summary` (même fixture que `parity-transcript`) : clic réel « Résumer »,
-  requête unique corrélée au corpus affiché, progression, résultat Markdown
-  long, lecteur large et défilant (hauteur allouée, copie complète),
-  réouverture sans requête, échec/réessai sur une autre session, retour
-  tardif ignoré, publication `com.sion.transcript.summary` dans le salon de
-  session (jamais `m.room.message`), résumé publié partiel ouvert sans
-  régénération avec badge + auteur, puis export Markdown qui joint le résumé.
-- `export` (même fixture) : clic réel « Exporter .md » avec
-  `SION_GPUI_TEST_EXPORT_PATH`, fichier écrit par le runtime backend, titre,
-  section Transcription réduite aux lignes de la session affichée (puis du
-  groupe sans session), aucun segment d'une autre session, aucun résumé sans
-  calcul préalable.
-- `delete-mine`, `delete-all`, `delete-member`, `delete-rate`,
-  `delete-tombstone` : « Retirer ma participation » et « Supprimer la
-  session » avec confirmation réelle, traces de redaction (`preview-transcript-delete.jsonl`),
-  tombstone d'abord en mode complet, kicks puis leave, 429 simulé sur un id
-  réessayé sans doublon, tombstone reçu qui arrête l'ASR et retire la session
-  de l'historique. Aucun serveur, aucun micro.
+- `parity-transcript` (FR, 280 px column): two v2 session rooms linked to the voice room (live
+  and yesterday), a third linked to ANOTHER voice room (never listed), a v1 session and
+  segments without a session (legacy, read only). Live/History tabs, ⋯ menu painted at the
+  root, microphone toggle simulated at the border of the dispatch, sorted history (active
+  first), detail isolated by session room, Copy/Summarise targeting the displayed corpus, then
+  leaving the voice room (the menu can no longer act).
+- `parity-transcript-en`: same paths in English.
+- `parity-transcript-band`: 100 px band; the ⋯ menu must leave the band, the history becomes a
+  horizontal row.
+- `parity-transcript-armed`: waiting for a second participant (Cancel), manual choice of the
+  model visible, no action before the click.
+- `parity-transcript-retry`: the history fails to load through an answer made on
+  `Event::TranscriptHistory`, local error and real Try again button, old answer rejected then
+  success of the new id.
+- `live` (same fixture as `parity-transcript`): synthetic Matrix segment delivered through the
+  same `Event::Sion` as the real flow, shown only once (replayed id deduplicated) and without
+  letting another session in.
+- `summary` (same fixture as `parity-transcript`): real "Summarise" click, single request
+  matched to the displayed corpus, progress, long Markdown result, wide scrolling reader
+  (allocated height, whole copy), opening again without a request, failure/new attempt on
+  another session, late answer ignored, publication of `com.sion.transcript.summary` in the
+  session room (never `m.room.message`), partial published summary opened without a new
+  generation with badge + author, then Markdown export that attaches the summary.
+- `export` (same fixture): real "Export .md" click with `SION_GPUI_TEST_EXPORT_PATH`, file
+  written by the backend runtime, title, Transcription section reduced to the lines of the
+  displayed session (then of the group without a session), no segment of another session, no
+  summary without a prior computation.
+- `delete-mine`, `delete-all`, `delete-member`, `delete-rate`, `delete-tombstone`: "Remove my
+  participation" and "Delete the session" with a real confirmation, redaction traces
+  (`preview-transcript-delete.jsonl`), tombstone first in complete mode, kicks then leave, 429
+  simulated on an id tried again without a duplicate, received tombstone that stops the ASR
+  and removes the session from the history. No server, no microphone.
 
-Le menu ⋯ actif porte deux entrées distinctes : « Arrêter mon micro » (local)
-et « Terminer pour tous » (tracé dans `preview-transcript-end.jsonl` avec le
-salon et l'id exacts ; aucune session Matrix réelle n'est terminée).
+The active ⋯ menu carries two distinct entries: "Stop my microphone" (local) and "End for
+everyone" (traced in `preview-transcript-end.jsonl` with the exact room and id; no real Matrix
+session is ended).
 
-Les actions micro sont tracées dans `preview-transcript-action.jsonl` ; aucune
-commande vocale réelle n'est envoyée. Les réponses d'historique sont injectées
-par `preview-transcript-command.json` (aucun serveur, aucun micro).
+The microphone actions are traced in `preview-transcript-action.jsonl`; no real voice command
+is sent. The history answers are injected through `preview-transcript-command.json` (no
+server, no microphone).
 """
 import importlib.util
 import json
@@ -68,15 +64,15 @@ OTHER_CHAT = "!preview-0:sion.test"
 LIVE = "session-live"
 YESTERDAY = "session-yesterday"
 OLD = "session-old"
-# Clé de vue d'une ligne d'historique : salon de session pour une réunion v2,
-# `legacy:<id>` pour une session v1, vide pour les lignes sans session.
+# View key of a history line: session room for a v2 meeting, `legacy:<id>` for a
+# v1 session, empty for the lines without a session.
 VIEW_KEYS = {
     LIVE: "!preview-session:sion.test",
     YESTERDAY: "!preview-session-yesterday:sion.test",
     OLD: "legacy:session-old",
 }
-# Le Direct ne contient que la session courante : les trois lignes sans
-# session n'y entrent plus, elles restent dans leur groupe d'Historique.
+# Live only holds the current session: the three lines without a session no
+# longer enter it, they stay in their group of the History.
 LIVE_CORPUS = ["$live-1", "$live-2", "$live-3"]
 LEGACY_CORPUS = ["$legacy-1", "$legacy-2", "$legacy-3"]
 OLD_CORPUS = ["$old-1", "$old-2"]
@@ -117,11 +113,12 @@ def assert_inside(inner, outer, label):
 
 
 def assert_fills_content(f, control, label):
-    """Le contrôle principal occupe sa colonne (primaryBtn width:100% côté Tauri).
+    """The main control takes its column.
 
-    `transcript-content` est la colonne flex qui porte tous les contrôles de
-    l'état : comparer le rectangle du bouton au sien couvre la colonne étroite
-    comme la bande, sans dépendre des paddings de `transcript-state`.
+    `transcript-content` is the flex column that carries all the controls of the
+    state: comparing the rectangle of the button with its own covers both the
+    narrow column and the band, without depending on the paddings of
+    `transcript-state`.
     """
     content = f.bounds("transcript-content")
     bounds = f.bounds(control)
@@ -138,19 +135,19 @@ def assert_fills_content(f, control, label):
 
 
 def export_path(f):
-    """Fichier imposé par `SION_GPUI_TEST_EXPORT_PATH` à ce cas."""
+    """File imposed on this case by `SION_GPUI_TEST_EXPORT_PATH`."""
     path = os.environ.get("SION_GPUI_TEST_EXPORT_PATH")
     assert path, "SION_GPUI_TEST_EXPORT_PATH absent du cas d'export"
     return Path(path)
 
 
 def export_click(f, label):
-    """Clic réel « Exporter .md » puis lecture du fichier écrit par l'app."""
+    """Real "Export .md" click, then reading of the file written by the app."""
     path = export_path(f)
     path.unlink(missing_ok=True)
     f.click("transcript-export")
-    # Le dialogue et l'écriture tournent sur le runtime Tokio du backend :
-    # le fichier arrive après l'aller-retour du canal, pas dans la frame.
+    # The dialog and the writing run on the Tokio runtime of the backend: the
+    # file arrives after the round trip of the channel, not within the frame.
     f.wait(lambda: path.is_file(), f"Export {label} non écrit à l'emplacement imposé")
     text = path.read_text()
     assert text, f"Export {label} vide"
@@ -158,8 +155,8 @@ def export_click(f, label):
 
 
 def shot(f, name):
-    # Sous Lavapipe, une trame peut dépasser les 0,2 s de `capture` ; on laisse
-    # la peinture se poser pour que la capture décrive l'état lu.
+    # Under Lavapipe, a frame may exceed the 0.2 s of `capture`; let the paint
+    # settle so that the capture describes the state read.
     time.sleep(.55)
     return f.capture(name)
 
@@ -237,8 +234,9 @@ def wait_delete_done(f):
 
 
 def exercise_delete_mine(window, process, log, destination):
-    """« Retirer ma participation » : clic réel, confirmation, seuls MES ids
-    sont redactés, puis leave/forget ; l'ASR local s'arrête."""
+    """"Remove my participation": real click, confirmation, only the user's OWN ids
+    are redacted, then leave/forget; the local ASR stops.
+    """
     scenario = "parity-transcript-delete"
     f = feedback.Fixture(window, process, log, destination)
     f.wait(lambda: "transcript-tab-live" in f.load("preview-layout.json"), "Module Transcription absent")
@@ -266,8 +264,9 @@ def exercise_delete_mine(window, process, log, destination):
 
 
 def exercise_delete_all(window, process, log, destination):
-    """« Supprimer la session » (starter) : tombstone d'abord, tout le
-    contenu, kick des restants, puis leave."""
+    """"Delete the session" (starter): tombstone first, all the content, kick of
+    those who remain, then leave.
+    """
     scenario = "parity-transcript-delete-all"
     f = feedback.Fixture(window, process, log, destination)
     f.wait(lambda: "transcript-tab-live" in f.load("preview-layout.json"), "Module Transcription absent")
@@ -293,7 +292,7 @@ def exercise_delete_all(window, process, log, destination):
 
 
 def exercise_delete_member(window, process, log, destination):
-    """Un membre non starter ne voit jamais « Supprimer la session »."""
+    """A member who did not start the session never sees "Delete the session"."""
     scenario = "parity-transcript-delete-member"
     f = feedback.Fixture(window, process, log, destination)
     f.wait(lambda: "transcript-tab-live" in f.load("preview-layout.json"), "Module Transcription absent")
@@ -308,7 +307,7 @@ def exercise_delete_member(window, process, log, destination):
 
 
 def exercise_delete_rate(window, process, log, destination):
-    """429 simulé sur un id : attente, puis même id réussi sans doublon."""
+    """429 simulated on an id: wait, then the same id succeeds without a duplicate."""
     scenario = "parity-transcript-delete-rate"
     f = feedback.Fixture(window, process, log, destination)
     f.wait(lambda: "transcript-tab-live" in f.load("preview-layout.json"), "Module Transcription absent")
@@ -331,7 +330,7 @@ def exercise_delete_rate(window, process, log, destination):
 
 
 def exercise_delete_tombstone(window, process, log, destination):
-    """Tombstone reçu : ASR arrêté et session retirée de l'historique."""
+    """Received tombstone: ASR stopped and session removed from the history."""
     scenario = "parity-transcript-delete-tombstone"
     f = feedback.Fixture(window, process, log, destination)
     f.wait(lambda: "transcript-tab-live" in f.load("preview-layout.json"), "Module Transcription absent")
@@ -371,7 +370,8 @@ def exercise_narrow(window, process, log, destination, language="fr"):
     )
     assert initial["legacy_count"] == 3, initial
     assert initial["model_ready"] is True, initial["model_ready"]
-    # Le chat actif est « Général » : le ruban du vocal ne doit pas y fuiter.
+    # The active chat is "Général": the ribbon of the voice room must not leak
+    # into it.
     assert initial["banner"] is None, initial["banner"]
     assert "transcript-invite-banner" not in f.load("preview-layout.json"), (
         "Ruban de transcription hors du chat du vocal"
@@ -381,8 +381,8 @@ def exercise_narrow(window, process, log, destination, language="fr"):
         assert preferences["language"] == "en", preferences
 
     panel = f.bounds("transcription")
-    # La disposition GPUI borne la colonne à 300 px (le Tauri en vise 280) :
-    # le module est éprouvé à son minimum réel, carte peinte ≈ 298 px.
+    # The GPUI layout limits the column to 300 px: the module is tested at its
+    # real minimum, painted card ≈ 298 px.
     assert 295 <= panel[2] <= 302, f"Colonne non étroite : {panel}"
     live_tab, history_tab, tabs = (
         f.bounds("transcript-tab-live"),
@@ -400,7 +400,7 @@ def exercise_narrow(window, process, log, destination, language="fr"):
     assert_inside(active, panel, "État de session")
     assert_inside(voice, panel, "Interrupteur Ma voix")
     assert_inside(end_button, panel, "Bouton Terminer")
-    # Une seule rangée : l'interrupteur prend la largeur, Terminer reste à droite.
+    # A single row: the switch takes the width, End stays on the right.
     assert abs(voice[1] - end_button[1]) <= 2, f"Ma voix et Terminer sur deux lignes : {voice} / {end_button}"
     assert voice[0] + voice[2] <= end_button[0], f"Terminer chevauche Ma voix : {voice} / {end_button}"
     assert voice[2] > end_button[2], f"Interrupteur écrasé : {voice} / {end_button}"
@@ -413,7 +413,7 @@ def exercise_narrow(window, process, log, destination, language="fr"):
     shot(f, f"transcript-live-{language}")
     assert actions(f) == [], "Une action a été tracée avant tout clic"
 
-    # Interrupteur Ma voix : une intention explicite par clic.
+    # My voice switch: one explicit intent per click.
     f.click("transcript-voice")
     f.wait(lambda: len(actions(f)) == 1, "Clic « Ma voix » non tracé")
     trace = actions(f)[0]
@@ -422,7 +422,7 @@ def exercise_narrow(window, process, log, destination, language="fr"):
     assert state(f)["mic_action"] == "stop"
     shot(f, f"transcript-mic-armed-{language}")
 
-    # Terminer ouvre une confirmation en place, sans rien envoyer.
+    # End opens a confirmation in place, without sending anything.
     end_trace = f.profile / "preview-transcript-end.jsonl"
     end_trace.unlink(missing_ok=True)
     f.click("transcript-end")
@@ -440,7 +440,7 @@ def exercise_narrow(window, process, log, destination, language="fr"):
     assert not end_trace.exists(), "Terminer a envoyé la fin sans confirmation"
     shot(f, f"transcript-end-confirm-{language}")
 
-    # Échap puis Annuler referment la confirmation sans agir.
+    # Escape then Cancel close the confirmation without acting.
     before = len(actions(f))
     f.key("Escape")
     f.wait(lambda: not state(f)["end_confirm"], "Échap ne referme pas la confirmation")
@@ -452,7 +452,7 @@ def exercise_narrow(window, process, log, destination, language="fr"):
     f.wait(lambda: not state(f)["end_confirm"], "Annuler ne referme pas la confirmation")
     assert len(actions(f)) == before and not end_trace.exists(), "Annuler a agi"
 
-    # Ma voix repasse à « non transcrite » sans terminer la session.
+    # My voice goes back to "not transcribed" without ending the session.
     f.click("transcript-voice")
     f.wait(lambda: len(actions(f)) == 2, "Second clic « Ma voix » non tracé")
     trace = actions(f)[1]
@@ -460,8 +460,8 @@ def exercise_narrow(window, process, log, destination, language="fr"):
     wait_state(f, lambda s: s["armed"] is False, "État arrêté non appliqué")
     assert state(f)["session"]["ended"] is None, "Couper ma voix a terminé la session"
 
-    # Terminer pour tous confirmé : exactement le salon et l'id actifs, sans
-    # toucher à la voix locale.
+    # End for everyone confirmed: exactly the active room and id, without
+    # touching the local voice.
     before_mic = len(actions(f))
     f.click("transcript-end")
     f.wait(lambda: state(f)["end_confirm"], "Confirmation non rouverte pour terminer")
@@ -495,8 +495,8 @@ def exercise_narrow(window, process, log, destination, language="fr"):
     f.wait(lambda: "copy-transcription" in f.load("preview-layout.json"), "Copier non peint")
     assert f.bounds("copy-transcription"), "Copier absent du détail"
     back_to_list(f)
-    # Réouverture du groupe « Anciennes transcriptions » : trois lignes sans
-    # session, aucun segment de la réunion en cours.
+    # The "Older transcriptions" group opens again: three lines without a
+    # session, no segment of the running meeting.
     f.click("transcript-session-legacy")
     wait_state(
         f,
@@ -510,7 +510,7 @@ def exercise_narrow(window, process, log, destination, language="fr"):
     assert state(f)["corpus"] == OLD_CORPUS, "Le détail ancien fuit"
     shot(f, f"transcript-detail-{language}")
 
-    # Copier et Résumer ciblent exactement les lignes affichées.
+    # Copy and Summarise target exactly the displayed lines.
     f.click("copy-transcription")
     f.wait(lambda: "text" in f.load("preview-transcript-copy.json"), "Copie non tracée")
     assert f.load("preview-transcript-copy.json")["text"] == OLD_TEXT, f.load("preview-transcript-copy.json")
@@ -518,7 +518,7 @@ def exercise_narrow(window, process, log, destination, language="fr"):
     f.wait(lambda: "transcript" in f.load("preview-transcript-summary.json"), "Résumé non tracé")
     summary = f.load("preview-transcript-summary.json")
     assert summary["session"] == OLD and summary["transcript"] == OLD_TEXT, summary
-    # Carte ancrée, pas une page modale : aucun voile générique ne s'ouvre.
+    # Anchored card, not a modal page: no generic veil opens.
     f.wait(lambda: "transcript-summary-card" in f.load("preview-layout.json"), "Carte Résumé absente")
     assert f.status()["blocking_overlay"] is False, "Le résumé bloque la fenêtre comme une modale"
     assert "dialog" not in f.load("preview-layout.json"), "Une modale générique a remplacé la carte Résumé"
@@ -530,8 +530,8 @@ def exercise_narrow(window, process, log, destination, language="fr"):
     f.click("transcript-tab-live")
     wait_state(f, lambda s: s["tab"] == "live" and s["corpus"] == LIVE_CORPUS, "Retour au Direct absent")
 
-    # Le vocal se termine sous une confirmation ouverte : elle se referme et
-    # aucune action supplémentaire n'est tracée (elle ne vise plus ce salon).
+    # The voice room ends under an open confirmation: it closes and no extra
+    # action is traced (it no longer targets this room).
     f.click("transcript-end")
     f.wait(lambda: state(f)["end_confirm"], "Confirmation non ouverte avant la sortie du vocal")
     before = len(actions(f))
@@ -590,7 +590,7 @@ def exercise_band(window, process, log, destination):
 
 
 def exercise_band_start(window, process, log, destination):
-    """Bande de 100 px, session terminée : Démarrer occupe la colonne d'outils."""
+    """100 px band, session ended: Start takes the tool column."""
     f = feedback.Fixture(window, process, log, destination)
     f.wait(lambda: "transcript-voice" in f.load("preview-layout.json"), "Bande Transcription absente")
     (f.profile / "preview-voice-command.json").write_text(
@@ -667,7 +667,7 @@ def exercise_invite(window, process, log, destination):
     assert "transcript-invite-join" in f.load("preview-layout.json"), "Bouton Rejoindre absent"
     shot(f, "transcript-invite-pending")
 
-    # Le même ruban ne doit pas apparaître dans un autre chat.
+    # The same ribbon must not appear in another chat.
     command = f.profile / "preview-voice-command.json"
     command.write_text(json.dumps({"action": "chat", "room": OTHER_CHAT}))
     f.wait(lambda: state(f)["banner"] is None, "Ruban encore actif hors du salon vocal")
@@ -680,7 +680,7 @@ def exercise_invite(window, process, log, destination):
         "Ruban non revenu dans le salon vocal",
     )
 
-    # Fermeture locale : masqué tant que l'invitation ne change pas.
+    # Closed locally: hidden as long as the invitation does not change.
     f.click("transcript-invite-dismiss")
     f.wait(
         lambda: state(f)["banner"]["dismissed"]
@@ -689,7 +689,7 @@ def exercise_invite(window, process, log, destination):
     )
     assert actions(f) == [], "La fermeture du ruban a touché au micro"
 
-    # Une nouvelle invitation (deux noms résolus) rouvre le ruban.
+    # A new invitation (two resolved names) opens the ribbon again.
     command.write_text(
         json.dumps(
             {
@@ -706,7 +706,7 @@ def exercise_invite(window, process, log, destination):
     )
     shot(f, "transcript-invite-renewed")
 
-    # Clic réel Rejoindre : ouvre le module caché puis arme le micro.
+    # Real Join click: opens the hidden module then arms the microphone.
     f.click("transcript-invite-join")
     f.wait(lambda: len(actions(f)) == 1, "Clic Rejoindre non tracé")
     trace = actions(f)[0]
@@ -759,7 +759,7 @@ def exercise_active_banner(window, process, log, destination):
     assert "transcript-invite-banner" not in f.load("preview-layout.json"), "Ruban encore peint après armement"
     shot(f, "transcript-active-joined")
 
-    # Confirmation de fin ouverte sur la session active.
+    # End confirmation open on the active session.
     f.click("transcript-end")
     f.wait(
         lambda: state(f)["end_confirm"] and state(f)["end_session"] == LIVE,
@@ -769,8 +769,8 @@ def exercise_active_banner(window, process, log, destination):
     assert "transcript-start" not in f.load("preview-layout.json"), "Démarrer sous la confirmation"
     shot(f, "transcript-active-confirm")
 
-    # Fin de session sous la confirmation ouverte, même salon : elle doit
-    # disparaître et l'état passer en attente (micro encore armé).
+    # End of the session under the open confirmation, same room: it must
+    # disappear and the state become waiting (microphone still armed).
     before = len(actions(f))
     (f.profile / "preview-voice-command.json").write_text(json.dumps({"action": "transcript-end"}))
     f.wait(
@@ -788,8 +788,8 @@ def exercise_active_banner(window, process, log, destination):
     assert len(actions(f)) == before, "La fin de session a envoyé une action micro"
     shot(f, "transcript-active-ended")
 
-    # La copie du Direct suit exactement le corpus affiché : la session
-    # terminée, jamais les trois lignes sans session.
+    # The copy of Live follows exactly the displayed corpus: the ended session,
+    # never the three lines without a session.
     f.wait(lambda: "copy-transcription" in f.load("preview-layout.json"), "Copier absent après la fin")
     f.click("copy-transcription")
     f.wait(lambda: "text" in f.load("preview-transcript-copy.json"), "Copie Direct non tracée")
@@ -805,7 +805,8 @@ def exercise_active_banner(window, process, log, destination):
     f.key("Escape")
     f.wait(lambda: "transcript-summary-card" not in f.load("preview-layout.json"), "La carte Résumé Direct ne se ferme pas")
 
-    # Annuler l'attente puis vérifier que Démarrer revient, sans confirmation.
+    # Cancel the waiting, then check that Start comes back, without a
+    # confirmation.
     f.click("transcript-cancel")
     f.wait(lambda: len(actions(f)) == before + 1, "Annulation après la fin non tracée")
     trace = actions(f)[-1]
@@ -815,14 +816,14 @@ def exercise_active_banner(window, process, log, destination):
     assert "transcript-cancel" not in f.load("preview-layout.json"), "Annuler reste après annulation"
     assert "transcript-end-confirm" not in f.load("preview-layout.json"), "Confirmation sur Démarrer"
 
-    # La session qui vient de se terminer reste dans l'Historique.
+    # The session that has just ended stays in the History.
     open_history(f)
     f.wait(
         lambda: f"transcript-session-{LIVE}" in f.load("preview-layout.json"),
         "Session terminée absente de l'Historique",
     )
     shot(f, "transcript-active-ended-history")
-    # Le groupe legacy reste séparé et intact après la réunion.
+    # The legacy group stays separate and intact after the meeting.
     f.wait(lambda: "transcript-session-legacy" in f.load("preview-layout.json"), "Groupe legacy absent")
     f.click("transcript-session-legacy")
     wait_state(
@@ -858,8 +859,8 @@ def exercise_retry(window, process, log, destination):
     assert initial["corpus"] == ["$retry-live"], initial["corpus"]
     assert initial["loading"] is False and initial["history_error"] is None, initial
 
-    # Même chemin de demande que l'ouverture du module et l'entrée en vocal ;
-    # seul le backend est remplacé par les réponses fabriquées ci-dessous.
+    # Same request path as opening the module and entering the voice room; only
+    # the backend is replaced by the answers made below.
     command = f.profile / "preview-transcript-command.json"
     command.write_text(json.dumps({"action": "request"}))
     f.wait(
@@ -893,7 +894,7 @@ def exercise_retry(window, process, log, destination):
     assert "transcript-history-loading" not in f.load("preview-layout.json"), (
         "Le chargement survit à l'échec"
     )
-    # Le cache reçu en direct reste lisible pendant l'échec.
+    # The cache received live stays readable during the failure.
     f.click("transcript-tab-live")
     wait_state(
         f,
@@ -908,7 +909,7 @@ def exercise_retry(window, process, log, destination):
     )
     shot(f, "transcript-history-error")
 
-    # Vrai clic Réessayer : id strictement supérieur, nouvel état de chargement.
+    # Real Try again click: strictly larger id, new loading state.
     f.click("transcript-retry")
     f.wait(
         lambda: state(f)["history_request"] and state(f)["history_request"] > first,
@@ -922,8 +923,8 @@ def exercise_retry(window, process, log, destination):
     )
 
     now = int(time.time() * 1000)
-    # Réponse de l'essai précédent, même salon : rejetée sans lever le nouveau
-    # chargement ni ajouter la session.
+    # Answer of the previous attempt, same room: rejected without ending the new
+    # loading or adding the session.
     stale = {
         "action": "success",
         "request": first,
@@ -1011,16 +1012,17 @@ def exercise_retry(window, process, log, destination):
 
 
 def exercise_live_segment(window, process, log, destination):
-    """Segment Matrix synthétique livré par le même `Event::Sion` que le vrai
-    flux : visible, dédoublonné par id, et aucune fuite d'une autre session."""
+    """Synthetic Matrix segment delivered through the same `Event::Sion` as the
+    real flow: visible, deduplicated by id, and no leak from another session.
+    """
     scenario = "parity-transcript"
     f = feedback.Fixture(window, process, log, destination)
     f.wait(lambda: "transcript-tab-live" in f.load("preview-layout.json"), "Module Transcription absent")
     assert set(state(f)["corpus"]) == set(LIVE_CORPUS), state(f)["corpus"]
     baseline = state(f)["segment_count"]
     command = f.profile / "preview-transcript-command.json"
-    # Juste avant le premier segment de la fixture : la ligne arrive en tête et
-    # est donc peinte quel que soit l'ancrage de la liste.
+    # Just before the first segment of the fixture: the line arrives at the top
+    # and is therefore painted whatever the anchor of the list.
     stamp = int(time.time() * 1000) - 10 * 60_000
 
     def deliver(event_id, session, text):
@@ -1050,22 +1052,23 @@ def exercise_live_segment(window, process, log, destination):
     assert "$live-4" in state(f)["corpus"]
     assert state(f)["segment_count"] == baseline + 1, state(f)["segment_count"]
 
-    # Le même id, rejoué (écho/reconnexion), ne crée ni ligne ni compteur.
+    # The same id, replayed (echo/reconnection), creates neither a line nor a
+    # count.
     deliver("$live-4", LIVE, "Segment livré en direct.")
     time.sleep(0.8)
     assert len(state(f)["corpus"]) == len(LIVE_CORPUS) + 1, "Segment dupliqué par un id rejoué"
     assert state(f)["segment_count"] == baseline + 1, state(f)["segment_count"]
 
-    # Une autre session du même salon entre dans le modèle mais jamais dans le
-    # Direct affiché.
+    # Another session of the same room enters the model but never the displayed
+    # Live.
     deliver("$autre-1", "session-other", "Ne doit pas fuir.")
     f.wait(lambda: state(f)["segment_count"] == baseline + 2, "Second segment non reçu")
     assert "$autre-1" not in state(f)["corpus"], "Fuite d'une autre session dans le Direct"
     assert "transcript-segment-$autre-1" not in f.load("preview-layout.json"), (
         "Ligne d'une autre session peinte dans le Direct"
     )
-    # Câblage lot 1 : le start publié porte le type v2 et le segment ne cible
-    # que le salon de session, jamais le salon vocal.
+    # The published start carries the v2 type and the segment only targets the
+    # session room, never the voice room.
     start_file = f.profile / "preview-transcript-start.json"
     start_file.unlink(missing_ok=True)
     command.write_text(
@@ -1108,8 +1111,9 @@ def exercise_live_segment(window, process, log, destination):
 
 
 def exercise_summary(window, process, log, destination):
-    """Résumé local : clic réel, une requête corrélée, Markdown, copie,
-    échec/réessai et retour tardif, sans modale générique ni mélange."""
+    """Local summary: real click, one matched request, Markdown, copy, failure/new
+    attempt and late answer, without a generic dialog or a mix.
+    """
     scenario = "parity-transcript"
     f = feedback.Fixture(window, process, log, destination)
     f.wait(lambda: "transcript-tab-live" in f.load("preview-layout.json"), "Module Transcription absent")
@@ -1126,7 +1130,7 @@ def exercise_summary(window, process, log, destination):
     for path in (summary_file, state_file, copy_file):
         path.unlink(missing_ok=True)
 
-    # Un seul clic réel : la requête porte exactement le corpus affiché.
+    # A single real click: the request carries exactly the displayed corpus.
     f.click("summarize-transcript")
     f.wait(lambda: summary_file.exists(), "Résumé non tracé")
     dispatch = f.load("preview-transcript-summary.json")
@@ -1167,8 +1171,8 @@ def exercise_summary(window, process, log, destination):
     )
     assert "transcript-summary-progress" in f.load("preview-layout.json")
 
-    # Résultat long : plusieurs sections et titres, pour prouver une vraie
-    # surface de lecture (largeur, hauteur allouée, défilement, copie totale).
+    # Long result: several sections and titles, to prove a real reading surface
+    # (width, allocated height, scrolling, whole copy).
     markdown = "\n\n".join(
         [
             "## Compte-rendu",
@@ -1204,8 +1208,8 @@ def exercise_summary(window, process, log, destination):
     assert "transcript-summary-progress" not in f.load("preview-layout.json"), "Progression encore peinte"
     assert "transcript-summary-error" not in f.load("preview-layout.json"), "Erreur sur un succès"
 
-    # Surface de lecture, pas une bulle : largeur repère, hauteur réellement
-    # allouée selon le viewport, entièrement dans la fenêtre.
+    # Reading surface, not a bubble: reference width, height really allocated
+    # from the viewport, entirely inside the window.
     geometry = dict(
         line.split("=", 1)
         for line in f.xdo("getwindowgeometry", "--shell", window).splitlines()
@@ -1213,7 +1217,7 @@ def exercise_summary(window, process, log, destination):
     )
     window_width, window_height = float(geometry["WIDTH"]), float(geometry["HEIGHT"])
     card = f.bounds("transcript-summary-card")
-    # Vraie modale : 760 px (bornés par la fenêtre), 80 % de la hauteur, centrée.
+    # Real dialog: 760 px (limited by the window), 80 % of the height, centred.
     assert 700 <= card[2] <= 780, f"Largeur du lecteur inattendue : {card}"
     assert abs(card[3] / window_height - 0.80) <= 0.06, (
         f"Hauteur du lecteur non allouée : {card} / {window_height}"
@@ -1233,11 +1237,11 @@ def exercise_summary(window, process, log, destination):
     )
     shot(f, "transcript-summary-reader")
 
-    # Le contenu réel dépasse la zone : un premier cran de molette force la
-    # frame où la course est mesurée, puis on va jusqu'au bout et le bas du
-    # Markdown coïncide avec le bas de la fenêtre de lecture.
+    # The real content exceeds the area: a first wheel notch forces the frame
+    # where the travel is measured, then go to the end, and the bottom of the
+    # Markdown matches the bottom of the reading window.
     f.point(card[0] + card[2] / 2, card[1] + card[3] - 80)
-    # Bouton 5 = molette vers le bas sous X11.
+    # Button 5 = wheel down under X11.
     f.xdo("click", 5)
     f.wait(
         lambda: "scroll-max-transcript-summary-scroll" in f.load("preview-layout.json")
@@ -1250,8 +1254,8 @@ def exercise_summary(window, process, log, destination):
         >= f.bounds("scroll-max-transcript-summary-scroll")[3] - 1,
         "Le lecteur ne défile pas jusqu'en bas",
     )
-    # Les sondes de course sont bâties avec la frame précédente : on attend
-    # deux lectures complètes et identiques avant de mesurer le bas du contenu.
+    # The travel probes are built with the previous frame: wait for two complete
+    # identical readings before measuring the bottom of the content.
     keys = (
         "scroll-offset-transcript-summary-scroll",
         "scroll-max-transcript-summary-scroll",
@@ -1282,13 +1286,13 @@ def exercise_summary(window, process, log, destination):
     )
     shot(f, "transcript-summary-reader-bottom")
 
-    # La copie prend le résultat entier, pas la portion visible.
+    # The copy takes the whole result, not the visible part.
     f.click("transcript-summary-copy")
     f.wait(lambda: copy_file.exists(), "Copie du résumé non tracée")
     copied = f.load("preview-transcript-summary-copy.json")
     assert copied["text"] == markdown and copied["session"] == OLD, copied
 
-    # Échap ferme la lecture, pas le module ni l'onglet.
+    # Escape closes the reading, not the module or the tab.
     f.key("Escape")
     f.wait(lambda: "transcript-summary-card" not in f.load("preview-layout.json"), "Lecture non fermée")
     assert "transcript-tab-history" in f.load("preview-layout.json"), "Échap a fermé le module"
@@ -1296,8 +1300,8 @@ def exercise_summary(window, process, log, destination):
         "Le petit lien Voir le résumé subsiste à côté de l'action principale"
     )
 
-    # Après succès, l'action principale est « Voir le résumé » : elle relit le
-    # résultat sans nouvel id et sans nouvelle requête.
+    # After a success, the main action is "See the summary": it reads the result
+    # again without a new id or a new request.
     dispatched = summary_file.read_text()
     f.click("summarize-transcript")
     f.wait(lambda: "transcript-summary-card" in f.load("preview-layout.json"), "La lecture ne se rouvre pas")
@@ -1311,8 +1315,8 @@ def exercise_summary(window, process, log, destination):
     f.key("Escape")
     f.wait(lambda: "transcript-summary-card" not in f.load("preview-layout.json"), "Lecture non refermée")
 
-    # Échec puis Réessayer sur une AUTRE session : un échec ne réutilise pas un
-    # résultat déjà obtenu, et le nouvel essai porte un nouvel id.
+    # Failure then Try again on ANOTHER session: a failure does not reuse a
+    # result already obtained, and the new attempt carries a new id.
     back_to_list(f)
     open_detail(f, LIVE, LIVE_CORPUS)
     f.wait(lambda: "summarize-transcript" in f.load("preview-layout.json"), "Résumer absent du détail")
@@ -1335,9 +1339,9 @@ def exercise_summary(window, process, log, destination):
     f.wait(lambda: "transcript-summary-error" in f.load("preview-layout.json"), "Erreur locale absente")
     f.wait(lambda: "transcript-summary-retry" in f.load("preview-layout.json"), "Réessayer absent")
     assert "transcript-summary-markdown" not in f.load("preview-layout.json"), "Ancien Markdown sous l'erreur"
-    # La carte vient d'être repeinte : sous Lavapipe, le premier clic qui suit
-    # l'événement d'échec peut être perdu avant que ses hitboxes soient posées.
-    # On le rejoue avec le même oracle d'état, jamais à l'aveugle.
+    # The card has just been repainted: under Lavapipe, the first click after
+    # the failure event may be lost before its hitboxes are set. It is repeated
+    # with the same state oracle, never blindly.
     for _ in range(3):
         f.click("transcript-summary-retry")
         time.sleep(0.5)
@@ -1363,8 +1367,8 @@ def exercise_summary(window, process, log, destination):
     )
     assert f.load("preview-transcript-summary-state.json")["result_session"] == LIVE
 
-    # Publication : le résumé d'une session v2 part dans SON salon de session,
-    # avec l'id exact, et jamais en `m.room.message`.
+    # Publication: the summary of a v2 session goes to ITS session room, with
+    # the exact id, and never as `m.room.message`.
     publish = f.load("preview-transcript-summary-publish.json")
     assert publish["type"] == "com.sion.transcript.summary", publish
     assert publish["room"] == "!preview-session:sion.test", publish
@@ -1372,8 +1376,8 @@ def exercise_summary(window, process, log, destination):
     assert publish["payload"]["session"] == LIVE and publish["payload"]["v"] == 1, publish
     assert "m.room.message" not in json.dumps(publish), publish
 
-    # Retour tardif du premier id (session OLD) : consommé sans remplacer le
-    # résultat de la session regardée.
+    # Late answer of the first id (session OLD): consumed without replacing the
+    # result of the session being viewed.
     before = f.load("preview-transcript-summary-state.json")["result_chars"]
     command.write_text(
         json.dumps(
@@ -1389,7 +1393,7 @@ def exercise_summary(window, process, log, destination):
     assert after["result_chars"] == before, f"Résultat tardif accepté : {after}"
     assert after["error"] is None, after
 
-    # Le Direct ne montre jamais le résultat d'une session historique.
+    # Live never shows the result of a past session.
     f.key("Escape")
     f.wait(lambda: "transcript-summary-card" not in f.load("preview-layout.json"), "Lecture non refermée avant le Direct")
     f.click("transcript-tab-live")
@@ -1397,8 +1401,8 @@ def exercise_summary(window, process, log, destination):
     f.wait(lambda: "transcript-summary-card" not in f.load("preview-layout.json"), "Résumé historique fuité dans le Direct")
     assert state(f)["corpus"] == LIVE_CORPUS, state(f)["corpus"]
 
-    # Un résultat par session : rouvrir la session suivante puis celle d'avant
-    # relit chaque compte-rendu sans requête.
+    # One result per session: opening the next session then the previous one
+    # again reads each report without a request.
     open_history(f)
     open_detail(f, LIVE, LIVE_CORPUS)
     f.wait(lambda: "summarize-transcript" in f.load("preview-layout.json"), "Résumer absent après retour")
@@ -1422,8 +1426,8 @@ def exercise_summary(window, process, log, destination):
     assert f.load("preview-transcript-summary-state.json")["cached"] >= 2, "Le cache ne garde pas une session par cible"
     shot(f, "transcript-summary-cache")
 
-    # Résumé publié partiel d'hier : « Voir le résumé » l'ouvre sans calcul,
-    # avec auteur + badge, et l'export le reprend.
+    # Partial summary published yesterday: "See the summary" opens it without a
+    # computation, with author + badge, and the export includes it.
     f.key("Escape")
     f.wait(lambda: "transcript-summary-card" not in f.load("preview-layout.json"), "Lecture non refermée")
     back_to_list(f)
@@ -1450,8 +1454,8 @@ def exercise_summary(window, process, log, destination):
     open_detail(f, OLD, OLD_CORPUS)
     f.wait(lambda: "summarize-transcript" in f.load("preview-layout.json"), "Résumer absent pour la session d'origine")
 
-    # Carte fermée, le résultat reste lié à la session : l'export Markdown le
-    # joint, et seulement parce qu'un vrai calcul a eu lieu.
+    # Card closed, the result stays tied to the session: the Markdown export
+    # attaches it, and only because a real computation took place.
     f.key("Escape")
     f.wait(lambda: "transcript-summary-card" not in f.load("preview-layout.json"), "Lecture non refermée avant l'export")
     exported = export_click(f, f"{OLD} avec résumé")
@@ -1471,13 +1475,13 @@ def exercise_summary(window, process, log, destination):
 
 
 def exercise_export(window, process, log, destination):
-    """Export Markdown : clic réel, fichier imposé, corpus affiché seulement."""
+    """Markdown export: real click, imposed file, displayed corpus only."""
     scenario = "parity-transcript"
     f = feedback.Fixture(window, process, log, destination)
     f.wait(lambda: "transcript-tab-live" in f.load("preview-layout.json"), "Module Transcription absent")
     open_history(f)
 
-    # Session terminée : le document ne contient que ses deux lignes.
+    # Ended session: the document only holds its two lines.
     open_detail(f, OLD, OLD_CORPUS)
     assert state(f)["corpus"] == OLD_CORPUS, state(f)["corpus"]
     text = export_click(f, OLD)
@@ -1485,14 +1489,14 @@ def exercise_export(window, process, log, destination):
     assert "## Transcription" in text, text[:200]
     body = text.split("## Transcription", 1)[1].strip("\n")
     assert body == OLD_TEXT, body
-    # Aucun segment d'une autre session ni du groupe sans session.
+    # No segment of another session nor of the group without a session.
     for foreign in LIVE_TEXT.splitlines() + ["Ancien segment sans session", "Discussion sur les priorités"]:
         assert foreign not in text, f"L'export de {OLD} contient « {foreign} »"
-    # Aucun compte-rendu n'a été calculé pour cette session.
+    # No report was computed for this session.
     assert "## Résumé" not in text, "Résumé exporté sans avoir été généré"
     shot(f, "transcript-export-session")
 
-    # Groupe sans session : même bouton, corpus legacy uniquement.
+    # Group without a session: same button, legacy corpus only.
     back_to_list(f)
     f.click("transcript-session-legacy")
     wait_state(
@@ -1516,8 +1520,9 @@ def exercise_export(window, process, log, destination):
 
 
 def exercise_late_joiner(window, process, log, destination):
-    """Retardataire : demande tracée, attente sans micro, invitation forgée
-    refusée puis invitation valide acceptée (règle 3.4 réelle, aucun serveur)."""
+    """Latecomer: traced request, waiting without a microphone, forged invitation
+    refused then valid invitation accepted (real rule 3.4, no server).
+    """
     scenario = "parity-transcript-late"
     f = feedback.Fixture(window, process, log, destination)
     f.wait(lambda: "transcript-tab-live" in f.load("preview-layout.json"), "Module Transcription absent")
@@ -1526,7 +1531,7 @@ def exercise_late_joiner(window, process, log, destination):
     assert initial["armed"] is False, "Le micro est armé avant tout clic"
     wait_state(f, lambda s: s["mic_action"] == "start", "Ma voix déjà transcrite avant tout clic")
 
-    # Clic réel sur « Ma voix » : demande de join, aucun armement du micro.
+    # Real click on "My voice": request to join, the microphone is not armed.
     f.click("transcript-voice")
     f.wait(lambda: state(f)["waiting"] is True, "Demande de join non partie")
     assert state(f)["armed"] is False, "Le micro a été armé avant la jonction"
@@ -1541,7 +1546,7 @@ def exercise_late_joiner(window, process, log, destination):
     decisions.unlink(missing_ok=True)
     command = f.profile / "preview-transcript-command.json"
 
-    # Invitation forgée (mauvais parent) : refus tracé, aucune jonction.
+    # Forged invitation (wrong parent): traced refusal, nothing joined.
     command.write_text(json.dumps({"action": "transcript-invite-facts", "kind": "forged"}))
     f.wait(
         lambda: decisions.is_file() and len(decisions.read_text().splitlines()) >= 1,
@@ -1553,7 +1558,7 @@ def exercise_late_joiner(window, process, log, destination):
     assert "transcript-joined-note" not in f.load("preview-layout.json")
     shot(f, "transcript-late-forged")
 
-    # Invitation valide : acceptation, membre, heure de jonction affichée.
+    # Valid invitation: accepted, member, time of joining displayed.
     command.write_text(json.dumps({"action": "transcript-invite-facts", "kind": "accept"}))
     f.wait(lambda: len(decisions.read_text().splitlines()) >= 2, "Décision valide non tracée")
     accepted = json.loads(decisions.read_text().splitlines()[-1])
@@ -1604,8 +1609,8 @@ if __name__ == "__main__":
             raise SystemExit(f"Cas inconnu(s) : {', '.join(unknown)}")
     for name in selected or list(cases):
         scenario, exercise = cases[name]
-        # Les cas d'export imposent leur fichier : `run_scenario` transmet
-        # l'environnement du contrôle au binaire d'aperçu.
+        # The export cases impose their file: `run_scenario` passes the
+        # environment of the check to the preview binary.
         if name in ("export", "summary"):
             os.environ["SION_GPUI_TEST_EXPORT_PATH"] = str(
                 destination / f"transcript-export-{name}.md"

@@ -1,8 +1,9 @@
-//! Fichiers du profil Tauri : fonds de panneaux, fonds caméra et position PiP.
+//! Files of the Tauri profile: panel backgrounds, camera backgrounds and PiP
+//! position.
 //!
-//! Les modèles ASR/TTS ne sont pas dupliqués : `model_storage.rs` les lit déjà
-//! sur place. Les images sont copiées dans les dossiers GPUI et les chemins
-//! repris dans `Preferences` sont réécrits vers ces copies.
+//! The ASR/TTS models are not duplicated: `model_storage.rs` already reads them
+//! in place. The pictures are copied into the GPUI folders and the paths taken
+//! over in `Preferences` are rewritten to these copies.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -16,7 +17,8 @@ use super::{ImportReport, TauriProfile};
 
 const LIMITE_FICHIER: u64 = 100 * 1024 * 1024;
 
-/// Copie les fonds et la position PiP, puis réécrit les chemins repris.
+/// Copies the backgrounds and the PiP position, then rewrites the paths taken
+/// over.
 pub fn copy_assets(
     profile: &TauriProfile,
     gpui_dir: &Path,
@@ -27,8 +29,8 @@ pub fn copy_assets(
     let mut fonds = 0;
     let mut camera = 0;
 
-    // 1. Tous les fichiers des deux dossiers Tauri. On reprend aussi ceux qui
-    //    ne sont plus référencés : l'utilisateur peut les avoir gardés.
+    // 1. All the files of both Tauri folders, including those no longer
+    //    referenced: the user may have kept them.
     fonds += copier_dossier(
         &profile.data_dir.join("fonds"),
         &gpui_dir.join("backgrounds"),
@@ -50,8 +52,8 @@ pub fn copy_assets(
         .files
         .insert("camera-backgrounds".into(), camera);
 
-    // 2. Chemins repris : un fond de panneau peut venir d'un profil importé,
-    //    hors des deux dossiers.
+    // 2. Paths taken over: a panel background may come from an imported
+    //    profile, outside both folders.
     let scopes: Vec<String> = prefs.layout.backgrounds.keys().cloned().collect();
     for scope in scopes {
         let Some(config) = prefs.layout.backgrounds.get(&scope).cloned() else {
@@ -78,7 +80,7 @@ pub fn copy_assets(
         }
     }
 
-    // 3. Fond caméra (même objet JSON que le moteur d'effets).
+    // 3. Camera background (same JSON object as the effects engine).
     if let Some(path) = prefs.camera_settings["backgroundPath"]
         .as_str()
         .map(str::to_owned)
@@ -115,7 +117,7 @@ pub fn copy_assets(
         }
     }
 
-    // 4. Position et taille de l'incrustation PiP.
+    // 4. Position and size of the PiP overlay.
     let pip = profile.data_dir.join("pip-state.json");
     if let Ok(bytes) = std::fs::read(&pip) {
         if let Ok(value) = serde_json::from_slice::<Value>(&bytes) {

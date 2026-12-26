@@ -63,15 +63,15 @@ pub fn system_audio_stop() {
     }
 }
 
-/// Abonne un consommateur Rust interne aux frames PCM du système (voir
-/// `subscribe_frames` des impls) : le partage d'écran natif y publie sa
-/// piste `ScreenshareAudio`. `None` sur plateforme non supportée.
-/// La capture doit être démarrée (`system_audio_start`) par l'appelant ;
-/// le Receiver doit être drainé en continu.
+/// Subscribes an internal Rust consumer to the PCM frames of the system (see
+/// `subscribe_frames` of the impls): the native screen share publishes its
+/// `ScreenshareAudio` track there. `None` on an unsupported platform. The
+/// capture must be started (`system_audio_start`) by the caller; the Receiver
+/// must be drained continuously.
 pub fn system_audio_subscribe() -> Option<std::sync::mpsc::Receiver<Vec<u8>>> {
     #[cfg(target_os = "linux")]
     {
-        return Some(linux_impl::subscribe_frames());
+        Some(linux_impl::subscribe_frames())
     }
     #[cfg(target_os = "windows")]
     {
@@ -120,10 +120,10 @@ mod linux_impl {
     use std::thread;
     use std::time::Duration;
 
-    /// Programmes de Sion dont le son ne doit jamais entrer dans la capture.
-    /// Le processus courant est reconnu à son numéro (`is_sion`) ; ces noms
-    /// couvrent une autre instance de Sion et l'ancien client Tauri, dont le
-    /// son sort sous les processus de WebKitGTK.
+    /// Programs of Sion whose sound must never enter the capture. The current
+    /// process is recognised by its number (`is_sion`); these names cover
+    /// another instance of Sion and the old Tauri client, whose sound comes out
+    /// under the WebKitGTK processes.
     const SION_BINARY_NAMES: &[&str] = &[
         "sion-client",
         "sion-gpui",
@@ -188,11 +188,11 @@ mod linux_impl {
     static CURRENT_CHILD: std::sync::LazyLock<Mutex<Option<Arc<Mutex<Option<Child>>>>>> =
         std::sync::LazyLock::new(|| Mutex::new(None));
 
-    /// Vrai pour un flux joué par Sion : les voix reçues y passent, les
-    /// capturer renverrait à chacun son propre écho.
+    /// True for a stream played by Sion: the received voices go through it,
+    /// capturing them would send everyone their own echo.
     ///
-    /// Le nom du programme ne suffit pas : après une mise à jour pendant que
-    /// Sion tourne, Linux le présente comme `sion-gpui (deleted)`.
+    /// The name of the program is not enough: after an update while Sion runs,
+    /// Linux shows it as `sion-gpui (deleted)`.
     fn is_sion(input: &ParsedSinkInput, own_pid: u32) -> bool {
         let binary = input
             .binary
@@ -201,8 +201,8 @@ mod linux_impl {
         input.process_id == Some(own_pid) || SION_BINARY_NAMES.contains(&binary)
     }
 
-    /// `LC_ALL=C` : `pactl` traduit ses en-têtes (« Sink Input # »), que
-    /// `parse_sink_inputs` cherche en anglais.
+    /// `LC_ALL=C`: `pactl` translates its headers ("Sink Input #"), which
+    /// `parse_sink_inputs` looks for in English.
     fn list_pa_sink_inputs() -> Vec<ParsedSinkInput> {
         match Command::new("pactl")
             .args(["list", "sink-inputs"])
@@ -216,8 +216,8 @@ mod linux_impl {
         }
     }
 
-    /// Un flux sans programme, sans nom de nœud ou sans `object.id` est écarté :
-    /// on ne peut ni l'identifier ni le relier.
+    /// A stream without a program, a node name or an `object.id` is left out: it
+    /// can neither be identified nor linked.
     fn parse_sink_inputs(text: &str) -> Vec<ParsedSinkInput> {
         #[derive(Default)]
         struct Pending {
@@ -394,10 +394,10 @@ mod linux_impl {
         result
     }
 
-    /// `pw-cli ls Port` expose le `node.id` réel de chaque port. Ce nombre
-    /// correspond à `object.id` dans les propriétés du sink-input PulseAudio.
-    /// Contrairement à `node.name`, il reste unique quand plusieurs applis
-    /// s'appellent toutes « Chromium » ou « Firefox ».
+    /// `pw-cli ls Port` gives the real `node.id` of each port. This number
+    /// matches `object.id` in the properties of the PulseAudio sink input.
+    /// Unlike `node.name`, it stays unique when several applications are all
+    /// called "Chromium" or "Firefox".
     fn parse_pw_cli_ports(text: &str) -> Vec<PipewirePort> {
         #[derive(Default)]
         struct Pending {
@@ -473,13 +473,13 @@ mod linux_impl {
         Some((fl?, fr?))
     }
 
-    /// Re-scan sink-inputs each tick and link EVERY non-Sion stream's output
-    /// ports into the virtual sink, by port id (so every tab of every app is
-    /// captured — see `pw_link_ids`). Sink-inputs are identified via pactl
-    /// (qui donne le binaire et `object.id`), puis les ports sont sélectionnés
-    /// par le même `node.id` dans PipeWire. Le nom du nœud n'entre jamais dans
-    /// la décision : un navigateur nommé « Chromium » ne peut donc ni faire
-    /// exclure un autre flux, ni entraîner accidentellement celui de Sion.
+    /// Scans the sink inputs again at each tick and links EVERY non-Sion
+    /// stream's output ports into the virtual sink, by port id (so every tab of
+    /// every app is captured, see `pw_link_ids`). Sink inputs are identified
+    /// via pactl (which gives the binary and `object.id`), then the ports are
+    /// selected by the same `node.id` in PipeWire. The name of the node never
+    /// enters the decision: a browser called "Chromium" can therefore neither
+    /// have another stream excluded, nor accidentally bring that of Sion along.
     fn refresh_sink_input_links() {
         let inputs = list_pa_sink_inputs();
         let own_pid = std::process::id();
@@ -524,8 +524,8 @@ mod linux_impl {
     mod tests {
         use super::*;
 
-        /// Extrait réel de `pactl list sink-inputs`, Sion remplacé sur le
-        /// disque pendant qu'il tournait.
+        /// Real excerpt of `pactl list sink-inputs`, Sion replaced on the disk
+        /// while it was running.
         const SINK_INPUTS: &str = r#"Sink Input #37
 	Properties:
 		node.name = "effect_output.virtual-surround-7.1-hesuvi"
@@ -559,7 +559,7 @@ Sink Input #15415
 
         #[test]
         fn sion_remplace_sur_le_disque_reste_exclu() {
-            // Par son nom seul (autre instance), puis par son numéro.
+            // By its name alone (another instance), then by its number.
             assert_eq!(captured(1), ["Firefox"]);
             assert_eq!(captured(10206), ["Firefox"]);
         }
@@ -622,12 +622,11 @@ Sink Input #15415
         senders.0.retain(|tx| tx.send(buf.to_vec()).is_ok());
     }
 
-    /// Abonne un consommateur Rust interne aux frames PCM : le partage
-    /// d'écran natif y publie sa piste `ScreenshareAudio` sans passer par le
-    /// navigateur. Format : voir
-    /// SAMPLE_RATE/CHANNELS/FRAME_BYTES (f32 48 kHz mono, 20 ms).
-    /// Le Receiver DOIT être drainé en continu (`broadcast` éjecte les
-    /// retardataires — canal std non borné sinon).
+    /// Subscribes an internal Rust consumer to the PCM frames: the native
+    /// screen share publishes its `ScreenshareAudio` track there. Format: see
+    /// SAMPLE_RATE/CHANNELS/FRAME_BYTES (f32 48 kHz mono, 20 ms). The Receiver
+    /// MUST be drained continuously (`broadcast` ejects the late ones, the std
+    /// channel would be unbounded otherwise).
     pub fn subscribe_frames() -> std::sync::mpsc::Receiver<Vec<u8>> {
         let (tx, rx) = std::sync::mpsc::channel::<Vec<u8>>();
         PCM_SENDERS.lock().unwrap().0.push(tx);
@@ -640,20 +639,20 @@ Sink Input #15415
         // would keep reading stdout of a killed process and spam EOF errors.
         stop_internal();
 
-        // L'exclusion de Sion est obligatoire. Un repli vers le moniteur de
-        // sortie global republierait les voix reçues et créerait un écho chez
-        // tous les participants. Le front sait continuer en vidéo seule et
-        // afficher l'avertissement « sans son ».
+        // Excluding Sion is mandatory. Falling back to the monitor of the
+        // global output would publish the received voices again and create an
+        // echo for all the participants. The interface can go on with the video
+        // alone and show the "without sound" warning.
         let module_id = create_virtual_sink().ok_or_else(|| {
             "capture audio sans écho indisponible (sortie virtuelle PipeWire/PulseAudio impossible)"
                 .to_string()
         })?;
         *VIRTUAL_SINK_MODULE_ID.lock().unwrap() = Some(module_id);
 
-        // PipeWire publie les ports quelques millisecondes après pactl. Sans
-        // `node.id`, on ne peut pas garantir le filtrage par application : on
-        // préfère annoncer « sans son » plutôt que prétendre avoir partagé un
-        // flux silencieux ou revenir à un routage ambigu par nom.
+        // PipeWire publishes the ports a few milliseconds after pactl. Without
+        // `node.id`, the filtering per application cannot be guaranteed: better
+        // announce "without sound" than claim to share a silent stream or go
+        // back to an ambiguous routing by name.
         let routing_ready = (0..20).any(|_| {
             let ready =
                 virtual_sink_playback_ports().is_some() && !list_pipewire_ports().is_empty();
@@ -793,12 +792,11 @@ Sink Input #15415
             return;
         }
         let child_holder = CURRENT_CHILD.lock().unwrap().take();
-        if let Some(holder) = child_holder {
-            if let Some(mut child) = holder.lock().unwrap().take() {
+        if let Some(holder) = child_holder
+            && let Some(mut child) = holder.lock().unwrap().take() {
                 let _ = child.kill();
                 let _ = child.wait();
             }
-        }
         // Tear down the virtual sink — this single unload-module call
         // drops the sink and every link we attached to it in one step.
         destroy_virtual_sink();
@@ -877,7 +875,7 @@ mod windows_impl {
         senders.0.retain(|tx| tx.send(buf.to_vec()).is_ok());
     }
 
-    /// Abonne un consommateur Rust interne (voir `linux_impl::subscribe_frames`).
+    /// Subscribes an internal Rust consumer (see `linux_impl::subscribe_frames`).
     pub fn subscribe_frames() -> std::sync::mpsc::Receiver<Vec<u8>> {
         let (tx, rx) = std::sync::mpsc::channel::<Vec<u8>>();
         PCM_SENDERS.lock().unwrap().0.push(tx);
@@ -1163,10 +1161,10 @@ mod windows_impl {
                 MIN_BUILD_FOR_PROCESS_LOOPBACK
             ));
         }
-        // Trace du mode retenu. Le module n'écrivait RIEN au démarrage : face à
-        // un partage qui renvoyait le son de Sion lui-même (17/09), impossible
-        // de savoir si l'exclusion du processus était réellement en place ou
-        // si Windows l'avait ignorée. On nomme donc le processus exclu.
+        // Trace of the chosen mode. Without it, when a share sends back the
+        // sound of Sion itself, there is no way to know whether the exclusion
+        // of the process was really in place or whether Windows ignored it. The
+        // excluded process is therefore named.
         log::info!(
             "[Sion][sysaudio] capture WASAPI : exclusion de l'arbre du processus {} \
              (PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE)",

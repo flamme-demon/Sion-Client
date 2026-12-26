@@ -13,7 +13,7 @@ index 911085a..f4e7a7f 100644
  impl RtcAudioTrack {
      media_stream_track!();
 +
-+    /// Sion : gain de lecture local d'une piste distante (`0..=10`).
++    /// Sion: local playback gain of a remote track (`0..=10`).
 +    pub fn set_volume(&self, volume: f64) -> bool {
 +        self.handle.set_volume(volume)
 +    }
@@ -29,7 +29,7 @@ index 9f779e2..ccb873c 100644
          apm, audio_mixer, audio_resampler, frame_cryptor, packet_trailer, yuv_helper,
      };
 +
-+    // Patch Sion : exposé pour être testé depuis Sion.
++    // Sion patch: exposed to be tested from Sion.
 +    pub use crate::imp::{parse_stats, virgules_decimales_en_points};
  }
  
@@ -42,7 +42,7 @@ index 41d9ed4..89d299d 100644
  impl RtcAudioTrack {
      impl_media_stream_track!(audio_to_media);
  
-+    /// Sion : transmet le gain de lecture local au pont `webrtc-sys`.
++    /// Sion: passes the local playback gain to the `webrtc-sys` bridge.
 +    pub fn set_volume(&self, volume: f64) -> bool {
 +        self.sys_handle.set_volume(volume)
 +    }
@@ -58,20 +58,20 @@ index 800c534..19a8bc7 100644
      where
          T: FnMut(Result<DesktopFrame, CaptureError>) + Send + 'static,
      {
-+        // Sous Wayland, le portail PipeWire délivre ses réponses D-Bus sur le
-+        // contexte GLib thread-default. La version d'origine utilisait le
-+        // contexte global et lançait sa boucle sur un thread séparé ; avec une
-+        // UI GTK/Tauri (WRY) ce contexte global appartient à GTK et les
-+        // callbacks du portail ne sont jamais dispatchés : le sélecteur
-+        // d'écran s'affiche, la sélection aboutit, mais aucune frame n'arrive
-+        // (erreurs temporaires en boucle). On crée donc un contexte privé,
-+        // poussé en thread-default le temps de créer le proxy D-Bus (Start),
-+        // puis itéré sur son propre thread.
++        // On Wayland, the PipeWire portal delivers its D-Bus answers on
++        // the thread-default GLib context. The original version used
++        // the global context and ran its loop on a separate thread;
++        // with a GTK/Tauri UI (WRY) this global context belongs to GTK
++        // and the callbacks of the portal are never dispatched: the
++        // screen picker shows, the choice succeeds, but no frame
++        // arrives (temporary errors in a loop). A private context is
++        // therefore created, pushed as thread-default while the D-Bus
++        // proxy is created (Start), then iterated on its own thread.
          #[cfg(all(any(target_os = "linux", target_os = "freebsd"), feature = "glib-main-loop"))]
          if std::env::var("WAYLAND_DISPLAY").is_ok() {
 -            let main_loop = glib::MainLoop::new(None, false);
-+            // Sonde de diagnostic : reproduit le comportement d'avant le patch
-+            // (aucune boucle GLib) pour comparer où s'arrête la séquence portail.
++            // Diagnostic probe: reproduces the behaviour from before the patch
++            // (no GLib loop) to compare where the portal sequence stops.
 +            if std::env::var_os("SION_CAPTURE_NO_GLIB_LOOP").is_some() {
 +                log::warn!(
 +                    "[Sion][capture] boucle GLib désactivée par SION_CAPTURE_NO_GLIB_LOOP"
@@ -89,9 +89,9 @@ index 800c534..19a8bc7 100644
 +            let pin_handle = self.sys_handle.pin_mut();
 +            let callback = DesktopCallback::new(callback);
 +            let callback_wrapper = sys_dc::DesktopCapturerCallbackWrapper::new(Box::new(callback));
-+            // Aucun thread ne possède encore le contexte : l'acquisition
-+            // réussit forcément, et le proxy D-Bus créé ici reste attaché à
-+            // ce contexte privé.
++            // No thread owns the context yet: the acquisition
++            // always succeeds, and the D-Bus proxy created
++            // here stays attached to this private context.
 +            if let Err(e) = context.with_thread_default(|| {
 +                pin_handle.start(Box::new(callback_wrapper));
 +            }) {
@@ -124,23 +124,23 @@ index de56e33..0c0fb61 100644
  
  use crate::{MediaType, RtcError, RtcErrorType};
  
-+/// Statistiques JSON de libwebrtc → statistiques typées (patch Sion).
++/// JSON statistics of libwebrtc → typed statistics (Sion patch).
 +///
-+/// Le code d'origine faisait `unwrap()` sur ce décodage, dans un rappel C++ :
-+/// un JSON que serde refuse (« key must be a string », constaté le 23/09 sur
-+/// un `get_stats()` de piste vidéo reçue) abattait tout le processus. Une
-+/// statistique illisible devient une erreur, journalisée avec l'endroit du
-+/// JSON en cause — de quoi trouver la vraie cause la prochaine fois.
++/// The original code called `unwrap()` on this decoding, in a C++
++/// callback: a JSON that serde refuses ("key must be a string",
++/// seen on a `get_stats()` of a received video track) brought the
++/// whole process down. An unreadable statistic becomes an error,
++/// logged with the place in the JSON that caused it.
 +///
-+/// La cause, trouvée le 02/10 : libwebrtc écrit ses nombres décimaux avec
-+/// printf, donc dans la locale du processus — sous fr_FR,
-+/// `"priority":9,114756780671369e+18`. Remettre `LC_NUMERIC` en « C » au
-+/// démarrage ne tient pas : rdev (raccourcis globaux) refait
-+/// `setlocale(LC_ALL, "")` en démarrant. Le JSON est donc réparé ici quand
-+/// il ne se lit pas.
++/// The cause: libwebrtc writes its decimal numbers with printf,
++/// so in the locale of the process — with fr_FR,
++/// `"priority":9,114756780671369e+18`. Setting `LC_NUMERIC` back
++/// to "C" at startup does not hold: rdev (global shortcuts) calls
++/// `setlocale(LC_ALL, "")` again when it starts. The JSON is
++/// therefore repaired here when it cannot be read.
 +///
-+/// Public pour que Sion puisse le tester : ce crate, hors de l'espace de
-+/// travail, ne lance pas ses propres tests.
++/// Public so that Sion can test it: this crate, outside the
++/// workspace, does not run its own tests.
 +pub fn parse_stats(stats: &str) -> Result<Vec<crate::stats::RtcStats>, RtcError> {
 +    if stats.is_empty() {
 +        return Ok(vec![]);
@@ -164,11 +164,11 @@ index de56e33..0c0fb61 100644
 +    })
 +}
 +
-+/// Remplace les virgules décimales des valeurs numériques par des points ;
-+/// `None` s'il n'y en a aucune. Sans ambiguïté dans un objet : après la
-+/// valeur d'un membre, la virgule qui sépare du membre suivant est suivie
-+/// d'un guillemet (sa clé), jamais d'un chiffre. Les tableaux ne sont pas
-+/// touchés (`[1,2]` y resterait ambigu).
++/// Replaces the decimal commas of the numeric values with dots;
++/// `None` when there are none. Unambiguous in an object: after the
++/// value of a member, the comma that separates it from the next
++/// one is followed by a quote (its key), never by a digit. The
++/// arrays are not touched (`[1,2]` would stay ambiguous there).
 +pub fn virgules_decimales_en_points(json: &str) -> Option<String> {
 +    let b = json.as_bytes();
 +    let mut sortie = Vec::with_capacity(b.len());
@@ -199,8 +199,8 @@ index de56e33..0c0fb61 100644
 +            b':' => apres_deux_points = true,
 +            b'-' | b'0'..=b'9' if apres_deux_points => {
 +                apres_deux_points = false;
-+                // Partie entière, puis une virgule suivie d'un chiffre :
-+                // c'est la virgule décimale.
++                // Integer part, then a comma followed by
++                // a digit: this is the decimal comma.
 +                sortie.push(c);
 +                i += 1;
 +                while i < b.len() && b[i].is_ascii_digit() {
@@ -220,12 +220,12 @@ index de56e33..0c0fb61 100644
 +        sortie.push(c);
 +        i += 1;
 +    }
-+    // Seuls des octets ASCII ont été remplacés : l'UTF-8 reste valide.
++    // Only ASCII bytes were replaced: the UTF-8 stays valid.
 +    change.then(|| String::from_utf8(sortie).ok()).flatten()
 +}
 +
-+/// Une soixantaine d'octets de part et d'autre de la position d'une erreur,
-+/// coupés sur des frontières de caractères.
++/// About sixty bytes on each side of the position
++/// of an error, cut at character borders.
 +fn extrait_autour(texte: &str, ligne: usize, colonne: usize) -> &str {
 +    let debut_ligne = texte
 +        .split_inclusive('\n')
@@ -611,9 +611,9 @@ index fd8a834..37cd373 100644
          rx.await.unwrap()
      }
  
-+    /// LiveKit peut réutiliser un payload Opus dans le BUNDLE avec des
-+    /// paramètres stéréo différents. Aligner ces seuls paramètres avant
-+    /// la validation native, sans modifier les transports indépendants.
++    /// LiveKit may reuse an Opus payload in the BUNDLE with different
++    /// stereo parameters. Align only these parameters before the
++    /// native validation, without changing the independent transports.
 +    fn normalize_opus_stereo(desc: SessionDescription) -> SessionDescription {
 +        let Some(out) = super::opus_sdp::normalize_opus_stereo(&desc.to_string()) else {
 +            return desc;
@@ -647,7 +647,7 @@ index fd8a834..37cd373 100644
 -            // Unwrap because it should not happens
 -            let vec = serde_json::from_str(&stats).unwrap();
 -            let _ = tx.send(Ok(vec));
-+            // Patch Sion : plus d'`unwrap()` ici — voir `parse_stats`.
++            // Sion patch: no `unwrap()` here any more — see `parse_stats`.
 +            let _ = tx.send(super::parse_stats(&stats));
          });
  
@@ -668,7 +668,7 @@ index 9fb80d1..a644b24 100644
 -            // Unwrap because it should not happens
 -            let vec = serde_json::from_str(&stats).unwrap();
 -            let _ = tx.send(Ok(vec));
-+            // Patch Sion : plus d'`unwrap()` ici — voir `parse_stats`.
++            // Sion patch: no `unwrap()` here any more — see `parse_stats`.
 +            let _ = tx.send(super::parse_stats(&stats));
          });
  
@@ -689,7 +689,7 @@ index e90b43a..cef5594 100644
 -            // Unwrap because it should not happens
 -            let vec = serde_json::from_str(&stats).unwrap();
 -            let _ = tx.send(Ok(vec));
-+            // Patch Sion : plus d'`unwrap()` ici — voir `parse_stats`.
++            // Sion patch: no `unwrap()` here any more — see `parse_stats`.
 +            let _ = tx.send(super::parse_stats(&stats));
          });
  
@@ -703,9 +703,9 @@ index 743230e..0f610fc 100644
          sdp_type: SdpType,
      ) -> Result<session_description::SessionDescription, SdpParseError> {
 -        let res = sys_jsep::ffi::create_session_description(sdp_type.into(), sdp.to_owned());
-+        // Sion : normaliser avant de créer la description, pour que le SDP
-+        // accepté localement et l'offre envoyée à LiveKit portent les mêmes
-+        // paramètres `x-google-start-bitrate`.
++        // Sion: normalise before creating the description, so that
++        // the SDP accepted locally and the offer sent to LiveKit
++        // carry the same `x-google-start-bitrate` parameters.
 +        let sdp = super::video_sdp::normalize_video_start_bitrate(sdp)
 +            .unwrap_or_else(|| sdp.to_owned());
 +        let res = sys_jsep::ffi::create_session_description(sdp_type.into(), sdp);

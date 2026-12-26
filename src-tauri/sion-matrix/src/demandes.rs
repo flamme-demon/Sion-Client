@@ -1,22 +1,23 @@
-//! Demandes d'invitation d'un membre aux admins de son serveur.
+//! Invitation requests from a member to the administrators of their server.
 //!
-//! Seul un admin du serveur peut créer un token d'inscription. Un membre qui
-//! veut faire venir quelqu'un passe donc par eux :
+//! Only a server administrator can create a registration token. A member who
+//! wants to bring someone therefore asks them:
 //!
-//! - **À qui** : les contacts admin que le serveur publie à
-//!   `/.well-known/matrix/support` (lisible sans être admin), limités aux
-//!   comptes du serveur lui-même.
-//! - **Où** : un salon privé et chiffré, créé par le membre à sa première
-//!   demande et marqué `com.sion.invite_requests` à sa création. Les admins y
-//!   sont invités ; Sion accepte les invitations d'office, et un admin sur un
-//!   autre client lit les demandes comme des messages ordinaires.
-//! - **Quoi** : un `m.room.message` lisible partout, qui porte aussi la clé
-//!   `com.sion.invite_request` (Espace visé, note). La réponse d'un admin est
-//!   un message en réponse, avec `com.sion.invite_reply` : le lien, ou un
-//!   refus. La première réponse valable l'emporte (« traitée par »).
+//! - **To whom**: the administrator contacts the server publishes at
+//!   `/.well-known/matrix/support` (readable by anyone), limited to the
+//!   accounts of the server itself.
+//! - **Where**: a private encrypted room, created by the member at their first
+//!   request and marked `com.sion.invite_requests` at its creation. The
+//!   administrators are invited to it; Sion accepts these invitations by
+//!   itself, and an administrator on another client reads the requests as
+//!   ordinary messages.
+//! - **What**: an `m.room.message` readable everywhere, which also carries the
+//!   `com.sion.invite_request` key (target space, note). The answer of an
+//!   administrator is a reply with `com.sion.invite_reply`: the link, or a
+//!   refusal. The first valid answer wins.
 //!
-//! Le lien porte un token : il ne passe que par ce salon chiffré et n'est
-//! jamais journalisé.
+//! The link carries a token: it only goes through this encrypted room and is
+//! never logged.
 use std::future::IntoFuture;
 
 use matrix_sdk::ruma::api::client::room::create_room::v3::{Request as CreerSalon, RoomPreset};
@@ -33,15 +34,15 @@ use crate::gestion::http;
 use crate::inscription::lire_invitation;
 use crate::{Erreur, Resultat};
 
-/// Type de création du salon de demandes.
+/// Creation type of the request room.
 pub const TYPE_SALON_DEMANDES: &str = "com.sion.invite_requests";
 const CLE_DEMANDE: &str = "com.sion.invite_request";
 const CLE_REPONSE: &str = "com.sion.invite_reply";
-/// Bornes : une note reste un mot, pas une lettre.
+/// Limits: a note stays short.
 const NOTE_MAX: usize = 500;
 const CONTACTS_MAX: usize = 20;
 
-/// Une demande et, si un admin l'a traitée, sa réponse.
+/// A request and, once an administrator has handled it, the answer.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct DemandeInvitation {
     pub salon: String,
@@ -58,7 +59,7 @@ pub struct DemandeInvitation {
     pub reponse: Option<ReponseDemande>,
 }
 
-/// Réponse d'un admin : un lien d'invitation, ou un refus (`lien` absent).
+/// Answer of an administrator: an invitation link, or a refusal (no `lien`).
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct ReponseDemande {
     pub par: String,
@@ -71,7 +72,7 @@ pub struct ReponseDemande {
     pub note: Option<String>,
 }
 
-/// Un message du salon de demandes, tel que l'historique le rend.
+/// A message of the request room, as given by the history.
 pub(crate) struct MessageDemande<'a> {
     pub event_id: &'a str,
     pub auteur: &'a str,
@@ -87,7 +88,7 @@ fn texte_borne(texte: Option<&str>, max: usize) -> Option<String> {
     Some(texte.chars().take(max).collect())
 }
 
-/// ID de salon, avec son serveur ou sans (`!id`, salons v12).
+/// Room id, with its server or without (`!id`, v12 rooms).
 fn espace_valide(id: &str) -> bool {
     id.len() <= 255
         && !id.chars().any(char::is_whitespace)
@@ -97,8 +98,9 @@ fn espace_valide(id: &str) -> bool {
         })
 }
 
-/// Contacts admin d'une réponse `/.well-known/matrix/support` : comptes de
-/// ce serveur (`m.role.admin`), sans soi-même, sans doublon, bornés.
+/// Administrator contacts of a `/.well-known/matrix/support` answer: accounts
+/// of this server (`m.role.admin`), without oneself, without duplicates,
+/// limited in number.
 pub(crate) fn admins_publies(support: &Value, serveur: &str, moi: &str) -> Vec<String> {
     let mut admins: Vec<String> = Vec::new();
     for contact in support.get("contacts").and_then(Value::as_array).into_iter().flatten() {
@@ -122,7 +124,7 @@ pub(crate) fn admins_publies(support: &Value, serveur: &str, moi: &str) -> Vec<S
     admins
 }
 
-/// Contenu d'une demande : `corps` est le texte lisible, déjà traduit.
+/// Content of a request: `corps` is the readable text, already translated.
 pub(crate) fn contenu_demande(corps: &str, espace: Option<&str>, espace_nom: Option<&str>, note: Option<&str>) -> Value {
     let mut demande = json!({ "v": 1 });
     if let Some(espace) = espace.filter(|id| espace_valide(id)) {
@@ -137,7 +139,7 @@ pub(crate) fn contenu_demande(corps: &str, espace: Option<&str>, espace_nom: Opt
     json!({ "msgtype": "m.text", "body": corps, CLE_DEMANDE: demande })
 }
 
-/// Contenu d'une réponse à la demande `demande` : un lien, ou un refus.
+/// Content of an answer to the request `demande`: a link, or a refusal.
 pub(crate) fn contenu_reponse(corps: &str, demande: &str, lien: Option<&str>, expire: Option<i64>, note: Option<&str>) -> Value {
     let mut reponse = json!({ "v": 1, "demande": demande });
     match lien {
@@ -160,9 +162,9 @@ pub(crate) fn contenu_reponse(corps: &str, demande: &str, lien: Option<&str>, ex
     })
 }
 
-/// Demandes d'un salon, de la plus ancienne à la plus récente. Une réponse
-/// ne compte que d'un autre compte que l'auteur de la demande, et un lien
-/// seulement s'il se lit comme une invitation Sion. La première l'emporte.
+/// Requests of a room, oldest first. An answer only counts from an account
+/// other than the author of the request, and a link only when it reads as a
+/// Sion invitation. The first one wins.
 pub(crate) fn lire_demandes(salon: &str, messages: &[MessageDemande<'_>]) -> Vec<DemandeInvitation> {
     let mut demandes: Vec<DemandeInvitation> = Vec::new();
     for message in messages {
@@ -220,11 +222,11 @@ fn est_salon_demandes(salon: &Room) -> bool {
     salon.room_type().is_some_and(|genre| genre.to_string() == TYPE_SALON_DEMANDES)
 }
 
-// Chaque méthode publique rend un futur en boîte (voir `recursion_limit`
-// dans lib.rs) ; le travail est dans sa jumelle suffixée `_`.
+// Each public method returns a boxed future (see `recursion_limit` in lib.rs);
+// the work is in its twin with the `_` suffix.
 impl CoeurMatrix {
-    /// Admins que mon serveur publie comme contacts. Vide si le serveur
-    /// n'en publie pas : le membre ne peut alors rien demander par Sion.
+    /// Administrators published as contacts by this server. Empty when it
+    /// publishes none: a member then cannot ask for anything through Sion.
     pub async fn contacts_admin_serveur(&self) -> Resultat<Vec<String>> {
         Box::pin(self.contacts_admin_serveur_()).await
     }
@@ -240,8 +242,8 @@ impl CoeurMatrix {
         Ok(admins_publies(&reponse.corps, &serveur, moi.as_str()))
     }
 
-    /// Mon salon de demandes, s'il existe : un salon rejoint de ce type dont
-    /// je suis le créateur.
+    /// The request room of this account, if any: a joined room of this type
+    /// that it created.
     fn mon_salon_demandes(client: &matrix_sdk::Client, moi: &UserId) -> Option<Room> {
         client
             .joined_rooms()
@@ -249,9 +251,10 @@ impl CoeurMatrix {
             .find(|salon| est_salon_demandes(salon) && salon.creators().is_some_and(|createurs| createurs.iter().any(|c| c == moi)))
     }
 
-    /// Envoie une demande d'invitation aux admins publiés, dans mon salon de
-    /// demandes (créé au besoin, et les admins manquants y sont réinvités).
-    /// `corps` et `nom_salon` sont déjà traduits. Rend `(salon, événement)`.
+    /// Sends an invitation request to the published administrators, in the
+    /// request room of this account (created when needed, and missing
+    /// administrators are invited again). `corps` and `nom_salon` are already
+    /// translated. Returns `(room, event)`.
     pub async fn demander_invitation(
         &self,
         corps: &str,
@@ -310,8 +313,8 @@ impl CoeurMatrix {
         Ok((salon.room_id().to_string(), envoi.response.event_id.to_string()))
     }
 
-    /// Toutes les demandes des salons de demandes rejoints, les plus
-    /// récentes d'abord : celles des autres (côté admin) comme les miennes.
+    /// All the requests of the joined request rooms, newest first: those of
+    /// others (for an administrator) and one's own.
     pub async fn demandes_invitation(&self) -> Resultat<Vec<DemandeInvitation>> {
         Box::pin(self.demandes_invitation_()).await
     }
@@ -338,9 +341,9 @@ impl CoeurMatrix {
         Ok(toutes)
     }
 
-    /// Répond à une demande : `lien` pour l'invitation créée, `None` pour
-    /// un refus. `corps` est le texte lisible, déjà traduit (il contient le
-    /// lien pour les autres clients).
+    /// Answers a request: `lien` for the created invitation, `None` for a
+    /// refusal. `corps` is the readable text, already translated (it holds the
+    /// link for the other clients).
     pub async fn repondre_demande(
         &self,
         salon: &str,
@@ -410,13 +413,13 @@ mod tests {
         assert_eq!(contenu["msgtype"], "m.text");
         assert_eq!(contenu["body"], "Paul demande une invitation");
         assert_eq!(contenu[CLE_DEMANDE], json!({ "v": 1, "espace": "!jeux:sionchat.fr", "espace_nom": "Jeux", "note": "pour Léa" }));
-        // Un espace mal formé n'est pas transmis, ni son nom ; une note vide non plus.
+        // A malformed space is not forwarded, nor is its name; an empty note neither.
         let contenu = contenu_demande("x", Some("jeux"), Some("Jeux"), Some("  "));
         assert_eq!(contenu[CLE_DEMANDE], json!({ "v": 1 }));
         for douteux in ["!", "!:sionchat.fr", "!jeux:", "#jeux:sionchat.fr"] {
             assert_eq!(contenu_demande("x", Some(douteux), None, None)[CLE_DEMANDE], json!({ "v": 1 }), "{douteux}");
         }
-        // Salons v12 : l'ID n'a plus de serveur.
+        // v12 rooms: the id no longer has a server.
         let v12 = "!Qx7kP2mZ9aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456_-";
         assert_eq!(contenu_demande("x", Some(v12), None, None)[CLE_DEMANDE]["espace"], v12);
         let longue = "é".repeat(900);
@@ -453,8 +456,8 @@ mod tests {
         ];
         let demandes = lire_demandes("!dem:sionchat.fr", &messages);
         assert_eq!(demandes.len(), 2);
-        // L'auteur ne se répond pas, un lien qui n'est pas une invitation ne
-        // compte pas : le refus de Narkow arrive le premier.
+        // Authors do not answer themselves, and a link that is not an
+        // invitation does not count: the refusal comes first.
         let reponse = demandes[0].reponse.as_ref().unwrap();
         assert_eq!((reponse.par.as_str(), reponse.lien.as_deref(), reponse.note.as_deref()), ("@narkow:sionchat.fr", None, Some("complet")));
         assert_eq!(demandes[0].espace.as_deref(), Some("!jeux:sionchat.fr"));

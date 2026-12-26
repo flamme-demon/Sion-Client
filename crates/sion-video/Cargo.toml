@@ -13,9 +13,9 @@ crate-type = ["cdylib"]
 
 [features]
 default = []
-# FFmpeg 9.0.2 lite STATIQUE (tiers compris) : le module ne livre plus aucune
-# bibliotheque FFmpeg a cote de lui. Prefixe construit par
-# build-scripts/build-ffmpeg-static.sh, resolu par build.rs.
+# STATIC FFmpeg 9.0.2 lite (third parties included): the module ships no FFmpeg
+# library next to it. Prefix built by build-scripts/build-ffmpeg-static.sh,
+# resolved by build.rs.
 static-ffmpeg = ["ffmpeg-next/static"]
 
 [dependencies]

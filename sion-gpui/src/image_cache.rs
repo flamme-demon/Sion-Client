@@ -2,14 +2,14 @@
 //! visible, not while constructing every off-screen library card.
 use std::collections::HashMap;
 
-/// Une image qui n'a pas été à l'écran depuis ce temps est rendue ; si on y
-/// revient, elle est relue depuis le cache des médias.
+/// A picture that has not been on screen for this long is given back; when it
+/// is needed again, it is read from the media cache.
 pub const IMAGE_IDLE: std::time::Duration = std::time::Duration::from_secs(15 * 60);
 
 struct Entry {
     bytes: usize,
     used: u64,
-    /// Dernière image de l'interface où elle a été vue, et quand.
+    /// Last frame of the interface where it was seen, and when.
     frame: u64,
     seen: std::time::Instant,
 }
@@ -36,8 +36,8 @@ impl ImageBudget {
             limit,
         }
     }
-    /// L'interface est redessinée : ce qui reste visible sera revu dans cette
-    /// image, le reste commence à vieillir.
+    /// The interface is redrawn: what stays visible will be seen again in this
+    /// frame, the rest starts ageing.
     pub fn next_frame(&mut self) {
         self.frame = self.frame.wrapping_add(1);
     }
@@ -82,9 +82,9 @@ impl ImageBudget {
         }
         removed
     }
-    /// Retire et renvoie les images hors de l'écran depuis `idle`. Celles de la
-    /// dernière image dessinée sont encore affichées, si vieille soit-elle : une
-    /// interface immobile n'est pas redessinée.
+    /// Removes and returns the pictures off screen for `idle`. Those of the last
+    /// drawn frame are still displayed, however old it is: a still interface is
+    /// not redrawn.
     pub fn take_idle(&mut self, now: std::time::Instant, idle: std::time::Duration) -> Vec<String> {
         let frame = self.frame;
         let removed: Vec<String> = self
@@ -108,23 +108,23 @@ impl ImageBudget {
     }
 }
 
-/// Cooldown d'un média en échec : même valeur que le moteur sion-matrix
-/// (`medias.rs` : `FRAICHEUR_ECHEC` 30 s), pour qu'un média redevenu
-/// joignable soit redemandé sans attendre un redémarrage.
+/// Cooldown of a failed media: same value as the sion-matrix engine
+/// (`medias.rs`: `FRAICHEUR_ECHEC` 30 s), so that a media reachable again is
+/// requested without waiting for a restart.
 pub const IMAGE_FAILURE_COOLDOWN: std::time::Duration = std::time::Duration::from_secs(30);
-/// Aperçu de lien : Tauri (`LinkPreview.tsx`) ne mémorise un échec que 10 s.
+/// Link preview: a failure is only remembered for 10 s.
 pub const PREVIEW_FAILURE_COOLDOWN: std::time::Duration = std::time::Duration::from_secs(10);
 
-/// Plafond du cooldown d'une clé qui échoue encore et encore : un lien mort
-/// (403 permanent) visible à l'écran n'est plus redemandé toutes les 10 s
-/// pendant toute la session, seulement toutes les 30 min au pire.
+/// Longest cooldown of a key that keeps failing: a dead link (permanent 403)
+/// visible on screen is no longer requested every 10 s during the whole
+/// session, only every 30 min at worst.
 pub const MAX_FAILURE_COOLDOWN: std::time::Duration = std::time::Duration::from_secs(30 * 60);
 
-/// Échecs récents, bornés en nombre : une clé n'est redemandée qu'une fois son
-/// cooldown écoulé, sinon une image cassée relancerait une requête par frame.
-/// Le cooldown double à chaque échec consécutif de la même clé.
+/// Recent failures, limited in number: a key is only requested again once its
+/// cooldown has elapsed, otherwise a broken picture would send a request per
+/// frame. The cooldown doubles at each consecutive failure of the same key.
 pub struct Failures {
-    /// Dernier échec et nombre d'échecs consécutifs.
+    /// Last failure and number of consecutive failures.
     entries: HashMap<String, (std::time::Instant, u32)>,
     cooldown: std::time::Duration,
     limit: usize,
@@ -137,14 +137,14 @@ impl Failures {
             limit: 512,
         }
     }
-    /// Pur : `true` quand rien n'est mémorisé ou que le cooldown est écoulé.
+    /// Pure: `true` when nothing is remembered or the cooldown has elapsed.
     pub fn is_ready(at: Option<std::time::Instant>, now: std::time::Instant, cooldown: std::time::Duration) -> bool {
         match at {
             None => true,
             Some(at) => now.saturating_duration_since(at) >= cooldown,
         }
     }
-    /// Cooldown après `failures` échecs consécutifs : base, ×2, ×4… plafonné.
+    /// Cooldown after `failures` consecutive failures: base, ×2, ×4… limited.
     fn backoff(&self, failures: u32) -> std::time::Duration {
         self.cooldown
             .saturating_mul(1 << failures.saturating_sub(1).min(16))
@@ -154,16 +154,16 @@ impl Failures {
         self.note_at(key, std::time::Instant::now());
     }
     fn note_at(&mut self, key: &str, at: std::time::Instant) {
-        if !self.entries.contains_key(key) && self.entries.len() >= self.limit {
-            if let Some(oldest) = self.entries.iter().min_by_key(|(_, (at, _))| *at).map(|(key, _)| key.clone()) {
+        if !self.entries.contains_key(key) && self.entries.len() >= self.limit
+            && let Some(oldest) = self.entries.iter().min_by_key(|(_, (at, _))| *at).map(|(key, _)| key.clone()) {
                 self.entries.remove(&oldest);
             }
-        }
         let entry = self.entries.entry(key.to_owned()).or_insert((at, 0));
         *entry = (at, entry.1.saturating_add(1));
     }
-    /// `true` si la clé peut être redemandée. L'entrée reste après son cooldown
-    /// pour que l'échec suivant allonge l'attente ; `forget` l'efface.
+    /// `true` when the key can be requested again. The entry stays after its
+    /// cooldown so that the next failure lengthens the wait; `forget` erases
+    /// it.
     pub fn ready(&mut self, key: &str) -> bool {
         match self.entries.get(key).copied() {
             None => true,
@@ -172,7 +172,7 @@ impl Failures {
             }
         }
     }
-    /// Succès : la clé repart du cooldown de base au prochain échec.
+    /// Success: the key starts from the base cooldown at the next failure.
     pub fn forget(&mut self, key: &str) {
         self.entries.remove(key);
     }
@@ -201,12 +201,12 @@ mod tests {
         budget.touch_at("recente", start + IMAGE_IDLE);
         budget.next_frame();
         budget.touch_at("visible", start);
-        // « visible » n'a pas bougé depuis longtemps, mais elle est à l'écran.
+        // "visible" has not moved for a long time, but it is on screen.
         let later = start + IMAGE_IDLE + Duration::from_secs(60);
         assert_eq!(budget.take_idle(later, IMAGE_IDLE), ["ancienne"]);
         assert_eq!(budget.bytes(), 200);
         assert!(budget.take_idle(later, IMAGE_IDLE).is_empty());
-        // Le salon change : elle vieillit à son tour.
+        // The room changes: it ages in turn.
         budget.next_frame();
         assert_eq!(budget.take_idle(later, IMAGE_IDLE), ["visible"]);
         assert_eq!(budget.bytes(), 100);
@@ -254,7 +254,7 @@ mod tests {
             failures.note_at(&format!("k{index}"), base + Duration::from_millis(index));
         }
         assert_eq!(failures.count(), 512);
-        // « k0 » est le plus ancien : évincé, donc immédiatement redemandable.
+        // "k0" is the oldest: evicted, so it can be requested again at once.
         assert!(failures.ready("k0"));
         assert!(!failures.ready("k1"));
     }

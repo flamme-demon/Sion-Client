@@ -10,7 +10,6 @@ const appels = vi.hoisted(() => ({ lire: vi.fn(), repondre: vi.fn(), creer: vi.f
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (cle: string, valeurs?: Record<string, unknown>) => (valeurs ? `${cle} ${JSON.stringify(valeurs)}` : cle) }),
 }));
-vi.mock("../../i18n", () => ({ default: { language: "fr" } }));
 vi.mock("../../services/matrixCore", () => ({ demandesInvitation: appels.lire, repondreDemande: appels.repondre }));
 vi.mock("../../services/invitationsEmises", () => ({ creerInvitation: appels.creer }));
 
@@ -46,7 +45,7 @@ it("crée le lien pour l'espace demandé et le renvoie dans le salon du membre",
 
 it("refuse avec un mot facultatif, sans créer de token", async () => {
   await afficher();
-  await act(async () => bouton("admin.asks.refuse", 1)!.click());
+  await act(async () => bouton("common.decline", 1)!.click());
   const champ = vue.container.querySelector<HTMLInputElement>("input")!;
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(champ, "complet");

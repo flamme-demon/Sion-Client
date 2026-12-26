@@ -1,10 +1,9 @@
-//! Fenêtre Paramètres : navigation à gauche (14 rubriques en 4 groupes, avec
-//! recherche), contenu de la rubrique à droite. Remplace le panneau latéral
-//! de 280 px et ses cinq onglets.
+//! Settings window: navigation on the left (14 sections in 4 groups, with a
+//! search), content of the section on the right.
 //!
-//! Chaque rubrique s'appuie sur une `Page` existante, qui porte le chargement
-//! de ses données (`open_page`) : passer d'une rubrique à une autre de la même
-//! page ne recharge rien.
+//! Each section relies on an existing `Page`, which carries the loading of its
+//! data (`open_page`): going from one section to another of the same page
+//! reloads nothing.
 
 use super::*;
 use super::advanced_settings::AdvancedPart;
@@ -31,7 +30,7 @@ pub(super) enum SettingsSection {
 
 use SettingsSection as S;
 
-/// Groupes de la navigation, dans l'ordre d'affichage.
+/// Groups of the navigation, in display order.
 pub(super) const SETTINGS_GROUPS: [(&str, &[SettingsSection]); 4] = [
     ("gpui.settingsWindow.groups.display", &[S::Appearance, S::Layout, S::Language]),
     (
@@ -70,17 +69,17 @@ impl SettingsSection {
 
     fn title_key(self) -> &'static str {
         match self {
-            S::Appearance => "gpui.settingsWindow.sections.appearance",
+            S::Appearance => "settings.appearance",
             S::Layout => "gpui.settingsWindow.sections.layout",
             S::Language => "gpui.settingsWindow.sections.language",
-            S::Audio => "gpui.settingsWindow.sections.audio",
-            S::Camera => "gpui.settingsWindow.sections.camera",
+            S::Audio => "common.audio",
+            S::Camera => "camera.device",
             S::ScreenShare => "gpui.settingsWindow.sections.share",
             S::Shortcuts => "gpui.settingsWindow.sections.shortcuts",
             S::Notifications => "gpui.settingsWindow.sections.notifications",
             S::Links => "gpui.settingsWindow.sections.links",
             S::Transcription => "gpui.settingsWindow.sections.transcription",
-            S::Updates => "gpui.settingsWindow.sections.updates",
+            S::Updates => "update.title",
             S::Tools => "gpui.settingsWindow.sections.tools",
             S::Diagnostic => "gpui.settingsWindow.sections.diagnostic",
             S::Storage => "gpui.settingsWindow.sections.storage",
@@ -110,7 +109,7 @@ impl SettingsSection {
         }
     }
 
-    /// Page qui charge les données de la rubrique.
+    /// Page that loads the data of the section.
     pub(super) fn page(self) -> Page {
         match self {
             S::Appearance | S::Layout | S::Language => Page::Appearance,
@@ -122,8 +121,8 @@ impl SettingsSection {
         }
     }
 
-    /// Rubrique ouverte par une page appelée de l'extérieur (roue dentée,
-    /// menu du micro, « Gérer les modèles »…).
+    /// Section opened by a page called from outside (cog, microphone menu,
+    /// "Manage the models"…).
     pub(super) fn from_page(page: &Page) -> Self {
         match page {
             Page::Audio => S::Audio,
@@ -138,8 +137,8 @@ impl SettingsSection {
         }
     }
 
-    /// Vrai si la rubrique s'affiche pour cette page : sa page de données, ou
-    /// une sous-page qu'elle ouvre (la gestion des modèles pour Outils).
+    /// True when the section shows for this page: its data page, or a sub-page
+    /// that it opens (the management of the models for Tools).
     pub(super) fn shows(self, page: &Page) -> bool {
         if self.page() == *page {
             return true;
@@ -151,7 +150,7 @@ impl SettingsSection {
         self == S::Tools && *page == Page::Models
     }
 
-    /// Libellés des réglages de la rubrique, pour la recherche.
+    /// Labels of the settings of the section, for the search.
     fn keywords(self) -> &'static [&'static str] {
         match self {
             S::Appearance => &[
@@ -162,7 +161,7 @@ impl SettingsSection {
                 "layout.backgrounds",
                 "layout.bgOpacity",
                 "layout.bgPosition",
-                "gpui.textCard",
+                "common.text",
                 "gpui.fontSize",
             ],
             S::Layout => &[
@@ -249,7 +248,7 @@ impl SettingsSection {
             S::Storage => &[
                 "gpui.downloads.title",
                 "gpui.downloads.folder",
-                "profile.title",
+                "account.profileSection",
                 "profile.exportButton",
                 "profile.importButton",
                 "settings.purgeCache",
@@ -258,8 +257,8 @@ impl SettingsSection {
         }
     }
 
-    /// Vrai si `query` (déjà repliée) apparaît dans le titre de la rubrique
-    /// ou dans l'un de ses réglages.
+    /// True when `query` (already folded) appears in the title of the section
+    /// or in one of its settings.
     fn matches(self, query: &str) -> bool {
         if query.is_empty() {
             return true;
@@ -286,25 +285,33 @@ impl SettingsSection {
     }
 }
 
-/// Minuscules sans accents, pour que « reglage » trouve « Réglage ».
+/// Lower case without accents, so that "reglage" finds "Réglage".
 pub(super) fn fold_search(text: &str) -> String {
-    text.chars()
-        .flat_map(char::to_lowercase)
-        .map(|c| match c {
-            'à' | 'â' | 'ä' | 'á' => 'a',
-            'é' | 'è' | 'ê' | 'ë' => 'e',
-            'î' | 'ï' | 'í' => 'i',
-            'ô' | 'ö' | 'ó' => 'o',
-            'ù' | 'û' | 'ü' | 'ú' => 'u',
+    let mut folded = String::with_capacity(text.len());
+    for c in text.chars().flat_map(char::to_lowercase) {
+        let plain = match c {
+            'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' => 'a',
             'ç' => 'c',
+            'è' | 'é' | 'ê' | 'ë' => 'e',
+            'ì' | 'í' | 'î' | 'ï' => 'i',
+            'ñ' => 'n',
+            'ò' | 'ó' | 'ô' | 'õ' | 'ö' => 'o',
+            'ù' | 'ú' | 'û' | 'ü' => 'u',
+            'ý' | 'ÿ' => 'y',
             '’' => '\'',
+            'œ' | 'æ' => {
+                folded.push_str(if c == 'œ' { "oe" } else { "ae" });
+                continue;
+            }
             other => other,
-        })
-        .collect()
+        };
+        folded.push(plain);
+    }
+    folded
 }
 
 impl SionApp {
-    /// Change de rubrique ; ne recharge la page que si elle change.
+    /// Changes the section; only reloads the page when it changes.
     pub(super) fn open_settings_section(
         &mut self,
         section: SettingsSection,
@@ -338,7 +345,7 @@ impl SionApp {
         let content = self.render_settings_section(section, page.clone(), window, cx);
         let scroll_key = format!("settings-{}", section.id());
         let title = if page == Page::Models {
-            t("gpui.settingsWindow.manageModels")
+            t("gpui.ui.manage_models")
         } else {
             section.title()
         };
@@ -352,7 +359,7 @@ impl SionApp {
             .pr(px(16.))
             .flex_shrink_0();
         if page == Page::Models {
-            // Sous-page de « Modèles et outils » : un retour vers la rubrique.
+            // Sub-page of "Models and tools": a way back to the section.
             header = header.child(
                 self.icon_control(
                     "settings-back",
@@ -394,7 +401,7 @@ impl SionApp {
             .child(header)
             .child(self.model_delete_confirmation(cx))
             .child(
-                // Zone visible du défilement, publiée pour les harnais.
+                // Visible area of the scroll, published for the harnesses.
                 div()
                     .relative()
                     .flex_1()
@@ -425,34 +432,7 @@ impl SionApp {
                     )
                     .child(self.record_bounds("settings-scroll-area")),
             );
-        let card = div()
-            .id("settings-window")
-            .relative()
-            .w(width)
-            .h(height)
-            .flex()
-            .rounded(px(16.))
-            .overflow_hidden()
-            .bg(p.card)
-            .border_1()
-            .border_color(p.outline_variant)
-            .shadow_lg()
-            .text_color(p.text)
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(nav)
-            .child(pane)
-            .child(self.record_bounds("settings-panel"));
-        self.modal_backdrop(
-            "settings-backdrop",
-            rgba(0x00000066),
-            Some(|this, window, cx| this.act(UiAction::Close, window, cx)),
-            cx,
-        )
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(card)
-        .into_any_element()
+        self.kit_window("settings", (width, height), nav, pane, cx)
     }
 
     fn render_settings_nav(&self, current: SettingsSection, cx: &mut Context<Self>) -> AnyElement {
@@ -467,36 +447,12 @@ impl SionApp {
                 continue;
             }
             found = true;
-            let mut column = div().flex().flex_col().gap(px(1.)).child(
-                div()
-                    .px(px(8.))
-                    .py(px(4.))
-                    .text_size(px(11.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(p.outline)
-                    .child(t(group).to_uppercase()),
-            );
+            let mut column = div().flex().flex_col().gap(px(1.)).child(self.kit_nav_caption(group));
             for section in shown {
                 let selected = section == current;
                 let id = format!("settings-nav-{}", section.id());
                 column = column.child(
-                    self.control(SharedString::from(id.clone()), UiAction::SettingsSection(section), cx)
-                        .relative()
-                        .w_full()
-                        .h(px(30.))
-                        .flex_shrink_0()
-                        .justify_start()
-                        .gap(px(10.))
-                        .px(px(8.))
-                        .rounded(px(9.))
-                        .text_size(px(13.))
-                        .text_color(if selected { p.text } else { p.muted })
-                        .when(selected, |d| d.bg(p.highest))
-                        .child(
-                            Icon::new(section.icon())
-                                .size(px(15.))
-                                .text_color(if selected { p.accent } else { p.outline }),
-                        )
+                    self.kit_nav_item(&id, section.icon(), UiAction::SettingsSection(section), selected, cx)
                         .child(
                             div()
                                 .relative()
@@ -520,26 +476,7 @@ impl SionApp {
                     .child(t("gpui.settingsWindow.noResult")),
             );
         }
-        let search = div()
-            .relative()
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .h(px(34.))
-            .px(px(10.))
-            .flex_shrink_0()
-            .rounded(px(10.))
-            .bg(p.high)
-            .child(Icon::new(IconName::Search).size(px(14.)).text_color(p.outline))
-            .child(
-                div().flex_1().min_w_0().child(
-                    Input::new(&self.settings_search)
-                        .appearance(false)
-                        .bordered(false)
-                        .text_size(px(13.)),
-                ),
-            )
-            .child(self.record_bounds("settings-search"));
+        let search = self.kit_search(&self.settings_search, "settings-search", false);
         div()
             .w(px(228.))
             .h_full()
@@ -549,9 +486,9 @@ impl SionApp {
             .gap(px(10.))
             .pt(px(18.))
             .px(px(12.))
-            // GPUI ne découpe les enfants qu'en rectangle, même sous
-            // `overflow_hidden` : un fond carré déborderait dans les coins
-            // arrondis de la carte (16 px moins sa bordure de 1 px).
+            // GPUI only crops the children to a rectangle, even under
+            // `overflow_hidden`: a square background would overflow in the
+            // rounded corners of the card (16 px minus its 1 px border).
             .rounded_l(px(15.))
             .bg(p.surface)
             .child(
@@ -564,8 +501,8 @@ impl SionApp {
             )
             .child(search)
             .child(
-                // Zone visible de la navigation, publiée pour les harnais : une
-                // petite fenêtre la fait défiler.
+                // Visible area of the navigation, published for the harnesses:
+                // a small window makes it scroll.
                 div()
                     .relative()
                     .flex_1()
@@ -631,12 +568,12 @@ impl SionApp {
 
 #[cfg(test)]
 mod tests {
-    // Pas de `use super::*` : le prélude de GPUI exporte un attribut `test`.
+    // No `use super::*`: the GPUI prelude exports a `test` attribute.
     use super::{fold_search, SettingsSection, SETTINGS_GROUPS};
     use crate::ui::Page;
 
-    /// Chaque rubrique figure une seule fois dans la navigation, et chaque
-    /// page de réglages ouvre une rubrique qui l'affiche.
+    /// Each section appears only once in the navigation, and each settings page
+    /// opens a section that shows it.
     #[test]
     fn every_section_is_listed_once_and_pages_land_on_a_section() {
         let listed: Vec<SettingsSection> =

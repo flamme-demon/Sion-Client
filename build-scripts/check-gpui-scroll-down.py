@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""Contrôle la flèche ronde « aller tout en bas » du chat (Tauri MessageList).
+"""Checks the round "go to the bottom" arrow of the chat.
 
-Scénarios : `parity-history-scroll` (FR) et `parity-history-scroll-en` (EN),
-historique long de 80 messages. Prouve : bouton absent au chargement (vue en
-bas), présent après la molette avec le placement 12 px / 24 px de Tauri et
-au-dessus de la zone de saisie, infobulle localisée, point rouge quand un
-message d'un autre arrive alors qu'on lit l'historique (la vue ne bouge pas),
-clic qui recolle le dernier message au bas (±1 px), éteint le point et cache
-le bouton. Captures FR et EN.
+Scenarios: `parity-history-scroll` (FR) and `parity-history-scroll-en` (EN), a
+long history of 80 messages. Proves: no button at loading (view at the bottom),
+present after the wheel, placed 12 px / 24 px from the edges and above the
+composer, localised tooltip, red dot when a message from someone else arrives
+while the history is being read (the view does not move), a click that puts the
+last message back at the bottom (±1 px), turns the dot off and hides the button.
+FR and EN captures.
 """
 import importlib.util
 import json
@@ -36,10 +36,10 @@ def exercise(window, process, log, destination):
             return {}
 
     def snapshot(*keys):
-        """Une seule frame : `preview-layout.json` est réécrit pendant la
-        peinture, une clé volatile peut manquer entre la purge et son
-        `record_bounds`. On relit jusqu'à ce qu'une même frame porte toutes
-        les clés demandées."""
+        """A single frame: `preview-layout.json` is rewritten during the paint, a
+        volatile key may be missing between the purge and its `record_bounds`.
+        It is read again until one frame carries all the requested keys.
+        """
         captured = {}
 
         def complete():
@@ -54,9 +54,10 @@ def exercise(window, process, log, destination):
         return f.load("preview-chat-scroll.json")
 
     def settle_scroll(tries=40):
-        """GPUI poursuit la molette sur quelques frames : une lecture juste
-        après le dernier cran décrit une position encore mouvante. On attend
-        deux lectures identiques (ligne et distance) avant de mesurer."""
+        """GPUI keeps scrolling for a few frames: a reading right after the last
+        notch describes a position that still moves. Wait for two identical
+        readings (line and distance) before measuring.
+        """
         previous = None
         for _ in range(tries):
             state = scroll_state()
@@ -68,7 +69,7 @@ def exercise(window, process, log, destination):
         raise AssertionError("Le défilement ne se stabilise pas")
 
     def absent(key, reads=6):
-        """Une absence se prouve sur plusieurs lectures consécutives."""
+        """An absence is proved over several consecutive readings."""
         for _ in range(reads):
             assert key not in layout(), f"{key} devrait être absent"
             time.sleep(0.12)
@@ -103,7 +104,7 @@ def exercise(window, process, log, destination):
         def near(pixel, reference, tolerance):
             return all(abs(pixel[k] - reference[k]) <= tolerance for k in range(3))
 
-        # Le remplissage est échantillonné au-dessus du chevron, dans le disque.
+        # The fill is sampled above the chevron, in the disc.
         fill = crop.getpixel((width // 2, round(height * 0.22)))
         total = width * height
 
@@ -113,23 +114,23 @@ def exercise(window, process, log, destination):
         rows = [sum(1 for x in range(width) if filled(crop.getpixel((x, y))))
                 for y in range(height)]
         disc = sum(rows)
-        # Aire d'un disque de 36 px : 1018 px. Un carré arrondi en compterait
-        # 1296, un rectangle plein davantage : la fourchette prouve le rond.
+        # Area of a 36 px disc: 1018 px. A rounded square would count 1296, a
+        # full rectangle more: the range proves the circle.
         expected = math.pi * (width / 2) ** 2
         assert 0.82 * expected <= disc <= 1.10 * expected, (
             f"{label}: le bouton n'est pas rond ({disc} px de fond pour {expected:.0f} attendus)")
         widest = max(rows)
-        # Un disque plein de 36 px mesure 34-35 px de large au pixel près
-        # (bords anticrénelés) ; un carré en garderait 36 sur toute sa hauteur.
+        # A full 36 px disc measures 34-35 px wide to the pixel (antialiased
+        # edges); a square would keep 36 over its whole height.
         assert widest >= 0.9 * width, f"{label}: disque trop étroit ({widest} px sur {width})"
-        # Remplissage rapporté au cadre du disque : π/4 ≈ 0,79 pour un cercle,
-        # ~1,0 pour un carré même à coins arrondis. La mesure ne dépend pas de
-        # l'alignement du rectangle enregistré sur le pixel peint.
+        # Fill relative to the frame of the disc: π/4 ≈ 0.79 for a circle, ~1.0
+        # for a square, even with rounded corners. The measure does not depend
+        # on how the recorded rectangle is aligned with the painted pixel.
         filled_rows = [count for count in rows if count > 0]
         ratio = disc / (widest * len(filled_rows))
         assert ratio <= 0.90, (
             f"{label}: le bouton est carré, pas rond (remplissage {ratio:.2f} du cadre)")
-        # Chevron : trait franc (18 px de large, épaisseur 3) sur le disque.
+        # Chevron: clear stroke (18 px wide, 3 thick) on the disc.
         mark = sum(1 for index in range(total)
                    if max(abs(at(index)[k] - fill[k]) for k in range(3)) >= 40)
         assert mark >= 25, f"{label}: chevron absent ou trop fin ({mark} pixels)"
@@ -154,35 +155,35 @@ def exercise(window, process, log, destination):
     scrolled = geometry["chat-scroll-down"]
     assert_painted(f.capture(f"scroll-down-{language}"), geometry, language)
 
-    # Ancre de lecture : la ligne visible la plus proche du haut de la vue,
-    # relue juste avant l'évènement. La dernière ligne n'est plus peinte une
-    # fois remonté (la liste est virtualisée), c'est donc une ligne visible qui
-    # prouve qu'on ne bouge plus.
+    # Reading anchor: the visible line closest to the top of the view, read
+    # again just before the event. The last line is no longer painted once
+    # scrolled up (the list is virtualised), so a visible line is what proves
+    # that nothing moves.
     rows = {key: rect for key, rect in geometry.items() if key.startswith("message-documents-")}
     assert rows, "Aucune ligne de message peinte"
     anchor_key = min(rows, key=lambda key: abs(rows[key][1] - (view[1] + 60)))
     assert view[1] - 1 <= rows[anchor_key][1] < view[1] + view[3] - 1, (
         f"Ancre hors de la vue {anchor_key} {rows[anchor_key]}")
 
-    # Infobulle localisée : le constructeur n'est appelé qu'une fois le survol
-    # reconnu (délai GPUI), la sonde écrit le texte attendu.
+    # Localised tooltip: the builder is only called once the hover is recognised
+    # (GPUI delay), the probe writes the expected text.
     f.point(scrolled[0] + scrolled[2] / 2, scrolled[1] + scrolled[3] / 2)
     f.wait(lambda: f.load("preview-chat-scroll-tooltip.json")["text"] == TOOLTIP[language],
            "Infobulle absente ou non traduite : " + TOOLTIP[language])
     time.sleep(0.35)
     f.capture(f"scroll-down-tooltip-{language}")
 
-    # Nouveau message pendant la lecture de l'historique : la vue reste où
-    # elle est, la flèche garde sa place et porte le point rouge. La position
-    # de référence est relue juste avant la commande : la molette de GPUI finit
-    # de s'appliquer sur quelques frames et le survol laisse passer du temps.
+    # New message while reading the history: the view stays where it is, the
+    # arrow keeps its place and carries the red dot. The reference position is
+    # read again just before the command: the wheel of GPUI keeps applying for a
+    # few frames and the hover lets time pass.
     f.point(view[0] + view[2] / 2, view[1] + 120)
     settle_scroll()
     before = snapshot("chat-message-list", anchor_key)
     anchor = before[anchor_key]
-    # F8 est le raccourci de sourdine par défaut (`config.rs:268`) et, sans
-    # champ focalisé, il est consommé avant les raccourcis d'aperçu : le canal
-    # de commandes du scénario injecte le message à sa place.
+    # F8 is the default mute shortcut and, without a focused field, it is
+    # consumed before the preview shortcuts: the command channel of the scenario
+    # injects the message instead.
     (f.profile / "preview-chat-command.json").write_text(json.dumps({"action": "incoming"}))
     f.wait(lambda: (f.profile / "preview-chat-incoming").exists(),
            "Le message entrant de test n'a pas été publié")
@@ -193,8 +194,8 @@ def exercise(window, process, log, destination):
     try:
         assert abs(after[anchor_key][1] - anchor[1]) <= 3
     except AssertionError:
-        # La trace d'ancrage explique le saut : ligne visée, offset et ligne
-        # résolue par `receive` (le diagnostic reste dans l'assertion).
+        # The anchor trace explains the jump: target line, offset and line
+        # resolved by `receive` (the diagnosis stays in the assertion).
         raise AssertionError(
             f"Le message entrant déplace la vue : {anchor_key} passe de {anchor[1]} à "
             f"{after[anchor_key][1]} ; ancre={f.load('preview-chat-anchor.json')}") from None
@@ -214,8 +215,8 @@ def exercise(window, process, log, destination):
     time.sleep(0.3)
     f.capture(f"scroll-down-new-{language}")
 
-    # Clic : le dernier message revient collé au bas (±1 px), la flèche et son
-    # point disparaissent.
+    # Click: the last message comes back against the bottom (±1 px), the arrow
+    # and its dot disappear.
     f.point(button[0] + button[2] / 2, button[1] + button[3] / 2)
     f.wait(lambda: "chat-scroll-down" in layout(), "La flèche a disparu avant le clic")
     f.xdo("click", 1)

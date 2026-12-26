@@ -9,12 +9,9 @@ import { useEspacesStore } from "../../stores/useEspacesStore";
 import type { Channel } from "../../types/matrix";
 
 const appels = vi.hoisted(() => ({ liste: vi.fn(), hierarchie: vi.fn(), ban: vi.fn(), commande: vi.fn() }));
-vi.mock("../../i18n", () => ({ default: { t: (cle: string) => cle, changeLanguage: vi.fn() } }));
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (cle: string, options?: { name?: string }) => options?.name ? `${cle} : ${options.name}` : cle }) }));
 vi.mock("../../services/adminService", () => ({ getRoomsList: appels.liste, banRoom: appels.ban }));
 vi.mock("../../services/adminCommandService", () => ({ findAdminRoom: () => "!admin", sendAdminCommand: appels.commande }));
-vi.mock("../../services/matrixService", () => ({ getMatrixClient: () => null }));
-vi.mock("../../services/moteur", () => ({ moteurRust: () => true }));
 vi.mock("../../services/cacheRust", () => ({ detailsFrais: async () => ({ membres: [] }) }));
 vi.mock("../../services/espacesService", () => ({ hierarchieEspace: appels.hierarchie, rejoindreSalonsCommuns: vi.fn() }));
 vi.mock("../../hooks/useIsMobile", () => ({ useIsMobile: () => false }));
@@ -57,7 +54,7 @@ it("distingue les types, affiche les noms et rattache les salons à leur Espace"
 });
 it("filtre par type et recherche aussi le nom d'un Espace et les IDs", async () => {
   await vue.render(<GestionSalonsServeur onFermer={fermer} />);
-  const mp = Array.from(dialogue().querySelectorAll<HTMLButtonElement>("nav button")).find((b) => b.textContent?.startsWith("admin.actions.sectionDMs"))!;
+  const mp = Array.from(dialogue().querySelectorAll<HTMLButtonElement>("nav button")).find((b) => b.textContent?.startsWith("channels.directMessages"))!;
   await clic(mp);
   expect(document.querySelectorAll("[data-salon-serveur]")).toHaveLength(1);
   expect(ligne("!mp")).not.toBeNull();
@@ -89,7 +86,7 @@ it("la suppression exige de confirmer le nom de l'élément et ne touche pas ses
   const confirmation = document.querySelector<HTMLElement>('[role="group"]')!;
   expect(confirmation.textContent).toContain("Général");
   expect(appels.ban).not.toHaveBeenCalled();
-  await clic(Array.from(confirmation.querySelectorAll<HTMLButtonElement>("button")).find((b) => b.textContent === "admin.actions.confirmYes")!);
+  await clic(Array.from(confirmation.querySelectorAll<HTMLButtonElement>("button")).find((b) => b.textContent === "common.confirm")!);
   expect(appels.ban).toHaveBeenCalledExactlyOnceWith("!general", true);
   expect(document.querySelector('[data-salon-serveur="!general"]')).toBeNull();
   expect(ligne("!A")).not.toBeNull();
@@ -117,7 +114,7 @@ it("le menu serveur n'a plus de bouton soundboard et reste ouvert en manipulant 
   await act(async () => input.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true })));
   expect(useAppStore.getState().showAdmin).toBe(true);
   expect(dialogue()).not.toBeNull();
-  await clic(dialogue().querySelector<HTMLButtonElement>('[aria-label="chat.close"]')!);
+  await clic(dialogue().querySelector<HTMLButtonElement>('[aria-label="common.close"]')!);
   expect(dialogue()).toBeNull();
   await act(async () => vue.container.querySelector("#ailleurs")!.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true })));
   expect(useAppStore.getState().showAdmin).toBe(false);

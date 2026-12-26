@@ -35,8 +35,8 @@ pub struct Worker {
 fn model(bytes: &[u8], size: usize) -> TractResult<(Model, Vec<String>)> {
     let onnx = tract_onnx::onnx();
     let mut proto = onnx.proto_model_for_read(&mut Cursor::new(bytes))?;
-    // Recalculer les annotations : batch symbolique du modèle Selfie et
-    // dimensions 640p de YuNet. Les poids restent inchangés.
+    // Annotations computed again: symbolic batch of the Selfie model and 640p
+    // dimensions of YuNet. The weights are unchanged.
     {
         let graph = proto
             .graph
@@ -80,8 +80,8 @@ fn mask(model: &Model, input: Vec<f32>) -> TractResult<Vec<f32>> {
     Ok(data
         .iter()
         .map(|p| {
-            // Transition courte autour de la décision personne/fond. Aucun
-            // ancien masque ne doit laisser le fond net après un mouvement.
+            // Short transition around the person/background decision. No old
+            // mask may leave a sharp background after a movement.
             let p = ((p - 0.45) / 0.1).clamp(0.0, 1.0);
             p * p * (3.0 - 2.0 * p)
         })

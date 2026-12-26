@@ -4,16 +4,18 @@ import { useMatrixStore } from "../stores/useMatrixStore";
 import { useSettingsStore } from "../stores/useSettingsStore";
 import { useEspacesStore } from "../stores/useEspacesStore";
 import { salonsDansEspace } from "../utils/espaces";
-import { getMatrixClient, leaveRoom } from "./matrixService";
-import { moteurRust } from "./moteur";
+import { leaveRoom } from "./matrixService";
 
-/** Départ volontaire : Matrix décide des droits, la liste locale suit le succès. */
+/**
+ * Voluntary departure: Matrix decides on the rights, the local list follows the
+ * success.
+ */
 export async function quitterSalon(salon: Channel) {
   const utilisateur = useMatrixStore.getState().currentUserId;
   const espaces = useEspacesStore.getState();
   espaces.initialiser(utilisateur);
   const dejaQuitte = useEspacesStore.getState().salonsQuittes.includes(salon.id);
-  // Avant /leave : une mise à jour Matrix peut arriver avant sa réponse.
+  // Before /leave: a Matrix update may arrive before its answer.
   if (!salon.isDM) espaces.marquerSalonQuitte(salon.id);
   try {
     await leaveRoom(salon.id);
@@ -23,22 +25,6 @@ export async function quitterSalon(salon: Channel) {
   }
   if (useMatrixStore.getState().currentUserId !== utilisateur) return;
 
-  if (salon.isDM && !moteurRust()) {
-    // Conserver le nettoyage m.direct du menu MP historique.
-    const client = getMatrixClient();
-    try {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const contenu = client?.getAccountData("m.direct" as any)?.getContent() as Record<string, string[]> | undefined;
-      const prochain: Record<string, string[]> = {};
-      for (const [membre, salons] of Object.entries(contenu ?? {})) {
-        const restants = salons.filter((id) => id !== salon.id);
-        if (restants.length) prochain[membre] = restants;
-      }
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      await client?.setAccountData("m.direct" as any, prochain as any);
-    } catch { /* Le départ Matrix a réussi, même si m.direct attend le prochain sync. */ }
-  }
-  if (useMatrixStore.getState().currentUserId !== utilisateur) return;
   const restants = useMatrixStore.getState().channels.filter((c) => c.id !== salon.id);
   useMatrixStore.getState().setChannels(restants);
   const app = useAppStore.getState();

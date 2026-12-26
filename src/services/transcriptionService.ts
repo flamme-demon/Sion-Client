@@ -1,28 +1,24 @@
 /**
- * Transcription de réunion, côté réception. Les moteurs (reconnaissance
- * vocale, résumé) tournent dans le client bureau (GPUI) : chacun y transcrit
- * sa propre voix et publie ses segments dans le salon (`com.sion.transcript`).
- * Cette application les affiche, avec :
- * - l'intention « armé » des pairs, reçue sur un data packet natif
- *   (`sion-transcribe-arm`) : l'invitation visible ;
- * - les sessions (`com.sion.transcript.session`), ancres de l'historique.
+ * Meeting transcription, receiving side. The engines (speech recognition,
+ * summary) run in the desktop client (GPUI): everyone transcribes their own
+ * voice there and publishes their segments in the room (`com.sion.transcript`).
+ * This application shows them, with:
+ * - the "armed" intent of the peers, received in a native data packet
+ *   (`sion-transcribe-arm`): the visible invitation;
+ * - the sessions (`com.sion.transcript.session`), anchors of the history.
  */
 
 import { useAppStore } from "../stores/useAppStore";
 import { useTranscriptStore } from "../stores/useTranscriptStore";
 
-/** Topic natif de l'intention « je participe à la transcription ». */
+/** Native topic of the intent "I take part in the transcription". */
 export const TRANSCRIBE_ARM_TOPIC = "sion-transcribe-arm";
 
-// ---------------------------------------------------------------------------
-// Intention « armé » des pairs — data packet natif.
-// ---------------------------------------------------------------------------
+// --- "Armed" intent of the peers: native data packet ---
 
 const armedTranscribers = new Set<string>();
 
-/** Pairs armés → invitation visible (bandeau, pastille), avec leurs noms.
- *  Plus rien ne la remplissait depuis le passage au moteur vocal natif :
- *  le paquet arrivait, l'invitation ne s'affichait jamais (02/10). */
+/** Armed peers → visible invitation (banner, badge), with their names. */
 function publierPairsArmes(): void {
   void import("../stores/useLiveKitStore").then(({ useLiveKitStore }) => {
     const participants = useLiveKitStore.getState().participants;
@@ -35,8 +31,8 @@ function publierPairsArmes(): void {
   }).catch(() => {});
 }
 
-// Hors du vocal, plus d'invitation : un pair désarmé pendant notre absence
-// ne doit pas réapparaître à l'appel suivant.
+// Outside the voice room, no invitation any more: a peer disarmed while the
+// user was away must not reappear at the next call.
 useAppStore.subscribe((state, prev) => {
   if (prev.connectedVoiceChannel && !state.connectedVoiceChannel && armedTranscribers.size > 0) {
     armedTranscribers.clear();
@@ -44,7 +40,7 @@ useAppStore.subscribe((state, prev) => {
   }
 });
 
-/** Paquet `sion-transcribe-arm` d'un pair (relayé par `useLiveKit`). */
+/** `sion-transcribe-arm` packet of a peer (relayed by `useLiveKit`). */
 export function handleArmData(sender: string, payload: Uint8Array): void {
   if (!sender) return;
   try {
@@ -58,10 +54,10 @@ export function handleArmData(sender: string, payload: Uint8Array): void {
       );
       publierPairsArmes();
     }
-  } catch { /* paquet étranger */ }
+  } catch { /* foreign packet */ }
 }
 
-/** Retire les pairs partis (appelé à chaque mise à jour des participants). */
+/** Removes the peers who left (called at each update of the participants). */
 export function syncArmedTranscribers(identities: string[]): void {
   const present = new Set(identities);
   let changed = false;
@@ -77,12 +73,12 @@ export function syncArmedTranscribers(identities: string[]): void {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Sessions : démarrées et terminées par les clients bureau.
-// ---------------------------------------------------------------------------
+// --- Sessions: started and ended by the desktop clients ---
 
-/** Ignore les démarrages plus vieux que ça lors du rejeu d'historique : une
- *  session dont le client a crashé sans `end` ne doit pas ressusciter. */
+/**
+ * Ignores the starts older than this when the history is replayed: a session
+ * whose client crashed without an `end` must not come back to life.
+ */
 const SESSION_FRESHNESS_MS = 12 * 3600 * 1000;
 
 /** React to a `com.sion.transcript.session` event (live, echo or history

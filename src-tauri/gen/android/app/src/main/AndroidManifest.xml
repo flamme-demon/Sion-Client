@@ -46,17 +46,17 @@
                 <!-- AndroidTV support -->
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
             </intent-filter>
-            <!-- Invitations à créer un compte. App Links vérifiés par
-                 web/join/.well-known/assetlinks.json (certificat des APK
-                 publiés) : seul /inscription est réclamé, les liens de salon
-                 (/#/…) restent au navigateur. -->
+            <!-- Invitations to create an account. App Links verified by
+                 web/join/.well-known/assetlinks.json (certificate of the
+                 published APKs): only /inscription is claimed, room links
+                 (/#/…) stay with the browser. -->
             <intent-filter android:autoVerify="true">
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="https" android:host="join.sionchat.fr" android:path="/inscription" />
             </intent-filter>
-            <!-- Bouton « Ouvrir l'invitation dans Sion » de la page. -->
+            <!-- "Open the invitation in Sion" button of the page. -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -64,16 +64,16 @@
                 <data android:scheme="sion" android:sspPrefix="inscription" />
                 <data android:scheme="sion" android:sspPrefix="//inscription" />
             </intent-filter>
-            <!-- Retour du navigateur après une connexion ou un compte créé
-                 sur la page du serveur (sion-matrix/src/entree.rs). -->
+            <!-- Back from the browser after a sign-in or an account created on
+                 the page of the server (sion-matrix/src/entree.rs). -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="fr.sionchat.join.sion" android:sspPrefix="/retour" />
             </intent-filter>
-            <!-- Menu « Partager » des autres applications : images, vidéos,
-                 contacts, documents, liens (PartageRecu.kt). -->
+            <!-- "Share" menu of other applications: pictures, videos, contacts,
+                 documents, links (PartageRecu.kt). -->
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
                 <action android:name="android.intent.action.SEND_MULTIPLE" />

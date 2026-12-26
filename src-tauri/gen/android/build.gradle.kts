@@ -13,8 +13,8 @@ allprojects {
     repositories {
         google()
         mavenCentral()
-        // Composant Kotlin de `rustls-platform-verifier` (vérification TLS du
-        // moteur Matrix Rust), publié par ses auteurs sur GitHub.
+        // Kotlin component of `rustls-platform-verifier` (TLS verification of
+        // the Matrix core), published by its authors on GitHub.
         maven {
             url = uri("https://github.com/rustls/rustls-platform-verifier/raw/maven-archive/android-release-support/maven/")
         }

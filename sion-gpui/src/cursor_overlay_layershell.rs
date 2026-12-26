@@ -337,11 +337,10 @@ impl Host {
     /// Allocate wl_shm storage in /dev/shm and unlink the file immediately,
     /// so it has no reusable name and disappears with the process.
     fn pool_pour(&mut self, taille: usize) -> Result<(), String> {
-        if let Some((_, _, actuelle)) = &self.pool {
-            if *actuelle >= taille {
+        if let Some((_, _, actuelle)) = &self.pool
+            && *actuelle >= taille {
                 return Ok(());
             }
-        }
         let chemin = format!(
             "/dev/shm/sion-overlay-{}-{}",
             std::process::id(),

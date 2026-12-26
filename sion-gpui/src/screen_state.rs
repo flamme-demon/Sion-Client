@@ -1,32 +1,30 @@
-//! Écran inutile à regarder, pour couper ce qui ne sert qu'à l'œil : le fond
-//! animé.
+//! Screen that nobody can be looking at, to stop what only serves the eye: the
+//! animated background.
 //!
-//! GPUI dit déjà si la fenêtre est présentée (`Window::is_visible`) : sous
-//! Wayland, elle ne l'est plus réduite ou sur un autre bureau virtuel (état
-//! `suspended` de xdg-shell) ; sous X11, une fois retirée de l'écran ; sous
-//! Windows, seulement réduite. Ce module comble le reste :
+//! GPUI already tells whether the window is presented (`Window::is_visible`):
+//! on Wayland, it no longer is once minimised or on another virtual desktop
+//! (`suspended` state of xdg-shell); on X11, once removed from the screen; on
+//! Windows, only when minimised. This module fills in the rest:
 //!
-//! - écran verrouillé ou éteint, que le compositeur ne traduit pas en
-//!   fenêtre cachée : [`listen`] envoie [`Event::ScreenAway`] ;
-//! - sous Windows, fenêtre sur un autre bureau virtuel : Windows la masque
-//!   (« cloaked ») sans lui retirer `WS_VISIBLE`, donc GPUI la croit
-//!   présentée. [`window_cloaked`] le demande au gestionnaire de fenêtres.
+//! - locked or powered-off screen, which the compositor does not turn into a
+//!   hidden window: [`listen`] sends [`Event::ScreenAway`];
+//! - on Windows, window on another virtual desktop: Windows hides it
+//!   ("cloaked") without removing its `WS_VISIBLE`, so GPUI believes it is
+//!   presented. [`window_cloaked`] asks the window manager.
 //!
-//! Linux : `org.freedesktop.ScreenSaver` (KDE, Xfce, Cinnamon…), à défaut
-//! `org.gnome.ScreenSaver`, signal `ActiveChanged`. Un service absent n'est
-//! jamais démarré : son nom doit avoir un propriétaire sur le bus. Un écran
-//! éteint sans verrouillage n'est annoncé sur aucun bus (KDE 6.8 : ni
-//! PowerDevil ni KWin) ; le réglage par défaut de KDE verrouille avant
-//! d'éteindre.
+//! Linux: `org.freedesktop.ScreenSaver` (KDE, Xfce, Cinnamon…), otherwise
+//! `org.gnome.ScreenSaver`, `ActiveChanged` signal. A missing service is never
+//! started: its name must have an owner on the bus. A screen turned off without
+//! a lock is announced on no bus (KDE 6.8: neither PowerDevil nor KWin); the
+//! default setting of KDE locks before turning off.
 //!
-//! Windows : une fenêtre cachée sur son propre fil reçoit le verrouillage de
-//! session (`WM_WTSSESSION_CHANGE`) et l'état de l'écran
-//! (`GUID_CONSOLE_DISPLAY_STATE`) ; aucun sondage.
+//! Windows: a hidden window on its own thread receives the session lock
+//! (`WM_WTSSESSION_CHANGE`) and the state of the screen
+//! (`GUID_CONSOLE_DISPLAY_STATE`); no polling.
 use crate::backend::Event;
 
-/// Lance le suivi de l'écran. Envoie [`Event::ScreenAway`] à chaque
-/// changement, et une première fois si l'écran est déjà verrouillé au
-/// démarrage (Linux).
+/// Starts following the screen. Sends [`Event::ScreenAway`] at each change, and
+/// a first time when the screen is already locked at startup (Linux).
 pub fn listen(runtime: &tokio::runtime::Runtime, events: async_channel::Sender<Event>) {
     #[cfg(target_os = "linux")]
     runtime.spawn(async move {
@@ -43,9 +41,9 @@ pub fn listen(runtime: &tokio::runtime::Runtime, events: async_channel::Sender<E
     let _ = (runtime, events);
 }
 
-/// Fenêtre masquée par Windows parce qu'elle est sur un autre bureau virtuel
-/// (`DWMWA_CLOAKED`). Toujours `false` ailleurs : Wayland et X11 passent par
-/// la visibilité de GPUI.
+/// Window hidden by Windows because it is on another virtual desktop
+/// (`DWMWA_CLOAKED`). Always `false` elsewhere: Wayland and X11 go through the
+/// visibility of GPUI.
 #[cfg(windows)]
 pub fn window_cloaked(window: &impl raw_window_handle::HasWindowHandle) -> bool {
     use raw_window_handle::RawWindowHandle;
@@ -58,8 +56,8 @@ pub fn window_cloaked(window: &impl raw_window_handle::HasWindowHandle) -> bool 
         return false;
     };
     let mut cloaked = 0u32;
-    // SAFETY: la fenêtre vit tant que `window` est emprunté, et le tampon a la
-    // taille annoncée.
+    // SAFETY: the window lives as long as `window` is borrowed, and the buffer
+    // has the announced size.
     unsafe {
         DwmGetWindowAttribute(
             HWND(handle.hwnd.get() as *mut core::ffi::c_void),
@@ -98,8 +96,8 @@ mod windows_state {
     };
     use windows::core::{GUID, w};
 
-    /// `GUID_CONSOLE_DISPLAY_STATE` : 0 éteint, 1 allumé, 2 atténué. Recopié
-    /// pour ne pas tirer toute la fonctionnalité `Win32_System_SystemServices`.
+    /// `GUID_CONSOLE_DISPLAY_STATE`: 0 off, 1 on, 2 dimmed. Copied here so as
+    /// not to pull in the whole `Win32_System_SystemServices` feature.
     const DISPLAY_STATE: GUID = GUID::from_u128(0x6fe69556_704a_47a0_8f24_c28d936fda47);
 
     struct Shared {
@@ -134,7 +132,7 @@ mod windows_state {
     }
 
     fn run() -> windows::core::Result<()> {
-        // SAFETY: appels Win32 sans pointeur emprunté hors de leur durée.
+        // SAFETY: Win32 calls without a pointer borrowed beyond their duration.
         unsafe {
             let module = GetModuleHandleW(None)?;
             let class = WNDCLASSEXW {
@@ -147,8 +145,8 @@ mod windows_state {
             if RegisterClassExW(&class) == 0 {
                 return Err(windows::core::Error::from_thread());
             }
-            // Fenêtre de premier niveau jamais affichée, plutôt qu'une fenêtre
-            // « message only » : celle-ci ne reçoit pas les diffusions.
+            // Top-level window never shown, rather than a "message only"
+            // window, which does not receive the broadcasts.
             let hwnd = CreateWindowExW(
                 WS_EX_TOOLWINDOW,
                 w!("SION_SCREEN_STATE"),
@@ -164,7 +162,8 @@ mod windows_state {
                 None,
             )?;
             WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION)?;
-            // L'état courant de l'écran arrive aussitôt après l'abonnement.
+            // The current state of the screen arrives right after the
+            // subscription.
             RegisterPowerSettingNotification(
                 HANDLE(hwnd.0),
                 &DISPLAY_STATE,
@@ -194,9 +193,10 @@ mod windows_state {
                     _ => {}
                 },
                 WM_POWERBROADCAST if wparam.0 as u32 == PBT_POWERSETTINGCHANGE => {
-                    // SAFETY: Windows passe un POWERBROADCAST_SETTING suivi de
-                    // `DataLength` octets ; lus par pointeur brut, sans
-                    // référence limitée au tableau `Data: [u8; 1]` déclaré.
+                    // SAFETY: Windows passes a POWERBROADCAST_SETTING followed
+                    // by `DataLength` bytes; read through a raw pointer,
+                    // without a reference limited to the declared `Data: [u8;
+                    // 1]` array.
                     let state = unsafe {
                         let base = lparam.0 as *const u8;
                         let setting = base.cast::<POWERBROADCAST_SETTING>();
@@ -208,7 +208,7 @@ mod windows_state {
                                 .read_unaligned()
                         })
                     };
-                    // Atténué (2) reste visible : seul 0 compte comme éteint.
+                    // Dimmed (2) stays visible: only 0 counts as off.
                     if let Some(state) = state {
                         publish(shared, &shared.display_off, state == 0);
                     }
@@ -217,7 +217,7 @@ mod windows_state {
                 _ => {}
             }
         }
-        // SAFETY: transmet les arguments reçus de Windows.
+        // SAFETY: passes on the arguments received from Windows.
         unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
     }
 
@@ -239,7 +239,7 @@ mod linux {
     use super::Event;
     use futures_util::StreamExt;
 
-    /// Service, chemin et interface, dans l'ordre d'essai.
+    /// Service, path and interface, in the order in which they are tried.
     const SERVICES: [(&str, &str, &str); 2] = [
         (
             "org.freedesktop.ScreenSaver",
@@ -264,8 +264,8 @@ mod linux {
                 continue;
             }
             let proxy = zbus::Proxy::new(connection, service, path, interface).await?;
-            // Abonnement avant la lecture : un verrouillage entre les deux
-            // n'est pas perdu.
+            // Subscription before the reading: a lock between the two is not
+            // lost.
             let changes = proxy.receive_signal("ActiveChanged").await?;
             let initial: bool = proxy.call("GetActive", &()).await.unwrap_or(false);
             log::info!("[Sion][écran] verrouillage suivi : {service}");
@@ -278,9 +278,9 @@ mod linux {
         Ok(())
     }
 
-    /// Transmet l'état initial s'il est verrouillé, puis chaque changement
-    /// réel. S'arrête quand l'interface ferme son canal ou que le service
-    /// quitte le bus.
+    /// Passes on the initial state when it is locked, then each real change.
+    /// Stops when the interface closes its channel or the service leaves the
+    /// bus.
     async fn forward(
         initial: bool,
         changes: impl futures_util::Stream<Item = bool>,
@@ -325,7 +325,7 @@ mod tests {
         async fn active_changed(emitter: &SignalEmitter<'_>, active: bool) -> zbus::Result<()>;
     }
 
-    /// Bus de session privé : le vrai bus de l'utilisateur n'est jamais touché.
+    /// Private session bus: the real bus of the user is never touched.
     struct PrivateBus(std::process::Child, String);
 
     impl PrivateBus {

@@ -56,7 +56,7 @@ export function RegistrationTokens({ relecture = 0 }: { relecture?: number }) {
     setError(null);
     try {
       let raw = await sendAdminCommand("!admin token list");
-      // Invitations échues créées ici : révoquées, puis la liste est relue.
+      // Expired invitations created here: revoked, then the list is read again.
       if (await revoquerInvitationsEchues(extractTokens(raw))) raw = await sendAdminCommand("!admin token list");
       setResponse(raw);
       setTokens(extractTokens(raw));
@@ -125,7 +125,7 @@ export function RegistrationTokens({ relecture = 0 }: { relecture?: number }) {
             borderRadius: 8,
             opacity: loading ? 0.4 : 0.7,
           }}
-          title={t("admin.tokens.refresh")}
+          title={t("common.refresh")}
         >
           ↻
         </button>
@@ -154,7 +154,7 @@ export function RegistrationTokens({ relecture = 0 }: { relecture?: number }) {
         </div>
       ) : error ? (
         <div style={{ padding: '12px 8px', textAlign: 'center', color: 'var(--color-error)', fontSize: 11 }}>
-          {t("admin.tokens.error", { defaultValue: "Erreur" })} — {error}
+          {t("admin.tokens.error")} — {error}
         </div>
       ) : tokens.length === 0 ? (
         <div style={{ padding: '12px 8px', textAlign: 'center', color: 'var(--color-outline)', fontSize: 12 }}>

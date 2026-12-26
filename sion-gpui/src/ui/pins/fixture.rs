@@ -1,12 +1,12 @@
 //! Explicit fake data and delayed replies. Never opens a Matrix session.
 use super::*;
 
-/// Rapport markdown fourni par l'utilisateur (épinglé réel : bloc de code
-/// externe coupé par une clôture interne, cinq tableaux, titres, listes).
-/// Sert de fixture de mesure pour l'aperçu et le fil.
+/// Markdown report (real pin: outer code block cut by an inner fence, five
+/// tables, titles, lists). Serves as a measuring fixture for the preview and
+/// the timeline.
 const REPORT_MARKDOWN: &str = include_str!("report-fixture.md");
-/// Le même rapport converti comme `formatted_body` Element (CommonMark +
-/// tableaux), pour que l'aperçu exerce `matrix_html` puis `rich_text`.
+/// The same report converted like an Element `formatted_body` (CommonMark +
+/// tables), so that the preview exercises `matrix_html` then `rich_text`.
 const REPORT_HTML: &str = include_str!("report-fixture.html");
 
 impl SionApp {
@@ -184,10 +184,10 @@ impl SionApp {
             .collect()
     }
 
-    /// Ajoute le rapport au fil après stabilisation de la largeur, sans le
-    /// trou qu'une insertion pendant la mise en place des panneaux laisserait.
-    /// `kind` choisit le corps : `markdown` (texte) ou `html` (`formatted_body`
-    /// converti par `matrix_html`), pour mesurer les deux chemins.
+    /// Adds the report to the timeline once the width is stable, without the
+    /// hole that an insertion while the panels are being set up would leave.
+    /// `kind` chooses the body: `markdown` (text) or `html` (`formatted_body`
+    /// converted by `matrix_html`), to measure both paths.
     fn push_report_thread(&mut self, room: &str, kind: &str) {
         let Some(template) = self.active_messages().first().cloned() else {
             return;
@@ -262,8 +262,7 @@ impl SionApp {
                                     "Apr\u{e8}s le code, un paragraphe de cl\u{f4}ture pour v\u{e9}rifier que la mesure reprend apr\u{e8}s le bloc.",
                                 ]
                                 .join("\n\n")
-                                .repeat(3)
-                                .into();
+                                .repeat(3);
                             }
                             if value["own"].as_bool() == Some(true) {
                                 message.sender_id = self.user_id().into();

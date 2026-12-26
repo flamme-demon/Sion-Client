@@ -76,12 +76,10 @@ class Fixture:
             else:
                 raise AssertionError(f"Contrôle inaccessible : {name}")
         if notches:
-            # Les notches de molette continuent de défiler quelques frames
-            # après la dernière : le premier rectangle relu décrit encore
-            # l'ancien décalage. Viser avant que la géométrie ne se pose
-            # envoyait le clic à l'ancienne ordonnée (menu jamais ouvert,
-            # puis « liste des salons rattachables absente », alors que le
-            # bouton était publié 102 px plus haut).
+            # The wheel notches keep scrolling for a few frames after the last
+            # one: the first rectangle read still describes the old offset.
+            # Aiming before the geometry settles would send the click to the old
+            # position.
             previous = None
             deadline = time.monotonic()+3
             while time.monotonic() < deadline:
@@ -141,8 +139,8 @@ def account_and_rail(window, process, log, destination):
     banner = f.bounds("account-banner")
     assert abs(banner[2]/banner[3]-3.) < .12, "La bannière n’utilise pas le ratio 3:1"
     f.wait(lambda: f.load("preview-settings-action.json") == {"action":"account-banner", "key":"pick"}, "Choix de bannière absent")
-    # L'aperçu ouvre l'éditeur 3:1 sur une image fixe : Échap le referme,
-    # sinon le clic suivant ne sert qu'à fermer son voile.
+    # The preview opens the 3:1 editor on a fixed picture: Escape closes it, or
+    # the next click would only close its veil.
     f.wait(lambda: "image-cropper" in f.load("preview-layout.json"), "Éditeur de bannière absent")
     f.key("Escape")
     f.wait(lambda: "image-cropper" not in f.load("preview-layout.json"), "Échap ne ferme pas l’éditeur de bannière")

@@ -21,8 +21,8 @@
 .sion-board-message { margin: 0 16px 8px; padding: 6px 10px; border-radius: 8px; font-size: 12px; background: var(--color-surface-container-high); color: var(--color-on-surface); }
 .sion-carte-panneau:is([data-panneau="soundboard"], [data-panneau="memeboard"]) { container: carte-board / size; }
 
-/* Les contrôles occupent une ligne et les cartes les colonnes suivantes.
-   Le volume garde sa place à droite, même lorsque les outils défilent. */
+/* The controls take one line and the cards the next columns. The volume keeps
+   its place on the right, even when the tools scroll. */
 :is(.sion-panneau--top, .sion-panneau--bottom) .sion-board {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(100px, 140px);

@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Aperçus de liens : carte rendue depuis un serveur OG local, et silence E2EE.
+"""Link previews: card rendered from a local OG server, and silence in encrypted
+rooms.
 
-Le scénario positif sert une page OpenGraph sur la boucle locale (le mode
-aperçu autorise explicitement les fixtures privées) et vérifie la carte :
-titre, description, domaine, image réellement peinte. Le scénario chiffré,
-avec le réglage par défaut « aperçus dans les salons chiffrés = non », ne doit
-émettre **aucune** requête vers ce serveur et ne peindre aucune carte.
+The positive scenario serves an OpenGraph page on the loopback (the preview mode
+explicitly allows private fixtures) and checks the card: title, description,
+domain, picture really painted. The encrypted scenario, with the default setting
+"previews in encrypted rooms = no", must send **no** request to this server and
+paint no card.
 """
 import importlib.util
 import json
@@ -62,9 +63,8 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
         elif self.path == "/empty":
-            # Page sans OpenGraph ni <title> : le serveur ne sert aucun aperçu
-            # exploitable, le client ne doit peindre aucune carte (Tauri :
-            # `data.title || data.description`).
+            # Page without OpenGraph or <title>: the server gives no usable
+            # preview, the client must paint no card.
             body = b"<!doctype html><html><body>sans metadonnees</body></html>"
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -136,7 +136,7 @@ def encrypted(window, process, log, destination):
         "Message du salon chiffré absent",
     )
     before = len(REQUESTS)
-    # Laisse le temps à une requête éventuelle (serveur ou appareil) de partir.
+    # Gives a possible request (server or device) time to leave.
     for _ in range(20):
         assert "link-preview-card" not in f.load("preview-layout.json"), (
             "carte d'aperçu peinte dans un salon chiffré avec le réglage par défaut"
@@ -158,8 +158,8 @@ def empty_metadata(window, process, log, destination):
         lambda: "bubble-link-preview-0" in f.load("preview-layout.json"),
         "Message du scénario vide absent",
     )
-    # Une page sans métadonnées revient avec des champs vides : la carte ne doit
-    # pas être peinte du tout (elle formait une capsule vide pleine largeur).
+    # A page without metadata comes back with empty fields: the card must not be
+    # painted at all (it formed an empty full-width capsule).
     for _ in range(20):
         assert "link-preview-card" not in f.load("preview-layout.json"), (
             "capsule d'aperçu vide peinte"

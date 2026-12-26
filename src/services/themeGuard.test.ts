@@ -19,26 +19,26 @@ const { join } = (await import(/* @vite-ignore */ "node:path" as string)) as { j
 const { fileURLToPath } = (await import(/* @vite-ignore */ "node:url" as string)) as { fileURLToPath(url: URL): string };
 
 /**
- * Garde anti-couleurs-en-dur (§3.3 de `docs/roadmap-2.0.0.md`).
+ * Guard against hard-coded colours.
  *
- * Une couleur écrite en dur court-circuite le système de thèmes : elle reste
- * identique quelle que soit la palette choisie. Ce test échoue si un nouveau
- * `#hex` apparaît sous `src/` — `src/themes/` excepté, puisque c'est là que
- * les couleurs ont le droit d'exister.
+ * A hard-coded colour bypasses the theme system: it stays the same whatever the
+ * chosen palette. This test fails when a new `#hex` appears under `src/`,
+ * except `src/themes/`, where colours are allowed to exist.
  *
- * Deux échappatoires, volontairement explicites :
+ * Two ways out, explicit on purpose:
  *
- * 1. `themeColor("--token", "#repli")` — le repli n'est qu'un filet si le
- *    token manque (canvas 2D, test), la couleur réelle vient du thème.
- * 2. Une ligne marquée `theme-exempt` — couleurs volontairement hors thème
- *    (esthétique Matrix, habillages posés sur des pixels média : letterbox
- *    du partage, contrôles du visualiseur plein écran).
+ * 1. `themeColor("--token", "#fallback")`: the fallback is only a safety net
+ *    when the token is missing (2D canvas, test), the real colour comes from
+ *    the theme.
+ * 2. A line marked `theme-exempt`: colours outside the theme on purpose (Matrix
+ *    look, decorations over media pixels: letterbox of the share, controls of
+ *    the full screen viewer).
  */
 
-/** Marqueur d'exemption : présent sur la ligne, il la sort du garde. */
+/** Exemption marker: on the line, it takes it out of the guard. */
 const EXEMPTION_MARKER = "theme-exempt";
 
-/** `themeColor("--color-x", "#fallback")` — repli autorisé (pas de capture). */
+/** `themeColor("--color-x", "#fallback")`: allowed fallback (no capture). */
 const THEME_COLOR_CALL = /themeColor\(\s*["'`][^"'`]*["'`]\s*,\s*["'`][^"'`]*["'`]\s*\)/g;
 
 /** Toute couleur hexadécimale : #fff, #a8c7fa, #11223344. */

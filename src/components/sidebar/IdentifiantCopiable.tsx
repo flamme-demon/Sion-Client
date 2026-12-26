@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Icone } from "../entree/pieces";
 import "./AccountPopover.css";
 
-/** Identifiant Matrix : un toucher le copie. */
+/** Matrix identifier: a touch copies it. */
 export function IdentifiantCopiable({ id }: { id: string }) {
   const { t } = useTranslation();
   const [copie, setCopie] = useState(false);

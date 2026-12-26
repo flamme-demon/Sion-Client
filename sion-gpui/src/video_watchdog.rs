@@ -1,20 +1,20 @@
-//! Chien de garde de réception des partages d'écran distants.
+//! Reception watchdog of the remote screen shares.
 //!
-//! Un partage peut se figer à la réception : l'émetteur publie toujours, mais
-//! plus aucune image décodée n'arrive (incident du 26/11/2026, Narkow). Ce
-//! module décide, à partir des seules images reçues et de l'état de la
-//! publication, quand désabonner puis réabonner la piste pour relancer le
-//! décodeur. Il ne connaît ni LiveKit ni GPUI : `voice.rs` fournit l'horloge
-//! (`Instant`), signale chaque image et exécute les décisions.
+//! A share may freeze on the receiving side: the sender still publishes, but no
+//! decoded picture arrives any more. This module decides, only from the
+//! received pictures and the state of the publication, when to unsubscribe then
+//! subscribe the track again to restart the decoder. It knows neither LiveKit
+//! nor GPUI: `voice.rs` provides the clock (`Instant`), reports each picture
+//! and runs the decisions.
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-/// Silence toléré avant de conclure qu'un partage est figé.
+/// Silence accepted before a share is considered frozen.
 pub const STALL_AFTER: Duration = Duration::from_secs(10);
-/// Délai entre le désabonnement et le réabonnement.
+/// Delay between the unsubscription and the new subscription.
 pub const RESUBSCRIBE_GAP: Duration = Duration::from_secs(1);
-/// Écart minimal entre deux reprises d'une même clé, plafonné au dernier.
+/// Smallest gap between two recoveries of a same key, limited to the last one.
 pub const BACKOFF: [Duration; 5] = [
     Duration::from_secs(10),
     Duration::from_secs(20),
@@ -22,25 +22,25 @@ pub const BACKOFF: [Duration; 5] = [
     Duration::from_secs(80),
     Duration::from_secs(120),
 ];
-/// Période fluide qui remet le compteur de reprises à zéro.
+/// Smooth period that resets the recovery counter.
 pub const HEALTHY_RESET: Duration = Duration::from_secs(30);
-/// Trou entre deux images qui interrompt la période fluide.
+/// Gap between two pictures that interrupts the smooth period.
 pub const HEALTHY_GAP: Duration = Duration::from_secs(2);
-/// Fenêtre de journalisation de la cadence reçue.
+/// Logging window of the received rate.
 pub const RATE_WINDOW: Duration = Duration::from_secs(30);
 
-/// Ce que la boucle d'événements doit faire d'un partage surveillé.
+/// What the event loop must do with a watched share.
 #[derive(Clone, Debug, PartialEq)]
 pub enum StallAction {
-    /// Le flux est figé : désabonner la piste et retirer sa pompe.
+    /// The stream is frozen: unsubscribe the track and remove its pump.
     Unsubscribe {
         key: String,
         attempt: u32,
         silent_for: Duration,
     },
-    /// Le délai de désabonnement est écoulé : réabonner la piste.
+    /// The unsubscription delay is over: subscribe the track again.
     Resubscribe { key: String, attempt: u32 },
-    /// Cadence reçue pendant la dernière fenêtre de journalisation.
+    /// Rate received during the last logging window.
     Rate {
         key: String,
         frames: u32,
@@ -50,33 +50,31 @@ pub enum StallAction {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Phase {
-    /// Silence en cours de mesure.
+    /// Silence being measured.
     Surveille,
-    /// Piste désabonnée, réabonnement à venir.
+    /// Track unsubscribed, new subscription to come.
     Desabonne { depuis: Instant },
-    /// Réabonnement demandé, première image attendue.
-    #[allow(dead_code)] // `depuis` est un repère de diagnostic, pas une décision.
+    /// New subscription requested, first picture expected.
     Reabonne { depuis: Instant },
 }
 
-/// Une clé surveillée : une seule entrée, quel que soit le nombre d'essais.
+/// A watched key: a single entry, whatever the number of attempts.
 #[derive(Debug)]
 struct Entree {
     sid: String,
-    /// Depuis quand le silence est compté (abonnement, réabonnement,
-    /// réaffichage).
+    /// Since when the silence is counted (subscription, new subscription, shown
+    /// again).
     armee_depuis: Instant,
     derniere_image: Option<Instant>,
     eligible: bool,
     essais: u32,
     dernier_essai: Option<Instant>,
     phase: Phase,
-    /// La première image de la pompe neuve doit signaler la reprise, une
-    /// seule fois.
+    /// The first picture of the new pump must report the recovery, only once.
     attend_premiere: bool,
     fenetre_debut: Instant,
     fenetre_images: u32,
-    /// Début de la période fluide courante (images sans trou de plus de
+    /// Start of the current smooth period (pictures without a gap longer than
     /// `HEALTHY_GAP`).
     fluide_depuis: Option<Instant>,
 }
@@ -87,13 +85,13 @@ pub struct StallWatchdog {
 }
 
 impl StallWatchdog {
-    /// Abonnement (ou réabonnement) d'un partage. Un SID différent est une
-    /// nouvelle piste : les essais de l'ancienne ne sont pas hérités. Le même
-    /// SID est une pompe neuve après une reprise : le compteur d'essais et
-    /// l'attente de première image restent, mais le silence repart de zéro.
+    /// Subscription (or new subscription) of a share. A different SID is a new
+    /// track: the attempts of the old one are not inherited. The same SID is a
+    /// new pump after a recovery: the attempt counter and the wait for the
+    /// first picture stay, but the silence starts again from zero.
     pub fn watch(&mut self, key: &str, sid: &str, now: Instant) {
-        if let Some(entree) = self.entrees.get_mut(key) {
-            if entree.sid == sid {
+        if let Some(entree) = self.entrees.get_mut(key)
+            && entree.sid == sid {
                 entree.phase = Phase::Surveille;
                 entree.armee_depuis = now;
                 entree.derniere_image = None;
@@ -102,7 +100,6 @@ impl StallWatchdog {
                 entree.fenetre_images = 0;
                 return;
             }
-        }
         self.entrees.insert(
             key.to_owned(),
             Entree {
@@ -121,13 +118,13 @@ impl StallWatchdog {
         );
     }
 
-    /// Note une image reçue. Renvoie le numéro d'essai pour la première image
-    /// qui suit un réabonnement, une seule fois par reprise.
+    /// Records a received picture. Returns the attempt number for the first
+    /// picture that follows a new subscription, only once per recovery.
     pub fn frame(&mut self, key: &str, now: Instant) -> Option<u32> {
         let entree = self.entrees.get_mut(key)?;
         entree.fenetre_images = entree.fenetre_images.saturating_add(1);
-        // Un trou de plus de `HEALTHY_GAP` interrompt la période fluide : des
-        // images au compte-gouttes ne remettent jamais le compteur à zéro.
+        // A gap longer than `HEALTHY_GAP` interrupts the smooth period:
+        // pictures that trickle in never reset the counter.
         match entree.derniere_image {
             Some(previous) if now.saturating_duration_since(previous) <= HEALTHY_GAP => {
                 if entree.fluide_depuis.is_none() {
@@ -136,14 +133,12 @@ impl StallWatchdog {
             }
             _ => entree.fluide_depuis = Some(now),
         }
-        if entree.essais > 0 {
-            if let Some(debut) = entree.fluide_depuis {
-                if now.saturating_duration_since(debut) >= HEALTHY_RESET {
+        if entree.essais > 0
+            && let Some(debut) = entree.fluide_depuis
+                && now.saturating_duration_since(debut) >= HEALTHY_RESET {
                     entree.essais = 0;
                     entree.dernier_essai = None;
                 }
-            }
-        }
         entree.derniere_image = Some(now);
         if std::mem::take(&mut entree.attend_premiere) {
             Some(entree.essais)
@@ -152,9 +147,9 @@ impl StallWatchdog {
         }
     }
 
-    /// Éligibilité de la clé (partage affiché et non muet). Une clé inconnue
-    /// est ignorée. Le passage de masquée à visible réarme le délai : pas de
-    /// reprise immédiate au réaffichage.
+    /// Eligibility of the key (share displayed and not muted). An unknown key
+    /// is ignored. Going from hidden to visible arms the delay again: no
+    /// immediate recovery when it is shown again.
     pub fn set_eligible(&mut self, key: &str, eligible: bool, now: Instant) {
         let Some(entree) = self.entrees.get_mut(key) else {
             return;
@@ -165,7 +160,7 @@ impl StallWatchdog {
         entree.eligible = eligible;
     }
 
-    /// Vrai entre le désabonnement et le retour de la pompe.
+    /// True between the unsubscription and the return of the pump.
     pub fn is_recovering(&self, key: &str) -> bool {
         self.entrees
             .get(key)
@@ -184,7 +179,7 @@ impl StallWatchdog {
         self.entrees.clear();
     }
 
-    /// Décisions à exécuter maintenant, par clé triée pour un journal stable.
+    /// Decisions to run now, by sorted key for a stable log.
     pub fn poll(&mut self, now: Instant) -> Vec<StallAction> {
         let mut cles: Vec<String> = self.entrees.keys().cloned().collect();
         cles.sort();
@@ -193,11 +188,11 @@ impl StallWatchdog {
             let Some(entree) = self.entrees.get_mut(&key) else {
                 continue;
             };
-            // 1. Réabonnement dès le délai écoulé, sans condition
-            // d'éligibilité : une piste masquée entre-temps doit retrouver
-            // son abonnement pour ne rien laisser suspendu.
-            if let Phase::Desabonne { depuis } = entree.phase {
-                if now.saturating_duration_since(depuis) >= RESUBSCRIBE_GAP {
+            // 1. New subscription as soon as the delay is over, whatever the
+            //    eligibility: a track hidden in the meantime must get its
+            //    subscription back so as to leave nothing suspended.
+            if let Phase::Desabonne { depuis } = entree.phase
+                && now.saturating_duration_since(depuis) >= RESUBSCRIBE_GAP {
                     entree.phase = Phase::Reabonne { depuis: now };
                     entree.armee_depuis = now;
                     entree.attend_premiere = true;
@@ -206,10 +201,9 @@ impl StallWatchdog {
                         attempt: entree.essais,
                     });
                 }
-            }
-            // 2. Figement : silence depuis le dernier repère, et délai de
-            // backoff écoulé depuis le dernier essai. Une pompe qui n'est
-            // jamais revenue (phase `Reabonne`) est reprise de la même façon.
+            // 2. Freeze: silence since the last reference, and backoff delay
+            //    elapsed since the last attempt. A pump that never came back
+            //    (`Reabonne` phase) is recovered in the same way.
             let silence = now.saturating_duration_since(
                 entree
                     .derniere_image
@@ -238,8 +232,8 @@ impl StallWatchdog {
                     silent_for: silence,
                 });
             }
-            // 3. Cadence : une fenêtre pleine se journalise en phase calme ;
-            // dans tous les cas la fenêtre repart de maintenant.
+            // 3. Rate: a full window is logged in a calm phase; in all cases
+            //    the window starts again from now.
             if now.saturating_duration_since(entree.fenetre_debut) >= RATE_WINDOW {
                 let images = entree.fenetre_images;
                 if entree.eligible && matches!(entree.phase, Phase::Surveille) {
@@ -409,8 +403,8 @@ mod tests {
             assert_eq!(chien.frame(KEY, instant), None);
         }
         assert_eq!(instant, t0 + s(42));
-        // 30 s d'images sans trou : le compteur retombe à zéro, la reprise
-        // suivante repart de l'essai 1.
+        // 30 s of pictures without a gap: the counter goes back to zero, the
+        // next recovery starts again from attempt 1.
         let mut suivants = Vec::new();
         for seconde in 43..=60u64 {
             for action in chien.poll(t0 + s(seconde)) {
@@ -436,8 +430,8 @@ mod tests {
             }]
         );
         chien.watch(KEY, "sid-1", t0 + s(11));
-        // Une image toutes les 5 s pendant 60 s : aucun trou de 2 s n'est
-        // comblé, la période fluide ne peut pas atteindre 30 s.
+        // A picture every 5 s for 60 s: no gap under 2 s, the smooth period
+        // cannot reach 30 s.
         let mut instant = t0 + s(16);
         let mut premiere = true;
         while instant <= t0 + s(76) {

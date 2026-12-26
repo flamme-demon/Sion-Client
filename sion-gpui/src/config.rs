@@ -73,8 +73,8 @@ pub const VOICE_CUES: [&str; 10] = [
     "undeafen",
 ];
 
-/// Texte privé (nom ou dossier d'un profil de navigateur) : sérialisé tel
-/// quel, mais jamais rendu par `Debug`.
+/// Private text (name or folder of a browser profile): serialised as it is, but
+/// never shown by `Debug`.
 #[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct Private(pub String);
@@ -85,27 +85,27 @@ impl std::fmt::Debug for Private {
     }
 }
 
-/// Profil de navigateur retenu pour un site : le dernier qui a marché, et
-/// s'il doit servir d'office (« Toujours utiliser ce profil »).
+/// Browser profile remembered for a site: the last one that worked, and whether
+/// it must be used at once ("Always use this profile").
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct VideoSiteProfile {
-    /// Identifiant yt-dlp du navigateur (`firefox`, `chrome`…).
+    /// yt-dlp identifier of the browser (`firefox`, `chrome`…).
     pub browser: String,
-    /// Nom ou dossier absolu du profil ; aucun : celui que yt-dlp choisit.
+    /// Name or absolute folder of the profile; none: the one yt-dlp chooses.
     pub profile: Option<Private>,
     pub always: bool,
 }
 
-/// Raccourci d'un son ou d'un mème. `label` garde le nom affiché, pour le
-/// portail et Paramètres → Raccourcis avant le chargement des boards.
+/// Shortcut of a sound or a meme. `label` keeps the displayed name, for the
+/// portal and Settings → Shortcuts before the boards are loaded.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct BoardShortcut {
-    /// Identifiant d'événement Matrix de l'entrée.
+    /// Matrix event identifier of the entry.
     pub id: String,
     pub meme: bool,
-    /// Combinaison au format `gpui::Keystroke` (`ctrl-shift-b`, `f6`).
+    /// Combination in the `gpui::Keystroke` format (`ctrl-shift-b`, `f6`).
     pub key: String,
     pub label: String,
 }
@@ -138,19 +138,19 @@ pub struct Preferences {
     pub noise_mix: f32,
     pub audio_quality: String,
     pub link_previews: bool,
-    /// Écart GPUI demandé par l'utilisateur : Tauri garde l'étape « Analyser »,
-    /// ici l'import démarre dès qu'un lien valide est collé. Défaut activé.
+    /// The import starts as soon as a valid link is pasted, without an
+    /// "Analyse" step. On by default.
     #[serde(default = "video_import_auto_par_defaut")]
     pub video_import_auto: bool,
-    /// Profil de navigateur retenu par site (`instagram`, `tiktok`,
-    /// `facebook`, `x`) pour l'import vidéo. Sur cet appareil seulement :
-    /// jamais synchronisé, ni exporté dans un diagnostic.
+    /// Browser profile remembered per site (`instagram`, `tiktok`, `facebook`,
+    /// `x`) for the video import. On this device only: never synchronised, nor
+    /// exported in a diagnostic.
     #[serde(default)]
     pub video_sites: BTreeMap<String, VideoSiteProfile>,
-    /// Serveur puis appareil (défaut), serveur seul, ou appareil seul (Tauri).
+    /// Server then device (default), server alone, or device alone.
     #[serde(default)]
     pub preview_source: crate::links::PreviewSourceSetting,
-    /// Aperçus dans les salons chiffrés : désactivé par défaut (Element).
+    /// Previews in the encrypted rooms: off by default (like Element).
     #[serde(default)]
     pub previews_in_encrypted_rooms: bool,
     pub voice_sounds: BTreeMap<String, CueSettings>,
@@ -159,17 +159,17 @@ pub struct Preferences {
     pub panels: Vec<String>,
     pub panel_positions: BTreeMap<String, String>,
     pub drafts: BTreeMap<String, String>,
-    /// Salons et Espaces où j'ai demandé l'accès : l'invitation qui répond à
-    /// la demande est acceptée d'office (un Espace invité attend sinon un
-    /// clic dans le rail).
+    /// Rooms and spaces whose access was requested: the invitation that answers
+    /// the request is accepted at once (otherwise a space invitation waits for
+    /// a click in the rail).
     pub knocked: Vec<String>,
-    /// Invitations à un Espace déjà annoncées par une notification : une
-    /// seule fois chacune, reçue Sion ouvert ou fermé.
+    /// Space invitations already announced by a notification: only once each,
+    /// whether received with Sion open or closed.
     pub announced_invites: Vec<String>,
     pub draft_files: BTreeMap<String, Vec<crate::composer::DraftFile>>,
-    /// Identifiant WebRTC du micro et de la sortie choisis (vide : défaut),
-    /// puis leur nom, pour les retrouver si Windows change l'identifiant
-    /// (voir `audio_device`).
+    /// WebRTC identifier of the chosen microphone and output (empty: default),
+    /// then their name, to find them again when Windows changes the identifier
+    /// (see `audio_device`).
     pub input_device: String,
     pub output_device: String,
     pub input_device_name: String,
@@ -185,40 +185,39 @@ pub struct Preferences {
     pub memeboard_enabled: bool,
     pub push_to_talk: bool,
     pub share_system_audio: bool,
-    /// Côté partageur : fenêtre transparente par-dessus l'écran partagé qui
-    /// affiche les curseurs et clics des spectateurs. Défaut `false` comme
-    /// `screenShareCursorOverlay` dans Tauri ; basculable en cours de partage.
+    /// Sharer side: transparent window over the shared screen that shows the
+    /// cursors and clicks of the viewers. Off by default; can be switched
+    /// during a share.
     #[serde(default)]
     pub share_cursor_overlay: bool,
-    /// Plafond de définition envoyé aux spectateurs : 720, 1080 ou 1440.
+    /// Highest definition sent to the viewers: 720, 1080 or 1440.
     #[serde(default = "partage_1080")]
     pub share_resolution: u32,
-    /// Images par seconde visées : 5, 15, 30 ou 60.
+    /// Target frames per second: 5, 15, 30 or 60.
     #[serde(default = "partage_15")]
     pub share_framerate: u32,
-    /// Ancien débit fixe : conservé pour relire les profils existants, mais la
-    /// publication suit désormais la table Tauri (`screenshare_config`).
+    /// Old fixed bitrate: kept to read the existing profiles, but the
+    /// publication now follows the table of `screenshare_config`.
     #[serde(default = "partage_debit")]
     pub share_bitrate: u32,
-    /// Mode qualité du partage : `auto` (défaut) garde la définition native
-    /// jusqu'à un plafond 1440p/30 ; `custom` applique résolution et cadence.
+    /// Quality mode of the share: `auto` (default) keeps the native definition
+    /// up to a 1440p/30 limit; `custom` applies the resolution and the frame
+    /// rate.
     #[serde(default = "partage_auto")]
     pub share_quality_mode: String,
-    /// Codec publié : `auto` (défaut), `av1`, `h264`, `vp9` ou `vp8`.
+    /// Published codec: `auto` (default), `av1`, `h264`, `vp9` or `vp8`.
     #[serde(default = "partage_auto")]
     pub share_codec: String,
-    /// Écran partagé choisi dans la fenêtre d'options, par index dans la liste
-    /// des moniteurs. Tauri ne l'affiche que sur Windows (`screenShareSourceId`
-    /// « screen:N:0 ») ; sous Wayland le portail choisit lui-même. `0` = premier.
+    /// Shared screen chosen in the options window, by index in the list of
+    /// monitors. Windows only: on Wayland the portal chooses by itself. `0` =
+    /// first.
     #[serde(default)]
     pub share_source_index: u32,
-    /// Couper le son des partages d'écran que je regarde, sans toucher aux voix.
-    #[serde(default)]
-    pub share_muted: bool,
-    /// Volume du son des partages, indépendant de celui des participants.
+    /// Volume of the sound of the shares, independent of that of the
+    /// participants.
     #[serde(default = "volume_plein")]
     pub share_volume: f32,
-    /// Volumes et état de sourdine par partage.
+    /// Volumes and mute state per share.
     #[serde(default)]
     pub share_volumes: BTreeMap<String, ParticipantVolume>,
     pub global_shortcuts: bool,
@@ -227,30 +226,30 @@ pub struct Preferences {
     pub mute_shortcut: String,
     pub deafen_shortcut: String,
     pub push_shortcut: String,
-    /// Couper ou rétablir la soundboard ou la memeboard d'une touche (envoi
-    /// et réception, comme l'interrupteur du panneau). Vide : aucune touche.
+    /// Mute or restore the soundboard or the memeboard with a key (sending and
+    /// receiving, like the switch of the panel). Empty: no key.
     pub soundboard_shortcut: String,
     pub memeboard_shortcut: String,
-    /// Raccourcis des sons et des mèmes (clic droit sur la carte), une
-    /// combinaison par entrée et jamais deux entrées sur la même.
+    /// Shortcuts of the sounds and memes (right click on the card), one
+    /// combination per entry and never two entries on the same one.
     pub board_shortcuts: Vec<BoardShortcut>,
     pub voice_channel_sounds: bool,
     pub mute_sounds_when_deafened: bool,
-    /// Proposer aussi les préversions (alpha, bêta, rc) : `experimentalUpdates` de Tauri.
+    /// Also offer the pre-releases (alpha, beta, rc).
     pub beta_updates: bool,
     pub recent_emojis: Vec<String>,
     pub emoji_counts: BTreeMap<String, u64>,
     pub enable_gifs: bool,
     pub notification_mode: String,
     pub notification_preview: bool,
-    /// Affichage des fils de discussion (`m.thread`) : « conversation »
-    /// (réponses dans le salon, par défaut) ou « separate » (fils à part,
-    /// ouverts dans le module Fils).
+    /// Display of the threads (`m.thread`): "conversation" (replies in the
+    /// room, by default) or "separate" (separate threads, opened in the Threads
+    /// module).
     pub threads_view: String,
-    /// Repère de lecture de chaque fil : départ → heure du dernier message lu.
+    /// Read marker of each thread: root → time of the last message read.
     pub thread_read_markers: BTreeMap<String, i64>,
-    /// Suivi choisi à la main (« Suivre », « Ne plus suivre ») ; sans choix,
-    /// on suit les fils qu'on a lancés, où l'on a répondu ou été mentionné.
+    /// Choice made by hand ("Follow", "Stop following"); without one, the user
+    /// follows the threads they started, replied to or were mentioned in.
     pub thread_follow: BTreeMap<String, bool>,
     pub transcription_model: Option<String>,
     pub transcription_preset: String,
@@ -259,29 +258,28 @@ pub struct Preferences {
     pub camera_device: String,
     pub camera_settings: serde_json::Value,
     pub sound_favorites: Vec<String>,
-    /// Dossier où « Enregistrer » range les médias ; `None` :
-    /// `Téléchargements/Sion` du système (ui/downloads.rs).
+    /// Folder where "Save" stores the media; `None`: `Downloads/Sion` of the
+    /// system (ui/downloads.rs).
     pub download_dir: Option<String>,
     pub meme_favorites: Vec<String>,
     pub sound_counts: BTreeMap<String, u64>,
     pub meme_counts: BTreeMap<String, u64>,
     pub board_categories: [String; 2],
     pub board_top: [bool; 2],
-    /// Dernier message vu par salon, en millisecondes. Persisté comme le
-    /// `lastReadMessageId` du client Tauri : sans lui, un relancement remet
-    /// tous les compteurs de non-lus à zéro.
+    /// Last message seen per room, in milliseconds. Persisted: otherwise a
+    /// restart would reset all the unread counters.
     #[serde(default)]
     pub read_markers: BTreeMap<String, i64>,
-    /// Témoins de départ (`com.sion.call.left`) qui n'ont pas pu être publiés :
-    /// l'affichage applique localement la même éviction jusqu'à la prochaine
-    /// connexion LiveKit ou la disparition de la déclaration.
+    /// Departure witnesses (`com.sion.call.left`) that could not be published:
+    /// the display applies the same eviction locally until the next LiveKit
+    /// connection or the disappearance of the declaration.
     #[serde(default)]
     pub call_witnesses: Vec<crate::call_witness::TemoinLocal>,
-    /// Dernier instant où l'utilisateur a lu quelque chose. Il sert de repère
-    /// aux salons jamais ouverts : ce qui est arrivé depuis compte comme non lu.
+    /// Last time the user read something. Serves as a marker for the rooms never
+    /// opened: what has arrived since counts as unread.
     #[serde(default)]
     pub last_seen_at: i64,
-    /// Compte auquel appartiennent les réglages que vide `forget_account`.
+    /// Account that owns the settings emptied by `forget_account`.
     pub account: Option<String>,
 }
 
@@ -347,7 +345,6 @@ impl Default for Preferences {
             share_quality_mode: "auto".into(),
             share_codec: "auto".into(),
             share_source_index: 0,
-            share_muted: false,
             share_volume: 1.,
             share_volumes: BTreeMap::new(),
             global_shortcuts: true,
@@ -360,8 +357,8 @@ impl Default for Preferences {
             board_shortcuts: Vec::new(),
             voice_channel_sounds: true,
             mute_sounds_when_deafened: false,
-            // Une préversion installée propose les suivantes tant que
-            // l'utilisateur (ou la reprise Tauri) n'a rien choisi.
+            // An installed pre-release offers the next ones as long as the user
+            // (or the Tauri import) has chosen nothing.
             beta_updates: env!("CARGO_PKG_VERSION").contains('-'),
             recent_emojis: vec![],
             emoji_counts: BTreeMap::new(),
@@ -393,9 +390,9 @@ impl Default for Preferences {
 }
 
 impl Preferences {
-    /// Compte quitté : rien de ce qui le suit (salon et vocal du démarrage,
-    /// brouillons, repères de lecture, favoris, volumes par personne) ne passe
-    /// au suivant. Les réglages de l'appareil restent.
+    /// Account left: nothing that belongs to it (room and voice of the startup,
+    /// drafts, read markers, favourites, volumes per person) goes to the next
+    /// one. The settings of the device stay.
     pub fn forget_account(&mut self) {
         let neuves = Self::default();
         self.default_channel = neuves.default_channel;
@@ -464,19 +461,14 @@ impl Preferences {
         self.recent_emojis.truncate(8);
     }
 
-    /// Gain appliqué aux pistes de son de partage : coupé net quand on a
-    /// muté le partage, sinon le volume choisi. Distinct du gain de voix pour
-    /// qu'un partage bruyant ne force pas à baisser la personne.
+    /// Gain applied to share audio tracks. Separate from the voice gain, so a
+    /// loud share does not force the listener to turn the person down.
     pub fn share_gain(&self) -> f32 {
-        if self.share_muted {
-            0.
-        } else {
-            self.share_volume.clamp(0., 1.)
-        }
+        self.share_volume.clamp(0., 1.)
     }
 
-    /// Gain pour un partage spécifique en fonction de sa configuration per-share,
-    /// ou la valeur globale par défaut.
+    /// Gain of a given share, from its own configuration, or the global value by
+    /// default.
     pub fn share_volume_gain(&self, key: &str) -> f32 {
         self.share_volumes
             .get(key)
@@ -579,9 +571,9 @@ impl Preferences {
         ) {
             self.audio_quality = "voiceHD".into();
         }
-        // Réglages de partage : mêmes valeurs que les menus Tauri. Une valeur
-        // inconnue (profil édité à la main, ancienne version) retombe sur le
-        // défaut au lieu de faire échouer le démarrage du partage.
+        // Share settings: an unknown value (profile edited by hand, old
+        // version) falls back to the default instead of making the start of the
+        // share fail.
         if !matches!(self.share_quality_mode.as_str(), "auto" | "custom") {
             self.share_quality_mode = "auto".into();
         }
@@ -597,8 +589,8 @@ impl Preferences {
         if !matches!(self.share_framerate, 5 | 15 | 30 | 60) {
             self.share_framerate = 15;
         }
-        // Index d'écran : un profil bricolé à la main ne doit pas faire échouer
-        // la sélection de la source au démarrage du partage.
+        // Screen index: a hand-made profile must not make the selection of the
+        // source fail when the share starts.
         if self.share_source_index > 15 {
             self.share_source_index = 0;
         }
@@ -636,8 +628,8 @@ impl Preferences {
         if !matches!(self.threads_view.as_str(), "conversation" | "separate") {
             self.threads_view = "conversation".into();
         }
-        // Un repère par fil vu : on garde les plus récents, la liste ne
-        // grossit pas sans fin.
+        // One marker per thread seen: the most recent ones are kept, the list
+        // does not grow for ever.
         const THREADS_KEPT: usize = 1000;
         if self.thread_read_markers.len() > THREADS_KEPT {
             let mut recent: Vec<(String, i64)> = std::mem::take(&mut self.thread_read_markers)
@@ -776,7 +768,7 @@ mod tests {
     #[test]
     fn un_compte_quitte_ne_laisse_que_les_reglages_de_l_appareil() {
         let mut p = Preferences::default();
-        // Réglages de l'appareil : ils restent.
+        // Settings of the device: they stay.
         p.theme_id = "sion-light".into();
         p.language = "fr".into();
         p.input_device = "casque".into();
@@ -784,7 +776,7 @@ mod tests {
         p.mute_shortcut = "f7".into();
         p.sidebar_width = 300.;
         let appareil = serde_json::to_value(&p).unwrap();
-        // Tout ce qui nomme un salon, une personne ou un message du compte.
+        // Everything that names a room, a person or a message of the account.
         p.account = Some("@ancien:sion.test".into());
         p.default_channel = "!vocal:sion.test".into();
         p.auto_join_voice = true;
@@ -1064,7 +1056,7 @@ mod tests {
         assert_eq!(back.video_sites, preferences.video_sites);
         let debug = format!("{preferences:?}");
         assert!(!debug.contains("/home/secret"), "profil visible dans Debug");
-        // Préférences antérieures : aucune mémoire, aucune erreur.
+        // Older preferences: no memory, no error.
         let old: Preferences = serde_json::from_str("{}").unwrap();
         assert!(old.video_sites.is_empty());
     }

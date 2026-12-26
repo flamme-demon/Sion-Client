@@ -101,7 +101,7 @@ export function NativeAudioSettings() {
       }
     }
     void (async () => {
-      if (!(await autoriserMicro())) throw new Error("autorisation du micro refusée");
+      if (!(await autoriserMicro())) throw new Error(t("controls.micPermissionDenied"));
       if (stopped) return;
       await startVoiceNativeMicrophoneTest(input, "settings");
       if (!stopped) await sample();
@@ -113,7 +113,7 @@ export function NativeAudioSettings() {
       setMicLevel(0);
       void stopVoiceNativeAudioTest("settings");
     };
-  }, [available, input, isMuted]);
+  }, [available, input, isMuted, t]);
 
   async function select(kind: "input" | "output", id: string) {
     setBusy(true);
@@ -207,7 +207,7 @@ export function NativeAudioSettings() {
           <select value={value} disabled={unavailable || busy}
             onChange={(event) => void select(kind, event.target.value)} style={selectStyle}>
             <option value="">
-              {t("settings.defaultDevice")}{defaultDevice?.name ? ` — ${defaultDevice.name.replace(/^default:\s*/i, "")}` : ""}
+              {t("common.default")}{defaultDevice?.name ? ` — ${defaultDevice.name.replace(/^default:\s*/i, "")}` : ""}
             </option>
             {value && !list.some((device) => device.id === value) && <option value={value} disabled>
               {t("settings.nativeAudioDeviceMissing")}

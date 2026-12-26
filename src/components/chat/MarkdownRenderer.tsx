@@ -195,12 +195,12 @@ interface MarkdownRendererProps {
   msgtype?: string;
 }
 
-/** Mémoïsé : un message ne se redessine que si son contenu change. Sans
- *  cela, tout re-rendu du fil refaisait le Markdown (avec un surligneur de
- *  code recréé, tous ses langages compris) et, React 19 réécrivant
- *  `innerHTML` dès que l'objet `__html` change, reparsait le HTML Matrix —
- *  toutes les 15 s pour un message à mention, panneau des membres ouvert
- *  (04/10). */
+/**
+ * Memoised: a message is only redrawn when its content changes. Otherwise, any
+ * re-render of the thread did the Markdown again (with a new code highlighter,
+ * all its languages included) and, since React 19 rewrites `innerHTML` as soon
+ * as the `__html` object changes, parsed the Matrix HTML again.
+ */
 export const MarkdownRenderer = memo(function MarkdownRenderer({ content, formattedBody, msgtype }: MarkdownRendererProps) {
   const openUserContextMenu = useAppStore((s) => s.openUserContextMenu);
   const html = useMemo(() => (formattedBody ? htmlDeMessage(formattedBody, () => ({ __html: sanitizeHtml(formattedBody) })) : null), [formattedBody]);
@@ -250,10 +250,10 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({ content, format
     );
   }
 
-  // Regular messages — render as Markdown
-  // Markdown est un transformateur synchrone sans hooks. Ses éléments
-  // préparés gardent les composants (copie du code, liens…) dont l'état React
-  // reste propre à chaque affichage ; seule l'analyse du texte est partagée.
+  // Regular messages: rendered as Markdown
+  // Markdown is a synchronous transformer without hooks. Its prepared elements
+  // keep the components (code copy, links…) whose React state belongs to each
+  // display; only the analysis of the text is shared.
   return markdownDeMessage(content, () => Markdown({
     children: content, remarkPlugins: REMARK, rehypePlugins: REHYPE, components,
   }));
@@ -262,10 +262,12 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({ content, format
 const REMARK = [remarkGfm, remarkBreaks];
 const REHYPE = [rehypeHighlight];
 
-/** Markdown d'un document — notes de version, par exemple. Mêmes styles que
- *  les messages, mais sans `remark-breaks` : un document est coupé à 76
- *  colonnes, et chaque retour à la ligne y deviendrait un saut. Jamais de
- *  HTML brut (pas de rehype-raw) : le texte vient d'une page externe. */
+/**
+ * Markdown of a document, release notes for instance. Same styles as the
+ * messages, but without `remark-breaks`: a document is cut at 76 columns, and
+ * each line break would become a jump. Never raw HTML (no rehype-raw): the text
+ * comes from an external page.
+ */
 export function DocumentMarkdown({ content }: { content: string }) {
   return (
     <Markdown remarkPlugins={REMARK_DOCUMENT} components={components}>

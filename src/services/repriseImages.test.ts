@@ -12,8 +12,8 @@ describe("reprise des images du cœur Rust", () => {
   });
 
   it("reste unique après un rechargement de la page", async () => {
-    // Deux chargements de page : module réévalué, compteur reparti de zéro.
-    // La première reprise de chacun ne doit pas être la même adresse.
+    // Two loadings of the page: module evaluated again, counter back to zero.
+    // The first retry of each must not be the same address.
     const premiere = async () => {
       vi.resetModules();
       const page = await import("./repriseImages");

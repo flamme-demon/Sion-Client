@@ -1,21 +1,19 @@
-//! Adresses et plan de migration d'un Espace, sans réseau ni compte.
+//! Addresses and migration plan of a space, without a network or an account.
 //!
-//! Porté de `src/utils/espaces.ts::adresseEspace` et des règles de reprise de
-//! `GestionEspaces.tsx` (`creer`) : la saisie d'un lien reste locale, aucun GET
-//! n'est fait sur l'adresse reçue.
+//! Typing a link stays local: no GET is made on the received address.
 
 use serde_json::Value;
 use std::collections::HashSet;
 
-/// Borne de la saisie : un lien de partage réel tient largement dedans.
+/// Input limit: a real share link easily fits in it.
 pub const MAX_ADRESSE_OCTETS: usize = 4096;
-/// Page d'invitation de Sion (`web/join`, GitHub Pages) : même fragment que
-/// matrix.to (`#/!salon:serveur?via=…`), Sion Client proposé d'abord.
+/// Invitation page of Sion (`web/join`, GitHub Pages): same fragment as
+/// matrix.to (`#/!room:server?via=…`), Sion Client offered first.
 pub const LIEN_SION: &str = "https://join.sionchat.fr/";
-/// Un lien légitime porte quelques serveurs de routage, pas une liste infinie.
+/// A legitimate link carries a few routing servers, not an endless list.
 pub const MAX_VIA: usize = 32;
-/// Le recadrage produit un carré 256 px : cette borne reste volontairement
-/// petite tout en couvrant un JPEG de qualité maximale.
+/// The crop produces a 256 px square: this limit stays small on purpose while
+/// covering a JPEG of maximum quality.
 pub const MAX_LOGO_OCTETS: usize = 512 * 1024;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -26,10 +24,10 @@ pub struct AdresseEspace {
 
 const INVALIDE: &str = "spaces.invalidAddress";
 
-/// Décode une adresse saisie, sans jamais contacter le lien : liens
-/// `matrix.to` ou de la page Sion, URI `matrix:` ou `sion:`, alias `#…` ou
-/// ID opaque `!…` (v12). Un lien vers un message ouvre son salon : la partie
-/// événement (`/$evt`, `/e/evt`) est ignorée.
+/// Decodes a typed address, without ever contacting the link: `matrix.to` links
+/// or those of the Sion page, `matrix:` or `sion:` URIs, `#…` alias or opaque
+/// `!…` ID (v12). A link to a message opens its room: the event part (`/$evt`,
+/// `/e/evt`) is ignored.
 pub fn adresse_espace(entree: &str) -> Result<AdresseEspace, &'static str> {
     if entree.len() > MAX_ADRESSE_OCTETS {
         return Err(INVALIDE);
@@ -56,8 +54,8 @@ pub fn adresse_espace(entree: &str) -> Result<AdresseEspace, &'static str> {
         let mut morceaux = chemin.split('/');
         let genre = morceaux.next().unwrap_or_default();
         let cible = decoder(morceaux.next().ok_or(INVALIDE)?).ok_or(INVALIDE)?;
-        // `matrix:roomid/x/e/evt` : seul le salon compte, et rien d'autre
-        // qu'un événement ne peut suivre.
+        // `matrix:roomid/x/e/evt`: only the room counts, and nothing but an
+        // event may follow.
         match (morceaux.next(), morceaux.next(), morceaux.next()) {
             (None, _, _) | (Some("e"), Some(_), None) => {}
             _ => return Err(INVALIDE),
@@ -74,8 +72,8 @@ pub fn adresse_espace(entree: &str) -> Result<AdresseEspace, &'static str> {
     valider(adresse, via)
 }
 
-/// `URLSearchParams` : `+` vaut une espace, et `%…` est strict (comme
-/// `decodeURIComponent`, qui lève sur un échappement invalide).
+/// `URLSearchParams`: `+` stands for a space, and `%…` is strict (like
+/// `decodeURIComponent`, which throws on an invalid escape).
 fn via_requete(texte: &str) -> Result<Vec<String>, &'static str> {
     let mut via = Vec::new();
     for morceau in texte.split('&').filter(|morceau| !morceau.is_empty()) {
@@ -132,20 +130,19 @@ fn valider(adresse: String, via: Vec<String>) -> Result<AdresseEspace, &'static 
     {
         return Err(INVALIDE);
     }
-    // Un alias exige un nom local et son serveur, tous deux non vides ;
-    // un ID opaque v12 n'a pas de domaine, mais un domaine présent doit
-    // lui aussi être non vide.
+    // An alias requires a local name and its server, both non-empty; an opaque
+    // v12 ID has no domain, but a domain that is there must not be empty
+    // either.
     match marque {
         Some('#') => match reste.split_once(':') {
             Some((nom, serveur)) if !nom.is_empty() && !serveur.is_empty() => {}
             _ => return Err(INVALIDE),
         },
         Some('!') => {
-            if let Some((opaque, serveur)) = reste.split_once(':') {
-                if opaque.is_empty() || serveur.is_empty() {
+            if let Some((opaque, serveur)) = reste.split_once(':')
+                && (opaque.is_empty() || serveur.is_empty()) {
                     return Err(INVALIDE);
                 }
-            }
         }
         _ => {}
     }
@@ -170,7 +167,7 @@ fn valider(adresse: String, via: Vec<String>) -> Result<AdresseEspace, &'static 
     })
 }
 
-/// Un salon retenu pour la migration, avec sa règle d'accès et ses membres.
+/// A room chosen for the migration, with its join rule and its members.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SalonMigration {
     pub salon: String,
@@ -178,7 +175,7 @@ pub struct SalonMigration {
     pub membres: Vec<String>,
 }
 
-/// Ordre des rattachements et invitations à envoyer à l'Espace créé.
+/// Order of the attachments and invitations to send to the created space.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PlanMigration {
     pub liens: Vec<String>,
@@ -198,8 +195,8 @@ pub fn plan_migration(
             plan.liens.push(salon.salon.clone());
         }
     }
-    // Comme `GestionEspaces.tsx` : seuls les salons publics amènent leurs
-    // membres, la bibliothèque reprise amène les siens dans tous les cas.
+    // Only the public rooms bring their members, the reused library brings its
+    // own in all cases.
     for salon in salons.iter().filter(|salon| salon.public) {
         ajouter_invitations(&mut plan.invitations, &mut invites, &salon.membres, moi);
     }
@@ -238,9 +235,9 @@ pub fn logo_jpeg(octets: &[u8]) -> Result<(), &'static str> {
     Ok(())
 }
 
-/// Invitations d'un Espace créé ou repris : `join`/`invite` sont déjà obtenus
-/// (une nouvelle invitation serait du bruit), un `ban` est renvoyé à part car
-/// l'invitation échouerait et l'utilisateur doit connaître la cause.
+/// Invitations of a created or resumed space: `join`/`invite` are already
+/// obtained (another invitation would be noise), a `ban` is returned apart
+/// because the invitation would fail and the user must know why.
 pub fn invitations_apres_creation(
     etats: &[sion_matrix::EtatSalon],
     invitations: &[String],
@@ -318,7 +315,7 @@ mod tests {
         let (envoyer, bannis) = invitations_apres_creation(&etats, &invitations);
         assert_eq!(envoyer, ["@parti:hs", "@nouveau:hs"]);
         assert_eq!(bannis, ["@banni:hs"]);
-        // Une lecture d'états vide ne doit jamais perdre une invitation.
+        // Reading empty states must never lose an invitation.
         let (tous, aucun) = invitations_apres_creation(&[], &invitations);
         assert_eq!(tous.len(), invitations.len());
         assert!(aucun.is_empty());
@@ -400,7 +397,7 @@ mod tests {
             "https://matrix.to/#/!78kro:sionchat.fr/%24evenement?via=sionchat.fr",
             "sion:roomid/78kro:sionchat.fr?via=sionchat.fr&action=join",
             "matrix:roomid/78kro:sionchat.fr/e/evenement?via=sionchat.fr",
-            // Bouton « Ouvrir dans Sion » de join.sionchat.fr (web/join/app.js).
+            // "Open in Sion" button of join.sionchat.fr (web/join/app.js).
             "sion:roomid/78kro%3Asionchat.fr?action=join&via=sionchat.fr",
             "sion:roomid/78kro%3Asionchat.fr/e/evenement?action=join&via=sionchat.fr",
         ] {

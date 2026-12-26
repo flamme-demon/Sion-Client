@@ -37,37 +37,37 @@ impl AdminRead {
 pub(super) enum AdminRequest {
     Read(AdminRead),
     Delete(String),
-    /// Découverte globale hors panneau (pastille du bouton serveur).
+    /// Global discovery outside the panel (badge of the server button).
     Live {
         scope: String,
         ids: Vec<String>,
     },
-    /// Nouvel état de suspension d'un membre, ouvert depuis son menu.
+    /// New suspension state of a member, opened from their menu.
     Suspension(String),
-    /// Hiérarchie d'un Espace, pour nommer les salons non rejoints.
+    /// Hierarchy of a space, to name the rooms that are not joined.
     Hierarchy(String),
-    /// `!admin token list`, analysé par la carte des tokens.
+    /// `!admin token list`, analysed by the token card.
     Tokens,
-    /// `!admin token issue …` : la réponse porte le token généré.
+    /// `!admin token issue …`: the answer carries the generated token.
     TokenCreate,
     /// `!admin token revoke <token>`.
     TokenRevoke(String),
-    /// `!admin token issue --once` pour « Inviter quelqu'un », avec
-    /// l'échéance choisie (unix s) que Sion fera respecter, et où va le lien.
+    /// `!admin token issue --once` for "Invite someone", with the chosen expiry
+    /// (unix s) that Sion will enforce, and where the link goes.
     InviteCreate { expire: i64, target: invite::InviteTarget },
-    /// Lecture des demandes d'invitation.
+    /// Reading of the invitation requests.
     Asks,
-    /// Demande d'invitation d'un membre.
+    /// Invitation request of a member.
     AskSend,
-    /// Réponse d'un admin à une demande (son événement).
+    /// Answer of an admin to a request (its event).
     AskReply(String),
-    /// Espaces et salons proposés par le formulaire de validation.
+    /// Spaces and rooms offered by the approval form.
     Admission,
-    /// Révocation d'une invitation échue, sans message dans la carte.
+    /// Revocation of an expired invitation, without a message in the card.
     InviteExpire(String),
 }
-/// Image du salon en création : nom d'origine, octets (pour le téléversement
-/// après création) et aperçu déjà décodé par la plateforme.
+/// Picture of the room being created: original name, bytes (to upload after the
+/// creation) and preview already decoded by the platform.
 #[derive(Clone)]
 pub(super) struct FormAvatar {
     pub(super) name: String,
@@ -75,9 +75,9 @@ pub(super) struct FormAvatar {
     pub(super) mime: String,
     pub(super) preview: gpui::Image,
 }
-/// Mode d'expiration d'un token d'inscription. Continuwuity n'en accepte
-/// qu'un seul par commande (`TokenExpires` : groupe clap `required`,
-/// `multiple = false`) ; ce choix est donc explicite, jamais déduit.
+/// Expiry mode of a registration token. Continuwuity only accepts one per
+/// command (`TokenExpires`: clap group `required`, `multiple = false`); this
+/// choice is therefore explicit, never deduced.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(super) enum TokenMode {
     #[default]
@@ -87,7 +87,7 @@ pub(super) enum TokenMode {
     Immortal,
 }
 impl TokenMode {
-    /// Suffixe des identifiants de disposition lus par le harnais.
+    /// Suffix of the layout identifiers read by the harness.
     fn key(self) -> &'static str {
         match self {
             Self::Uses => "uses",
@@ -97,7 +97,7 @@ impl TokenMode {
         }
     }
 }
-/// Deux champs du formulaire de token ; seul celui du mode choisi est rendu.
+/// Two fields of the token form; only that of the chosen mode is rendered.
 pub(super) struct TokenForm {
     uses: Entity<InputState>,
     expiry: Entity<InputState>,
@@ -115,7 +115,7 @@ pub(super) struct AdminState {
     stats: Value,
     health: Value,
     errors: BTreeMap<&'static str, String>,
-    /// Rubrique ouverte dans la fenêtre Administration.
+    /// Section open in the Administration window.
     pub section: AdminSection,
     pub account_filter: AccountFilter,
     search: Option<Entity<InputState>>,
@@ -126,49 +126,50 @@ pub(super) struct AdminState {
     room_rows: Vec<RoomRow>,
     room_list: Option<ListState>,
     account_scroll: UniformListScrollHandle,
-    /// Compteur global d'inscriptions en attente, peint sur le bouton serveur
-    /// même panneau fermé.
+    /// Global counter of the waiting registrations, painted on the server
+    /// button even with the panel closed.
     live_pending: usize,
     live_request: Option<u64>,
     live_generation: u64,
     live_ticks: u64,
     live_accounts: Vec<Value>,
-    /// État de suspension lu à l'ouverture du menu d'un membre.
+    /// Suspension state read when the menu of a member opens.
     suspensions: BTreeMap<String, bool>,
-    /// Noms des salons non rejoints, par identifiant (`Query::SpaceHierarchy`).
+    /// Names of the rooms that are not joined, by identifier
+    /// (`Query::SpaceHierarchy`).
     hierarchy: BTreeMap<String, HierarchyRoom>,
     hierarchy_requested: std::collections::BTreeSet<String>,
     tokens: Vec<TokenInfo>,
-    /// Réponse non interprétable : jamais présentée comme « inscription
-    /// ouverte ».
+    /// Answer that cannot be interpreted: never shown as "open registration".
     tokens_unknown: bool,
-    /// Réponse brute dépliée dans l'état inconnu.
+    /// Raw answer unfolded in the unknown state.
     tokens_raw: bool,
     tokens_reply: Option<String>,
     tokens_error: Option<String>,
     tokens_loading: bool,
-    /// Formulaire inline de création d'un token d'inscription.
+    /// Inline form that creates a registration token.
     token_form: Option<TokenForm>,
     token_mode: TokenMode,
-    /// Résumé localisé du mode choisi, recalculé au rendu et publié au
-    /// harnais.
+    /// Localised summary of the chosen mode, computed at each render and
+    /// published to the harness.
     token_summary: String,
     token_form_error: Option<String>,
     token_busy: bool,
-    /// Token dont la suppression attend confirmation.
+    /// Token whose deletion waits for a confirmation.
     token_confirm: Option<String>,
-    /// Dernière valeur copiée et dernier message de la carte.
+    /// Last copied value and last message of the card.
     token_copied: Option<String>,
     token_notice: Option<String>,
-    /// Carte « Inviter quelqu'un ».
+    /// "Invite someone" card.
     pub(super) invite: invite::InviteState,
-    /// Demandes d'invitation des membres.
+    /// Invitation requests of the members.
     pub(super) asks: asks::AskState,
-    /// Formulaire de validation : espaces et salons cochés.
+    /// Approval form: ticked spaces and rooms.
     pub(super) admission: admission::AdmissionState,
-    /// Image choisie pour le salon en cours de création.
+    /// Picture chosen for the room being created.
     pub(super) form_avatar: Option<FormAvatar>,
-    /// Avis d'inscription déjà comptés, et date de départ du suivi.
+    /// Registration notices already counted, and starting date of the
+    /// follow-up.
     notices_seen: std::collections::BTreeSet<String>,
     notices_since: i64,
     notice_refresh: bool,
@@ -194,19 +195,19 @@ pub(super) struct HierarchyRoom {
     name: Option<String>,
     spaces: Vec<String>,
     room_type: Option<String>,
-    /// Logo déjà converti en URL affichable (`mxc` → `sion-media`).
+    /// Logo already converted into a displayable URL (`mxc` → `sion-media`).
     avatar: Option<String>,
 }
-/// Serveur sur lequel un salon a été créé. L'identifiant d'une salle en
-/// version 12 ne porte plus de domaine : seul le créateur fait foi, et sans
-/// preuve on ne devine jamais « fédéré ».
+/// Server on which a room was created. The identifier of a version 12 room no
+/// longer carries a domain: only the creator counts, and without a proof
+/// "federated" is never guessed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum RoomOrigin {
     Local,
     Federated(String),
     Unknown,
 }
-/// Domaine d'un identifiant Matrix (`!salon:domaine`, `@compte:domaine`).
+/// Domain of a Matrix identifier (`!room:domain`, `@account:domain`).
 fn id_domain(id: &str) -> Option<&str> {
     let (_, domain) = id.split_once(':')?;
     let domain = domain.split('/').next().unwrap_or_default().trim();
@@ -215,8 +216,8 @@ fn id_domain(id: &str) -> Option<&str> {
 fn same_server(domain: &str, server: &str) -> bool {
     !server.is_empty() && domain.eq_ignore_ascii_case(server)
 }
-/// Origine d'un salon : créateur (`m.room.create`) d'abord, domaine de
-/// l'identifiant ensuite, sinon inconnue — classée locale sans preuve.
+/// Origin of a room: creator (`m.room.create`) first, then the domain of the
+/// identifier, otherwise unknown, classified as local without a proof.
 fn room_origin(id: &str, creator: Option<&str>, server: &str) -> RoomOrigin {
     if let Some(domain) = creator.and_then(id_domain) {
         return if same_server(domain, server) {
@@ -235,9 +236,10 @@ fn room_origin(id: &str, creator: Option<&str>, server: &str) -> RoomOrigin {
 struct RoomView {
     id: String,
     name: String,
-    /// Groupe affiché : « federated » sort du groupe local.
+    /// Displayed group: "federated" leaves the local group.
     kind: &'static str,
-    /// Nature du salon (espace, salon, MP…), même quand il est fédéré.
+    /// Nature of the room (space, room, direct message…), even when it is
+    /// federated.
     shape: &'static str,
     parents: String,
     voice: bool,
@@ -249,7 +251,7 @@ struct RoomView {
 enum RoomRow {
     Header(&'static str, usize),
     Room(usize, RoomView),
-    /// Confirmation de suppression, sous la ligne concernée.
+    /// Deletion confirmation, under the line concerned.
     Confirm(RoomView),
 }
 fn kind_order(kind: &str) -> usize {
@@ -258,7 +260,7 @@ fn kind_order(kind: &str) -> usize {
         "channels" => 1,
         "dm" => 2,
         "libraries" => 3,
-        // « Autres serveurs » ferme la marche, sous « Tous ».
+        // "Other servers" comes last, under "All".
         "federated" => 5,
         _ => 4,
     }
@@ -267,8 +269,8 @@ fn kind_label(kind: &str) -> &'static str {
     t(match kind {
         "spaces" => "admin.actions.sectionSpaces",
         "libraries" => "admin.actions.sectionLibraries",
-        "dm" => "admin.actions.sectionDMs",
-        "channels" => "admin.actions.sectionChannels",
+        "dm" => "channels.directMessages",
+        "channels" => "layout.channels",
         "federated" => "gpui.ui.admin_rooms_federated",
         _ => "admin.actions.sectionUnknown",
     })
@@ -302,15 +304,14 @@ fn classify_rooms(
                 })
                 .map(|r| r.name.clone())
                 .collect();
-            if parents.is_empty() {
-                if let Some(cached) = cached {
+            if parents.is_empty()
+                && let Some(cached) = cached {
                     parents = cached.spaces.clone();
                 }
-            }
             let library = known.iter().any(|r| r.board_room_id.as_deref() == Some(id))
                 || ty == "com.sion.board";
-            // Le créateur d'abord : une salle en version 12 n'a pas de
-            // domaine dans son identifiant.
+            // The creator first: a version 12 room has no domain in its
+            // identifier.
             let origin = room_origin(id, v["creator"].as_str(), server);
             let shape = if r.is_some_and(|r| r.is_space)
                 || ty == "m.space"
@@ -370,19 +371,19 @@ fn classify_rooms(
     out
 }
 
-/// Un jeton d'inscription tel que `!admin token list` le publie.
+/// A registration token as `!admin token list` publishes it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct TokenInfo {
-    /// Valeur du jeton, sans les backticks du rendu markdown.
+    /// Value of the token, without the backticks of the markdown rendering.
     pub token: String,
-    /// Administrateur annoncé par « Token created by @… ».
+    /// Administrator announced by "Token created by @…".
     pub creator: Option<String>,
-    /// Usages déjà consommés ; absent pour un jeton statique (config/fichier).
+    /// Uses already consumed; missing for a static token (config/file).
     pub uses: Option<u64>,
-    /// Plafond « Expires after N uses » ; absent = pas de plafond.
+    /// "Expires after N uses" limit; missing = no limit.
     pub max_uses: Option<u64>,
-    /// Expiration datée, texte brut du serveur (« Expires in … (…) » ou
-    /// « Expired at … ») ; absent = jamais.
+    /// Dated expiry, raw text of the server ("Expires in … (…)" or "Expired at
+    /// …"); missing = never.
     pub expires: Option<String>,
 }
 impl TokenInfo {
@@ -395,16 +396,16 @@ impl TokenInfo {
             expires: None,
         }
     }
-    /// `Expires after 1 uses` : un seul compte peut être créé.
+    /// `Expires after 1 uses`: a single account can be created.
     #[cfg(any(debug_assertions, test))]
     fn single_use(&self) -> bool {
         self.max_uses == Some(1)
     }
 }
-/// Réponse du robot -> texte brut, un élément de liste par ligne. Le corps
-/// matrice est du markdown (`- \`token\` --- …`) ; `formatted_body` le rend en
-/// `<ul><li><code>token</code> --- …</li></ul>`. Les balises de bloc
-/// deviennent des sauts de ligne pour ne pas coller deux jetons.
+/// Answer of the bot -> raw text, one list item per line. The Matrix body is
+/// markdown (`- \`token\` --- …`); `formatted_body` renders it as
+/// `<ul><li><code>token</code> --- …</li></ul>`. The block tags become line
+/// breaks so that two tokens are not glued together.
 fn reply_text(reply: &str) -> String {
     let mut out = String::with_capacity(reply.len());
     let mut rest = reply;
@@ -435,8 +436,8 @@ fn reply_text(reply: &str) -> String {
     out.push_str(rest);
     decode_entities(&out)
 }
-/// Entités HTML du `formatted_body` (les jetons de configuration peuvent
-/// contenir `&`, `<`, `>`).
+/// HTML entities of the `formatted_body` (the configuration tokens may contain
+/// `&`, `<`, `>`).
 fn decode_entities(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
@@ -485,8 +486,7 @@ fn plausible_token(word: &str) -> bool {
         && word.chars().all(token_char)
         && word.chars().any(|c| c.is_ascii_alphanumeric())
 }
-/// Sépare `token --- métadonnées` ; les clients rendent parfois le tiret
-/// cadratin.
+/// Splits `token --- metadata`; the clients sometimes render the em dash.
 fn token_separator(line: &str) -> Option<usize> {
     [" --- ", " — ", " – ", " - "]
         .iter()
@@ -503,8 +503,8 @@ fn number_after(meta: &str, prefix: &str) -> Option<u64> {
         .parse()
         .ok()
 }
-/// Métadonnées d'un élément de liste. Les libellés viennent de
-/// `Display for DatabaseTokenInfo` / `Display for TokenExpires`.
+/// Metadata of a list item. The labels come from `Display for
+/// DatabaseTokenInfo` / `Display for TokenExpires`.
 fn token_metadata(meta: &str) -> (Option<String>, Option<u64>, Option<u64>, Option<String>) {
     let lower = meta.to_ascii_lowercase();
     let creator = lower.find("created by ").and_then(|at| {
@@ -522,8 +522,8 @@ fn token_metadata(meta: &str) -> (Option<String>, Option<u64>, Option<u64>, Opti
         .map(|at| meta[at..].trim().trim_end_matches('.').to_owned());
     (creator, uses, max_uses, expires)
 }
-/// Un élément de liste `- \`token\` --- Token created by …` ; les anciens
-/// motifs (`token: X`, ligne réduite au jeton) restent acceptés en repli.
+/// A list item `- \`token\` --- Token created by …`; the old patterns (`token:
+/// X`, line reduced to the token) are still accepted as a fallback.
 fn parse_token_item(line: &str) -> Option<TokenInfo> {
     let trimmed = line.trim();
     let (body, bulleted) = ["- ", "* ", "• ", "· ", "| "]
@@ -568,8 +568,8 @@ fn parse_token_item(line: &str) -> Option<TokenInfo> {
     if !plausible_token(word) {
         return None;
     }
-    // Motif B : une ligne qui n'est qu'un jeton. Sans métadonnées, exiger un
-    // chiffre évite de prendre un mot de phrase pour un jeton.
+    // Pattern B: a line that is only a token. Without metadata, requiring a
+    // digit avoids taking a word of a sentence for a token.
     if bulleted && separator.is_none() && !word.chars().any(|c| c.is_ascii_digit()) {
         return None;
     }
@@ -585,8 +585,8 @@ fn parse_token_item(line: &str) -> Option<TokenInfo> {
         expires,
     })
 }
-/// Analyse `!admin token list` (texte ou HTML) en jetons complets. Le serveur
-/// écrit « Found N registration tokens: » puis `- \`token\` --- source`.
+/// Analyses `!admin token list` (text or HTML) into complete tokens. The server
+/// writes "Found N registration tokens:" then `- \`token\` --- source`.
 fn parse_token_list(reply: &str) -> Vec<TokenInfo> {
     let text = reply_text(reply);
     let mut tokens: Vec<TokenInfo> = Vec::new();
@@ -599,7 +599,7 @@ fn parse_token_list(reply: &str) -> Vec<TokenInfo> {
         }
     }
     if tokens.is_empty() {
-        // Repli : les deux motifs du client Tauri, sur le texte déjà nettoyé.
+        // Fallback: the two older patterns, on the text already cleaned.
         for token in legacy_tokens(&text) {
             if !tokens.iter().any(|seen| seen.token == token) {
                 tokens.push(TokenInfo::new(token));
@@ -608,15 +608,15 @@ fn parse_token_list(reply: &str) -> Vec<TokenInfo> {
     }
     tokens
 }
-/// La réponse dit explicitement qu'aucun jeton n'existe — seul cas où le
-/// panneau peut annoncer une inscription ouverte.
+/// The answer explicitly says that there is no token: the only case where the
+/// panel can announce an open registration.
 fn token_list_reports_empty(reply: &str) -> bool {
     let lower = reply_text(reply).to_ascii_lowercase();
     lower.contains("found 0 registration tokens") || lower.contains("no registration tokens")
 }
-/// Ligne secondaire d'un jeton, découpée en unités insécables : la vue les
-/// aligne en `nowrap` et ne peut donc couper qu'entre elles, jamais
-/// « 0/illimité » au milieu d'une unité.
+/// Secondary line of a token, split into unbreakable units: the view lines them
+/// up as `nowrap` and can only break between them, never "0/unlimited" in the
+/// middle of a unit.
 fn token_detail_parts(info: &TokenInfo) -> Vec<String> {
     token_detail_parts_in(crate::i18n::language(), info)
 }
@@ -658,9 +658,9 @@ fn token_detail_parts_in(language: &str, info: &TokenInfo) -> Vec<String> {
     }
     parts
 }
-/// « Expires in … (RFC3339) » -> « Expire le 16/11 à 16:38 » (FR) /
-/// « Expires Nov 16 at 16:38 » (EN), heure locale ; le texte du serveur reste
-/// le repli si la date est illisible.
+/// "Expires in … (RFC3339)" -> "Expire le 16/11 à 16:38" (FR) / "Expires Nov 16
+/// at 16:38" (EN), local time; the text of the server stays the fallback when
+/// the date is unreadable.
 fn expiry_detail_in(language: &str, detail: &str) -> String {
     let expired = detail.starts_with("Expired at ");
     let inner = detail
@@ -703,7 +703,7 @@ fn legacy_tokens(clean: &str) -> Vec<String> {
             tokens.push(token.to_owned());
         }
     };
-    // Motif A — « token: XYZ » ou « token = XYZ », insensible à la casse.
+    // Pattern A: "token: XYZ" or "token = XYZ", case-insensitive.
     let lower = clean.to_ascii_lowercase();
     let bytes = lower.as_bytes();
     let mut at = 0;
@@ -728,7 +728,7 @@ fn legacy_tokens(clean: &str) -> Vec<String> {
         }
         at = at + found + "token".len();
     }
-    // Motif B — une ligne entière qui ressemble à un jeton.
+    // Pattern B: a whole line that looks like a token.
     for line in clean.split(['\r', '\n']) {
         let trimmed = line.trim().trim_start_matches(['-', '*', '•', '|']).trim();
         let count = trimmed.chars().count();
@@ -745,9 +745,9 @@ fn legacy_tokens(clean: &str) -> Vec<String> {
     }
     tokens
 }
-/// Token généré par `!admin token issue` : Continuwuity répond « New
-/// registration token issued: `<token>`. … » (le HTML met le token en
-/// `<code>`), jamais une valeur saisie — le serveur seul le génère.
+/// Token generated by `!admin token issue`: Continuwuity answers "New
+/// registration token issued: `<token>`. …" (the HTML puts the token in
+/// `<code>`), never a typed value, since only the server generates it.
 fn extract_issued_token(reply: &str) -> Option<String> {
     let mut plain = String::with_capacity(reply.len());
     let mut tag = false;
@@ -767,14 +767,13 @@ fn extract_issued_token(reply: &str) -> Option<String> {
         .find("issued:")
         .map(|position| &plain[position + "issued:".len()..]);
     let token_char = |c: char| c.is_ascii_alphanumeric() || "._~-".contains(c);
-    if let Some(after) = after {
-        if let Some(word) = after.split(|c: char| !token_char(c)).find(|word| {
+    if let Some(after) = after
+        && let Some(word) = after.split(|c: char| !token_char(c)).find(|word| {
             (6..=64).contains(&word.chars().count())
                 && word.chars().any(|c| c.is_ascii_alphabetic())
         }) {
             return Some(word.to_owned());
         }
-    }
     parse_token_list(reply)
         .into_iter()
         .next()
@@ -792,9 +791,9 @@ fn parse_token_uses(uses: &str) -> std::result::Result<u64, &'static str> {
     let uses: u64 = uses.trim().parse().map_err(|_| "uses")?;
     (1..=100_000).contains(&uses).then_some(uses).ok_or("uses")
 }
-/// Commande d'émission d'un token. Continuwuity exige **un** mode
-/// d'expiration (`--max-uses`, `--max-age`, `--once` ou `--immortal`) ; seul
-/// le champ du mode choisi est lu, aucun autre ne peut primer en silence.
+/// Command that issues a token. Continuwuity requires **one** expiry mode
+/// (`--max-uses`, `--max-age`, `--once` or `--immortal`); only the field of the
+/// chosen mode is read, no other one can silently win.
 fn token_issue_command(
     mode: TokenMode,
     uses: &str,
@@ -816,8 +815,8 @@ fn token_issue_command(
         TokenMode::Immortal => Ok("!admin token issue --immortal".into()),
     }
 }
-/// Durée simple (`30m`, `12h`, `7d`) -> unité traduite ; une durée composée
-/// (`1h30m`) n'est pas découpée et reste affichée telle quelle.
+/// Simple duration (`30m`, `12h`, `7d`) -> translated unit; a compound duration
+/// (`1h30m`) is not split and is shown as it is.
 fn duration_label_in(language: &str, value: &str) -> Option<String> {
     let value = value.trim();
     let unit = value.chars().last()?;
@@ -840,8 +839,8 @@ fn duration_label_in(language: &str, value: &str) -> Option<String> {
         &[("count", count.to_string())],
     ))
 }
-/// Résumé du token qui sera créé, avant le bouton « Créer ». Vide tant que le
-/// champ du mode choisi n'est pas valide : le résumé ne promet rien.
+/// Summary of the token about to be created, before the "Create" button. Empty
+/// until the field of the chosen mode is valid: the summary promises nothing.
 fn token_form_summary_in(language: &str, mode: TokenMode, uses: &str, expiry: &str) -> String {
     match mode {
         TokenMode::Uses => match parse_token_uses(uses) {
@@ -872,8 +871,8 @@ fn token_form_summary_in(language: &str, mode: TokenMode, uses: &str, expiry: &s
         }
     }
 }
-/// Compte Matrix annoncé par un avis d'inscription du robot, si le message
-/// vient bien du robot du serveur (`admin_room_notices`).
+/// Matrix account announced by a registration notice of the bot, when the
+/// message really comes from the bot of the server (`admin_room_notices`).
 fn notice_user(text: &str, sender: &str) -> Option<String> {
     if !(sender.starts_with("@conduit:") || sender.starts_with("@continuwuity:")) {
         return None;
@@ -910,8 +909,8 @@ fn hierarchy_entries(value: &Value, space: &str, space_name: &str) -> Vec<(Strin
     out
 }
 impl SionApp {
-    /// URL affichable d'un logo de salon : un `mxc` passe par le cœur, une
-    /// URL http (fixture de prévisualisation) reste telle quelle.
+    /// Displayable URL of the logo of a room: an `mxc` goes through the core,
+    /// an http URL (preview fixture) stays as it is.
     fn media_link(&self, url: &str) -> Option<String> {
         if url.starts_with("mxc://") {
             self.backend.media_url(url)
@@ -940,9 +939,8 @@ impl SionApp {
             .text_size(px(12.))
             .when(self.preview_mode, |b| b.child(self.record_bounds(&id)))
     }
-    /// Action destructrice : `Button` peint son libellé avec la couleur de son
-    /// propre thème, donc `.text_color` sur la racine ne teinte pas le texte.
-    /// Ce bouton reprend l'anatomie de `.sion-gestion-serveur-supprimer`.
+    /// Destructive action: `Button` paints its label with the colour of its own
+    /// theme, so `.text_color` on the root does not tint the text.
     fn admin_danger_button(
         &self,
         id: impl Into<SharedString>,
@@ -950,29 +948,11 @@ impl SionApp {
         action: UiAction,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let id = id.into();
-        let label: SharedString = label.into();
         let p = self.palette;
-        div()
-            .id(id.clone())
-            .relative()
-            .flex_shrink_0()
-            .flex()
-            .items_center()
-            .justify_center()
-            .h(px(34.))
-            .px(px(14.))
-            .rounded(px(12.))
-            .text_size(px(12.))
-            .text_color(p.error)
-            .bg(p.error.opacity(0.09))
-            .cursor_pointer()
-            .hover(move |style| style.bg(p.error.opacity(0.18)))
-            .on_click(cx.listener(move |this, _, window, cx| this.act(action.clone(), window, cx)))
-            .child(label)
-            .when(self.preview_mode, |d| d.child(self.record_bounds(&id)))
+        let colors = (p.error, p.error.opacity(0.09), p.error.opacity(0.18));
+        self.admin_tinted_button(id.into(), label.into(), colors, action, cx)
     }
-    /// Confirmation pleine : fond d'erreur et libellé clair.
+    /// Filled confirmation: error background and light label.
     fn admin_danger_filled(
         &self,
         id: impl Into<SharedString>,
@@ -980,13 +960,22 @@ impl SionApp {
         action: UiAction,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let id = id.into();
-        let label: SharedString = label.into();
         let p = self.palette;
         let hover = Hsla {
             l: (p.error.l - 0.06).max(0.),
             ..p.error
         };
+        self.admin_tinted_button(id.into(), label.into(), (p.on_error, p.error, hover), action, cx)
+    }
+    /// `colors`: text, background, background under the pointer.
+    fn admin_tinted_button(
+        &self,
+        id: SharedString,
+        label: SharedString,
+        colors: (Hsla, Hsla, Hsla),
+        action: UiAction,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         div()
             .id(id.clone())
             .relative()
@@ -998,10 +987,10 @@ impl SionApp {
             .px(px(14.))
             .rounded(px(12.))
             .text_size(px(12.))
-            .text_color(p.on_error)
-            .bg(p.error)
+            .text_color(colors.0)
+            .bg(colors.1)
             .cursor_pointer()
-            .hover(move |style| style.bg(hover))
+            .hover(move |style| style.bg(colors.2))
             .on_click(cx.listener(move |this, _, window, cx| this.act(action.clone(), window, cx)))
             .child(label)
             .when(self.preview_mode, |d| d.child(self.record_bounds(&id)))
@@ -1016,8 +1005,8 @@ impl SionApp {
         self.admin.tokens_loading = false;
         self.admin.generation += 1;
         for (id, r) in std::mem::take(&mut self.admin.requests) {
-            // Liens et demandes d'invitation servent aussi la fenêtre d'un
-            // espace : leur réponse est attendue même fenêtre fermée.
+            // Links and invitation requests also serve the window of a space:
+            // their answer is awaited even with the window closed.
             if matches!(
                 r,
                 AdminRequest::InviteCreate { .. } | AdminRequest::Asks | AdminRequest::AskSend | AdminRequest::AskReply(_)
@@ -1089,8 +1078,9 @@ impl SionApp {
         self.close_admin();
         if self.admin.owner != self.user_id() {
             self.reset_admin();
-            // `reset_admin` efface le compteur global : on relance le suivi
-            // pour ce compte, sinon la pastille du bouton serveur disparaît.
+            // `reset_admin` erases the global counter: the follow-up starts
+            // again for this account, otherwise the badge of the server button
+            // disappears.
             self.watch_admissions(window, cx);
         }
         self.admin.owner = self.user_id().into();
@@ -1116,8 +1106,7 @@ impl SionApp {
                         if !this.admin.open || this.admin.generation != generation {
                             return false;
                         }
-                        // Compteurs toutes les 15 s (`useAdminStore`), uptime et
-                        // mémoire toutes les 60 s (`AdminStats`).
+                        // Counters every 15 s, uptime and memory every 60 s.
                         this.admin_read(AdminRead::Stats);
                         if health {
                             this.admin_read(AdminRead::Health);
@@ -1215,26 +1204,25 @@ impl SionApp {
         };
         match r {
             AdminRequest::Suspension(user) => {
-                if let Ok(value) = result {
-                    if let Some(suspended) = value["suspended"].as_bool() {
+                if let Ok(value) = result
+                    && let Some(suspended) = value["suspended"].as_bool() {
                         self.admin.suspensions.insert(user, suspended);
                     }
-                }
                 return true;
             }
             AdminRequest::Live { scope, ids } => {
                 self.admin.live_request = None;
-                // Un changement d'Espace entre-temps : la réponse ne compte
-                // pas pour le nouvel Espace.
-                if scope == self.admin_live_scope() {
-                    if let Ok(value) = result {
+                // The space changed in the meantime: the answer does not count
+                // for the new one.
+                if scope == self.admin_live_scope()
+                    && let Ok(value) = result {
                         let accounts = value["accounts"].as_array().cloned().unwrap_or_default();
                         if ids.is_empty() {
                             self.admin.live_accounts = accounts;
                         } else {
                             for fresh in accounts {
-                                if let Some(id) = fresh["id"].as_str() {
-                                    if let Some(old) = self
+                                if let Some(id) = fresh["id"].as_str()
+                                    && let Some(old) = self
                                         .admin
                                         .live_accounts
                                         .iter_mut()
@@ -1242,7 +1230,6 @@ impl SionApp {
                                     {
                                         *old = fresh;
                                     }
-                                }
                             }
                         }
                         self.admin.live_pending = self
@@ -1252,11 +1239,10 @@ impl SionApp {
                             .filter(|a| pending(a))
                             .count();
                     }
-                }
                 return true;
             }
-            // La fenêtre d'un espace crée des liens et lit les demandes
-            // sans Administration ouverte.
+            // The window of a space creates links and reads the requests
+            // without Administration open.
             AdminRequest::InviteCreate { expire, target } => {
                 self.invite_created(result, expire, target);
                 return true;
@@ -1274,8 +1260,8 @@ impl SionApp {
                 return true;
             }
             AdminRequest::Admission => {
-                // Une lecture d'un formulaire refermé ou rouvert depuis ne
-                // compte plus.
+                // A reading of a form closed or opened again since then no
+                // longer counts.
                 if self.admin.admission.request == Some(id) {
                     self.admission_loaded(result);
                 }
@@ -1345,21 +1331,21 @@ impl SionApp {
                     Ok(value) => {
                         let reply = value["reply"].as_str().unwrap_or_default();
                         let issued = extract_issued_token(reply);
-                        if let Some(token) = &issued {
-                            if !self.admin.tokens.iter().any(|seen| &seen.token == token) {
+                        if let Some(token) = &issued
+                            && !self.admin.tokens.iter().any(|seen| &seen.token == token) {
                                 self.admin.tokens.push(TokenInfo::new(token.clone()));
                             }
-                        }
-                        // Le formulaire se referme sur un succès ; l'échec
-                        // garde les champs pour corriger la durée.
+                        // The form closes on success; a failure keeps the
+                        // fields so that the duration can be corrected.
                         self.admin.token_form = None;
                         self.admin.token_mode = TokenMode::Uses;
                         self.admin.token_summary.clear();
                         self.admin.token_form_error = None;
                         self.admin.token_notice = Some(t("admin.tokens.created").into());
                         self.admin.token_copied = issued;
-                        // Le serveur reste la référence : la liste est
-                        // relue, sans bloquer l'affichage du token créé.
+                        // The server stays the reference: the list is read
+                        // again, without blocking the display of the created
+                        // token.
                         #[cfg(debug_assertions)]
                         let preview = self.preview_mode;
                         #[cfg(not(debug_assertions))]
@@ -1379,7 +1365,7 @@ impl SionApp {
                         self.admin.tokens_unknown = false;
                         self.admin.token_confirm = None;
                         self.admin.token_notice = Some(t("admin.tokens.revoked").into());
-                        // La liste du serveur fait foi après une suppression.
+                        // The list of the server decides after a deletion.
                         #[cfg(debug_assertions)]
                         let preview = self.preview_mode;
                         #[cfg(not(debug_assertions))]
@@ -1391,7 +1377,7 @@ impl SionApp {
                     Err(e) => self.admin.token_form_error = Some(e),
                 }
             }
-            // Traitées avant le filtre « fenêtre ouverte » (voir plus haut).
+            // Handled before the "open window" filter (see above).
             AdminRequest::InviteCreate { .. }
             | AdminRequest::Asks
             | AdminRequest::AskSend
@@ -1435,8 +1421,8 @@ impl SionApp {
         }
         true
     }
-    /// Compte admis : il quitte « à valider » tout de suite, sans attendre la
-    /// relecture de tous les comptes, qui prend plusieurs secondes.
+    /// Admitted account: it leaves "to approve" at once, without waiting for
+    /// all the accounts to be read again, which takes several seconds.
     pub(super) fn admin_account_admitted(&mut self, user: &str) {
         if let Some(account) = self.admin.accounts.iter_mut().find(|a| a["id"] == user) {
             account["suspended"] = json!(false);
@@ -1452,7 +1438,7 @@ impl SionApp {
             self.admin_read(AdminRead::Rooms);
         }
     }
-    /// Ouvre (ou referme) le formulaire inline de création de token.
+    /// Opens (or closes) the inline form that creates a token.
     pub(super) fn open_token_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.admin.token_form.is_some() {
             self.admin.token_form = None;
@@ -1473,7 +1459,7 @@ impl SionApp {
         self.admin.token_notice = None;
         cx.notify();
     }
-    /// Envoie `!admin token issue …` d'après le mode choisi et son champ.
+    /// Sends `!admin token issue …` from the chosen mode and its field.
     pub(super) fn submit_token_form(&mut self, cx: &mut Context<Self>) {
         let Some(form) = &self.admin.token_form else {
             return;
@@ -1498,7 +1484,7 @@ impl SionApp {
         self.admin_token_command(AdminRequest::TokenCreate, command);
         cx.notify();
     }
-    /// Copie un token dans le presse-papiers (jamais de réseau).
+    /// Copies a token to the clipboard (never the network).
     pub(super) fn copy_token(&mut self, index: usize, cx: &mut Context<Self>) {
         let Some(info) = self.admin.tokens.get(index) else {
             return;
@@ -1522,8 +1508,8 @@ impl SionApp {
         self.admin.token_form_error = None;
         cx.notify();
     }
-    /// `!admin token revoke <token>` — le token est validé avant d'entrer dans
-    /// la commande (aucun caractère de séparation).
+    /// `!admin token revoke <token>`: the token is validated before it enters
+    /// the command (no separator character).
     pub(super) fn revoke_confirmed_token(&mut self, cx: &mut Context<Self>) {
         let Some(token) = self.admin.token_confirm.clone() else {
             return;
@@ -1552,7 +1538,7 @@ impl SionApp {
         let id = self.next_request();
         #[cfg(debug_assertions)]
         if self.preview_mode {
-            // Aperçu : le payload est consigné, la réponse est simulée.
+            // Preview: the payload is recorded, the answer is simulated.
             let _ = crate::config::private_write(
                 &self
                     .backend
@@ -1578,9 +1564,9 @@ impl SionApp {
             fields: json!({ "command": command }),
         });
     }
-    /// Ouvre le sélecteur d'image du salon en création. Pas d'éditeur de
-    /// recadrage pour un salon, comme Tauri : l'image part telle quelle après
-    /// la création (`changer_avatar_salon`).
+    /// Opens the picture picker of the room being created. No crop editor for a
+    /// room: the picture leaves as it is after the creation
+    /// (`changer_avatar_salon`).
     pub(super) fn pick_admin_avatar(&mut self, cx: &mut Context<Self>) {
         #[cfg(not(debug_assertions))]
         let _ = cx;
@@ -1604,22 +1590,21 @@ impl SionApp {
         }
         let events = self.backend.events.clone();
         self.backend.runtime.spawn(async move {
-            if let Some(file) = rfd::AsyncFileDialog::new()
-                .add_filter(t("gpui.ui.image_or_gif"), &["png", "jpg", "jpeg", "webp"])
-                .pick_file()
-                .await
-            {
-                let name = file.file_name();
-                let bytes = file.read().await;
-                let _ = events.send(Event::AdminRoomAvatar { name, bytes }).await;
-            }
+            let Some((name, picked)) = crate::image_crop::pick().await else {
+                return;
+            };
+            let event = match picked {
+                Ok(bytes) => Event::AdminRoomAvatar { name, bytes },
+                Err(message) => Event::Failed { id: None, message },
+            };
+            let _ = events.send(event).await;
         });
     }
     pub(super) fn clear_admin_avatar(&mut self) {
         self.admin.form_avatar = None;
     }
-    /// Décode l'aperçu une fois ; le téléversement réutilise les octets
-    /// d'origine, plafonnés à 8 Mio.
+    /// Decodes the preview once; the upload reuses the original bytes, limited
+    /// to 8 MiB.
     fn set_form_avatar(&mut self, name: String, bytes: Vec<u8>) {
         if bytes.len() > 8 * 1024 * 1024 {
             if let Some(overlay) = &mut self.overlay {
@@ -1661,8 +1646,8 @@ impl SionApp {
     pub(super) fn admin_is_suspended(&self, user: &str) -> bool {
         self.admin.suspensions.get(user).copied().unwrap_or(false)
     }
-    /// Pastille du compteur global, peinte sur le bouton serveur du rail et
-    /// de l'en-tête, sans ouvrir le panneau.
+    /// Badge of the global counter, painted on the server button of the rail
+    /// and of the header, without opening the panel.
     pub(super) fn admin_badge(&self, id: &str) -> Option<AnyElement> {
         let count = self.admin.live_pending;
         (count > 0).then(|| {
@@ -1693,9 +1678,9 @@ impl SionApp {
             .filter(|space| space != "@dm")
             .unwrap_or_default()
     }
-    /// Suit les inscriptions hors panneau : découverte à la connexion,
-    /// re-vérification des suspensions toutes les 2 min, découverte complète
-    /// horaire. Le panneau ouvert garde ses propres requêtes.
+    /// Follows the registrations outside the panel: discovery at sign-in,
+    /// suspensions checked every 2 min, complete discovery every hour. The open
+    /// panel keeps its own requests.
     pub(super) fn watch_admissions(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.admin.live_generation += 1;
         let generation = self.admin.live_generation;
@@ -1704,7 +1689,8 @@ impl SionApp {
             self.admin.live_pending = 0;
             return;
         }
-        // Les avis antérieurs au suivi ne doivent pas relancer une découverte.
+        // The notices older than the follow-up must not start a discovery
+        // again.
         self.admin.notices_since = chrono::Utc::now().timestamp_millis() - 60_000;
         self.admin.notice_refresh = false;
         self.admin_live_read(true);
@@ -1778,8 +1764,8 @@ impl SionApp {
             term: ids.join(","),
         });
     }
-    /// Avis d'inscription posté par le robot dans le salon d'administration :
-    /// une découverte complète, regroupée, deux secondes après le premier.
+    /// Registration notice posted by the bot in the administration room: one
+    /// grouped complete discovery, two seconds after the first one.
     pub(super) fn admin_notice(
         &mut self,
         timeline: &FilSalon,
@@ -1822,8 +1808,8 @@ impl SionApp {
         })
         .detach();
     }
-    /// État de suspension lu à l'ouverture du menu d'un membre, pour que
-    /// « Suspendre » devienne « Réactiver ».
+    /// Suspension state read when the menu of a member opens, so that "Suspend"
+    /// becomes "Reactivate".
     pub(super) fn admin_member_suspension(&mut self, user: String) {
         if !self.server_admin() || self.admin.suspensions.contains_key(&user) {
             return;
@@ -1937,9 +1923,9 @@ impl SionApp {
         let create = matches!(k, FormKind::CreateRoom);
         let approve = matches!(k, FormKind::AdminAccount("approve"));
         self.open_form(k, target, window, cx);
-        // Validation : les espaces se cochent dans le formulaire ; celui
-        // d'une invitation qui vient de servir est proposé. Sans espace
-        // rejoint, la validation garde l'espace du formulaire.
+        // Approval: the spaces are ticked in the form; that of an invitation
+        // that has just been used is offered. Without a joined space, the
+        // approval keeps the space of the form.
         if approve {
             self.admission_open();
         } else {
@@ -1948,15 +1934,15 @@ impl SionApp {
         if create {
             self.admin.form_avatar = None;
             if let Some(o) = &mut self.overlay {
-                // Comme Tauri : le salon naît dans l'Espace actif, y est lié et
-                // ses membres sont invités. Le `room` du formulaire est déjà
-                // l'Espace actif (`open_form`) ; on ne l'efface donc plus.
+                // The room is born in the active space, is linked to it and its
+                // members are invited. The `room` of the form is already the
+                // active space (`open_form`): do not erase it.
                 o.title = t("channels.createTitle").into();
                 o.flags.insert("public", true);
                 o.flags.insert("encrypted", false);
                 o.flags.remove("library");
                 if o.room.is_empty() && self.rooms.iter().any(|r| r.is_space) {
-                    o.error = Some(t("gpui.adminCreateNeedsSpace").into());
+                    o.error = Some(t("admin.actions.createNeedsSpace").into());
                 }
             }
         }
@@ -1981,8 +1967,8 @@ impl SionApp {
             return true;
         }
         if self.overlay.is_none() {
-            // Échap annule d'abord une confirmation en ligne, puis ferme la
-            // fenêtre.
+            // Escape first cancels an inline confirmation, then closes the
+            // window.
             if self.admin.confirm_room.take().is_none() && self.admin.token_confirm.take().is_none()
             {
                 self.close_admin();
@@ -2005,8 +1991,8 @@ impl SionApp {
             cx.notify();
         }
     }
-    /// Nom du serveur local (domaine du compte), pour distinguer une salle
-    /// créée ici d'une salle fédérée.
+    /// Name of the local server (domain of the account), to tell a room created
+    /// here from a federated one.
     fn admin_local_server(&self) -> String {
         self.user_id()
             .split_once(':')
@@ -2131,8 +2117,8 @@ impl SionApp {
             .absolute()
             .inset_0()
             .bg(rgba(0x00000080))
-            // La molette et les clics ne traversent plus la fenêtre modale :
-            // sans occlusion, le fil derrière défilait sous le curseur.
+            // The wheel and the clicks do not go through the modal window:
+            // without occlusion, the chat behind would scroll under the cursor.
             .occlude()
             .flex()
             .items_center()
@@ -2200,26 +2186,12 @@ impl SionApp {
             }
         }
     }
-    /// Logo 36 px du salon : avatar quand il existe, icône de type sinon —
-    /// jamais un carré générique à la place d'un logo connu.
+    /// 36 px logo of the room: avatar when it exists, type icon otherwise,
+    /// never a generic square in place of a known logo.
     fn admin_room_logo(&mut self, r: &RoomView, index: usize, dimension: f32) -> AnyElement {
-        let p = self.palette;
         let icon = Self::admin_room_icon(r.shape, r.voice);
-        let mut tile = div()
+        let mut tile = self.logo_frame(dimension)
             .relative()
-            .flex_shrink_0()
-            .size(px(dimension))
-            .rounded(px(10.))
-            .overflow_hidden()
-            .bg({
-                let mut c = p.accent_container;
-                c.a = 0.15;
-                c
-            })
-            .text_color(p.accent)
-            .flex()
-            .items_center()
-            .justify_center()
             .child(self.record_bounds(&format!("admin-room-logo-{index}")));
         if let Some(url) = r.avatar.as_deref() {
             tile = tile.child(self.watch_image(url, 96));
@@ -2239,13 +2211,13 @@ impl SionApp {
     }
     fn admin_room_row(&mut self, r: &RoomView, index: usize, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
-        // Le sous-titre dit la nature du salon puis, pour une salle fédérée
-        // ou d'origine inconnue, d'où elle vient.
+        // The subtitle tells the nature of the room then, for a federated room
+        // or one of unknown origin, where it comes from.
         let mut subtitle = if r.shape == "channels" {
             t(if r.voice {
-                "channels.typeVoice"
+                "common.voice"
             } else {
-                "channels.typeText"
+                "common.text"
             })
             .to_owned()
         } else {
@@ -2269,8 +2241,8 @@ impl SionApp {
             }
             RoomOrigin::Local => {}
         }
-        // Colonne d'actions de largeur fixe : le logo et le texte ne la
-        // déplacent jamais, donc « Supprimer » garde le même x partout.
+        // Action column of fixed width: the logo and the text never move it, so
+        // "Delete" keeps the same x everywhere.
         let mut manage_slot = div().w(px(208.)).flex_shrink_0().flex().justify_end();
         if r.manageable {
             manage_slot = manage_slot.child(
@@ -2291,16 +2263,13 @@ impl SionApp {
             delete_slot = delete_slot.child(
                 self.admin_danger_button(
                     SharedString::from(format!("admin-delete-{index}")),
-                    t("admin.actions.deleteRoom"),
+                    t("common.delete"),
                     UiAction::AdminRoomReview(Some(r.id.clone())),
                     cx,
                 )
                 .w(px(96.))
-                .tooltip({
-                    let label = label.clone();
-                    move |window, cx| {
-                        gpui_component::tooltip::Tooltip::new(label.clone()).build(window, cx)
-                    }
+                .tooltip(move |window, cx| {
+                    gpui_component::tooltip::Tooltip::new(label.clone()).build(window, cx)
                 }),
             );
         }
@@ -2400,7 +2369,7 @@ impl SionApp {
                             .child(
                                 self.admin_button(
                                     "admin-room-cancel",
-                                    t("auth.cancel"),
+                                    t("common.cancel"),
                                     UiAction::AdminRoomReview(None),
                                     cx,
                                 )
@@ -2409,7 +2378,7 @@ impl SionApp {
                             )
                             .child(self.admin_danger_filled(
                                 "admin-room-confirm",
-                                t("admin.actions.confirmYes"),
+                                t("common.confirm"),
                                 UiAction::AdminDeleteRoom(r.id.clone()),
                                 cx,
                             )),
@@ -2436,8 +2405,8 @@ impl SionApp {
             .flex_col()
             .gap(px(14.));
         if !create {
-            // Le formulaire de création tient sans barre : pas de zone
-            // défilante décorée, donc aucune barre inutile.
+            // The creation form fits without a bar: no decorated scrolling
+            // area, so no useless bar.
             fields = fields
                 .max_h(px(
                     (f32::from(window.viewport_size().height) - 180.).max(80.)
@@ -2457,8 +2426,8 @@ impl SionApp {
                 fields = fields.child(self.caption(t("gpui.ui.some_channels_could_not_be_joined")));
             }
         } else {
-            // La validation montre le compte en fiche : son identifiant reste
-            // le champ envoyé, sans être modifiable.
+            // The approval shows the account as a card: its identifier is still
+            // the field sent, without being editable.
             for f in o.fields.iter().filter(|_| !approve) {
                 fields = fields.child(
                     div()
@@ -2469,7 +2438,7 @@ impl SionApp {
                         .child(
                             div()
                                 .relative()
-                                // « Créer un salon » porte un sujet multiligne.
+                                // "Create a room" has a multi-line topic.
                                 .child(match &f.input {
                                     components::FieldInput::Line(state) => Input::new(state)
                                         .w_full()
@@ -2493,14 +2462,14 @@ impl SionApp {
             }
             if create {
                 for (key, labels) in [
-                    ("voice", [t("channels.typeText"), t("channels.typeVoice")]),
+                    ("voice", [t("common.text"), t("common.voice")]),
                     (
                         "public",
                         [t("channels.accessInvite"), t("channels.accessPublic")],
                     ),
                     (
                         "encrypted",
-                        [t("gpui.adminUnencrypted"), t("gpui.adminEncrypted")],
+                        [t("admin.actions.unencrypted"), t("admin.actions.encrypted")],
                     ),
                 ] {
                     let mut choice = div().flex().gap(px(8.));
@@ -2547,11 +2516,11 @@ impl SionApp {
                             .bg(p.high)
                             .text_size(px(11.))
                             .text_color(p.muted)
-                            .child(t("gpui.adminEncryptionHint")),
+                            .child(t("admin.actions.encryptionHint")),
                     );
                 }
-                // Icône du salon : choisie ici, téléversée après la création
-                // (`changer_avatar_salon`), sans éditeur de recadrage.
+                // Icon of the room: chosen here, uploaded after the creation
+                // (`changer_avatar_salon`), without a crop editor.
                 let mut icon_row = div()
                     .flex()
                     .items_center()
@@ -2648,7 +2617,7 @@ impl SionApp {
             .justify_end()
             .gap(px(8.))
             .when(approve && busy, |d| {
-                // Un salon après l'autre : plusieurs secondes pour un espace.
+                // One room after the other: several seconds for a space.
                 d.child(
                     div()
                         .relative()
@@ -2667,7 +2636,7 @@ impl SionApp {
             .child(
                 self.admin_button(
                     "admin-form-cancel",
-                    t(if done { "chat.close" } else { "auth.cancel" }),
+                    t(if done { "common.close" } else { "common.cancel" }),
                     UiAction::Close,
                     cx,
                 )
@@ -2675,10 +2644,10 @@ impl SionApp {
             )
             .children((!done).then(|| {
                 let (label, enabled) = match &admission {
-                    _ if busy => (t("gpui.ui.loading").to_owned(), false),
+                    _ if busy => (t("common.loading").to_owned(), false),
                     Some((label, enabled)) => (label.clone(), *enabled),
                     None if create => (t("admin.actions.createRoom").to_owned(), true),
-                    None => (t("admin.actions.confirmYes").to_owned(), true),
+                    None => (t("common.confirm").to_owned(), true),
                 };
                 self.admin_button("admin-form-submit", label, UiAction::Submit, cx)
                     .primary()
@@ -2732,8 +2701,8 @@ impl SionApp {
             "tokens_unknown":self.admin.tokens_unknown,"tokens_raw":self.admin.tokens_raw,"tokens_loading":self.admin.tokens_loading,"tokens_error":self.admin.tokens_error,"tokens_reply":self.admin.tokens_reply,
             "token_form":self.admin.token_form.is_some(),"token_mode":self.admin.token_mode.key(),"token_summary":self.admin.token_summary,"token_notice":self.admin.token_notice,"token_copied":self.admin.token_copied,"token_confirm":self.admin.token_confirm,"token_busy":self.admin.token_busy,"token_form_error":self.admin.token_form_error,
             "form_avatar":self.admin.form_avatar.as_ref().map(|a|a.name.clone()),"invite":self.invite_status(),"asks":self.asks_status(),
-            // Preuve d'occlusion : la molette dans une fenêtre admin ne doit
-            // pas déplacer le fil derrière, alors que le panneau défile seul.
+            // Proof of occlusion: the wheel in an admin window must not move
+            // the chat behind, while the panel scrolls alone.
             "chat_top":self.list.logical_scroll_top().item_ix,
             "admin_scroll":f32::from(self.scroll_handle("admin").offset().y),
             "rooms_top":self.admin.room_list.as_ref().map(|l|l.logical_scroll_top().item_ix),
@@ -2742,8 +2711,8 @@ impl SionApp {
             "errors":self.admin.errors,"requests":self.admin.requests.keys().collect::<Vec<_>>(),"deleting":self.admin.deleting,"filter":self.admin.room_filter,"confirm":self.admin.confirm_room,
             "rooms_summary":self.admin_rooms_summary()});
         status["admission"] = self.admission_status();
-        // Unités insécables déjà calculées pour la vue : le harnais compare le
-        // texte exact et vérifie qu'aucune n'est coupée sur deux lignes.
+        // Unbreakable units already computed for the view: the harness compares
+        // the exact text and checks that none is broken over two lines.
         status["tokens_detail"] = json!(
             self.admin
                 .tokens
@@ -2753,8 +2722,9 @@ impl SionApp {
         );
         status
     }
-    /// Résumé du classement des salons pour le harnais : groupe, nature et
-    /// serveur d'origine, sans relire les pixels pour prouver le filtre.
+    /// Summary of the classification of the rooms for the harness: group,
+    /// nature and original server, without reading the pixels to prove the
+    /// filter.
     #[cfg(debug_assertions)]
     fn admin_rooms_summary(&self) -> Value {
         let server = self.admin_local_server();
@@ -2854,7 +2824,7 @@ impl SionApp {
             ),
             "live-tick" => self.admin_live_read(value["full"] == true),
             "notice" => {
-                // Avis réellement posté dans le salon d'administration simulé.
+                // Notice really posted in the simulated administration room.
                 let Some(room) = self.admin_room().map(str::to_owned) else {
                     return;
                 };
@@ -2945,8 +2915,8 @@ mod tests {
         token_list_reports_empty,
     };
     use serde_json::json;
-    /// Texte complet réellement affiché par le robot Continuwuity 26.9.1 dans
-    /// l'Admin Room (deux jetons d'un usage).
+    /// Complete text really shown by the Continuwuity 26.9.1 bot in the Admin
+    /// Room (two single-use tokens).
     const REAL_TOKEN_LIST: &str = "Found 2 registration tokens:\n• r10tL4u3PLUsmZQd --- Token created by @flamme:sionchat.fr and used 0 times. Expires after 1 uses.\n• yRxjBs3nJegeaXFy --- Token created by @flamme:sionchat.fr and used 0 times. Expires after 1 uses.";
     fn values(tokens: &[TokenInfo]) -> Vec<&str> {
         tokens.iter().map(|token| token.token.as_str()).collect()
@@ -2960,7 +2930,8 @@ mod tests {
     }
     #[test]
     fn room_origin_prefers_the_creator_then_the_id_domain_and_never_guesses_federated() {
-        // Version 12 : plus de domaine dans l'identifiant, le créateur décide.
+        // Version 12: no domain in the identifier any more, the creator
+        // decides.
         let v12 = "!78kroCmLxZ5pFBQUyo2cyo8tol7TOo35PmNufY9VLZU";
         assert_eq!(
             room_origin(v12, Some("@apercu:sion.test"), "sion.test"),
@@ -2970,7 +2941,7 @@ mod tests {
             room_origin(v12, Some("@manjaro:matrix.org"), "sion.test"),
             RoomOrigin::Federated("matrix.org".into())
         );
-        // Ancien identifiant : le domaine suffit quand le créateur est inconnu.
+        // Old identifier: the domain is enough when the creator is unknown.
         assert_eq!(
             room_origin("!abc:matrix.org", None, "sion.test"),
             RoomOrigin::Federated("matrix.org".into())
@@ -2979,12 +2950,12 @@ mod tests {
             room_origin("!abc:sion.test", None, "sion.test"),
             RoomOrigin::Local
         );
-        // Sans créateur ni domaine : local, marqué « origine inconnue ».
+        // Without a creator nor a domain: local, marked "unknown origin".
         assert_eq!(
             room_origin("!sansdomaine", None, "sion.test"),
             RoomOrigin::Unknown
         );
-        // Le créateur fait foi même si l'identifiant porte un autre domaine.
+        // The creator counts even when the identifier carries another domain.
         assert_eq!(
             room_origin("!abc:matrix.org", Some("@apercu:sion.test"), "sion.test"),
             RoomOrigin::Local
@@ -3086,8 +3057,8 @@ mod tests {
         assert_eq!(tokens[1].creator.as_deref(), Some("@flamme:sionchat.fr"));
         assert!(!token_list_reports_empty(REAL_TOKEN_LIST));
     }
-    /// Chaque information est une unité insécable : la vue ne peut couper
-    /// qu'entre elles (plus de « 0/illimité » cassé en deux).
+    /// Each piece of information is an unbreakable unit: the view can only
+    /// break between them (never "0/unlimited" broken in two).
     #[test]
     fn registration_token_detail_is_split_into_unbreakable_units() {
         let tokens = parse_token_list(REAL_TOKEN_LIST);
@@ -3126,7 +3097,7 @@ mod tests {
             .format("%b %-d at %-I:%M %p")
             .to_string();
         assert_eq!(english[2], format!("Expires {local}"));
-        // Un plafond de N utilisations : une seule unité « Utilisations : x/y ».
+        // A limit of N uses: a single "Uses: x/y" unit.
         let tokens = parse_token_list(
             "- `tokCap456` --- Token created by @a:s.t and used 2 times. Never expires.",
         );
@@ -3139,7 +3110,7 @@ mod tests {
             ]
         );
     }
-    /// Le `formatted_body` du robot : `<ul><li><code>jeton</code> --- …`.
+    /// The `formatted_body` of the bot: `<ul><li><code>token</code> --- …`.
     #[test]
     fn registration_token_list_parses_the_html_rendering() {
         let html = "<p>Found 2 registration tokens:</p>\n<ul>\n<li><code>r10tL4u3PLUsmZQd</code> --- Token created by @flamme:sionchat.fr and used 0 times. Expires after 1 uses.</li>\n<li><code>yRxjBs3nJegeaXFy</code> --- Token created by @flamme:sionchat.fr and used 0 times. Expires after 1 uses.</li>\n</ul>\n";
@@ -3150,15 +3121,15 @@ mod tests {
         );
         assert_eq!(tokens[0].uses, Some(0));
         assert_eq!(tokens[0].max_uses, Some(1));
-        // Jeton de configuration avec une entité HTML.
+        // Configuration token with an HTML entity.
         let html = "<ul><li><code>cfg&amp;Token42</code> --- Static token set in the server configuration.</li></ul>";
         let tokens = parse_token_list(html);
         assert_eq!(values(&tokens), vec!["cfg&Token42"]);
         assert_eq!(tokens[0].creator, None);
         assert_eq!(tokens[0].uses, None);
     }
-    /// Variantes d'expiration de `Display for TokenExpires`, jetons statiques,
-    /// listes vides et réponses illisibles.
+    /// Expiry variants of `Display for TokenExpires`, static tokens, empty
+    /// lists and unreadable answers.
     #[test]
     fn registration_token_expiry_and_empty_lists_are_distinguished() {
         let tokens = parse_token_list(
@@ -3188,17 +3159,17 @@ mod tests {
         );
         assert_eq!(values(&tokens), vec!["tokenFile1", "initialTok"]);
         assert!(tokens.iter().all(|token| token.uses.is_none()));
-        // Vide explicite : seule preuve d'une inscription ouverte.
+        // Explicitly empty: the only proof of an open registration.
         let empty = "Found 0 registration tokens:";
         assert!(parse_token_list(empty).is_empty());
         assert!(token_list_reports_empty(empty));
-        // En-tête seul / réponse hors sujet : inconnu, pas « ouverte ».
+        // Header alone / unrelated answer: unknown, not "open".
         assert!(parse_token_list("Found 2 registration tokens:\n").is_empty());
         assert!(!token_list_reports_empty("Found 2 registration tokens:\n"));
         assert!(!token_list_reports_empty("Failed to fetch the token list."));
         assert!(parse_token_list("Failed to fetch the token list.").is_empty());
     }
-    /// Anciens motifs du client Tauri, conservés en repli.
+    /// Older patterns, kept as a fallback.
     #[test]
     fn legacy_token_replies_are_still_parsed_without_duplicates() {
         let tokens = parse_token_list(
@@ -3213,8 +3184,8 @@ mod tests {
         assert!(parse_token_list("<p>No registration tokens.</p>").is_empty());
         assert!(token_list_reports_empty("<p>No registration tokens.</p>"));
     }
-    /// Les commandes retenues sont celles de Continuwuity : `issue` n'accepte
-    /// qu'un mode d'expiration à la fois, et c'est le mode choisi qui décide.
+    /// The commands are those of Continuwuity: `issue` only accepts one expiry
+    /// mode at a time, and the chosen mode decides.
     #[test]
     fn registration_token_commands_match_the_server_syntax() {
         assert_eq!(
@@ -3233,8 +3204,8 @@ mod tests {
             token_issue_command(TokenMode::Immortal, "1", "").as_deref(),
             Ok("!admin token issue --immortal")
         );
-        // Aucun champ hors mode ne peut primer : une durée laissée dans le
-        // formulaire n'écrase pas le nombre d'utilisations choisi.
+        // No field outside the mode can win: a duration left in the form does
+        // not override the chosen number of uses.
         assert_eq!(
             token_issue_command(TokenMode::Uses, "5", "7d").as_deref(),
             Ok("!admin token issue --max-uses 5")
@@ -3243,7 +3214,7 @@ mod tests {
             token_issue_command(TokenMode::Duration, "9", "30m").as_deref(),
             Ok("!admin token issue --max-age 30m")
         );
-        // Une durée invalide n'entre jamais dans la commande.
+        // An invalid duration never enters the command.
         for bad in ["7", "d7", "7 jours", "", "7d; !admin users deactivate"] {
             assert_eq!(
                 token_issue_command(TokenMode::Duration, "1", bad),
@@ -3258,7 +3229,7 @@ mod tests {
                 "{bad}"
             );
         }
-        // Les modes sans champ n'en lisent aucun.
+        // The modes without a field read none.
         for bad in ["0", "abc", "100001"] {
             assert_eq!(
                 token_issue_command(TokenMode::SingleUse, bad, "n'importe quoi").as_deref(),
@@ -3269,7 +3240,7 @@ mod tests {
                 Ok("!admin token issue --immortal")
             );
         }
-        // La réponse du robot donne le token généré, pas une valeur saisie.
+        // The answer of the bot gives the generated token, not a typed value.
         assert_eq!(
             extract_issued_token("New registration token issued: `aBcD1234efGh`. Never expires."),
             Some("aBcD1234efGh".into())
@@ -3320,7 +3291,7 @@ mod tests {
             token_form_summary_in("fr", TokenMode::Immortal, "1", ""),
             "Le token n'expirera jamais, sans limite d'utilisations."
         );
-        // Champ invalide : aucun résumé, donc aucune promesse.
+        // Invalid field: no summary, so no promise.
         assert!(token_form_summary_in("fr", TokenMode::Uses, "0", "").is_empty());
         assert!(token_form_summary_in("fr", TokenMode::Duration, "1", "7").is_empty());
     }
@@ -3333,7 +3304,7 @@ mod tests {
         assert_eq!(duration_label_in("fr", "2w").as_deref(), Some("2 semaines"));
         assert_eq!(duration_label_in("en", "7d").as_deref(), Some("7 days"));
         assert_eq!(duration_label_in("en", "1h").as_deref(), Some("1 hour"));
-        // Durée composée : pas de découpage, la valeur brute reste affichée.
+        // Compound duration: not split, the raw value is shown.
         assert_eq!(duration_label_in("fr", "1h30m"), None);
         assert_eq!(duration_label_in("fr", "7"), None);
     }

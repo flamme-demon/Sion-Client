@@ -3,7 +3,8 @@ import { plainPreview } from "./plainPreview";
 
 describe("plainPreview", () => {
   it("retire les clôtures de bloc de code et les titres", () => {
-    // Cas réel : un épinglé s'affichait « ``` ## Download mods at: … ## ## … ».
+    // Real case: a pinned message showed as "``` ## Download mods at: … ## ##
+    // …".
     const brut = "```\n## Download mods at: https://mod.io/g/anno\n## Disable a mod\n- Add a single `#` before\n```";
     expect(plainPreview(brut)).toBe("Download mods at: https://mod.io/g/anno Disable a mod Add a single # before");
   });

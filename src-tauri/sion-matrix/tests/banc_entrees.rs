@@ -1,7 +1,7 @@
-//! Connexion et inscription face à de vrais serveurs JETABLES : Continuwuity
-//! (token, OAuth) et Synapse (e-mail, conditions, règles de mot de passe, SSO,
-//! captcha). Ignoré par défaut ; `build-scripts/check-entrees.py` démarre les
-//! serveurs, lance ce banc et les efface.
+//! Sign-in and registration against real DISPOSABLE servers: Continuwuity
+//! (token, OAuth) and Synapse (e-mail, terms, password rules, SSO, captcha).
+//! Ignored by default; `build-scripts/check-entrees.py` starts the servers,
+//! runs this test and deletes them.
 #![recursion_limit = "256"]
 use std::path::Path;
 use std::sync::Arc;
@@ -24,7 +24,7 @@ fn retour() -> Retour {
     Retour::Local { titre: "C'est bon".into(), texte: "Reviens dans Sion".into() }
 }
 
-/// La personne dans son navigateur : ouvre l'adresse, remplit, valide.
+/// The person in their browser: opens the address, fills in, submits.
 async fn naviguer(url: &str, saisies: &[(&str, &str)]) {
     let (url, saisies) = (url.to_owned(), saisies.iter().map(|(c, v)| format!("{c}={v}")).collect::<Vec<_>>());
     let sortie = tokio::task::spawn_blocking(move || {
@@ -40,7 +40,7 @@ async fn naviguer(url: &str, saisies: &[(&str, &str)]) {
     assert!(sortie.status.success(), "la page n'est pas allée au bout");
 }
 
-/// Attend que Sion demande quelque chose à la personne.
+/// Waits until Sion asks something of the person.
 async fn demande(coeur: &CoeurMatrix) -> SuiviEntree {
     let mut suivi = coeur.suivi_entree();
     let attente = suivi.wait_for(|s| *s != SuiviEntree::Repos);
@@ -72,7 +72,7 @@ async fn continuwuity_token_puis_navigateur() {
     assert_eq!(entrees.portes.iter().map(|p| p.genre).collect::<Vec<_>>(), [GenrePorte::Invitation]);
     assert!(CoeurMatrix::jeton_inscription_valide(&serveur, &jeton).await.unwrap());
 
-    // 1. Nom contrôlé pendant la saisie, puis inscription par token.
+    // 1. Name checked while typing, then registration with a token.
     assert_eq!(CoeurMatrix::verifier_nom(&serveur, "neo").await, Disponibilite::Libre);
     let dossier = tempfile::tempdir().unwrap();
     let coffre = Arc::new(CoffreMemoire::default());
@@ -86,7 +86,7 @@ async fn continuwuity_token_puis_navigateur() {
     assert!(matches!(CoeurMatrix::verifier_nom(&serveur, "néo").await, Disponibilite::Refuse { .. }));
     neo.deconnecter().await.unwrap();
 
-    // 2. Même compte par la page du serveur : session OAuth.
+    // 2. Same account through the page of the server: OAuth session.
     let entree = EntreeNavigateur::Serveur { creer: false };
     let (qui, ou) = (neo.clone(), serveur.clone());
     let tache = tokio::spawn(async move { qui.entrer_par_navigateur(&ou, entree, retour()).await });
@@ -98,7 +98,7 @@ async fn continuwuity_token_puis_navigateur() {
     assert!(compte.contains("action="), "{compte}");
     println!("  page du compte : {compte}");
 
-    // 3. Jeton renouvelé : le nouveau est enregistré, une reprise l'emploie.
+    // 3. Token renewed: the new one is saved, and resuming uses it.
     let avant = neo.client().await.unwrap().session_tokens().unwrap();
     neo.client().await.unwrap().refresh_access_token().await.expect("renouvellement");
     let apres = neo.client().await.unwrap().session_tokens().unwrap();
@@ -109,13 +109,13 @@ async fn continuwuity_token_puis_navigateur() {
     assert!(neo.reprendre().await.expect("reprise"));
     assert_eq!(connecte(&neo), ("@neo:cw.test".into(), true));
     assert_eq!(neo.client().await.unwrap().session_tokens().unwrap().refresh_token, apres.refresh_token);
-    // Requête hors SDK (sonde de suspension) avec le jeton de la session.
+    // Request outside the SDK (suspension probe) with the token of the session.
     assert!(!neo.est_suspendu().await.unwrap());
     neo.deconnecter().await.unwrap();
     assert_eq!(neo.etat_actuel(), EtatConnexion::Deconnecte);
     assert!(!dossier.path().join("session.json").exists());
 
-    // 4. Création de compte sur la page, puis abandon d'un essai.
+    // 4. Account creation on the page, then an attempt given up.
     let (qui, ou) = (neo.clone(), serveur.clone());
     let tache = tokio::spawn(async move { qui.entrer_par_navigateur(&ou, EntreeNavigateur::Serveur { creer: true }, retour()).await });
     let url = page(&neo, MotifPage::Inscription).await;
@@ -123,7 +123,7 @@ async fn continuwuity_token_puis_navigateur() {
     naviguer(&url, &saisies).await;
     tache.await.unwrap().expect("création par le navigateur");
     assert_eq!(connecte(&neo), ("@trinity:cw.test".into(), true));
-    // L'assistant d'accueil crée la clé de récupération sans mot de passe.
+    // The welcome assistant creates the recovery key without a password.
     assert!(neo.a_besoin_amorcage().await.unwrap());
     assert!(!neo.amorcer(None).await.expect("clé de récupération d'un compte OAuth").is_empty());
     assert!(!neo.a_besoin_amorcage().await.unwrap());
@@ -134,7 +134,7 @@ async fn continuwuity_token_puis_navigateur() {
     neo.annuler_entree();
     assert!(matches!(tache.await.unwrap(), Err(Erreur::Annulee)));
     assert_eq!(neo.etat_actuel(), EtatConnexion::Deconnecte);
-    // Rien ne reste bloqué : la connexion suivante part aussitôt.
+    // Nothing stays blocked: the next sign-in starts at once.
     neo.connecter(&serveur, "neo", "matrice-verte").await.expect("connexion après abandon");
 }
 
@@ -179,7 +179,7 @@ async fn synapse_courriel_conditions_et_fournisseur() {
     assert!(!tache.is_finished(), "le compte ne se crée pas avant l'ouverture du lien");
     let liens = liens_recus("neo+sion@exemple.org").await;
     assert_eq!(liens.len(), 2, "{liens:?}");
-    // Le premier lien vaut encore après un renvoi.
+    // The first link is still valid after a resend.
     assert!(matrix_sdk::reqwest::get(&liens[0]).await.unwrap().status().is_success());
     tache.await.unwrap().expect("inscription par e-mail");
     assert_eq!(connecte(&neo), ("@neo:mail.test".into(), false));
@@ -189,7 +189,7 @@ async fn synapse_courriel_conditions_et_fournisseur() {
     neo.changer_mot_de_passe("matrice-verte-42", "matrice-bleue-42").await.expect("changement de mot de passe");
     neo.deconnecter().await.unwrap();
 
-    // Compte existant chez le fournisseur.
+    // Account that already exists at the provider.
     let entree = EntreeNavigateur::Fournisseur { id: entrees.connexion.fournisseurs[0].id.clone(), creer: true };
     let (qui, ou) = (neo.clone(), serveur.clone());
     let tache = tokio::spawn(async move { qui.entrer_par_navigateur(&ou, entree, retour()).await });
@@ -228,9 +228,10 @@ async fn suivi_qr<T: Clone + std::fmt::Debug>(mut suivi: tokio::sync::watch::Rec
     }
 }
 
-/// Un ordinateur affiche son QR ; rend ses octets et la connexion en cours.
+/// A computer displays its QR code; returns its bytes and the sign-in in
+/// progress.
 async fn ordinateur_affiche(pc: &Arc<CoeurMatrix>, serveur: &str) -> (Vec<u8>, tokio::task::JoinHandle<Result<(), Erreur>>) {
-    // Un premier serveur de rencontre en panne ne doit rien empêcher.
+    // A first rendezvous server out of order must prevent nothing.
     let (qui, rencontres) = (pc.clone(), vec!["http://127.0.0.1:1".to_owned(), serveur.to_owned()]);
     let tache = tokio::spawn(async move { qui.entrer_par_qr(&rencontres).await });
     let SuiviEntree::Qr { octets } = suivi_qr(pc.suivi_entree(), "QR code", |s| matches!(s, SuiviEntree::Qr { .. })).await else { unreachable!() };
@@ -247,7 +248,8 @@ fn refuse(resultat: Result<(), Erreur>, code: &str) {
     assert!(erreur.starts_with(code), "{code} attendu, reçu : {erreur}");
 }
 
-/// Attend que le salon soit connu puis, si demandé, que ce message y soit lu en clair.
+/// Waits until the room is known and, when asked, until this message can be read there
+/// in clear.
 async fn message_lisible(coeur: &CoeurMatrix, salon: &str, texte: Option<&str>) {
     let limite = tokio::time::Instant::now() + Duration::from_secs(30);
     let mut charge = false;
@@ -266,8 +268,8 @@ async fn message_lisible(coeur: &CoeurMatrix, salon: &str, texte: Option<&str>) 
     }
 }
 
-/// Ordinateur connecté en scannant son QR avec un téléphone : vérifié tout de
-/// suite, sans clé de récupération, et sa session tient après un redémarrage.
+/// Computer signed in by scanning its QR code with a phone: verified at once,
+/// without a recovery key, and its session survives a restart.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "serveurs jetables : build-scripts/check-entrees.py"]
 async fn ordinateur_par_qr() {
@@ -278,7 +280,7 @@ async fn ordinateur_par_qr() {
     let (tel, pc) = (coeur(d_tel.path(), &Arc::new(CoffreMemoire::default())), coeur(d_pc.path(), &coffre));
     tel.inscrire(&serveur, DemandeInscription::par_jeton(&nom, "matrice-verte", &jeton)).await.expect("inscription");
 
-    // 1. Téléphone sans clés : refusé avec une raison claire, le PC attend toujours.
+    // 1. Phone without keys: refused with a clear reason, the computer still waits.
     let (qr, attente) = ordinateur_affiche(&pc, &serveur).await;
     refuse(tel.autoriser_par_qr(&qr).await, "M_SION_QR_NON_VERIFIE");
     refuse(tel.autoriser_par_qr(b"https://exemple.test").await, "M_SION_QR_ILLISIBLE");
@@ -286,13 +288,13 @@ async fn ordinateur_par_qr() {
     assert!(matches!(attente.await.unwrap(), Err(Erreur::Annulee)));
     tel.amorcer(Some("matrice-verte")).await.expect("clés du compte");
 
-    // Un message chiffré d'AVANT l'arrivée de l'ordinateur.
+    // An encrypted message from BEFORE the arrival of the computer.
     let salon = tel.creer_salon("Zion", false, false, true).await.expect("salon chiffré");
     message_lisible(&tel, &salon, None).await;
     tel.envoyer_texte(&salon, "suis le lapin blanc").await.expect("message chiffré");
     tel.client().await.unwrap().encryption().backups().wait_for_steady_state().await.expect("clés sauvegardées");
 
-    // 2. Mauvais code : le PC arrête tout, rien n'est ouvert.
+    // 2. Wrong code: the computer stops everything, nothing is opened.
     let (qr, attente) = ordinateur_affiche(&pc, &serveur).await;
     let (qui, scan) = (tel.clone(), qr.clone());
     let accord = tokio::spawn(async move { qui.autoriser_par_qr(&scan).await });
@@ -306,8 +308,9 @@ async fn ordinateur_par_qr() {
     assert_eq!(*tel.suivi_autorisation().borrow(), SuiviAutorisation::Repos);
     assert!(matches!(pc.etat_actuel(), EtatConnexion::Erreur { .. }), "l'écran de connexion garde la raison");
 
-    // 3. Bon code, accord sur la page du serveur. SION_BANC_ATTENTE : secondes
-    // passées devant le QR (la limite de débit du serveur tombe vers 45 s).
+    // 3. Right code, agreement on the page of the server. SION_BANC_ATTENTE:
+    //    seconds spent in front of the QR code (the rate limit of the server
+    //    falls around 45 s).
     let (qr, attente) = ordinateur_affiche(&pc, &serveur).await;
     tokio::time::sleep(Duration::from_secs(std::env::var("SION_BANC_ATTENTE").map_or(0, |s| s.parse().unwrap()))).await;
     let qui = tel.clone();
@@ -326,7 +329,7 @@ async fn ordinateur_par_qr() {
     assert!(!pc.a_besoin_amorcage().await.unwrap());
     message_lisible(&pc, &salon, Some("suis le lapin blanc")).await;
 
-    // 4. Jetons renouvelés, puis redémarrage : même session.
+    // 4. Tokens renewed, then restart: same session.
     pc.client().await.unwrap().refresh_access_token().await.expect("renouvellement");
     pc.fermer().await;
     drop(pc);
@@ -338,7 +341,7 @@ async fn ordinateur_par_qr() {
     tel.deconnecter().await.unwrap();
 }
 
-/// Fichiers de ce dossier que le programme tient encore ouverts.
+/// Files of this folder the program still holds open.
 #[cfg(target_os = "linux")]
 fn encore_ouverts(dossier: &Path) -> Vec<String> {
     let mut noms: Vec<String> = std::fs::read_dir("/proc/self/fd")
@@ -351,10 +354,10 @@ fn encore_ouverts(dossier: &Path) -> Vec<String> {
     noms
 }
 
-/// Windows refuse d'effacer un fichier ouvert : une base encore tenue après la
-/// déconnexion y laissait Sion sur l'ancienne session. Une lecture de
-/// l'interface en cours est jouée par un client gardé jusqu'au bout. Linux
-/// efface quand même : on y compte les fichiers restés ouverts.
+/// Windows refuses to delete an open file: a database still held after signing
+/// out left Sion on the old session. A client kept until the end plays the part
+/// of a read still running in the interface. Linux deletes anyway: the files
+/// still open are counted there.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "serveurs jetables : build-scripts/check-entrees.py"]
 async fn deconnexion_libere_les_magasins() {
@@ -372,7 +375,7 @@ async fn deconnexion_libere_les_magasins() {
     premier.fermer().await;
     drop(premier);
 
-    // Session reprise au lancement, comme dans l'application.
+    // Session resumed at startup, as in the application.
     let coeur = coeur(dossier.path(), &coffre);
     assert!(coeur.reprendre().await.expect("reprise"));
     let _navigation = coeur.observer_administration().await.expect("navigation");
@@ -390,7 +393,7 @@ async fn deconnexion_libere_les_magasins() {
         assert_eq!(encore_ouverts(dossier.path()), Vec::<String>::new(), "bases encore ouvertes");
     }
 
-    // Reconnexion dans la foulée, sans relancer Sion.
+    // Signing in again right away, without restarting Sion.
     coeur.connecter(&serveur, &nom, "mauvais").await.expect_err("mot de passe faux");
     assert!(matches!(coeur.etat_actuel(), EtatConnexion::Erreur { .. }), "l'écran de connexion garde la raison");
     coeur.connecter(&serveur, &nom, "matrice-verte").await.expect("reconnexion");

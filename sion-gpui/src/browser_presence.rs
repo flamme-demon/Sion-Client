@@ -1,24 +1,24 @@
-//! Navigateurs présents sur cet appareil, pour la relance « navigateur » de
-//! l'import vidéo : seuls ceux dont yt-dlp trouverait le dossier de données
-//! sont proposés, avec l'icône que le système affiche déjà pour eux.
+//! Browsers present on this device, for the "browser" retry of the video
+//! import: only those whose data folder yt-dlp would find are offered, with the
+//! icon that the system already shows for them.
 //!
-//! Seule l'existence du dossier racine de chaque navigateur est vérifiée ici ;
-//! ses profils sont décrits par `browser_profiles.rs` et la politique reste
-//! dans `video_browser.rs`. Les icônes viennent du thème d'icônes (Linux) ou de
-//! l'exécutable du navigateur (Windows) ; Sion n'en embarque aucune.
+//! Only the existence of the root folder of each browser is checked here; its
+//! profiles are described by `browser_profiles.rs` and the policy stays in
+//! `video_browser.rs`. The icons come from the icon theme (Linux) or from the
+//! executable of the browser (Windows); Sion ships none.
 use crate::video_browser::Browser;
 use std::path::PathBuf;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct PresentBrowser {
     pub browser: Browser,
-    /// PNG ou SVG à afficher ; `None` : initiale du navigateur.
+    /// PNG or SVG to show; `None`: initial of the browser.
     pub icon: Option<PathBuf>,
 }
 
-/// Navigateurs installés dont le dossier de données existe, relevés une fois
-/// par lancement (le rendu les redemande à chaque image). Si aucun n'est
-/// trouvé (installation atypique), tous restent proposés plutôt qu'aucun.
+/// Installed browsers whose data folder exists, listed once per start (the
+/// render asks for them at each frame). When none is found (unusual
+/// installation), all are still offered rather than none.
 pub(crate) fn present() -> Vec<PresentBrowser> {
     static PRESENT: std::sync::OnceLock<Vec<PresentBrowser>> = std::sync::OnceLock::new();
     PRESENT.get_or_init(detect).clone()
@@ -38,8 +38,8 @@ fn detect() -> Vec<PresentBrowser> {
         .filter(|browser| data_dirs(*browser).iter().any(|dir| dir.is_dir()))
         .filter_map(|browser| {
             let icon = icon(browser);
-            // Sous Linux, un profil laissé par un navigateur désinstallé ne
-            // compte pas : il faut aussi son programme ou son icône (Flatpak).
+            // On Linux, a profile left by an uninstalled browser does not
+            // count: its program or its icon (Flatpak) is needed too.
             #[cfg(target_os = "linux")]
             if icon.is_none() && !on_path(browser) {
                 return None;
@@ -60,9 +60,9 @@ fn detect() -> Vec<PresentBrowser> {
     }
 }
 
-/// Dossiers de données du navigateur : ceux où yt-dlp cherche ses cookies,
-/// plus les installations Flatpak et Snap des navigateurs Chromium, que Sion
-/// lui désigne par le dossier exact du profil (`browser_profiles`).
+/// Data folders of the browser: those where yt-dlp looks for its cookies, plus
+/// the Flatpak and Snap installations of the Chromium browsers, which Sion
+/// points out through the exact folder of the profile (`browser_profiles`).
 pub(crate) fn data_dirs(browser: Browser) -> Vec<PathBuf> {
     let Some(base) = directories::BaseDirs::new() else {
         return Vec::new();
@@ -72,7 +72,7 @@ pub(crate) fn data_dirs(browser: Browser) -> Vec<PathBuf> {
         let roaming = base.config_dir();
         let local = base.data_local_dir();
         match browser {
-            // Mêmes dossiers que yt-dlp, version du Microsoft Store comprise.
+            // Same folders as yt-dlp, Microsoft Store version included.
             Browser::Firefox => vec![
                 roaming.join(r"Mozilla\Firefox\Profiles"),
                 local.join(
@@ -91,9 +91,9 @@ pub(crate) fn data_dirs(browser: Browser) -> Vec<PathBuf> {
         let home = base.home_dir();
         let config = base.config_dir();
         match browser {
-            // Mêmes dossiers que yt-dlp (`_firefox_browser_dirs`) : depuis
-            // Firefox 147, une nouvelle installation range ses profils dans
-            // le dossier de configuration XDG, Flatpak compris.
+            // Same folders as yt-dlp (`_firefox_browser_dirs`): since Firefox
+            // 147, a new installation keeps its profiles in the XDG
+            // configuration folder, Flatpak included.
             Browser::Firefox => vec![
                 config.join("mozilla/firefox"),
                 home.join(".mozilla/firefox"),
@@ -126,7 +126,7 @@ pub(crate) fn data_dirs(browser: Browser) -> Vec<PathBuf> {
     }
 }
 
-/// Icône du thème hicolor (paquet, Flatpak, Snap), la plus proche de 64 px.
+/// Icon of the hicolor theme (package, Flatpak, Snap), the closest to 64 px.
 #[cfg(target_os = "linux")]
 fn icon(browser: Browser) -> Option<PathBuf> {
     let names: &[&str] = match browser {
@@ -167,7 +167,7 @@ fn icon(browser: Browser) -> Option<PathBuf> {
     candidates.into_iter().find(|path| path.is_file())
 }
 
-/// Programme du navigateur dans le PATH.
+/// Program of the browser in the PATH.
 #[cfg(target_os = "linux")]
 fn on_path(browser: Browser) -> bool {
     let programs: &[&str] = match browser {
@@ -185,8 +185,8 @@ fn on_path(browser: Browser) -> bool {
         .any(|dir| programs.iter().any(|program| dir.join(program).is_file()))
 }
 
-/// Icône de l'exécutable du navigateur, convertie une fois en PNG dans le
-/// cache de Sion (`cache/browser-icons`).
+/// Icon of the executable of the browser, converted once to PNG in the cache of
+/// Sion (`cache/browser-icons`).
 #[cfg(windows)]
 fn icon(browser: Browser) -> Option<PathBuf> {
     let var = |name: &str| std::env::var_os(name).map(PathBuf::from);
@@ -233,7 +233,7 @@ fn icon(_: Browser) -> Option<PathBuf> {
     None
 }
 
-/// Première icône de l'exécutable, à la taille demandée, en PNG RGBA.
+/// First icon of the executable, at the requested size, as RGBA PNG.
 #[cfg(windows)]
 fn export_icon(exe: &std::path::Path, png: &std::path::Path, size: i32) -> Option<()> {
     use std::os::windows::ffi::OsStrExt;
@@ -251,7 +251,7 @@ fn export_icon(exe: &std::path::Path, png: &std::path::Path, size: i32) -> Optio
     }
     name[..wide.len()].copy_from_slice(&wide);
     let mut icons = [HICON::default()];
-    // SAFETY: tampons possédés ici ; chaque handle Win32 est libéré avant retour.
+    // SAFETY: buffers owned here; each Win32 handle is freed before returning.
     unsafe {
         let count = PrivateExtractIconsW(&name, 0, size, size, Some(&mut icons), None, 0);
         if count == 0 || count == u32::MAX || icons[0].is_invalid() {
@@ -293,7 +293,7 @@ fn export_icon(exe: &std::path::Path, png: &std::path::Path, size: i32) -> Optio
         }
         let _ = DestroyIcon(icon);
         let mut pixels = pixels?;
-        // BGRA → RGBA ; une icône ancienne sans alpha serait toute transparente.
+        // BGRA → RGBA; an old icon without alpha would be entirely transparent.
         let without_alpha = pixels.chunks_exact(4).all(|px| px[3] == 0);
         for px in pixels.chunks_exact_mut(4) {
             px.swap(0, 2);

@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
-# Installeur Windows de Sion Client 3.0 (client GPUI, NSIS), fait à partir du .zip de
-# package-gpui.ps1. Tourne sous Linux (makensis du paquet `nsis`), comme dans
-# le job de release.
+# Windows installer of Sion Client 3.0 (GPUI client, NSIS), made from the .zip of
+# package-gpui.ps1. Runs on Linux (makensis from the `nsis` package), as in the release job.
 #
-#   build-scripts/package-gpui-installer.sh <sion-gpui-windows-x64.zip> <version> [sortie.exe]
+#   build-scripts/package-gpui-installer.sh <sion-gpui-windows-x64.zip> <version> [output.exe]
 set -euo pipefail
 repo_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 (( $# >= 2 )) || { printf 'Usage : %s <archive.zip> <version> [sortie.exe]\n' "$0" >&2; exit 2; }
@@ -23,8 +22,8 @@ fi
 
 staging="$(mktemp -d "${TMPDIR:-/tmp}/sion-gpui-installer-XXXXXX")"
 trap 'rm -rf -- "$staging"' EXIT
-# Extraction et listes NSIS : un `File` par fichier à l'installation, un
-# `Delete` par fichier (puis `RMDir` des dossiers vides) à la désinstallation.
+# Extraction and NSIS lists: one `File` per file when installing, one `Delete`
+# per file (then `RMDir` of the empty folders) when uninstalling.
 python3 -I - "$archive" "$staging" <<'PY'
 import sys, zipfile
 from pathlib import Path, PurePosixPath
@@ -34,7 +33,7 @@ bundle = staging / "bundle"
 files = []
 with zipfile.ZipFile(archive) as source:
     for entry in source.infolist():
-        # Les zip de PowerShell 5 séparent par « \ ».
+        # The zip files of PowerShell 5 use "\" as a separator.
         path = PurePosixPath(entry.filename.replace("\\", "/"))
         parts = path.parts
         if not parts or parts[0] != "sion-gpui" or any(p in ("..", "") for p in parts):
@@ -42,7 +41,8 @@ with zipfile.ZipFile(archive) as source:
         relative = PurePosixPath(*parts[1:]) if len(parts) > 1 else None
         if relative is None or entry.is_dir():
             continue
-        # Le portable se lançait par lancer.cmd ; l'installé par ses raccourcis.
+        # The portable version was started by lancer.cmd; the installed one by
+        # its shortcuts.
         if relative == PurePosixPath("lancer.cmd"):
             continue
         target = bundle / relative

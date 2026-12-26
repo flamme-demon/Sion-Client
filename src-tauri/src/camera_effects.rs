@@ -32,14 +32,14 @@ pub async fn voice_native_camera_effects_set(
         .map_err(|e| e.to_string())?
 }
 
-/// Le fichier choisi traverse l'IPC une fois, en binaire (en base64 sous
-/// Android, voir `corps_binaire`).
+/// The chosen file crosses the IPC once, in binary (in base64 on Android, see
+/// `body_bytes`).
 #[tauri::command]
 pub async fn voice_native_camera_background_import(
     app: tauri::AppHandle<TauriRuntime>,
     request: Request<'_>,
 ) -> Result<String, String> {
-    let bytes = crate::corps_binaire(request.body())?;
+    let bytes = crate::body_bytes(request.body())?;
     if bytes.len() > 40 * 1024 * 1024 {
         return Err("Le fond doit peser moins de 40 Mo.".into());
     }
@@ -52,7 +52,6 @@ pub async fn voice_native_camera_background_import(
     if !["png", "jpg", "jpeg", "webp", "gif", "mp4", "webm", "mov"].contains(&extension.as_str()) {
         return Err("Choisis une image, un GIF ou une vidéo MP4/WebM.".into());
     }
-    let bytes = bytes.into_owned();
     tauri::async_runtime::spawn_blocking(move || {
         use sha2::{Digest, Sha256};
         let folder = app

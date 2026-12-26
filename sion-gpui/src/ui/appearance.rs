@@ -2,7 +2,7 @@ use super::*;
 use super::settings_kit::{KitButton, Segment};
 use gpui_component::color_picker::ColorPicker;
 
-/// Morceaux de l'ancien onglet Général, répartis entre trois rubriques.
+/// Parts of the former General tab, spread over three sections.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum AppearancePart {
     Look,
@@ -11,8 +11,9 @@ pub(super) enum AppearancePart {
 }
 
 impl SionApp {
-    /// Une rubrique de la fenêtre Paramètres : `Look` (thème, accent, texte,
-    /// fonds), `Locale` (langue et démarrage) ou `Backup` (export du profil).
+    /// A section of the Settings window: `Look` (theme, accent, text,
+    /// backgrounds), `Locale` (language and startup) or `Backup` (export of the
+    /// profile).
     pub(super) fn appearance_controls(&mut self, part: AppearancePart, cx: &mut Context<Self>) -> Div {
         let body = div().flex().flex_col().gap(px(16.));
         match part {
@@ -31,7 +32,7 @@ impl SionApp {
                                 .child(self.kit_note(t("settings.accentHint"))),
                         )
                         .child(
-                            self.kit_section(Some(t("gpui.textCard")))
+                            self.kit_section(Some(t("common.text")))
                                 .flex_1()
                                 .child(self.text_size_group(cx)),
                         ),
@@ -94,7 +95,7 @@ impl SionApp {
                                 Some(
                                     self.kit_button(
                                         "import-preferences",
-                                        t("gpui.settingsWindow.import"),
+                                        t("extVideo.download"),
                                         UiAction::ImportPreferences,
                                         KitButton::Ghost,
                                         true,
@@ -111,8 +112,8 @@ impl SionApp {
         }
     }
 
-    /// Vignettes des thèmes : un aperçu (fond, colonne, bulle, accent) et le
-    /// nom, trois par rangée. Un thème importé garde sa croix de retrait.
+    /// Theme thumbnails: a preview (background, column, bubble, accent) and the
+    /// name, three per row. An imported theme keeps its removal cross.
     fn theme_cards(&self, cx: &mut Context<Self>) -> Div {
         let p = self.palette;
         let mut choices: Vec<(String, String)> = [
@@ -156,8 +157,8 @@ impl SionApp {
                     .flex()
                     .gap(px(4.))
                     .p(px(6.))
-                    // Coins de la carte (12 px moins sa bordure de 2 px) :
-                    // GPUI ne découpe les enfants qu'en rectangle.
+                    // Corners of the card (12 px minus its 2 px border): GPUI
+                    // only clips the children as a rectangle.
                     .rounded_t(px(10.))
                     .bg(colors.background)
                     .child(div().w(px(22.)).h_full().rounded(px(3.)).bg(colors.card))
@@ -239,8 +240,8 @@ impl SionApp {
         grid
     }
 
-    /// Pastilles d'accent (anneau autour de la couleur choisie) puis la roue
-    /// des couleurs personnalisées.
+    /// Accent pills (ring around the chosen colour) then the wheel of the
+    /// custom colours.
     fn accent_swatches(&self, cx: &mut Context<Self>) -> Div {
         let p = self.palette;
         let mut accents = div()
@@ -289,10 +290,10 @@ impl SionApp {
             );
         }
         let picker_focus = self.accent_picker.read(cx).focus_handle(cx);
-        // La roue est peinte PAR-DESSUS le sélecteur : le bouton fantôme de
-        // celui-ci (plus petit, calé en haut à gauche) montrait au survol un
-        // carré sombre au milieu des couleurs. La roue n'a pas de zone de
-        // clic : survol et clic atteignent le sélecteur, qui couvre les 26 px.
+        // The wheel is painted OVER the picker: its ghost button (smaller, set
+        // at the top left) would show a dark square in the middle of the
+        // colours on hover. The wheel has no click area: hover and click reach
+        // the picker, which covers the 26 px.
         accents.child(
             div()
                 .id("accent-custom-wheel")
@@ -306,9 +307,9 @@ impl SionApp {
                 })
                 .child(self.record_bounds("accent-custom"))
                 .child(
-                    // GPUI Kit 0.12 n'ouvre la palette que sur le bouton
-                    // interne, taillé sur son icône : l'icône (transparente)
-                    // prend les 26 px de la roue pour que tout clic l'ouvre.
+                    // GPUI Kit 0.12 only opens the palette on the inner button,
+                    // cut to its icon: the (transparent) icon takes the 26 px
+                    // of the wheel so that any click opens it.
                     ColorPicker::new(&self.accent_picker)
                         .icon(
                             Icon::new(IconName::Plus)
@@ -365,7 +366,7 @@ impl SionApp {
         )
     }
 
-    /// Taille du texte et une bulle d'exemple à cette taille.
+    /// Size of the text and a sample bubble at this size.
     fn text_size_group(&self, cx: &mut Context<Self>) -> Div {
         let p = self.palette;
         let size = self.preferences.font_size as u32;
@@ -400,14 +401,14 @@ impl SionApp {
                     .text_size(px(self.preferences.font_size))
                     .line_height(relative(1.35))
                     .text_color(p.text)
-                    .child(t("gpui.settingsWindow.sample")),
+                    .child(t("bienvenue.previewMessage")),
             ),
         );
         group
     }
 
-    /// Fonds des panneaux : une vignette par panneau, puis le détail de
-    /// celui qui est sélectionné (image, effet, opacité, position).
+    /// Backgrounds of the panels: a thumbnail per panel, then the detail of the
+    /// selected one (picture, effect, opacity, position).
     fn background_section(&mut self, cx: &mut Context<Self>) -> Div {
         let p = self.palette;
         const SCOPES: [(&str, &str); 7] = [
@@ -507,7 +508,7 @@ impl SionApp {
         if cfg.is_some() {
             buttons = buttons.child(self.kit_button(
                 format!("bg-remove-{scope}"),
-                t("gpui.settingsWindow.remove"),
+                t("common.remove"),
                 UiAction::BackgroundOption(scope.into(), "clear", String::new()),
                 KitButton::Ghost,
                 true,
@@ -616,8 +617,8 @@ impl SionApp {
             .child(self.kit_group("settings-background-card", rows))
     }
 
-    /// Vignette d'un fond déjà décodé (sinon une teinte d'accent) ; `None`
-    /// quand le panneau n'a pas d'image.
+    /// Thumbnail of a background already decoded (otherwise an accent tint);
+    /// `None` when the panel has no picture.
     fn background_thumbnail(&self, scope: &str) -> Option<AnyElement> {
         let p = self.palette;
         let config = self.preferences.layout.backgrounds.get(scope)?;
@@ -675,7 +676,7 @@ impl SionApp {
         )
     }
 
-    /// Langue, canal au démarrage et « Rejoindre en vocal », dans un groupe.
+    /// Language, startup room and "Join the voice", in one group.
     fn locale_section(&mut self, cx: &mut Context<Self>) -> Div {
         let language = self.preferences.language.clone();
         let mut rows = vec![self
@@ -743,8 +744,8 @@ impl SionApp {
         self.kit_section(None).child(self.kit_group("settings-locale-card", rows))
     }
 
-    /// Salons proposés comme canal au démarrage : les salons rejoints, hors
-    /// MP, espaces et soundboards, sans le salon d'administration.
+    /// Rooms offered as the startup one: the joined rooms, except direct
+    /// messages, spaces and soundboards, without the administration room.
     pub(super) fn default_channel_candidates(&self) -> Vec<Salon> {
         let admin = self.admin_room().map(str::to_owned);
         self.rooms
@@ -761,10 +762,10 @@ impl SionApp {
             .collect()
     }
 
-    /// Tuile d'un salon dans la liste du canal par défaut : logo quand il en a
-    /// un, pastille colorée à l'initiale pour un vocal, `#` pour un textuel
-    /// sans logo, et badge haut-parleur sur les vocaux — le rendu de la liste
-    /// des salons (`channel_icon`), à la taille du panneau de 280 px.
+    /// Tile of a room in the list of the default room: logo when it has one,
+    /// coloured pill with the initial for a voice room, `#` for a text room
+    /// without a logo, and speaker badge on the voice rooms. Rendering of the
+    /// room list (`channel_icon`), at the size of the 280 px panel.
     fn default_channel_tile(&mut self, room: &Salon, size: f32, key: &str) -> AnyElement {
         let p = self.palette;
         let icon = if let Some(url) = room.icon.clone() {
@@ -825,9 +826,9 @@ impl SionApp {
         tile.into_any_element()
     }
 
-    /// Champ « Canal au démarrage » : la valeur sélectionnée garde son logo,
-    /// et un clic ouvre la liste (rendue à la racine, jamais rognée par la
-    /// colonne de 280 px).
+    /// "Startup room" field: the selected value keeps its logo, and a click
+    /// opens the list (rendered at the root, never cropped by the 280 px
+    /// column).
     pub(super) fn default_channel_field(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
         let selected = self
@@ -838,7 +839,7 @@ impl SionApp {
             .as_ref()
             .map(|room| room.name.clone())
             .unwrap_or_else(|| t("settings.noDefault").to_owned());
-        // Même champ que les listes des lignes de réglage (`kit_select`).
+        // Same field as the lists of the setting lines (`kit_select`).
         let mut field = self
             .bare_control(
                 "settings-default-channel",
@@ -918,11 +919,10 @@ impl SionApp {
             .into_any_element()
     }
 
-    /// Liste personnalisée du canal au démarrage : logo par salon, regroupée
-    /// par espace quand tous les salons en ont un, recherche au-delà de quinze
-    /// salons, hauteur bornée avec barre de défilement, entièrement dans la
-    /// fenêtre. Peinte à la racine (comme le menu des membres) pour ne pas
-    /// être rognée par la colonne de 280 px.
+    /// Custom list of the startup room: logo per room, grouped by space when
+    /// all the rooms have one, search beyond fifteen rooms, limited height with
+    /// a scrollbar, entirely within the window. Painted at the root (like the
+    /// member menu) so as not to be cropped by the 280 px column.
     pub(super) fn render_default_channel_menu(
         &mut self,
         window: &Window,
@@ -957,8 +957,8 @@ impl SionApp {
             .filter(|room| query.is_empty() || room.name.to_lowercase().contains(&query))
             .cloned()
             .collect();
-        // Regroupement par espace seulement quand chaque salon appartient à un
-        // espace connu ; sinon l'ordre de la liste des salons reste la règle.
+        // Grouping by space only when each room belongs to a known space;
+        // otherwise the order of the room list stays the rule.
         let spaces: Vec<(String, Vec<String>)> = self
             .rooms
             .iter()

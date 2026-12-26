@@ -9,15 +9,15 @@ export interface EmojiEntry {
 
 // emojibase groups
 export const EMOJI_GROUPS: { id: number; label: string; icon: string }[] = [
-  { id: 0, label: "Smileys", icon: "😀" },
-  { id: 1, label: "People", icon: "👋" },
-  { id: 3, label: "Animals & Nature", icon: "🐱" },
-  { id: 4, label: "Food & Drink", icon: "🍔" },
-  { id: 5, label: "Travel", icon: "✈️" },
-  { id: 6, label: "Activities", icon: "⚽" },
-  { id: 7, label: "Objects", icon: "💡" },
-  { id: 8, label: "Symbols", icon: "❤️" },
-  { id: 9, label: "Flags", icon: "🏳️" },
+  { id: 0, label: "chat.emojiGroups.smileys", icon: "😀" },
+  { id: 1, label: "chat.emojiGroups.people", icon: "👋" },
+  { id: 3, label: "chat.emojiGroups.animals", icon: "🐱" },
+  { id: 4, label: "chat.emojiGroups.food", icon: "🍔" },
+  { id: 5, label: "chat.emojiGroups.travel", icon: "✈️" },
+  { id: 6, label: "chat.emojiGroups.activities", icon: "⚽" },
+  { id: 7, label: "chat.emojiGroups.objects", icon: "💡" },
+  { id: 8, label: "chat.emojiGroups.symbols", icon: "❤️" },
+  { id: 9, label: "chat.emojiGroups.flags", icon: "🏳️" },
 ];
 
 // Build a lookup from hexcode → { emoji, group }

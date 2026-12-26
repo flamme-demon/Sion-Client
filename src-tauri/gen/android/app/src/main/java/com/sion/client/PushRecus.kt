@@ -5,20 +5,16 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.os.Build
 import android.os.Bundle
 import androidx.core.app.NotificationCompat
 import org.json.JSONObject
 
 /**
- * Avis de messages reçus de ntfy, par l'écoute continue
- * (`NtfyListenerService`) comme par la relève périodique (`PushPollWorker`).
+ * Message notices received from ntfy, by the continuous listening
+ * (`NtfyListenerService`) and by the periodic check (`PushPollWorker`).
  *
- * Les deux avaient chacun leur traitement et leur mémoire : la relève
- * reprenait depuis SON dernier avis, et réaffichait toutes les 15 minutes ce
- * que l'écoute avait déjà montré (ou que l'on avait déjà balayé). Ici, un avis
- * n'est traité qu'une fois, et le dernier vu sert aux deux pour reprendre
- * après une coupure (`since=`).
+ * A notice is handled once, and the last one seen serves both to resume after a
+ * cut (`since=`).
  */
 object PushRecus {
     const val CANAL = "sion_push_messages"
@@ -29,23 +25,29 @@ object PushRecus {
     private const val ATTENTE = "attente_validation"
     private const val PREMIER_ID = 3000
 
-    /** Au-delà, un avis rattrapé après une longue coupure n'a plus rien
-     *  d'actuel : on le note comme vu, sans notifier. */
+    /**
+     * Beyond this, a notice caught up after a long cut is no longer current:
+     * recorded as seen, without notifying.
+     */
     private const val AVIS_PERIME_S = 3600L
 
     private val vus = LinkedHashSet<String>()
 
-    /** Le sujet sans son secret, pour les journaux. */
+    /** The topic without its secret, for the logs. */
     fun masque(url: String): String = url.replace(Regex("(sion_[0-9a-z]{4})[0-9a-z]+"), "$1…")
 
-    /** Repère de reprise pour ntfy (`since=`) : le dernier avis traité, ou
-     *  l'heure du début de l'écoute. */
+    /**
+     * Resume mark for ntfy (`since=`): the last handled notice, or the time the
+     * listening started.
+     */
     fun dernier(context: Context): String? =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(DERNIER, null)
 
-    /** Nouveau sujet : rien de l'ancien ne vaut pour lui, on repart d'une
-     *  minute avant maintenant (le pusher est déclaré juste avant l'écoute :
-     *  un avis tombé entre les deux est rattrapé). */
+    /**
+     * New topic: nothing of the old one applies. Starts one minute before now
+     * (the pusher is declared just before the listening, so a notice arriving
+     * in between is caught up).
+     */
     fun repartir(context: Context) {
         synchronized(this) { vus.clear() }
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
@@ -53,14 +55,17 @@ object PushRecus {
             .apply()
     }
 
-    /** Déconnexion : plus de sujet, plus de repère. */
+    /** Signed out: no topic and no mark any more. */
     fun oublier(context: Context) {
         synchronized(this) { vus.clear() }
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(DERNIER).remove(ATTENTE).apply()
     }
 
-    /** Un compte en attente n'est dans aucun salon : son premier avis vient de
-     *  l'admin qui l'a validé. L'avis ne porte pas de texte, ce repère si. */
+    /**
+     * An account waiting for approval is in no room: its first notice comes
+     * from the administrator who approved it. The notice carries no text, this
+     * mark does.
+     */
     fun attendreValidation(context: Context, attente: Boolean) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(ATTENTE, attente).apply()
     }
@@ -81,7 +86,7 @@ object PushRecus {
         return true
     }
 
-    /** Une ligne JSON de ntfy (événement SSE ou ligne de relève). */
+    /** A JSON line of ntfy (SSE event or line of the periodic check). */
     fun traiter(context: Context, json: String) {
         val avis = try { JSONObject(json) } catch (_: Exception) { return }
         if (avis.optString("event") != "message") return
@@ -94,16 +99,16 @@ object PushRecus {
         val evenement = notification.optString("event_id")
         val nonLus = notification.optJSONObject("counts")?.optInt("unread", -1) ?: -1
 
-        // Sans événement : le serveur ne fait que mettre à jour le compteur
-        // (messages lus sur un autre appareil). Tout est lu : on efface.
+        // Without an event, the server only updates the counter (messages read
+        // on another device). All read: clear.
         if (salon.isEmpty() || evenement.isEmpty()) {
             android.util.Log.i(TAG, "avis de compteur : non lus=$nonLus")
             if (nonLus == 0) effacer(context)
             return
         }
 
-        // Interface vivante : elle notifie elle-même, avec le texte
-        // déchiffré — pas de doublon.
+        // Live interface: it notifies by itself, with the decrypted text; no
+        // duplicate.
         val vivante = MainActivity.vivante || auPremierPlan(context)
         val temps = avis.optLong("time", 0)
         val age = if (temps > 0) System.currentTimeMillis() / 1000 - temps else 0
@@ -114,10 +119,10 @@ object PushRecus {
             .getString("notification_mode", "all") ?: "all"
         val mp = context.getSharedPreferences("sion_rooms", Context.MODE_PRIVATE)
             .getString("${salon}_dm", null)
-        // Chiffré, l'avis ne dit pas s'il nous mentionne : hors « all »,
-        // seuls les messages privés passent. Sans métadonnées (première
-        // synchro encore en cours), ne pas perdre un MP ou un poke : seul
-        // un salon explicitement connu comme non privé est filtré.
+        // Encrypted, the notice does not say whether it mentions us: outside
+        // "all", only direct messages go through. Without metadata (first sync
+        // still running), do not lose a direct message or a poke: only a room
+        // known not to be direct is filtered.
         if (!doitNotifier(mode, mp)) {
             android.util.Log.i(TAG, "avis filtré : événement=$evenement mode=$mode mp=$mp")
             return
@@ -143,15 +148,15 @@ object PushRecus {
         val manager = context.getSystemService(NotificationManager::class.java)
         val id = idNotification(salon)
 
-        // Compté sur la notification encore affichée : balayée, on repart
-        // de un. (`counts.unread` du serveur est le total de TOUS les
-        // salons, pas celui-ci.)
+        // Counted on the notification still displayed: once dismissed, it
+        // starts again at one. (`counts.unread` of the server is the total of
+        // ALL rooms.)
         val deja = manager.activeNotifications.firstOrNull { it.id == id }
             ?.notification?.extras?.getInt(COMPTE, 0) ?: 0
         val compte = deja + 1
 
-        // Une intention par salon (code de requête = id) : avec un code
-        // commun, toucher une notification ouvrait le salon de la DERNIÈRE.
+        // One intent per room (request code = id): with a shared code, tapping
+        // a notification opened the room of the LAST one.
         val ouvrir = PendingIntent.getActivity(
             context, id,
             Intent(context, MainActivity::class.java).apply {
@@ -168,8 +173,8 @@ object PushRecus {
             .setContentTitle(if (valide) context.getString(R.string.compte_valide_titre) else nom ?: "Sion")
             .setContentText(when {
                 valide -> context.getString(R.string.compte_valide_texte)
-                compte > 1 -> "$compte nouveaux messages"
-                else -> "Nouveau message"
+                compte > 1 -> context.resources.getQuantityString(R.plurals.nouveaux_messages, compte, compte)
+                else -> context.getString(R.string.nouveau_message)
             })
             .setSmallIcon(R.drawable.ic_voice_notification)
             .setContentIntent(ouvrir)
@@ -183,7 +188,7 @@ object PushRecus {
         android.util.Log.i(TAG, "notification affichée : salon=$salon événement=$evenement")
     }
 
-    /** Retire les notifications de messages posées ici. */
+    /** Removes the message notifications posted here. */
     fun effacer(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java)
         for (n in manager.activeNotifications) {
@@ -192,10 +197,9 @@ object PushRecus {
     }
 
     fun creerCanal(context: Context) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         context.getSystemService(NotificationManager::class.java).createNotificationChannel(
-            NotificationChannel(CANAL, "Messages", NotificationManager.IMPORTANCE_HIGH).apply {
-                description = "Notifications de nouveaux messages"
+            NotificationChannel(CANAL, context.getString(R.string.canal_messages), NotificationManager.IMPORTANCE_HIGH).apply {
+                description = context.getString(R.string.canal_messages_aide)
             }
         )
     }

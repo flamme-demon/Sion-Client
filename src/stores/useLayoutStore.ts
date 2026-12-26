@@ -1,44 +1,41 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 
-// Dimensions du layout desktop. La sidebar est la première pièce modulable :
-// déployée librement entre MIN et MAX, repliée en rail d'icônes, ou masquée.
+// Dimensions of the wide layout. The sidebar unfolds freely between MIN and
+// MAX, folds into a rail of icons, or hides.
 export const SIDEBAR_DEFAULT_WIDTH = 260;
 export const SIDEBAR_MIN_WIDTH = 200;
 export const SIDEBAR_MAX_WIDTH = 400;
-/** Largeur du rail d'icônes (mode replié). */
+/** Width of the rail of icons (folded mode). */
 export const SIDEBAR_RAIL_WIDTH = 72;
 
 /**
- * Seuils d'accroche (hystérésis) entre les deux états. Pendant un drag, la
- * largeur redescend sous MIN : c'est le signal du passage au rail. Mais il
- * faut remonter nettement au-dessus pour redéployer — sinon un pointeur qui
- * traîne pile sur le seuil ferait clignoter la sidebar entre les deux états.
+ * Snap thresholds (hysteresis) between the two states. During a drag, a width
+ * under MIN means going to the rail. But it takes clearly more to unfold, or a
+ * pointer lingering right on the threshold would make the sidebar flicker
+ * between the two states.
  */
 export const SIDEBAR_RAIL_SNAP_IN = 160;
 export const SIDEBAR_RAIL_SNAP_OUT = 190;
 
-/** Déployé, rail d'icônes, ou masqué (le bord garde une poignée de
- *  révélation, et Ctrl+B cycle les trois états). */
+/**
+ * Unfolded, rail of icons, or hidden (the edge keeps a reveal handle, and
+ * Ctrl+B cycles through the three states).
+ */
 export type SidebarMode = "full" | "rail" | "hidden";
 
-/** Côté du menu principal : à gauche (défaut) ou à droite. En bas, jamais —
- *  une liste de salons horizontale n'a aucun sens. */
-export type SidebarSide = "left" | "right";
-
-/** Ordre du cycle Ctrl+B : déployé → rail → masqué → déployé. */
+/** Order of the Ctrl+B cycle: unfolded → rail → hidden → unfolded. */
 const SIDEBAR_MODE_CYCLE: readonly SidebarMode[] = ["full", "rail", "hidden"];
 
 const PANNEAU_IDS = ["members", "soundboard", "memeboard", "transcript", "pinned"] as const;
 export type PanneauId = typeof PANNEAU_IDS[number];
-/** La navigation reste toujours accessible, avec une géométrie compacte. */
+/** The navigation always stays reachable, with a compact geometry. */
 export type ModuleId = PanneauId | "espaces";
 const ZONES_PANNEAUX = ["left", "right", "top", "bottom"] as const;
 export type ZonePanneau = typeof ZONES_PANNEAUX[number];
 export const PANNEAUX_BAS_DEFAULT_HEIGHT = 280;
 export const PANNEAUX_BAS_MIN_HEIGHT = 100;
 export const PANNEAUX_BAS_MAX_HEIGHT = 520;
-export const MIME_PANNEAU = "application/x-sion-panneau";
 export const PANNEAU_MIN_WIDTH = 300;
 export const PANNEAU_MAX_WIDTH = 520;
 export const PANNEAU_DEFAULT_WIDTH = 360;
@@ -50,11 +47,13 @@ const largeurPanneau = (v: unknown) => borne(v, PANNEAU_MIN_WIDTH, PANNEAU_MAX_W
 function persistSoundboardAtLaunch(open: boolean): void {
   import("./useSettingsStore")
     .then(({ useSettingsStore }) => useSettingsStore.getState().setSoundboardOpenAtLaunch(open))
-    .catch(() => { /* hors Tauri : sans conséquence */ });
+    .catch(() => { /* outside Tauri: no consequence */ });
 }
 
-/** Zone de partage d'écran en ligne (dans le chat) : hauteur maximale de la
- *  vidéo, en % de la fenêtre. La réduire rend la place au chat. */
+/**
+ * Inline screen share area (in the chat): largest height of the video, in % of
+ * the window. Reducing it gives room back to the chat.
+ */
 export const SHARE_VIEW_DEFAULT_VH = 50;
 export const SHARE_VIEW_MIN_VH = 8;
 export const SHARE_VIEW_MAX_VH = 85;
@@ -62,21 +61,11 @@ export const SHARE_VIEW_MAX_VH = 85;
 const clampShareViewVh = (v: number) =>
   Math.min(SHARE_VIEW_MAX_VH, Math.max(SHARE_VIEW_MIN_VH, v));
 
-/** Affichage du partage : en ligne dans le chat, ou carte flottante
- *  détachable (PIP interne). */
-export type ShareDock = "inline" | "floating";
-export const SHARE_FLOATING_MIN_W = 260;
-export const SHARE_FLOATING_MIN_H = 160;
-/** Défaut de la carte flottante : x/y < 0 = « coller en bas à droite » — la
- *  taille de fenêtre n'est pas connue du store, le calcul se fait au rendu. */
-const SHARE_FLOATING_DEFAULT = { x: -1, y: -1, w: 440, h: 300 };
-
 const clampWidth = (w: number) => Math.min(SIDEBAR_MAX_WIDTH, Math.max(SIDEBAR_MIN_WIDTH, w));
 
 interface LayoutState {
   sidebarWidth: number;
   sidebarMode: SidebarMode;
-  sidebarSide: SidebarSide;
   panneau: PanneauId | null;
   panneaux: PanneauId[];
   positionsPanneaux: Partial<Record<PanneauId, ZonePanneau>>;
@@ -87,13 +76,9 @@ interface LayoutState {
   hauteurPanneauxBas: number;
   hauteurPanneauxHaut: number;
   shareViewMaxVh: number;
-  shareDock: ShareDock;
-  shareFloating: { x: number; y: number; w: number; h: number };
   setSidebarWidth: (raw: number) => void;
   setSidebarMode: (mode: SidebarMode) => void;
   toggleSidebar: () => void;
-  setSidebarSide: (side: SidebarSide) => void;
-  toggleSidebarSide: () => void;
   resetSidebar: () => void;
   ouvrirPanneau: (id: PanneauId) => void;
   basculerPanneau: (id: PanneauId) => void;
@@ -105,22 +90,17 @@ interface LayoutState {
   setLargeurPanneau: (px: number, zone?: ZonePanneau) => void;
   setShareViewMaxVh: (vh: number) => void;
   resetShareViewMaxVh: () => void;
-  setShareDock: (dock: ShareDock) => void;
-  toggleShareDock: () => void;
-  setShareFloating: (rect: Partial<{ x: number; y: number; w: number; h: number }>) => void;
 }
 
-/** Liste blanche : ni champs obsolètes ni actions importées depuis le stockage. */
+/** Whitelist: neither obsolete fields nor actions imported from the storage. */
 function preferences(persisted: unknown) {
   const s = (persisted && typeof persisted === "object" ? persisted : {}) as Partial<LayoutState>;
-  const rect = s.shareFloating;
   const panneau = estPanneau(s.panneau) ? s.panneau : null;
   const panneaux = [...new Set(Array.isArray(s.panneaux) ? s.panneaux.filter(estPanneau) : panneau ? [panneau] : [])];
   if (panneau && !panneaux.includes(panneau)) panneaux.push(panneau);
   return {
     sidebarWidth: borne(s.sidebarWidth, SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH, SIDEBAR_DEFAULT_WIDTH),
     sidebarMode: SIDEBAR_MODE_CYCLE.includes(s.sidebarMode as SidebarMode) ? s.sidebarMode! : "full" as SidebarMode,
-    sidebarSide: s.sidebarSide === "right" ? "right" as SidebarSide : "left" as SidebarSide,
     panneau,
     panneaux,
     positionEspaces: ZONES_PANNEAUX.includes(s.positionEspaces as ZonePanneau) ? s.positionEspaces! : "bottom" as ZonePanneau,
@@ -131,13 +111,6 @@ function preferences(persisted: unknown) {
     hauteurPanneauxBas: borne(s.hauteurPanneauxBas, PANNEAUX_BAS_MIN_HEIGHT, PANNEAUX_BAS_MAX_HEIGHT, PANNEAUX_BAS_DEFAULT_HEIGHT),
     hauteurPanneauxHaut: borne(s.hauteurPanneauxHaut, PANNEAUX_BAS_MIN_HEIGHT, PANNEAUX_BAS_MAX_HEIGHT, PANNEAUX_BAS_DEFAULT_HEIGHT),
     shareViewMaxVh: borne(s.shareViewMaxVh, SHARE_VIEW_MIN_VH, SHARE_VIEW_MAX_VH, SHARE_VIEW_DEFAULT_VH),
-    shareDock: s.shareDock === "floating" ? "floating" as ShareDock : "inline" as ShareDock,
-    shareFloating: {
-      x: typeof rect?.x === "number" && Number.isFinite(rect.x) ? rect.x : -1,
-      y: typeof rect?.y === "number" && Number.isFinite(rect.y) ? rect.y : -1,
-      w: borne(rect?.w, SHARE_FLOATING_MIN_W, Number.MAX_SAFE_INTEGER, SHARE_FLOATING_DEFAULT.w),
-      h: borne(rect?.h, SHARE_FLOATING_MIN_H, Number.MAX_SAFE_INTEGER, SHARE_FLOATING_DEFAULT.h),
-    },
   };
 }
 
@@ -153,7 +126,7 @@ export const useLayoutStore = create<LayoutState>()(
             if (raw < SIDEBAR_RAIL_SNAP_IN) return { sidebarMode: "rail" as SidebarMode };
             return { sidebarWidth: clampWidth(raw) };
           }
-          // Mode rail : il faut un geste franc vers la droite pour redéployer.
+          // Rail mode: it takes a clear movement to the right to unfold.
           if (raw >= SIDEBAR_RAIL_SNAP_OUT) {
             return { sidebarMode: "full" as SidebarMode, sidebarWidth: clampWidth(raw) };
           }
@@ -166,9 +139,6 @@ export const useLayoutStore = create<LayoutState>()(
           return { sidebarMode: next };
         }),
       resetSidebar: () => set({ sidebarMode: "full" as SidebarMode, sidebarWidth: SIDEBAR_DEFAULT_WIDTH }),
-      setSidebarSide: (side) => set({ sidebarSide: side }),
-      toggleSidebarSide: () =>
-        set((s) => ({ sidebarSide: s.sidebarSide === "left" ? ("right" as SidebarSide) : ("left" as SidebarSide) })),
       ouvrirPanneau: (id) => set((s) => {
         const panneaux = s.panneaux.includes(id) ? s.panneaux : [...s.panneaux, id];
         persistSoundboardAtLaunch(panneaux.includes("soundboard"));
@@ -212,20 +182,6 @@ export const useLayoutStore = create<LayoutState>()(
         : zone === "left" ? { largeurPanneauGauche: largeurPanneau(px) } : { largeurPanneau: largeurPanneau(px) }),
       setShareViewMaxVh: (vh) => set({ shareViewMaxVh: clampShareViewVh(vh) }),
       resetShareViewMaxVh: () => set({ shareViewMaxVh: SHARE_VIEW_DEFAULT_VH }),
-      shareDock: "inline" as ShareDock,
-      shareFloating: { ...SHARE_FLOATING_DEFAULT },
-      setShareDock: (dock) => set({ shareDock: dock }),
-      toggleShareDock: () =>
-        set((s) => ({ shareDock: s.shareDock === "inline" ? ("floating" as ShareDock) : ("inline" as ShareDock) })),
-      setShareFloating: (rect) =>
-        set((s) => ({
-          shareFloating: {
-            ...s.shareFloating,
-            ...rect,
-            w: Math.max(SHARE_FLOATING_MIN_W, rect.w ?? s.shareFloating.w),
-            h: Math.max(SHARE_FLOATING_MIN_H, rect.h ?? s.shareFloating.h),
-          },
-        })),
     }),
     {
       name: "sion-layout",
