@@ -143,13 +143,14 @@ impl Backend {
     }
 }
 fn decode(path: &Path, blur: bool) -> Result<Arc<gpui::RenderImage>> {
-    let mut reader = image::ImageReader::open(path)?.with_guessed_format()?;
+    let reader = image::ImageReader::open(path)?.with_guessed_format()?;
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(8192);
     limits.max_image_height = Some(8192);
     limits.max_alloc = Some(128 * 1024 * 1024);
-    reader.limits(limits);
-    let image = reader.decode()?.thumbnail(1280, 1280);
+    let (image, orientation) = crate::upright::decode(reader, limits)?;
+    let mut image = image.thumbnail(1280, 1280);
+    image.apply_orientation(orientation);
     let mut rgba = if blur { image.blur(12.) } else { image }.to_rgba8();
     for pixel in rgba.pixels_mut() {
         pixel.0.swap(0, 2);

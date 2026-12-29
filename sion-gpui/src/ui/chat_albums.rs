@@ -50,12 +50,13 @@ impl SionApp {
     /// thread also uses it: its replies do not follow each other in the room.
     pub(super) fn render_album(
         &mut self,
-        messages: Vec<Message>,
+        mut messages: Vec<Message>,
         previous: Option<(String, i64)>,
         first_row: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        self.set_upright(&mut messages);
         let first = &messages[0];
         let last = messages.last().unwrap();
         let mine = first.sender_id == self.user_id();

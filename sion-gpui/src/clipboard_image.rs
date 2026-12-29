@@ -15,7 +15,7 @@ pub(crate) fn clipboard_sources(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>, 
 }
 
 fn prepare_sources(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
-    let image = image::load_from_memory(bytes)
+    let image = crate::upright::load(bytes)
         .map_err(|e| format!("image illisible : {e}"))?
         .to_rgba8();
     let mut png = Vec::new();
@@ -57,7 +57,7 @@ pub fn copy_image_bytes(bytes: Vec<u8>) -> Result<(), String> {
     let _ = sources;
     // arboard fallback (X11): it wants RGBA pixels. The decoding only happens
     // here, after the Wayland path failed, and not in the usual case.
-    let image = image::load_from_memory(&bytes)
+    let image = crate::upright::load(&bytes)
         .map_err(|e| format!("image illisible : {e}"))?
         .to_rgba8();
     let (largeur, hauteur) = image.dimensions();

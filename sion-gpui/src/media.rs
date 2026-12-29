@@ -854,6 +854,12 @@ mod background_tests {
             let size = decoded.size(0);
             assert_eq!((u32::from(size.width), u32::from(size.height)), expected);
         }
+        // A phone photo, reduced or not, comes out upright.
+        for (limit, expected) in [(600, (300, 600)), (4096, (400, 800))] {
+            let decoded = decode_image(crate::upright::tagged_jpeg(800, 400, 6), limit).unwrap();
+            let size = decoded.size(0);
+            assert_eq!((u32::from(size.width), u32::from(size.height)), expected);
+        }
     }
 
     fn fixture(name: &str) -> PathBuf {
@@ -1063,21 +1069,21 @@ pub fn decode_image(
     bytes: Vec<u8>,
     max_side: u32,
 ) -> anyhow::Result<std::sync::Arc<gpui::RenderImage>> {
-    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format()?;
+    let reader = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format()?;
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(8192);
     limits.max_image_height = Some(8192);
     limits.max_alloc = Some(128 * 1024 * 1024);
-    reader.limits(limits);
-    let decoded = reader.decode()?;
+    let (decoded, orientation) = crate::upright::decode(reader, limits)?;
     let max_side = max_side.max(1);
     // DynamicImage::thumbnail also enlarges small originals. In a viewer
     // capped at 4096 that turned a 450×800 photo into 2304×4096 pixels.
-    let decoded = if decoded.width() > max_side || decoded.height() > max_side {
+    let mut decoded = if decoded.width() > max_side || decoded.height() > max_side {
         decoded.thumbnail(max_side, max_side)
     } else {
         decoded
     };
+    decoded.apply_orientation(orientation);
     let mut rgba = decoded.into_rgba8();
     for pixel in rgba.pixels_mut() {
         pixel.0.swap(0, 2);

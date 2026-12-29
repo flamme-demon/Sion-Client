@@ -95,10 +95,11 @@ impl Backend {
             file.duration_ms = None;
             let mut thumbnail = None;
             if file.mime.starts_with("image/") {
-                if let Ok((width, height)) = image::ImageReader::open(&file.path)?
-                    .with_guessed_format()?
-                    .into_dimensions()
-                {
+                // Size announced to the others: that of the upright picture,
+                // the one they reserve in their thread.
+                if let Ok((width, height)) = crate::upright::dimensions(
+                    image::ImageReader::open(&file.path)?.with_guessed_format()?,
+                ) {
                     file.width = Some(width);
                     file.height = Some(height);
                 }
@@ -460,13 +461,14 @@ fn compress_file(
 }
 
 /// Picture reduced then encoded as JPEG until it fits under the limit (2 %
-/// margin). The transparency is laid on white, since JPEG has none. `None` when
-/// even the smallest version is too large.
+/// margin). The transparency is laid on white, since JPEG has none, and the
+/// picture is put upright, since the new file has no EXIF tag. `None` when even
+/// the smallest version is too large.
 fn shrink_image(path: &Path, limit: u64, progress: &impl Fn(u8)) -> Result<Option<Vec<u8>>> {
-    let decoded = image::ImageReader::open(path)?
-        .with_guessed_format()?
-        .decode()
+    let reader = image::ImageReader::open(path)?.with_guessed_format()?;
+    let (mut decoded, orientation) = crate::upright::decode(reader, image::Limits::default())
         .context(t("gpui.attachmentImageUnreadable"))?;
+    decoded.apply_orientation(orientation);
     let rgba = decoded.to_rgba8();
     let mut flat = image::RgbImage::new(rgba.width(), rgba.height());
     for (x, y, pixel) in rgba.enumerate_pixels() {
@@ -639,6 +641,27 @@ mod tests {
             );
             backend.discard_draft_file(&prepared.file).await;
         });
+    }
+    #[test]
+    fn une_photo_de_telephone_annonce_sa_taille_droite_et_se_compresse_droite() {
+        let directory = tempfile::tempdir().unwrap();
+        let source = tempfile::tempdir().unwrap();
+        let (backend, _) = crate::test_support::backend(directory.path());
+        let path = source.path().join("20261229_114837.jpg");
+        std::fs::write(&path, crate::upright::tagged_jpeg(800, 400, 6)).unwrap();
+        backend.runtime.block_on(async {
+            let prepared = backend
+                .prepare_draft_file(DraftFile::placeholder("@one:test".into(), path.clone()), None)
+                .await
+                .unwrap();
+            assert_eq!((prepared.file.width, prepared.file.height), (Some(400), Some(800)));
+            let small = prepared.thumbnail.expect("vignette du compositeur").size(0);
+            assert_eq!((u32::from(small.width), u32::from(small.height)), (96, 192));
+        });
+        let jpeg = shrink_image(&path, 1024 * 1024, &|_| {}).unwrap().unwrap();
+        let sent = image::load_from_memory(&jpeg).unwrap().to_rgb8();
+        assert_eq!(sent.dimensions(), (400, 800));
+        assert!(sent.get_pixel(200, 50).0[0] > 150 && sent.get_pixel(200, 750).0[2] > 150);
     }
     #[test]
     fn preparation_is_read_only_for_originals_stages_clipboard_and_rejects_changed_or_oversized_files()

@@ -2,7 +2,8 @@ use super::*;
 
 /// Reserve the Tauri thumbnail box before requesting any pixels. The decoded
 /// image must never change a cached virtual row's height (including bad or
-/// missing Matrix metadata). Small originals are not enlarged.
+/// missing Matrix metadata), except for a photo announced lying on its side
+/// (see `is_turned`). Small originals are not enlarged.
 pub(super) fn thumbnail_size(attachment: &sion_matrix::PieceJointe, available: f32) -> (f32, f32) {
     let max_width = available.clamp(1., 300.);
     match (attachment.width, attachment.height) {
@@ -13,6 +14,23 @@ pub(super) fn thumbnail_size(attachment: &sion_matrix::PieceJointe, available: f
         }
         _ => (max_width, (max_width * 2. / 3.).round().max(1.)),
     }
+}
+
+/// Was this picture announced lying on its side? The senders that ignore the
+/// EXIF tag of the phones (Sion included, until 3.0.0-beta.2) give the size of
+/// the sensor: landscape for a photo taken upright.
+pub(super) fn is_turned(attachment: &sion_matrix::PieceJointe, width: u32, height: u32) -> bool {
+    match (attachment.width, attachment.height) {
+        (Some(w), Some(h)) if w > 0 && h > 0 => {
+            (w > h && width < height) || (w < h && width > height)
+        }
+        _ => false,
+    }
+}
+
+/// Source of the picture shown in the thread.
+pub(super) fn thumbnail_source(attachment: &sion_matrix::PieceJointe) -> &String {
+    attachment.thumbnail_url.as_ref().unwrap_or(&attachment.url)
 }
 
 /// Include the first unchanged following message: its author/date grouping
@@ -68,8 +86,32 @@ pub(super) fn reaction_author_names(
 
 #[cfg(test)]
 mod change_tests {
-    use super::{changed_rows, reaction_author_names};
+    use super::{changed_rows, is_turned, reaction_author_names, thumbnail_size};
     use sion_matrix::MembreSalon;
+
+    #[test]
+    fn une_photo_annoncee_couchee_est_reconnue_et_reprend_sa_hauteur() {
+        let mut photo = sion_matrix::PieceJointe {
+            id: "a".into(),
+            name: "20261229_114837.jpg".into(),
+            size: 100,
+            mime_type: "image/jpeg".into(),
+            url: "mxc://test/a".into(),
+            thumbnail_url: None,
+            width: Some(4000),
+            height: Some(1848),
+        };
+        assert!(is_turned(&photo, 277, 600));
+        assert!(!is_turned(&photo, 600, 277));
+        assert!(!is_turned(&photo, 400, 400));
+        assert_eq!(thumbnail_size(&photo, 480.), (300., 139.));
+        std::mem::swap(&mut photo.width, &mut photo.height);
+        assert!(!is_turned(&photo, 277, 600));
+        assert_eq!(thumbnail_size(&photo, 480.), (92., 200.));
+        // Nothing announced: the reserved box does not change.
+        photo.width = None;
+        assert!(!is_turned(&photo, 277, 600));
+    }
 
     fn member(id: &str, name: &str) -> MembreSalon {
         MembreSalon {
@@ -955,6 +997,7 @@ impl SionApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        self.set_upright(std::slice::from_mut(&mut message));
         let p = self.palette;
         // Waiting edit: the new text already shows on the message, with the
         // same spinner as a sending.
@@ -1844,6 +1887,57 @@ impl SionApp {
         .into_any_element()
     }
 
+    /// Gives back their real proportions to the photos found turned: the copy
+    /// about to be drawn is corrected, never the timeline.
+    pub(super) fn set_upright(&self, messages: &mut [Message]) {
+        for attachment in messages.iter_mut().flat_map(|m| m.attachments.iter_mut().flatten()) {
+            if !attachment.mime_type.starts_with("image/") {
+                continue;
+            }
+            let source = thumbnail_source(attachment);
+            // The loaded picture also answers for one that arrived while
+            // another room was open.
+            let turned = self.turned_images.contains(source)
+                || self.images.get(source).is_some_and(|image| {
+                    let size = image.size(0);
+                    is_turned(attachment, u32::from(size.width), u32::from(size.height))
+                });
+            if turned {
+                std::mem::swap(&mut attachment.width, &mut attachment.height);
+            }
+        }
+    }
+
+    /// A picture has just been decoded: when it contradicts the announced
+    /// proportions, its line is measured again, once.
+    pub(super) fn note_turned_image(&mut self, url: &str, width: u32, height: u32) {
+        if self.turned_images.contains(url) {
+            return;
+        }
+        let shows = |message: &Message| {
+            message.attachments.iter().flatten().any(|a| {
+                a.mime_type.starts_with("image/")
+                    && thumbnail_source(a) == url
+                    && is_turned(a, width, height)
+            })
+        };
+        let rows: Vec<_> = self
+            .active_messages()
+            .iter()
+            .enumerate()
+            .filter(|(_, message)| shows(message))
+            .map(|(index, _)| albums::row_for_message(&self.chat_rows, index))
+            .collect();
+        if rows.is_empty() {
+            return;
+        }
+        self.turned_images.insert(url.to_owned());
+        // No line: a reply shown in its thread only, whose heights are not kept.
+        for row in rows.into_iter().flatten() {
+            self.list.splice(row..row + 1, 1);
+        }
+    }
+
     pub(super) fn render_chat_image(
         &self,
         message: &Message,
@@ -1854,7 +1948,7 @@ impl SionApp {
         menu_target: Rc<RefCell<Option<sion_matrix::PieceJointe>>>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let source = attachment.thumbnail_url.as_ref().unwrap_or(&attachment.url);
+        let source = thumbnail_source(attachment);
         let action = UiAction::OpenChatImage(message.event_id.clone(), attachment.id.clone());
         let target = attachment.clone();
         div()

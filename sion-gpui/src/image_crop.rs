@@ -231,7 +231,7 @@ pub fn decode_for(bytes: &[u8], target: &Target) -> Result<RgbaImage> {
         Target::Banner => (2 * MAX_SIDE, "gpui.imageTooLarge"),
         _ => (MAX_SIDE, "gpui.avatarTooLarge"),
     };
-    let image = image::load_from_memory(bytes)
+    let image = crate::upright::load(bytes)
         .map_err(|_| anyhow::anyhow!(crate::i18n::t("gpui.unreadableImage")))?;
     let (width, height) = (image.width(), image.height());
     anyhow::ensure!(width > 0 && height > 0, crate::i18n::t("gpui.unreadableImage"));

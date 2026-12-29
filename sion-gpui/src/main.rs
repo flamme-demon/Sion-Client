@@ -102,6 +102,7 @@ mod transcription;
 mod transcript_delete;
 mod ui;
 mod updater;
+mod upright;
 mod video_browser;
 mod video_loader;
 mod ytdlp;

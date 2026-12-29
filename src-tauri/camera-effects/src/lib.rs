@@ -132,12 +132,17 @@ impl Background {
             limits.max_image_width = Some(8192);
             limits.max_image_height = Some(8192);
             limits.max_alloc = Some(96 * 1024 * 1024);
-            reader.limits(limits);
-            let img = reader
-                .decode()
-                .map_err(|e| format!("Image webcam illisible : {e}"))?
-                .into_rgba8();
-            frames.push((imageops::thumbnail(&img, 640, 640), 1000));
+            reader.limits(limits.clone());
+            let illisible = |e: image::ImageError| format!("Image webcam illisible : {e}");
+            let mut decoder = reader.into_decoder().map_err(illisible)?;
+            limits.reserve(decoder.total_bytes()).map_err(illisible)?;
+            // Photo taken upright with a phone: stored on its side, with an
+            // EXIF tag that `image` does not apply by itself.
+            let orientation = decoder.orientation().unwrap_or(image::metadata::Orientation::NoTransforms);
+            let img = image::DynamicImage::from_decoder(decoder).map_err(illisible)?.into_rgba8();
+            let mut img = image::DynamicImage::ImageRgba8(imageops::thumbnail(&img, 640, 640));
+            img.apply_orientation(orientation);
+            frames.push((img.into_rgba8(), 1000));
         }
         if frames.is_empty() {
             return Err("Le fond ne contient aucune image.".into());

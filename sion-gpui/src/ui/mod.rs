@@ -1221,6 +1221,9 @@ pub struct SionApp {
     image_budget: crate::image_cache::ImageBudget,
     image_load_count: u64,
     image_requests: HashSet<String>,
+    /// Photos whose message announces a size lying on its side. Kept when the
+    /// picture leaves the memory, so that its line keeps its height.
+    turned_images: HashSet<String>,
     /// Media that failed recently: requested again after the cooldown of the
     /// engine, or as soon as the network comes back.
     image_failed: crate::image_cache::Failures,
@@ -1951,6 +1954,7 @@ impl SionApp {
             image_budget: Default::default(),
             image_load_count: 0,
             image_requests: HashSet::new(),
+            turned_images: HashSet::new(),
             image_failed: crate::image_cache::Failures::new(
                 crate::image_cache::IMAGE_FAILURE_COOLDOWN,
             ),
@@ -3965,6 +3969,7 @@ impl SionApp {
                         }
                         self.image_requests.remove(&key);
                     }
+                    self.note_turned_image(&url, u32::from(size.width), u32::from(size.height));
                 }
                 #[cfg(debug_assertions)]
                 if self.preview_mode {

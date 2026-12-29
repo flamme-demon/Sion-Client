@@ -275,7 +275,7 @@ fn adresse_sonde(serveur: &str) -> Resultat<String> {
 }
 
 /// Segment of a URL path: `#`, `:` and the rest encoded.
-fn encoder_segment(segment: &str) -> String {
+pub(crate) fn encoder_segment(segment: &str) -> String {
     let mut url = matrix_sdk::reqwest::Url::parse("https://sion.invalid/").expect("URL fixe");
     url.path_segments_mut().expect("URL fixe").push(segment);
     url.path().trim_start_matches('/').to_owned()
