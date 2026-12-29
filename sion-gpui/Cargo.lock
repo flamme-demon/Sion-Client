@@ -9210,7 +9210,7 @@ dependencies = [
 
 [[package]]
 name = "sion-gpui"
-version = "3.0.0-beta.2"
+version = "3.0.0"
 dependencies = [
  "ab_glyph",
  "anyhow",

@@ -6209,7 +6209,7 @@ dependencies = [
 
 [[package]]
 name = "sion-client"
-version = "3.0.0-beta.2"
+version = "3.0.0"
 dependencies = [
  "base64 0.23.1",
  "futures-util",
