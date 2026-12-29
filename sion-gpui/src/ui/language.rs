@@ -14,6 +14,8 @@ impl SionApp {
             (&self.board_search[1], "gpui.searchMeme"),
             (&self.emoji_search, "chat.searchEmoji"),
             (&self.gif_search, "chat.searchGif"),
+            (&self.settings_search, "gpui.settingsWindow.search"),
+            (&self.default_channel_search, "gpui.ui.search_channels"),
         ] {
             input.update(cx, |input, cx| input.set_placeholder(t(key), window, cx));
         }
