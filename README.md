@@ -6,7 +6,7 @@
 
 A TeamSpeak-like voice and text client built on the [Matrix](https://matrix.org/) protocol with [LiveKit](https://livekit.io/) for real-time audio/video — on Linux, Windows and Android.
 
-> **Current release:** [Sion Client 2.0.0](https://github.com/flamme-demon/Sion-Client/releases/tag/v2.0.0), for Linux (AppImage), Windows (installer) and Android (APK). See the [release notes](docs/release-notes-2.0.0.md) for the major changes since 1.6.4. Supported upgrades start at **2.0.0-beta.6**. The 1.x session/key-store migration has been retired; current native sessions and encryption keys use the Rust core's stores. The 1.x maintenance branch is `release/1.6`.
+> **Current release:** [Sion 3.0.0](https://github.com/flamme-demon/Sion-Client/releases/tag/v3.0.0), for Linux (AppImage), Windows (installer) and Android (APK). See the [release notes](docs/release-notes-3.0.0.md) for the major changes since 2.0.2. Supported upgrades start at **2.0.0-beta.6**. The 1.x session/key-store migration has been retired; current native sessions and encryption keys use the Rust core's stores. The 1.x maintenance branch is `release/1.6`.
 
 ![A Sion space: text and voice channels with who is talking, the chat, and the soundboard docked on the right](docs/screenshots/en/hero.png)
 
