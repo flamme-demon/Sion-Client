@@ -4934,6 +4934,43 @@ impl VoiceService {
                 }
             }
         });
+        let weak = Arc::downgrade(self);
+        let capture_task = self.runtime.spawn(async move {
+            // The capture opens at the end of the negotiation, after an
+            // entrance, a change of quality or a reconnection: checked again
+            // during the whole call.
+            let mut tick = tokio::time::interval(CAPTURE_CHECK);
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                tick.tick().await;
+                let Some(service) = weak.upgrade() else {
+                    break;
+                };
+                // Kept during the closing: the microphone is only unmuted under
+                // this lock, or its capture would be closed right after.
+                let session = service.session.lock().await;
+                if generation != service.generation.load(Ordering::Acquire) {
+                    break;
+                }
+                let Some(session) = session.as_ref() else {
+                    continue;
+                };
+                let (audio, microphone) = (session.audio.clone(), session.microphone.clone());
+                let closed =
+                    tokio::task::spawn_blocking(move || close_muted_capture(&audio, &microphone))
+                        .await;
+                match closed {
+                    Ok(Ok(true)) => log::info!("[Sion][vocal] micro coupé : capture fermée"),
+                    Ok(Ok(false)) => {}
+                    Ok(Err(error)) => log::warn!(
+                        "[Sion][vocal] micro coupé : fermeture de la capture refusée ({error})"
+                    ),
+                    Err(error) => log::warn!(
+                        "[Sion][vocal] micro coupé : fermeture de la capture interrompue ({error})"
+                    ),
+                }
+            }
+        });
         let service = self.clone();
         let afk_task = self.runtime.spawn(async move {
             // 30 s AFK heartbeat: a missed state (peer who arrived while the
@@ -4955,7 +4992,14 @@ impl VoiceService {
             audio_selection,
             audio_quality: preferences.audio_quality.clone(),
             microphone,
-            tasks: SessionTasks(vec![key_task, repair_task, event_task, meter_task, afk_task]),
+            tasks: SessionTasks(vec![
+                key_task,
+                repair_task,
+                event_task,
+                meter_task,
+                capture_task,
+                afk_task,
+            ]),
             capture: None,
             camera: None,
         });
@@ -9588,6 +9632,25 @@ fn echec_connexion_definitif(error: &anyhow::Error) -> bool {
         || echec_definitif(&format!("{error:#}"))
 }
 
+/// Pause between two checks of the capture of a muted microphone.
+const CAPTURE_CHECK: Duration = Duration::from_secs(5);
+
+/// Closes the capture that WebRTC left open on a muted microphone; `true` when
+/// it did. WebRTC closes it when the track is muted and opens it again when it
+/// is unmuted, but it also opens it when a track is published, even a muted
+/// one: a call entered muted would read the microphone, filter it and encode
+/// silence until the first unmute. Only the capture stream of Sion is closed,
+/// the microphone of the system is not touched.
+fn close_muted_capture(
+    audio: &PlatformAudio,
+    microphone: &LocalAudioTrack,
+) -> livekit::AudioResult<bool> {
+    if !microphone.is_muted() || !audio.is_recording_initialized() {
+        return Ok(false);
+    }
+    audio.stop_recording().map(|()| true)
+}
+
 /// Silence of the microphone beyond which the audio engine is considered cut.
 const SILENCE_CAPTURE: Duration = Duration::from_secs(8);
 /// Pauses between two rebuildings of the audio engine, in seconds. After the
@@ -10466,6 +10529,110 @@ mod tests {
             liberes.windows(2).all(|paire| paire[1] <= paire[0]),
             "connexions accumulées d'un cycle à l'autre : {liberes:?}"
         );
+    }
+
+    /// Call entered muted, up to the sound received by a second local
+    /// connection: `close_muted_capture` closes the capture that WebRTC opened,
+    /// then unmuting is enough to be heard. Also proves what WebRTC does by
+    /// itself, on which the fix relies. Real audio server whose default
+    /// microphone plays a continuous sound: `run-gpui.sh --test
+    /// micro_coupe_a_l_entree -- --ignored --nocapture`.
+    #[cfg(target_os = "linux")]
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "serveur audio réel avec un son continu au micro"]
+    async fn micro_coupe_a_l_entree_la_capture_se_ferme_puis_revient() {
+        use super::{LocalAudioTrack, PlatformAudio, StreamExt, close_muted_capture};
+        use livekit::rtc_engine::lk_runtime::LkRuntime;
+        use livekit::webrtc::{
+            audio_stream::native::NativeAudioStream,
+            media_stream_track::MediaStreamTrack,
+            peer_connection::{AnswerOptions, OfferOptions},
+            peer_connection_factory::RtcConfiguration,
+        };
+        use std::sync::{Arc, Mutex};
+        use std::time::{Duration, Instant};
+
+        super::configure_processing(&crate::config::Preferences::default());
+        sion_native_audio::set_device_capture_allowed(true);
+        let runtime = LkRuntime::instance();
+        let audio = PlatformAudio::new().expect("serveur audio");
+        let connection = || {
+            runtime
+                .pc_factory()
+                .create_peer_connection(RtcConfiguration::default())
+                .unwrap()
+        };
+        let (sender, receiver) = (connection(), connection());
+        for (from, to) in [(&sender, &receiver), (&receiver, &sender)] {
+            let (found, mut candidates) = tokio::sync::mpsc::unbounded_channel();
+            from.on_ice_candidate(Some(Box::new(move |c| drop(found.send(c)))));
+            let to = to.clone();
+            tokio::spawn(async move {
+                while let Some(candidate) = candidates.recv().await {
+                    let _ = to.add_ice_candidate(candidate).await;
+                }
+            });
+        }
+        // Date of the last received frame that carries sound.
+        let heard = Arc::new(Mutex::new(None::<Instant>));
+        let ears = heard.clone();
+        let tokio = tokio::runtime::Handle::current();
+        receiver.on_track(Some(Box::new(move |event| {
+            let MediaStreamTrack::Audio(track) = event.track else {
+                return;
+            };
+            let ears = ears.clone();
+            tokio.spawn(async move {
+                let mut frames = NativeAudioStream::new(track, 48_000, 1);
+                while let Some(frame) = frames.next().await {
+                    if frame.data.iter().any(|sample| sample.abs() > 300) {
+                        *ears.lock().unwrap() = Some(Instant::now());
+                    }
+                }
+            });
+        })));
+
+        // Same order as `connect`: capture opened, track muted, then published.
+        audio.start_recording().unwrap();
+        let track = LocalAudioTrack::create_audio_track("microphone", audio.rtc_source());
+        track.mute();
+        sender
+            .add_track(MediaStreamTrack::Audio(track.rtc_track()), &["sion"])
+            .unwrap();
+        let offer = sender.create_offer(OfferOptions::default()).await.unwrap();
+        sender.set_local_description(offer.clone()).await.unwrap();
+        receiver.set_remote_description(offer).await.unwrap();
+        let answer = receiver
+            .create_answer(AnswerOptions::default())
+            .await
+            .unwrap();
+        receiver.set_local_description(answer.clone()).await.unwrap();
+        sender.set_remote_description(answer).await.unwrap();
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert!(audio.is_recording_initialized(), "WebRTC a changé : correctif inutile ?");
+        assert!(close_muted_capture(&audio, &track).unwrap());
+        assert!(!close_muted_capture(&audio, &track).unwrap());
+
+        for pause in [1, 5, 15] {
+            tokio::time::sleep(Duration::from_secs(pause)).await;
+            assert!(!audio.is_recording_initialized());
+            assert!(heard.lock().unwrap().is_none(), "son reçu micro coupé");
+            let start = Instant::now();
+            track.unmute();
+            assert!(!close_muted_capture(&audio, &track).unwrap());
+            while heard.lock().unwrap().is_none() {
+                assert!(start.elapsed() < Duration::from_secs(5), "aucun son reçu");
+                tokio::time::sleep(Duration::from_millis(2)).await;
+            }
+            eprintln!("fermé {pause} s : son reçu en {:?}", start.elapsed());
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            track.mute();
+            // What is still on its way.
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            *heard.lock().unwrap() = None;
+        }
+        sender.close();
+        receiver.close();
     }
 
     /// Reproduces the exact condition of "Unable to set recording device": the
