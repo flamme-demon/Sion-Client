@@ -4,6 +4,7 @@ import type { AuthCredentials } from "../types/auth";
 const mocks = vi.hoisted(() => ({
   connecter: vi.fn(), reprendre: vi.fn(), etatConnexion: vi.fn(),
 }));
+const fermerSession = vi.hoisted(() => vi.fn(async () => {}));
 vi.mock("./useAdminStore", () => ({ useAdminStore: { getState: () => ({ reset: vi.fn() }) } }));
 vi.mock("../services/sessionPersist", () => ({ mirrorSessionToAppData: vi.fn() }));
 vi.mock("@tauri-apps/plugin-log", () => ({ info: vi.fn(async () => {}) }));
@@ -11,6 +12,7 @@ vi.mock("../services/matrixService", () => ({
   fetchDisplayName: vi.fn(async () => "Alice (server)"),
   getAvatarUrl: vi.fn(async () => null),
   checkSuspended: vi.fn(async () => false),
+  logout: fermerSession,
 }));
 vi.mock("../services/matrixCore", () => mocks);
 
@@ -110,7 +112,7 @@ describe("native authentication after retiring 1.x migration", () => {
 });
 
 describe("déconnexion", () => {
-  it("n'emporte ni le vocal automatique ni les réglages de l'ancien compte, et garde ceux du téléphone", () => {
+  it("n'emporte ni le vocal automatique ni les réglages de l'ancien compte, et garde ceux du téléphone", async () => {
     useSettingsStore.setState({
       defaultChannel: "!vocal:sionchat.fr", autoJoinVoice: true, joinMuted: true, language: "fr",
       volumesParticipants: { "@bob:sionchat.fr": { volume: 0.4, coupe: false } },
@@ -125,5 +127,8 @@ describe("déconnexion", () => {
     });
     expect(useRecentEmojisStore.getState().recent).toEqual([]);
     expect(useAuthStore.getState().credentials).toBeNull();
-  });
+    // The session closes after the call and the push, in the background: without
+    // this wait, a slow machine would reach it once the test is over.
+    await vi.waitFor(() => expect(fermerSession).toHaveBeenCalledOnce(), { timeout: 20_000 });
+  }, 30_000);
 });
