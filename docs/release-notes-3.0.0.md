@@ -1,8 +1,8 @@
 # Sion 3.0.0
 
 Sion 3.0 a un **nouveau client pour ordinateur**, écrit entièrement en Rust,
-sans navigateur intégré : environ deux fois moins de mémoire que la 2.0, avec
-la même disposition. Cette version apporte aussi les fils de discussion, les
+sans navigateur intégré : près de quatre fois moins de mémoire que la 2.0 en
+appel, avec la même disposition. Cette version apporte aussi les fils de discussion, les
 liens d'invitation, une connexion refaite, et une application Android qui
 rattrape le client ordinateur.
 
@@ -29,8 +29,10 @@ confirmation (« Informations complémentaires », puis « Exécuter quand même
 
 ## Nouveau client ordinateur
 
-- **Plus léger** : environ deux fois moins de mémoire que la 2.0. Le fond
-  animé se met en pause quand la fenêtre est réduite ou l'écran verrouillé.
+- **Plus léger** : en appel, environ 215 Mo de mémoire contre 805 pour la 2.0,
+  et 13 à 19 % d'un cœur de processeur contre 34 (mesures sous Linux, détail
+  dans le README). La mémoire reste stable sur plus d'une journée.
+- **Fond animé en pause** quand la fenêtre est réduite ou l'écran verrouillé.
 - **Vidéo intégrée** : aucun programme `ffmpeg` à installer.
 - **Paramètres et Administration en fenêtres**, avec une recherche dans les
   Paramètres et des cartes de profil pour les membres.
@@ -47,6 +49,8 @@ confirmation (« Informations complémentaires », puis « Exécuter quand même
 - Blocs de code colorés, et compression proposée pour une pièce jointe trop
   lourde.
 - Un clic sur un avatar, un nom ou une mention ouvre le profil.
+- **Les GIF sont de retour** sous Windows et Linux : la recherche manquait dans
+  les paquets des betas.
 
 ## Connexion et inscription
 
