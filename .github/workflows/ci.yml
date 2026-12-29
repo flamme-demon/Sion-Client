@@ -305,13 +305,15 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           $module = "$env:GITHUB_WORKSPACE\src-tauri\target\release\sion-gpui-libs\sion_video.dll"
-          $dumpbin = (Get-Command dumpbin -ErrorAction SilentlyContinue)
+          # Installed with Visual Studio on the runner, but not in its PATH.
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $dumpbin = & $vswhere -latest -products * -find "VC\Tools\MSVC\**\bin\Hostx64\x64\dumpbin.exe" | Select-Object -Last 1
           if (-not $dumpbin) { throw "dumpbin absent : impossible de verifier les imports de la DLL" }
-          $dependents = & $dumpbin.Source /nologo /dependents $module
+          $dependents = & $dumpbin /nologo /dependents $module
           $safe = '^(api-ms-win-[a-z0-9-]+|kernel32|kernelbase|user32|gdi32|advapi32|shell32|shlwapi|ole32|oleaut32|uuid|bcrypt|bcryptprimitives|crypt32|secur32|ws2_32|wsock32|psapi|vfw32|strmiids|msvcrt|ntdll|userenv|setupapi|winmm|avicap32|comdlg32|comctl32|dwmapi|imm32|oleacc|powrprof|uxtheme|version|wldap32|wininet|wintrust|iphlpapi|dnsapi|netapi32|normaliz|rpcrt4)\.dll$'
           $foreign = $dependents | Where-Object { $_ -match '^\s+\S+\.dll\s*$' } | ForEach-Object { $_.Trim() } | Where-Object { $_ -notmatch $safe }
           if ($foreign) { throw ("imports non systeme : " + ($foreign -join ", ")) }
-          $exports = & $dumpbin.Source /nologo /exports $module
+          $exports = & $dumpbin /nologo /exports $module
           if (-not ($exports -match 'sion_video_check_v1')) { throw "sion_video_check_v1 absent des exports" }
           $avExports = $exports | Where-Object { $_ -match '^\s+\d+\s+[0-9A-F]+\s+[0-9A-F]+\s+(av_|avcodec_|avformat_|sws_|swr_)' }
           if ($avExports) { throw "le module exporte des symboles FFmpeg (conflit LiveKit possible)" }
