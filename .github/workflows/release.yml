@@ -116,10 +116,13 @@ jobs:
           python3 build-scripts/check-ffmpeg-static.py ~/.cache/sion-gpui/ffmpeg-static/linux64/prefix
           python3 build-scripts/check-ffmpeg-static.py ~/.cache/sion-gpui/ffmpeg-static/win64/prefix
 
+      # The GIF search key is compiled in (sion-gpui/build.rs); without it, the
+      # client has no GIF tab. Same for the Windows package.
       - name: Build the Linux package
         env:
           CC: clang-21
           CXX: clang++-21
+          VITE_KLIPY_API_KEY: ${{ secrets.KLIPY_API_KEY }}
         run: bash build-scripts/package-gpui.sh
 
       # Even after a failure: what was compiled serves the next attempt.
@@ -292,6 +295,8 @@ jobs:
 
       - name: Build and package sion-gpui.exe
         shell: pwsh
+        env:
+          VITE_KLIPY_API_KEY: ${{ secrets.KLIPY_API_KEY }}
         run: |
           $ErrorActionPreference = "Stop"
           Write-Host "CUDA_HOME = $env:CUDA_HOME"
