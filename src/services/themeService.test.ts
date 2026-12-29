@@ -2,8 +2,8 @@ import { describe, it, expect, beforeAll } from "vitest";
 import { BUILTIN_THEMES, SION_LIGHT } from "../themes/builtin";
 import { THEME_TOKEN_NAMES } from "../themes/types";
 
-// Le store de thèmes (persisté) touche localStorage dès l'évaluation : stub
-// avant l'import dynamique (même schéma que appStoreVoice.test.ts).
+// The (persisted) theme store touches localStorage as soon as it is evaluated:
+// stub before the dynamic import (same pattern as appStoreVoice.test.ts).
 const store: Record<string, string> = {};
 beforeAll(() => {
   Object.defineProperty(globalThis, "localStorage", {
@@ -82,7 +82,7 @@ describe("parseThemeFile — import communautaire", () => {
       }),
     );
     if (!("theme" in r)) throw new Error("thème refusé");
-    // Les clés hors whitelist n'existent pas dans le type : lecture brute.
+    // The keys outside the whitelist do not exist in the type: raw reading.
     const raw = r.theme.tokens as Record<string, string | undefined>;
     expect(raw["color-primary"]).toBe("#ff0000");
     expect(raw["background-image"]).toBeUndefined();
@@ -96,9 +96,10 @@ describe("parseThemeFile — import communautaire", () => {
     if (!("theme" in r)) throw new Error("thème refusé");
     const exported = mod.themeToJson(r.theme);
     const parsedExport = JSON.parse(exported);
-    // Fichier complet : bien plus que les deux tokens fournis.
+    // Complete file: far more than the two tokens given.
     expect(Object.keys(parsedExport.tokens).length).toBeGreaterThanOrEqual(42);
-    // L'id exporté perd le préfixe, le re-import le restaure à l'identique.
+    // The exported id loses its prefix, importing it again restores it
+    // identically.
     expect(parsedExport.id).toBe("nuit-rouge");
     const again = mod.parseThemeFile(exported);
     if (!("theme" in again)) throw new Error("re-import refusé");
@@ -135,7 +136,7 @@ describe("accent — choix et aperçu", () => {
     const attendu = tokensAccent("#7e57c2", mod.getActiveTheme().mode)!;
     expect(racine.style.getPropertyValue("--color-primary")).toBe(attendu["color-primary"]);
 
-    // Aperçu de la pastille « du thème », puis retour au choix enregistré.
+    // Preview of the "from the theme" swatch, then back to the saved choice.
     mod.previewTheme(null, null);
     expect(racine.style.getPropertyValue("--color-primary")).toBe(mod.resolveThemeTokens(mod.getActiveTheme())["color-primary"]);
     mod.previewTheme(null);

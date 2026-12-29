@@ -4,7 +4,10 @@ use crate::voice_native::NativeAudioProcessing;
 use webrtc_sys::sion_audio::ffi::{
     clear_soundboard_audio, process_capture_audio, queue_soundboard_audio,
 };
-static DSP_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+// The DSP reads process-wide capture flags (interrupted, allowed, gate) that
+// the voice_native tests reset through `reset_manager_to_disconnected`: share
+// their lock, or a reset lands between "interrupted" and the muted frame.
+use crate::voice_native::TEST_MANAGER_SERIAL as DSP_TEST_LOCK;
 
 #[test]
 fn repeated_device_interruptions_release_the_apm_and_keep_microphone_mute() {

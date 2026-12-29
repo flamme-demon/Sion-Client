@@ -2,7 +2,6 @@ import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { FileAttachment } from "../../types/matrix";
 import { urlLecture, retenirMediaLecture, libererMediaLecture } from "../../services/matrixCore";
-import { createDecryptedObjectUrl } from "../../utils/decryptMedia";
 import { definirLecteurActif, libererLecteurActif, useEstLecteurActif } from "../../services/lecteurActif";
 
 interface Props {
@@ -10,8 +9,10 @@ interface Props {
   ratio: string;
 }
 
-/** Aucun lecteur ni octet vidéo avant le clic, même pour les médias chiffrés.
- * Changer de vidéo démonte le précédent lecteur et libère son décodeur. */
+/**
+ * No player nor video byte before the click, even for encrypted media. Changing
+ * video unmounts the previous player and frees its decoder.
+ */
 export function AndroidVideoPlayer({ attachment, ratio }: Props) {
   const { t } = useTranslation();
   const instance = useId();
@@ -40,50 +41,41 @@ export function AndroidVideoPlayer({ attachment, ratio }: Props) {
   </>;
 }
 
-/** Rust sert les octets déchiffrés et les plages HTTP sur la boucle locale :
- * le protocole intercepté du WebView gère mal certaines plages MP4. */
+/**
+ * Rust serves the decrypted bytes and the HTTP ranges on the loopback: the
+ * intercepted protocol of the WebView handles some MP4 ranges badly.
+ */
 function Player({ attachment, ratio, id }: Props & { id: string }) {
   const { t } = useTranslation();
   const [url, setUrl] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const videoRef = useRef<HTMLVideoElement>(null);
-  const { url: source, encryptedFile, mimeType } = attachment;
+  const source = attachment.url;
   useEffect(() => {
     if (!source) return;
     let active = true;
-    let objectUrl: string | null = null;
     let lease: number | null = null;
+    const release = () => { if (lease !== null) void libererMediaLecture(lease).catch(() => {}); };
     const resolve = async () => {
-      if (!encryptedFile) {
-        lease = await retenirMediaLecture(source);
-        if (!active) {
-          if (lease !== null) void libererMediaLecture(lease).catch(() => {});
-          return;
-        }
-      }
-      const address = encryptedFile
-        ? (objectUrl = await createDecryptedObjectUrl(source, encryptedFile, mimeType))
-        : await urlLecture(source);
-      if (!active) {
-        if (objectUrl) URL.revokeObjectURL(objectUrl);
-        return;
-      }
+      lease = await retenirMediaLecture(source);
+      if (!active) return release();
+      const address = await urlLecture(source);
+      if (!active) return;
       if (address) setUrl(address);
       else setFailed(true);
     };
     void resolve().catch(() => { if (active) setFailed(true); });
     return () => {
       active = false;
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
-      if (lease !== null) void libererMediaLecture(lease).catch(() => {});
+      release();
     };
-  }, [source, encryptedFile, mimeType, attempt]);
+  }, [source, attempt]);
 
   useEffect(() => {
     const video = videoRef.current;
     if (!video || !url) return;
-    void video.play().catch(() => { /* Les commandes restent disponibles. */ });
+    void video.play().catch(() => { /* The controls stay available. */ });
     return () => {
       video.pause();
       video.removeAttribute("src");
@@ -98,12 +90,12 @@ function Player({ attachment, ratio, id }: Props & { id: string }) {
         setUrl(null);
         setFailed(false);
         setAttempt((value) => value + 1);
-      }}>{t("chat.videoRetry")}</button>
+      }}>{t("common.retry")}</button>
     </div>;
   }
   if (!url) {
     return <div role="status" style={{ padding: '8px 12px', borderRadius: 14, background: 'var(--color-surface-container-high)', color: 'var(--color-outline)', fontSize: 12 }}>
-      {t("chat.loading")}
+      {t("common.loading")}
     </div>;
   }
   return <video

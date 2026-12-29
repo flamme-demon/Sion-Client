@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prépare une compilation Debian 13 sans toucher au homeserver actif."""
+"""Prepares a Debian 13 build without touching the running homeserver."""
 import argparse
 import hashlib
 import json

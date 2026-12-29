@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({ invoke: vi.fn(), save: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: mocks.invoke }));
 vi.mock("./cameraEffectsService", () => ({ restoreCameraEffects: vi.fn().mockResolvedValue(undefined) }));
-vi.mock("../stores/useSettingsStore", () => ({ useSettingsStore: { getState: () => ({ ffmpegPath: "", setCameraDeviceId: mocks.save }) } }));
+vi.mock("../stores/useSettingsStore", () => ({ useSettingsStore: { getState: () => ({ setCameraDeviceId: mocks.save }) } }));
 import { enableCamera, previewCamera, resetCamera, stopCamera, syncCamera, useCameraStore } from "./cameraService";
 const preview = { previewing: true, ready: true, published: false, deviceId: "camera-1", error: null };
 const empty = { previewing: false, ready: false, published: false, deviceId: null, error: null };

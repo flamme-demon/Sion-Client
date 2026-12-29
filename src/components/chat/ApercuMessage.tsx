@@ -6,13 +6,17 @@ import { Message } from "./Message";
 import type { ChatMessage } from "../../types/matrix";
 
 type Etat = { etat: "chargement" } | { etat: "pret"; message: ChatMessage } | { etat: "introuvable" };
-/** Résultat rangé avec le message qu'il concerne : tant qu'il ne correspond
- *  pas au message demandé, c'est un chargement. */
+/**
+ * Result stored with the message it concerns: as long as it does not match the
+ * requested message, it is loading.
+ */
 type Resultat = { id: string; etat: Etat };
 
-/** Un message affiché en entier, hors du fil : un épinglé ou une réponse
- *  trop ancienne pour être atteinte en remontant (voir `allerAuMessage`).
- *  Rendu par le même composant que dans le fil : texte, images, vidéos. */
+/**
+ * A message shown in full, outside the thread: a pinned one or a reply too old
+ * to be reached by scrolling up (see `allerAuMessage`). Rendered by the same
+ * component as in the thread: text, pictures, videos.
+ */
 export function ApercuMessage() {
   const { t } = useTranslation();
   const eventId = useAppStore((s) => s.apercuMessage);
@@ -38,7 +42,7 @@ export function ApercuMessage() {
     return () => window.removeEventListener("keydown", echap);
   }, [eventId]);
 
-  // Un changement de salon ferme l'aperçu : il appartient à l'ancien.
+  // A change of room closes the preview: it belongs to the previous one.
   useEffect(() => () => useAppStore.getState().setApercuMessage(null), [salon]);
 
   if (!eventId) return null;
@@ -69,7 +73,7 @@ export function ApercuMessage() {
           </div>
           <button
             onClick={fermer}
-            aria-label={t("auth.cancel")}
+            aria-label={t("common.cancel")}
             style={{
               border: "none", background: "var(--color-surface-container-high)", color: "var(--color-on-surface)",
               width: 32, height: 32, borderRadius: "50%", cursor: "pointer", fontSize: 15, flexShrink: 0,
@@ -77,7 +81,7 @@ export function ApercuMessage() {
           >✕</button>
         </div>
         {etat.etat === "chargement" && (
-          <div style={{ fontSize: 13, color: "var(--color-outline)", padding: "12px 0" }}>{t("chat.loading")}</div>
+          <div style={{ fontSize: 13, color: "var(--color-outline)", padding: "12px 0" }}>{t("common.loading")}</div>
         )}
         {etat.etat === "introuvable" && (
           <div style={{ fontSize: 13, color: "var(--color-error)", padding: "12px 0" }}>{t("chat.previewMissing")}</div>

@@ -7,12 +7,14 @@ import { useMatrixStore } from "../../stores/useMatrixStore";
 
 interface ChannelIconProps {
   channel?: Channel;
-  /** Barre réduite : l'icône y est seule, sans le nom à côté. */
+  /** Reduced bar: the icon is alone there, without the name next to it. */
   compact?: boolean;
 }
 
-/** Avatar des interlocuteurs de MP : une requête par personne, gardée
- *  dix minutes. */
+/**
+ * Avatar of the other side of a direct message: one request per person, kept
+ * for ten minutes.
+ */
 const AVATAR_VALIDE_MS = 10 * 60_000;
 const avatars = new Map<string, { url: Promise<string | null>; date: number }>();
 
@@ -35,7 +37,7 @@ function useAvatar(utilisateur: string | undefined): string | null {
   return lu && lu.pour === utilisateur ? lu.url : null;
 }
 
-/** Image, ou première lettre du nom (emoji compris). */
+/** Picture, or first letter of the name (emoji included). */
 function Pastille({ url, nom, rond, taille }: { url?: string | null; nom: string; rond: boolean; taille: number }) {
   return (
     <span
@@ -64,14 +66,14 @@ function Pastille({ url, nom, rond, taille }: { url?: string | null; nom: string
 }
 
 /**
- * Icône d'un salon : son image s'il en a une ; sinon, pour un MP, l'avatar
- * de l'interlocuteur (ou son initiale) ; un bouclier pour le salon
- * d'administration ; l'initiale du nom en barre réduite, où le « # » seul
- * ne permettait pas de distinguer les salons ; « # » ailleurs.
+ * Icon of a room: its picture if it has one; otherwise, for a direct message,
+ * the avatar of the other person (or their initial); a shield for the
+ * administration room; the initial of the name in the reduced bar, where "#"
+ * alone did not tell the rooms apart; "#" elsewhere.
  */
 export function ChannelIcon({ channel, compact = false }: ChannelIconProps) {
-  // Le salon d'administration n'est connu qu'une fois le cache du cœur
-  // rempli : ce compteur change à chaque réponse qui y arrive.
+  // The administration room is only known once the cache of the core is filled:
+  // this counter changes at each answer that arrives there.
   useMatrixStore((s) => s.pinnedVersion);
   const avatarMp = useAvatar(channel?.isDM && !channel.icon ? channel.dmUserId : undefined);
   const taille = compact ? 20 : 18;

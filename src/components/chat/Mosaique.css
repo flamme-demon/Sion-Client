@@ -6,7 +6,7 @@
 .sion-message-image { width: 100%; height: 100%; position: relative; }
 .sion-message-image .sion-image-mosaique { width: 100%; aspect-ratio: var(--sion-ratio-image, 1); cursor: zoom-in; }
 .sion-image-mosaique:focus-visible { outline: 2px solid var(--color-primary); outline-offset: -3px; }
-.sion-mosaique-heure { position: absolute; bottom: 6px; right: 8px; border-radius: 12px; padding: 2px 7px; color: #fff; /* theme-exempt — heure sur les pixels du média */ background: rgba(0, 0, 0, .55); font-size: 10px; pointer-events: none; }
+.sion-mosaique-heure { position: absolute; bottom: 6px; right: 8px; border-radius: 12px; padding: 2px 7px; color: #fff; /* theme-exempt: time over the pixels of the media */ background: rgba(0, 0, 0, .55); font-size: 10px; pointer-events: none; }
 .sion-actions-image { position: absolute !important; top: 6px; right: 6px; z-index: 2; background: var(--color-surface-container-high) !important; border-radius: 10px; opacity: 0; pointer-events: none; }
 .sion-message-image:hover .sion-actions-image, .sion-message-image:focus-within .sion-actions-image { opacity: 1; pointer-events: auto; }
 .sion-reactions-image { position: absolute; bottom: 6px; left: 6px; z-index: 2; }

@@ -1,0 +1,16 @@
+diff --git a/src/platform.rs b/src/platform.rs
+index 6e74a9d..fbc90bb 100644
+--- a/src/platform.rs
++++ b/src/platform.rs
+@@ -1923,6 +1923,11 @@ pub struct AtlasUploadDiagnostics {
+     pub live_keys: usize,
+     /// Atlas textures currently allocated.
+     pub live_textures: usize,
++    /// Sion: GPU bytes of those textures.
++    pub texture_bytes: u64,
++    /// Sion: bytes of those textures covered by live tiles; the rest is
++    /// free space a texture keeps until its last tile goes.
++    pub tile_bytes: u64,
+ }
+ 
+ #[doc(hidden)]

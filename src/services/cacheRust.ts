@@ -1,16 +1,15 @@
 /**
- * Moteur Matrix Rust : ce que l'interface lit de façon SYNCHRONE, pendant le
- * rendu (`getRoomMembers`, `getUserPowerLevel`, `getPinnedEventIds`…), alors
- * que le cœur ne répond que par IPC. Chaque lecture rend la dernière valeur
- * connue et, si elle manque ou date, relance une demande en arrière-plan ;
- * l'arrivée d'une réponse prévient le store (`surChangement`), qui fait
- * redessiner.
+ * What the interface reads SYNCHRONOUSLY, during the render (`getRoomMembers`,
+ * `getUserPowerLevel`, `getPinnedEventIds`…), while the Rust core only answers
+ * through IPC. Each reading returns the last known value and, when it is
+ * missing or old, starts a request in the background; the arrival of an answer
+ * notifies the store (`surChangement`), which triggers a redraw.
  */
 import type { DetailsSalon } from "./matrixCore";
 import type { Channel } from "../types/matrix";
 import type { SionMemberVersion } from "./matrixService";
 
-/** Au-delà, une valeur est redemandée à la prochaine lecture. */
+/** Beyond this, a value is asked for again at the next reading. */
 const FRAICHEUR_MS = 30_000;
 
 type Entree<T> = { valeur: T; date: number };
@@ -19,7 +18,6 @@ const details = new Map<string, Entree<DetailsSalon>>();
 const versions = new Map<string, Entree<SionMemberVersion[]>>();
 const epingles = new Map<string, string[]>();
 let salons = new Map<string, Channel>();
-let admins: Entree<string[]> | null = null;
 let salonAdminConnu: Entree<string | null> | null = null;
 const enCours = new Map<string, symbol>();
 let generation = 0;
@@ -27,7 +25,7 @@ const SALONS_MAX = 128;
 
 let prevenir: () => void = () => {};
 
-/** Le store s'y abonne pour redessiner quand une valeur arrive. */
+/** The store subscribes to it to redraw when a value arrives. */
 export function surChangement(rappel: () => void): void {
   prevenir = rappel;
 }
@@ -39,7 +37,6 @@ export function vider(): void {
   versions.clear();
   epingles.clear();
   salons = new Map();
-  admins = null;
   salonAdminConnu = null;
 }
 
@@ -47,12 +44,13 @@ function perimee<T>(e: Entree<T> | null | undefined): boolean {
   return !e || Date.now() - e.date > FRAICHEUR_MS;
 }
 
-/** Lance une demande une seule fois à la fois par clé. `requete` rend vrai si
- *  la valeur a changé : c'est seulement alors que l'interface est prévenue.
- *  Chaque prévenance redessine TOUS les messages (compteur `pinnedVersion`,
- *  lu par chacun) ; la relecture périodique des membres, des versions ou des
- *  admins, presque toujours identique, gelait l'interface 200 à 400 ms
- *  toutes les 30 s (mesuré le 27/09). */
+/**
+ * Starts a request, one at a time per key. `requete` returns true when the
+ * value has changed: only then is the interface notified. Each notification
+ * redraws ALL the messages (`pinnedVersion` counter, read by each of them); the
+ * periodic reading of the members, versions or admins, nearly always identical,
+ * would otherwise freeze the interface 200 to 400 ms every 30 s.
+ */
 function demander(cle: string, requete: (actuelle: () => boolean) => Promise<boolean>): void {
   if (enCours.has(cle)) return;
   const session = generation;
@@ -67,7 +65,7 @@ function demander(cle: string, requete: (actuelle: () => boolean) => Promise<boo
     .finally(() => { if (enCours.get(cle) === demande) enCours.delete(cle); });
 }
 
-/** Range une valeur ; vrai si elle diffère de la précédente. */
+/** Stores a value; true when it differs from the previous one. */
 function ranger<T>(carte: Map<string, Entree<T>>, cle: string, valeur: T): boolean {
   const avant = carte.get(cle);
   carte.delete(cle);
@@ -76,7 +74,7 @@ function ranger<T>(carte: Map<string, Entree<T>>, cle: string, valeur: T): boole
   return !avant || JSON.stringify(avant.valeur) !== JSON.stringify(valeur);
 }
 
-/** Membres et niveaux d'un salon, dernière valeur connue. */
+/** Members and levels of a room, last known value. */
 export function detailsSalon(salon: string): DetailsSalon | undefined {
   const e = details.get(salon);
   if (perimee(e)) {
@@ -89,11 +87,12 @@ export function detailsSalon(salon: string): DetailsSalon | undefined {
   return e?.valeur;
 }
 
-/** À appeler après une action qui change les membres ou les niveaux. La
- *  valeur est relue mais gardée, pour comparaison : l'effacer faisait passer
- *  chaque relecture pour un changement, et le panneau des membres, qui
- *  relit toutes les 15 s, redessinait tous les messages à chaque fois
- *  (04/10). */
+/**
+ * To call after an action that changes the members or the levels. The value is
+ * read again but kept, for comparison: erasing it made each reading pass for a
+ * change, and the panel of the members, which reads every 15 s, redrew all the
+ * messages each time.
+ */
 export function oublierDetails(salon: string): void {
   const e = details.get(salon);
   if (e) e.date = 0;
@@ -112,21 +111,7 @@ export function versionsSalon(salon: string): SionMemberVersion[] {
   return e?.valeur ?? [];
 }
 
-export function adminsServeur(): string[] {
-  if (perimee(admins)) {
-    demander("admins", async (actuelle) => {
-      const { adminsServeur: lire } = await import("./matrixCore");
-      const valeur = await lire();
-      if (!actuelle()) return false;
-      const change = !admins || JSON.stringify(admins.valeur) !== JSON.stringify(valeur);
-      admins = { valeur, date: Date.now() };
-      return change;
-    });
-  }
-  return admins?.valeur ?? [];
-}
-
-/** Épinglés, tenus à jour par les fils publiés par le cœur. */
+/** Pinned messages, kept up to date by the threads the core publishes. */
 export function definirEpingles(salon: string, ids: string[]): boolean {
   const avant = epingles.get(salon);
   if (avant && avant.length === ids.length && avant.every((id, i) => id === ids[i])) return false;
@@ -138,17 +123,12 @@ export function epinglesSalon(salon: string): string[] {
   return epingles.get(salon) ?? [];
 }
 
-/** Liste des salons publiée par le cœur. */
+/** List of the rooms published by the core. */
 export function definirSalons(liste: Channel[]): void {
   salons = new Map(liste.map((c) => [c.id, c]));
 }
 
-/** Le salon est-il un MP (`isDMRoom`) ? */
-export function estMp(salon: string): boolean {
-  return salons.get(salon)?.isDM ?? false;
-}
-
-/** Salon d'administration (`findAdminRoom`), dernière valeur connue. */
+/** Administration room (`findAdminRoom`), last known value. */
 export function salonAdmin(): string | null {
   if (perimee(salonAdminConnu)) {
     demander("salon-admin", async (actuelle) => {
@@ -163,12 +143,12 @@ export function salonAdmin(): string | null {
   return salonAdminConnu?.valeur ?? null;
 }
 
-/** Salons rejoints connus (id → salon). */
+/** Known joined rooms (id → room). */
 export function salonsConnus(): Channel[] {
   return [...salons.values()];
 }
 
-/** Membres et niveaux d'un salon, FRAIS (attend la réponse du cœur). */
+/** Members and levels of a room, FRESH (waits for the answer of the core). */
 export async function detailsFrais(salon: string): Promise<DetailsSalon> {
   const session = generation;
   const { detailsSalon: lire } = await import("./matrixCore");

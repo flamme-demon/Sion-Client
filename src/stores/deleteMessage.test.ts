@@ -1,7 +1,6 @@
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 import type { ChatMessage } from "../types/matrix";
 import type { FilSalon } from "../services/matrixCore";
-import { definirMoteur } from "../services/moteur";
 
 const mocks = vi.hoisted(() => ({ redact: vi.fn(), onMessages: undefined as ((fil: FilSalon) => void) | undefined }));
 vi.mock("../services/matrixService", () => ({
@@ -14,7 +13,6 @@ vi.mock("../services/adminCommandService", () => ({ findAdminRoom: vi.fn() }));
 vi.mock("./useAppStore", () => ({ APP_SESSION_START_TS: Date.now(), useAppStore: { getState: () => ({}), subscribe: vi.fn() } }));
 vi.mock("./useSettingsStore", () => ({ useSettingsStore: { getState: () => ({}), subscribe: vi.fn() } }));
 vi.mock("./useEntreMembresStore", () => ({ useEntreMembresStore: { getState: () => ({ vider: vi.fn(), definirFrappe: vi.fn(), definirLectures: vi.fn() }) } }));
-vi.mock("../utils/messageCache", () => ({ setCachedRoom: vi.fn(), appendCachedEventIds: vi.fn(), clearCache: vi.fn() }));
 vi.mock("@tauri-apps/plugin-log", () => ({ info: vi.fn() }));
 vi.mock("../services/cacheRust", () => ({ surChangement: vi.fn(), definirSalons: vi.fn(), definirEpingles: () => false }));
 vi.mock("../services/matrixCore", () => ({
@@ -34,12 +32,10 @@ function deferred() {
   return { promise, resolve, reject };
 }
 beforeEach(() => {
-  definirMoteur("rust");
   mocks.redact.mockReset().mockResolvedValue(undefined);
   useMatrixStore.getState().reset();
   useMatrixStore.setState({ currentUserId: "@moi:hs", messages: { "!room": [photo], "!other": [photo] } });
 });
-afterEach(() => definirMoteur("js"));
 
 it("keeps an edited message deleted when an older native snapshot arrives", async () => {
   await demarrerMoteurRust(useMatrixStore.setState, useMatrixStore.getState);
@@ -49,17 +45,6 @@ it("keeps an edited message deleted when an older native snapshot arrives", asyn
   expect(useMatrixStore.getState().messages["!other"]).toEqual([photo]);
   await useMatrixStore.getState().deleteMessage("!room", "$photo");
   expect(mocks.redact).toHaveBeenCalledExactlyOnceWith("!room", "$photo");
-});
-it("shares one in-flight redaction between a local alias and its server ID", async () => {
-  const request = deferred(); mocks.redact.mockReturnValue(request.promise);
-  const first = useMatrixStore.getState().deleteMessage("!room", "~local");
-  const second = useMatrixStore.getState().deleteMessage("!room", "$photo");
-  expect(first).toBe(second);
-  await Promise.resolve();
-  expect(mocks.redact).toHaveBeenCalledExactlyOnceWith("!room", "$photo");
-  expect(useMatrixStore.getState().messages["!room"]).toEqual([photo]);
-  request.resolve(); await first;
-  expect(filtrerSuppressions("!room", [{ ...photo, id: "~local", eventId: undefined }])).toEqual([]);
 });
 it("reports a failed redaction, retains the message and allows a retry", async () => {
   vi.spyOn(console, "error").mockImplementation(() => {});

@@ -6,7 +6,7 @@ import org.gradle.api.tasks.OutputDirectory
 import org.gradle.api.tasks.TaskAction
 import java.util.zip.ZipFile
 
-/** Conserve les exceptions CRL du vérificateur TLS et autorise le serveur média local. */
+/** Keeps the CRL exceptions of the TLS verifier and allows the local media server. */
 abstract class NetworkSecurityConfigTask : DefaultTask() {
     @get:InputFiles
     abstract val verifierArchive: ConfigurableFileCollection

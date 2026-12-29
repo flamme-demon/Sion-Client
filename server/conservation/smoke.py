@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Teste un homeserver éphémère isolé, sans accès à un serveur réel.
+"""Tests an isolated, temporary homeserver, without access to a real one.
 
-Le nettoyage réel n'est activé que dans sa base temporaire. test_clock.c
-avance son horloge murale pour vérifier l'expiration et le délai de grâce.
+The real cleanup is only enabled in its temporary database. test_clock.c moves
+its wall clock forward to check the expiry and the grace period.
 """
 import argparse
 import json
@@ -95,7 +95,7 @@ log = "warn"
         except urllib.error.HTTPError as error:
             status, data = error.code, error.read()
         if status != expected:
-            # Ne jamais afficher une réponse d'authentification ni son jeton.
+            # Never print an authentication answer or its token.
             raise AssertionError(f"{method} {path.split('?')[0]} : HTTP {status}, attendu {expected}")
         return data if raw else json.loads(data or b"{}")
 
@@ -152,7 +152,7 @@ def scenario(server, cleanup):
     initial = server.conservation(admin, space)
     server.conservation(None, space, expected=401)
     assert initial["available"] and not initial["applying"]
-    assert initial["scope"]["editable"]  # Inclut le créateur des salons v12.
+    assert initial["scope"]["editable"]  # Includes the creator of v12 rooms.
     assert initial["scope"]["policy"] == {"mode": "unlimited"}
     assert next(r for r in initial["rooms"] if r["id"] == board)["protected"]
     assert not server.conservation(member, space)["scope"]["editable"]
@@ -166,7 +166,7 @@ def scenario(server, cleanup):
     saved = server.conservation(admin, space, "save", changes, preview["revision"])
     assert next(r for r in saved["rooms"] if r["id"] == chat)["effectiveDays"] == 90
     server.conservation(admin, space, "save", changes, preview["revision"], expected=409)
-    # Les salons v12 ont un identifiant opaque sans suffixe :serveur.
+    # v12 rooms have an opaque identifier without a :server suffix.
     inherit = [{"roomId": chat, "policy": {"mode": "inherit", "parent": space}}]
     preview = server.conservation(admin, space, "preview", inherit)
     inherited = server.conservation(admin, space, "save", inherit, preview["revision"])
@@ -213,7 +213,7 @@ def scenario(server, cleanup):
     assert "url" in server.event(admin, board, sound)["content"]
     assert server.event(admin, chat, pin)["content"]["body"] == "Message épinglé fictif"
     for url in (obsolete, reused, avatar, library):
-        server.media(admin, url)  # Aucun fichier supprimé avant les 48 heures.
+        server.media(admin, url)  # No file deleted before 48 hours.
     assert server.file_exists("expire.txt")
     server.start(applying=True, offset="+103d")
     for _ in range(100):
@@ -221,14 +221,14 @@ def scenario(server, cleanup):
             break
         time.sleep(.2)
     assert not server.file_exists("expire.txt")
-    # La route média amont transforme l'absence de métadonnées en M_UNKNOWN
-    # HTTP 400. Vérifier aussi l'effacement physique, pas seulement ce code.
+    # The upstream media route turns missing metadata into M_UNKNOWN, HTTP 400.
+    # The physical deletion is checked too, not only this code.
     server.media(admin, obsolete, expected=400)
     server.media(admin, reused); server.media(admin, avatar); server.media(admin, library)
     assert all(server.file_exists(name) for name in ("reuse.txt", "avatar.txt", "bibliotheque.txt"))
     print("Nettoyage éphémère : redactions Matrix, délai de grâce et suppression du seul média expiré sans référence vérifiés.", flush=True)
-    # L'état de chiffrement suffit à rendre les références opaques. Le média
-    # suivant devra survivre, même une fois son propre message expiré/redacté.
+    # The encryption state is enough to make references opaque. The next media
+    # must survive, even once its own message has expired and been redacted.
     encrypted = server.create(admin, "Salon chiffré fictif")
     server.state(admin, encrypted, "m.room.encryption", "", {"algorithm": "m.megolm.v1.aes-sha2"})
     uncertain = upload_url("incertain.txt")
@@ -256,7 +256,7 @@ if __name__ == "__main__":
         try:
             scenario(server, args.cleanup)
         except BaseException:
-            # Le journal ne contient que les données fictives de ce serveur.
+            # The log only holds the made-up data of this server.
             if (server.folder / "server.log").exists():
                 print((server.folder / "server.log").read_text()[-4000:])
             raise

@@ -1,3 +1,5 @@
+import i18n from "../i18n";
+import { enBase64 } from "./depot";
 import { invoke } from "@tauri-apps/api/core";
 import { useSettingsStore } from "../stores/useSettingsStore";
 import { DEFAULT_CAMERA_EFFECTS, type CameraEffects, type CameraEffectsStatus } from "../types/cameraEffects";
@@ -21,11 +23,9 @@ export async function restoreCameraEffects(): Promise<void> {
 }
 export function getCameraEffectsStatus(): Promise<CameraEffectsStatus> { return invoke("voice_native_camera_effects_status"); }
 export async function importCameraBackground(file: File): Promise<string> {
-  if (file.size > 40 * 1024 * 1024) throw new Error("Le fond doit peser moins de 40 Mo.");
+  if (file.size > 40 * 1024 * 1024) throw new Error(i18n.t("camera.backgroundTooLarge"));
   const extension = file.name.split(".").at(-1)?.toLowerCase() ?? "";
-  if (!["png", "jpg", "jpeg", "webp", "gif", "mp4", "webm", "mov"].includes(extension)) throw new Error("Choisis une image, un GIF ou une vidéo MP4/WebM.");
+  if (!["png", "jpg", "jpeg", "webp", "gif", "mp4", "webm", "mov"].includes(extension)) throw new Error(i18n.t("camera.backgroundFormat"));
   const headers: Record<string, string> = { "x-sion-camera-extension": extension };
-  const ffmpegPath = useSettingsStore.getState().ffmpegPath;
-  if (ffmpegPath && /^[\x20-\x7e]+$/.test(ffmpegPath)) headers["x-sion-ffmpeg-path"] = ffmpegPath;
-  return invoke("voice_native_camera_background_import", await file.arrayBuffer(), { headers });
+  return invoke("voice_native_camera_background_import", { base64: await enBase64(file) }, { headers });
 }

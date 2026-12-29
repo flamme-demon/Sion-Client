@@ -27,13 +27,12 @@ it("restaure les préférences sans activer la caméra", async () => {
   expect(mock.invoke.mock.calls.map(([command]) => command)).toEqual(["voice_native_camera_effects_available", "voice_native_camera_effects_set"]);
   expect(mock.invoke).toHaveBeenLastCalledWith("voice_native_camera_effects_set", { settings: { ...DEFAULT_CAMERA_EFFECTS, accessory: "glasses" } });
 });
-it("transporte le fond une fois en binaire et refuse les fichiers trop lourds", async () => {
-  const bytes = new Uint8Array([1, 2, 3]).buffer;
-  const file = { name: "fond.MP4", size: 3, arrayBuffer: vi.fn().mockResolvedValue(bytes) } as unknown as File;
+it("transporte le fond en base64 et refuse les fichiers trop lourds", async () => {
+  const file = new File([new Uint8Array([1, 2, 3])], "fond.MP4");
   mock.invoke.mockResolvedValue("/cache/fond.gif");
   expect(await importCameraBackground(file)).toBe("/cache/fond.gif");
-  expect(mock.invoke).toHaveBeenCalledWith("voice_native_camera_background_import", bytes, { headers: { "x-sion-camera-extension": "mp4" } });
-  const large = { name: "fond.png", size: 41 * 1024 * 1024, arrayBuffer: vi.fn() } as unknown as File;
-  await expect(importCameraBackground(large)).rejects.toThrow("40 Mo");
-  expect(large.arrayBuffer).not.toHaveBeenCalled();
+  expect(mock.invoke).toHaveBeenCalledWith("voice_native_camera_background_import", { base64: "AQID" }, { headers: { "x-sion-camera-extension": "mp4" } });
+  const large = { name: "fond.png", size: 41 * 1024 * 1024 } as unknown as File;
+  await expect(importCameraBackground(large)).rejects.toThrow("camera.backgroundTooLarge");
+  expect(mock.invoke).toHaveBeenCalledOnce();
 });

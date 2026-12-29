@@ -1,16 +1,16 @@
-//! Gestion (tranche T4) sur un VRAI compte — ignoré par défaut, jamais en CI.
+//! Management on a REAL account, ignored by default and never in CI.
 //!
-//! Seulement ce qui ne dérange personne : lecture des membres et niveaux,
-//! création d'un salon PRIVÉ de test (quitté aussitôt), renommage et sujet du
-//! salon de test, MP existant retrouvé sans rien créer, appareils (un second
-//! appareil du test est supprimé par le premier, mot de passe à l'appui),
-//! mandataire d'administration, salon d'administration, inscription (étapes
-//! seulement). Jamais : invitation, expulsion, bannissement (il faudrait une
-//! vraie personne), nom ou avatar du compte (visibles dans tous les salons),
-//! mot de passe, salon public (il serait ouvert à tout le serveur).
+//! Only what disturbs nobody: reading of members and power levels, creation of a
+//! PRIVATE test room (left at once), renaming and topic of the test room, existing
+//! direct room found without creating anything, devices (a second device of the
+//! test is deleted by the first one, with the password), administration proxy,
+//! administration room, registration (stages only). Never: invitation, kick, ban (a
+//! real person would be needed), name or avatar of the account (visible in every
+//! room), password, public room (it would be opened to the whole server).
 //!
 //! ```sh
-//! SION_TEST_SERVEUR=sionchat.fr SION_TEST_IDENTIFIANT=… SION_TEST_MOT_DE_PASSE=… \
+//! SION_TEST_SERVEUR=sionchat.fr SION_TEST_IDENTIFIANT=… \
+//!   SION_TEST_MOT_DE_PASSE=… \
 //!   cargo test -p sion-matrix --test gestion_reelle -- --ignored --nocapture
 //! ```
 #![recursion_limit = "256"]
@@ -63,7 +63,7 @@ async fn deroule(coeur: &CoeurMatrix, serveur: &str, identifiant: &str, mot_de_p
     let client = coeur.client().await.unwrap();
     let moi = client.user_id().unwrap().to_string();
     let salons = attendre("liste des salons", || Some(coeur.salons_actuels()).filter(|l| !l.is_empty())).await;
-    // Restes d'un passage interrompu : quittés et oubliés.
+    // Leftovers of an interrupted run: left and forgotten.
     for reste in salons.iter().filter(|s| s.name == NOM_CREATION) {
         let _ = coeur.quitter(&reste.id).await;
         if let Some(s) = client.get_room(&RoomId::parse(&reste.id).unwrap()) {
@@ -72,14 +72,14 @@ async fn deroule(coeur: &CoeurMatrix, serveur: &str, identifiant: &str, mot_de_p
         println!("0. reste d'un passage précédent quitté : {}", reste.id);
     }
 
-    // 1. Membres et niveaux du salon de test : j'en suis le créateur.
-    let banc = salons.iter().find(|s| s.name == NOM_BANC).expect("salon de test (lancer aller-retour.sh une fois)");
+    // 1. Members and power levels of the test room: this account created it.
+    let banc = salons.iter().find(|s| s.name == NOM_BANC).expect("salon de test à créer une fois à la main");
     let d = coeur.details_salon(&banc.id).await.expect("détails");
     assert!(d.membres.iter().any(|m| m.user_id == moi), "je suis membre du salon de test");
     assert!(d.moi >= 100 && d.peut_ecrire, "créateur : niveau {} ", d.moi);
     println!("1. salon de test : {} membre(s), mon niveau {}", d.membres.len(), if d.moi == i64::MAX { "∞".into() } else { d.moi.to_string() });
 
-    // 2. Renommage et sujet, puis retour à l'état d'origine.
+    // 2. Renaming and topic, then back to the original state.
     let sujet = format!("sujet de test {}", std::process::id());
     coeur.changer_sujet(&banc.id, &sujet).await.expect("sujet");
     coeur.renommer_salon(&banc.id, &format!("{NOM_BANC} (renommé)")).await.expect("renommage");
@@ -91,14 +91,14 @@ async fn deroule(coeur: &CoeurMatrix, serveur: &str, identifiant: &str, mot_de_p
     coeur.changer_sujet(&banc.id, "").await.expect("sujet vidé");
     println!("2. renommage et sujet aller-retour");
 
-    // 3. Salon privé vocal : état initial identique au JS, puis quitté.
+    // 3. Private voice room: expected initial state, then left.
     let nouveau = coeur.creer_salon(NOM_CREATION, true, false, false).await.expect("création");
     let salon = client.get_room(&RoomId::parse(&nouveau).unwrap()).expect("salon créé connu");
     let etat = |t: &str| {
         let salon = salon.clone();
         let t = t.to_owned();
         async move {
-            // L'état d'un salon tout juste créé arrive par la synchro suivante.
+            // The state of a room just created arrives with the next sync.
             let mut brut = None;
             for _ in 0..120 {
                 brut = salon.get_state_event(StateEventType::from(t.as_str()), "").await.unwrap();
@@ -122,10 +122,10 @@ async fn deroule(coeur: &CoeurMatrix, serveur: &str, identifiant: &str, mot_de_p
     let niveaux = etat("m.room.power_levels").await;
     assert_eq!(niveaux["events"]["org.matrix.msc3401.call.member"], 0);
     assert_eq!(niveaux["events"]["com.sion.client_version"], 0);
-    // Salon privé : pas d'ouverture à tout le serveur ; règle inchangée.
+    // Private room: not opened to the whole server; rule unchanged.
     coeur.changer_regle_acces(&nouveau, false).await.expect("règle d'accès");
-    // Mon propre niveau : infini en salon v12 (créateur) — matrix-sdk refuse
-    // à raison de l'inscrire dans la table (`CreatorInUsersMap`).
+    // Own level: infinite in a v12 room (creator), and matrix-sdk rightly
+    // refuses to write it in the table (`CreatorInUsersMap`).
     let details = coeur.details_salon(&nouveau).await.expect("détails du salon créé");
     if details.moi != i64::MAX {
         coeur.changer_niveau(&nouveau, &moi, 100).await.expect("niveau");
@@ -138,7 +138,7 @@ async fn deroule(coeur: &CoeurMatrix, serveur: &str, identifiant: &str, mot_de_p
     }
     println!("3. salon privé vocal créé conforme, quitté");
 
-    // 4. MP existant retrouvé, sans rien créer.
+    // 4. Existing direct room found, without creating anything.
     let mp = salons.iter().find(|s| s.is_dm && s.dm_user_id.is_some());
     if let Some(mp) = mp {
         let pair = mp.dm_user_id.clone().unwrap();
@@ -155,7 +155,7 @@ async fn deroule(coeur: &CoeurMatrix, serveur: &str, identifiant: &str, mot_de_p
     assert!(!coeur.est_suspendu().await.expect("suspension"));
     println!("5. profil lu ({}), compte non suspendu", nom.unwrap());
 
-    // 6. Appareils : un second appareil du test, supprimé par le premier.
+    // 6. Devices: a second device of the test, deleted by the first one.
     let dossier = tempfile::tempdir().unwrap();
     let second = CoeurMatrix::nouveau(dossier.path().to_path_buf(), "Sion — gestion (second)", Arc::new(CoffreMemoire::default()));
     second.connecter(serveur, identifiant, mot_de_passe).await.expect("second appareil");
@@ -182,7 +182,7 @@ async fn deroule(coeur: &CoeurMatrix, serveur: &str, identifiant: &str, mot_de_p
         assert!(e.to_string().contains("Admin room not found"));
     }
 
-    // 8. Inscription : étapes seulement.
-    let etapes = CoeurMatrix::etapes_inscription(serveur).await;
-    println!("8. inscription : fermée={} étapes={}", etapes.disabled, etapes.flows);
+    // 8. Registration: stages only.
+    let entrees = CoeurMatrix::sonder_entrees(serveur).await;
+    println!("8. inscription : portes={:?} refus={:?}", entrees.portes, entrees.refus);
 }

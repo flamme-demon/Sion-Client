@@ -27,7 +27,7 @@ export function CarteProfil({ compact = false }: { compact?: boolean }) {
   const credentials = useAuthStore((s) => s.credentials);
   const e2eeUnhealthy = useAppStore((s) => s.e2eeUnhealthy);
   const latence = useLatence(!!connectedVoice);
-  // Qualité de NOTRE connexion, telle que la juge le serveur vocal.
+  // Quality of the user's OWN connection, as the voice server sees it.
   const qualiteLocale = useLiveKitStore(
     (s) => s.participants.find((p) => estCetAppareil(p.identity, credentials?.userId, credentials?.deviceId))?.connectionQuality,
   );

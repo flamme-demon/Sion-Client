@@ -21,10 +21,8 @@ vi.mock("../services/nativeVoiceSession", () => ({
   disconnectNativeSession: services.disconnect,
   waitForNativeSessionCleanup: services.wait,
 }));
-vi.mock("../services/moteur", () => ({ moteurRust: () => true }));
 vi.mock("../services/matrixService", () => ({
   joinRoom: services.joinRoom,
-  getMatrixClient: () => null,
   getLocalVoiceState: () => ({ muted: false, deafened: false }),
   sendCallMemberEvent: vi.fn(), removeCallMemberEvent: vi.fn(), republishCallMember: vi.fn(),
 }));
@@ -35,7 +33,6 @@ vi.mock("../services/androidVoiceService", () => ({
   autoriserMicro: async () => true, startVoiceService: vi.fn(), stopVoiceService: vi.fn(),
 }));
 vi.mock("../services/cursorService", () => ({ setNativeCursorDisplayName: vi.fn() }));
-vi.mock("../services/cursorOverlayService", () => ({ closeCursorOverlay: async () => {} }));
 vi.mock("../services/voiceChannelSounds", () => ({
   onParticipantJoined: vi.fn(), onParticipantLeft: vi.fn(), noteConnectionLost: vi.fn(),
   resetVoiceCues: vi.fn(), primeActionCues: vi.fn(), playPokeCue: vi.fn(),

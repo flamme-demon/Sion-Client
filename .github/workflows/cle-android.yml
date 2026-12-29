@@ -1,9 +1,9 @@
 name: Vérifier la clé Android
 
-# Lancé à la main (onglet Actions, ou `gh workflow run cle-android.yml`) :
-# contrôle les secrets de signature ANDROID_* sans rien construire ni publier
-# — mot de passe, alias, déverrouillage de la clé, et certificat identique à
-# celui des APK publiés. Une minute environ.
+# Started by hand (Actions tab, or `gh workflow run cle-android.yml`): checks
+# the ANDROID_* signing secrets without building or publishing anything:
+# password, alias, unlocking of the key, and same certificate as the published
+# APKs. About a minute.
 
 on:
   workflow_dispatch:

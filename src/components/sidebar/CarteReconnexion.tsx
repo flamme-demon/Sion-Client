@@ -5,9 +5,9 @@ import { useMatrixStore } from "../../stores/useMatrixStore";
 import { arreterReconnexion } from "../../services/reconnexionVocale";
 
 /**
- * Session vocale perdue, en cours de reprise (`reconnexionVocale.ts`) : le
- * salon visé, l'essai en cours, et de quoi abandonner. À la place du bloc
- * vocal (PC) ou de la barre vocale (téléphone, `mobile`).
+ * Voice session lost, being resumed (`reconnexionVocale.ts`): the target room,
+ * the current attempt, and a way to give up. In place of the voice block (wide
+ * layout) or of the voice bar (phone, `mobile`).
  */
 export function CarteReconnexion({ compact = false, mobile = false }: { compact?: boolean; mobile?: boolean }) {
   const { t } = useTranslation();

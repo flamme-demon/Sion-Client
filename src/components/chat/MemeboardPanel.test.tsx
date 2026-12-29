@@ -5,15 +5,13 @@ import { useSettingsStore } from "../../stores/useSettingsStore";
 import { useMatrixStore } from "../../stores/useMatrixStore";
 import { MemeboardPanel } from "./MemeboardPanel";
 
-const services = vi.hoisted(() => ({ declencherMeme: vi.fn(), modifierMeme: vi.fn(), envoyerMeme: vi.fn(), supprimerMeme: vi.fn(), rust: false }));
-vi.mock("../../i18n", () => ({ default: { t: (key: string) => key, changeLanguage: vi.fn() } }));
+const services = vi.hoisted(() => ({ declencherMeme: vi.fn(), modifierMeme: vi.fn(), supprimerMeme: vi.fn() }));
 vi.mock("react-i18next", () => ({ useTranslation: () => ({
-  t: (key: string, options?: { defaultValue?: string; label?: string }) => options?.defaultValue ?? (options?.label ? `${key} ${options.label}` : key),
+  t: (key: string, options?: { label?: string }) => options?.label ? `${key} ${options.label}` : key,
 }) }));
-vi.mock("../../services/moteur", () => ({ moteurRust: () => services.rust }));
 vi.mock("../../services/matrixService", () => ({
-  findSoundboardRoom: async () => "!memes", getMatrixClient: () => null,
-  canSendMessage: () => true, getMemberPowerLevel: () => 0, mxcToHttp: () => null,
+  findSoundboardRoom: async () => "!memes",
+  canSendMessage: () => true, getMemberPowerLevel: () => 0,
 }));
 vi.mock("../../services/memeboardService", () => {
   const base = { mxcUrl: "mxc://hs/meme", apercuMxc: null, emoji: null, gain: 1,
@@ -26,15 +24,10 @@ vi.mock("../../services/memeboardService", () => {
       { ...base, eventId: "$zulu", label: "Zulu", category: "Réactions" },
       { ...base, eventId: "$alpha", label: "Alpha", category: "Films/Comédie" },
     ],
-    modifierMeme: services.modifierMeme, envoyerMeme: services.envoyerMeme,
+    modifierMeme: services.modifierMeme,
     supprimerMeme: services.supprimerMeme,
-    deposerSource: async () => "/tmp/meme.mp4", analyserMeme: async () => ({ duree_ms: 1000 }),
-    preparerMeme: async () => ({ video: "/tmp/prepare.mp4", mime: "video/mp4", taille: 10,
-      largeur: 160, hauteur: 160, duree_ms: 1000, apercu: null, apercu_mime: null }),
-    MEME_DUREE_MAX_MS: 10_000,
   };
 });
-vi.mock("./MemeTrimmer", () => ({ MemeTrimmer: () => null }));
 vi.mock("./EmojiGridPanel", () => ({ EmojiGridPanel: () => null }));
 const vue = montage();
 const noms = () => Array.from(vue.container.querySelectorAll(".meme-tuile .sion-carte-board-nom")).map((c) => c.textContent);
@@ -43,9 +36,7 @@ beforeEach(() => {
   useSettingsStore.setState({ memeboardView: "all", memeboardCategory: null, memeboardPlayCounts: {}, memeboardEnabled: true, memeboardVolume: 0.5 });
   services.declencherMeme.mockReset().mockResolvedValue(true);
   services.modifierMeme.mockReset().mockResolvedValue(undefined);
-  services.envoyerMeme.mockReset().mockResolvedValue("$nouveau");
   services.supprimerMeme.mockReset().mockResolvedValue(undefined);
-  services.rust = false;
 });
 afterEach(() => vi.restoreAllMocks());
 
@@ -121,7 +112,7 @@ it("un TOP neuf explique comment le remplir et Tous reste accessible", async () 
   useSettingsStore.setState({ memeboardView: "top" });
   await vue.render(<MemeboardPanel />);
   expect(noms()).toEqual([]);
-  expect(vue.container.textContent).toContain("Ton TOP se remplira");
+  expect(vue.container.textContent).toContain("memeboard.noTop");
   await vue.click('[data-filter="all"]');
   expect(noms()).toHaveLength(4);
 });
@@ -174,7 +165,6 @@ it("le filtre compact conserve TOP, Tous et les chemins complets de catégorie",
 
 it("une catégorie seule se modifie sans changer le nom, l'emoji ou l'identifiant du mème", async () => {
   await vue.render(<MemeboardPanel />);
-  services.rust = true;
   await act(async () => useSettingsStore.setState({ memeboardVolume: 0.6 }));
   await vue.click('[title="Bravo"] [data-action="modifier"]');
   expect(services.declencherMeme).not.toHaveBeenCalled();
@@ -184,7 +174,7 @@ it("une catégorie seule se modifie sans changer le nom, l'emoji ou l'identifian
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(categorie, " Réactions / Rires ");
     categorie.dispatchEvent(new Event("input", { bubbles: true }));
   });
-  await act(async () => Array.from(document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')).find((b) => b.textContent === "memeboard.save")!.click());
+  await act(async () => Array.from(document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')).find((b) => b.textContent === "common.save")!.click());
   expect(services.modifierMeme).toHaveBeenCalledWith("$bravo", "Bravo", null, "Réactions/Rires");
 });
 it("la suppression d'un mème demande la même confirmation intégrée et n'envoie rien après Annuler", async () => {
@@ -204,50 +194,8 @@ it("la suppression d'un mème demande la même confirmation intégrée et n'envo
   expect(native).not.toHaveBeenCalled();
 });
 
-it("l'import propose la catégorie consultée et envoie le chemin choisi", async () => {
+it("n'offre pas d'import : les mèmes s'ajoutent depuis le client bureau", async () => {
   await vue.render(<MemeboardPanel />);
-  await vue.click('[data-filter="Films"]');
-  await vue.click('[aria-label="memeboard.add"]');
-  const fichier = document.querySelector<HTMLInputElement>('[role="dialog"] input[type="file"]')!;
-  await act(async () => {
-    Object.defineProperty(fichier, "files", { value: [new File(["meme"], "Extrait.mp4", { type: "video/mp4" })] });
-    fichier.dispatchEvent(new Event("change", { bubbles: true }));
-  });
-  const categorie = document.querySelector<HTMLInputElement>('[role="dialog"] input[list]')!;
-  expect(categorie.value).toBe("Films");
-  expect(document.querySelector('[role="dialog"] datalist option[value="Films/Comédie"]')).not.toBeNull();
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(categorie, "Films / Kaamelott");
-    categorie.dispatchEvent(new Event("input", { bubbles: true }));
-  });
-  await act(async () => Array.from(document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')).find((b) => b.textContent === "memeboard.send")!.click());
-  expect(services.envoyerMeme).toHaveBeenCalledWith(expect.objectContaining({ video: "/tmp/prepare.mp4" }), "Extrait", null, "Films/Kaamelott");
-});
-
-it("garde les actions d'import des mèmes au-dessus des modules et hors du formulaire défilant", async () => {
-  const molettePanneau = vi.fn();
-  const touchePanneau = vi.fn();
-  vue.container.style.cssText = "contain: strict; overflow: hidden; width: 300px; height: 300px";
-  await vue.render(<div onWheel={molettePanneau} onKeyDown={touchePanneau}><MemeboardPanel /></div>);
-  await vue.click('[aria-label="memeboard.add"]');
-  const carte = document.querySelector<HTMLElement>('[role="dialog"]')!;
-  expect(carte.parentElement!.parentElement).toBe(document.body);
-  expect(vue.container.contains(carte)).toBe(false);
-  const corps = carte.querySelector<HTMLElement>(".sion-board-import-corps")!;
-  const actions = carte.querySelector<HTMLElement>(".sion-board-import-actions")!;
-  expect(corps.style.overflowY).toBe("auto");
-  expect(corps.style.minHeight).toBe("0px");
-  expect(actions.parentElement).toBe(carte);
-  expect(actions.style.flexShrink).toBe("0");
-  expect(corps.contains(actions)).toBe(false);
-  expect(actions.textContent).toContain("memeboard.send");
-  const molette = new WheelEvent("wheel", { deltaY: 300, bubbles: true, cancelable: true });
-  await act(async () => {
-    corps.dispatchEvent(molette);
-    corps.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-  });
-  expect(molette.defaultPrevented).toBe(false);
-  expect(molettePanneau).not.toHaveBeenCalled();
-  expect(touchePanneau).not.toHaveBeenCalled();
-  expect(document.body.contains(carte)).toBe(true);
+  expect(vue.container.querySelector('[aria-label="memeboard.add"]')).toBeNull();
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
 });

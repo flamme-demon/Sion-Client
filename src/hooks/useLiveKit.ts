@@ -9,22 +9,26 @@ import { getVoiceNativeStatus } from "../services/voiceNativeService";
 import type { VoiceNativeData, VoiceNativeE2eeState } from "../services/voiceNativeService";
 import { estCetAppareil } from "../utils/identiteVocale";
 
-/** Session vocale LiveKit native (moteur Rust). La webview ne crée plus de
- *  `Room` : elle suit les événements `voice-native-*` et publie ses paquets
- *  data-channel via `voice_native_publish_data`. */
+/**
+ * Native LiveKit voice session (Rust engine). The webview creates no `Room`: it
+ * follows the `voice-native-*` events and publishes its data channel packets
+ * through `voice_native_publish_data`.
+ */
 export function useLiveKit() {
-  // Les commandes de session sont aussi utilisées par App. Ne pas y abonner
-  // toute la fenêtre aux niveaux audio reçus plusieurs fois par seconde :
-  // les composants qui affichent les participants sélectionnent leur état.
+  // The session commands are also used by App. Do not subscribe the whole
+  // window there to the audio levels received several times per second: the
+  // components that show the participants select their own state.
   const setParticipants = useLiveKitStore((s) => s.setParticipants);
   const storeDisconnect = useLiveKitStore((s) => s.disconnect);
   const throttleRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingUpdate = useRef<ParticipantInfo[] | null>(null);
   const nativeAfkHeartbeat = useRef<ReturnType<typeof setInterval> | null>(null);
-  /** Identités déjà vues (pour re-broadcast AFK aux nouveaux arrivants). */
+  /** Identities already seen (to send AFK again to the newcomers). */
   const knownNativeIdentities = useRef<Set<string> | null>(null);
-  /** Dernière qualité connue par identité — un départ précédé de `lost`
-   *  déclenche le cue « timeout » plutôt que « leave ». */
+  /**
+   * Last known quality per identity: a departure preceded by `lost` plays the
+   * "timeout" cue rather than "leave".
+   */
   const lastQualities = useRef<Map<string, ParticipantInfo["connectionQuality"]>>(new Map());
   const firstSnapshot = useRef(true);
 
@@ -53,13 +57,12 @@ export function useLiveKit() {
     firstSnapshot.current = true;
     resetVoiceCues();
     setNativeCursorDisplayName(null);
-    await import("../services/cursorOverlayService")
-      .then(({ closeCursorOverlay }) => closeCursorOverlay())
-      .catch(() => {});
   }, []);
 
-  /** Le moteur vit en Rust : le store reçoit la même forme `ParticipantInfo`
-   *  via `voice-native-participants`. */
+  /**
+   * The engine lives in Rust: the store receives `ParticipantInfo` through
+   * `voice-native-participants`.
+   */
   const connectNative = useCallback(async (url: string, token: string, room: string, displayName: string, encrypted = false, onDisconnected: (reprendre: boolean) => Promise<void> = async () => {}) => {
     console.info(`[Sion][voix-native] join natif ${room} (moteur Rust)`);
     const native = await import("../services/voiceNativeService");
@@ -70,13 +73,14 @@ export function useLiveKit() {
     const { useAuthStore } = await import("../stores/useAuthStore");
     const localUserId = useAuthStore.getState().credentials?.userId;
     const localDeviceId = useAuthStore.getState().credentials?.deviceId;
-    // Cet appareil seulement : mon téléphone qui rejoint est un participant
-    // comme un autre (cues, qualité, AFK).
+    // This device only: the user's phone joining is a participant like any
+    // other (cues, quality, AFK).
     const isLocalIdentity = (id: string) => estCetAppareil(id, localUserId, localDeviceId);
     const onParticipants = (updatedParticipants: ParticipantInfo[], isCurrent: () => boolean) => {
-      // Cues TeamSpeak join/leave/timeout : le moteur Rust ne les émet pas,
-      // on les dérive des différences de listes. La première liste (pairs
-      // déjà présents) ne déclenche rien, et notre propre identité est ignorée.
+      // TeamSpeak-like join/leave/timeout cues: the Rust engine does not emit
+      // them, they come from the differences between lists. The first list
+      // (peers already there) triggers nothing, and the user's own identity is
+      // ignored.
       if (!firstSnapshot.current) {
         for (const p of updatedParticipants) {
           if (!isLocalIdentity(p.identity) && !lastQualities.current.has(p.identity)) onParticipantJoined(p.identity);
@@ -95,8 +99,8 @@ export function useLiveKit() {
       }
       lastQualities.current = new Map(updatedParticipants.map((p) => [p.identity, p.connectionQuality]));
       firstSnapshot.current = false;
-      // Rebroadcast AFK aux nouveaux arrivants : un pair qui rejoint pendant
-      // notre sourdine doit l'apprendre.
+      // AFK sent again to the newcomers: a peer who joins while the user is
+      // deafened must learn it.
       const known = knownNativeIdentities.current;
       if (known) {
         const fresh = updatedParticipants.some((p) => !known.has(p.identity));
@@ -112,17 +116,16 @@ export function useLiveKit() {
             }).catch(() => {});
           }).catch(() => {});
         }
-        // Pairs armés pour la transcription : purge des partants + rediffusion
-        // de notre intention aux nouveaux arrivants.
-        import("../services/transcriptionService").then(({ syncArmedTranscribers, rebroadcastTranscribeArm }) => {
+        // Peers armed for the transcription: purge of those who left.
+        import("../services/transcriptionService").then(({ syncArmedTranscribers }) => {
           if (!isCurrent()) return;
           syncArmedTranscribers(updatedParticipants.map((p) => p.identity));
-          if (fresh) rebroadcastTranscribeArm();
         }).catch(() => {});
       }
-      // État voix Matrix (`sion_muted` / `sion_deafened` des call.member) :
-      // persistant et sans course, il comble les broadcasts LiveKit manqués
-      // (cf. `overlayMatrixVoiceState`). Repli brut si le store est injoignable.
+      // Matrix voice state (`sion_muted` / `sion_deafened` of the call.member
+      // events): persistent and free of races, it makes up for the missed
+      // LiveKit broadcasts (see `overlayMatrixVoiceState`). Raw fallback when
+      // the store cannot be reached.
       import("../stores/useMatrixStore").then(({ useMatrixStore }) => {
         if (!isCurrent()) return;
         const voiceUsers =
@@ -156,38 +159,15 @@ export function useLiveKit() {
         if (ev.topic !== TRANSCRIBE_ARM_TOPIC || !sender) return;
         handleArmData(sender, native.b64ToBytes(ev.payload_b64));
       }).catch(() => {});
-      // Capacités média des autres clients (choix du codec de partage) —
-      // matériel d'abord. Le store ignore les sujets autres que le sien.
-      import("../stores/useMediaCapsStore").then(({ useMediaCapsStore }) => {
-        if (!isCurrent()) return;
-        useMediaCapsStore.getState().ingest(ev.topic, ev.payload_b64, sender);
-      }).catch(() => {});
-      // Rust route directement ces mêmes paquets vers l'overlay du sharer.
-      // Ce relais JS ne conserve que l'affichage local des autres viewers via
-      // `handleNativeCursorData` ci-dessus.
+      // Rust sends these same packets directly to the overlay of the sharer.
+      // This JS relay only keeps the local display of the other viewers,
+      // through `handleNativeCursorData` above.
     };
-    // Relais état E2EE natif → console (diagnostic salon chiffré : Ok /
-    // MissingKey / DecryptionFailed par participant — cf. `E2eeStateChanged`).
+    // Relay of the native E2EE state to the console (diagnostics of an
+    // encrypted room: Ok / MissingKey / DecryptionFailed per participant, see
+    // `E2eeStateChanged`).
     const onE2ee = (ev: VoiceNativeE2eeState) => {
       console.info(`[Sion][voix-native][E2EE] état ${ev.identity} : ${ev.state}`);
-    };
-    const onLocalScreenShareFailed = async (reason: string) => {
-      console.warn(`[Sion][voix-native] partage d'écran interrompu : ${reason}`);
-      const [{ useAppStore }, overlay, service] = await Promise.all([
-        import("../stores/useAppStore"),
-        import("../services/cursorOverlayService"),
-        import("../services/voiceNativeService"),
-      ]);
-      useAppStore.setState({
-        isScreenSharing: false,
-        screenShareAudioWarning: false,
-        fileError: `Partage d'écran interrompu : ${reason}`,
-      });
-      setTimeout(() => useAppStore.setState({ fileError: null }), 5000);
-      await Promise.allSettled([
-        overlay.closeCursorOverlay(),
-        service.setVoiceNativeScreensharing(false),
-      ]);
     };
     const settings = useSettingsStore.getState();
     await connectNativeSession({
@@ -196,16 +176,15 @@ export function useLiveKit() {
       processing: { echoCancellation: settings.echoCancellation, autoGainControl: settings.autoGainControl,
         noiseSuppression: settings.aiNoiseSuppression, mix: settings.aiNoiseSuppressionMix },
       audioQuality: settings.audioQuality,
-      onParticipants, onData, onE2ee, onLocalScreenShareFailed,
+      onParticipants, onData, onE2ee,
       onClosed: async () => { closed = true; await clearNativeResources(); }, onDisconnected,
     });
     if (closed) return;
-    // Page rechargée en plein appel (03/10 : processus web tué à 8,5 Go
-    // après une nuit) : le moteur est resté dans l'appel, avec SON micro
-    // coupé et SA sourdine, et la page repart de zéro. Elle affichait « ni
-    // sourdine ni micro coupé » sur un moteur en sourdine : plus de son, plus
-    // de micro, et les boutons agissaient à l'envers. On reprend l'état du
-    // moteur, AVANT tout réglage du micro à l'entrée (`joinMuted`).
+    // Page reloaded in the middle of a call: the engine stayed in the call,
+    // with ITS microphone off and ITS deafened state, and the page starts from
+    // scratch. It would show "neither deafened nor muted" over a deafened
+    // engine, and the buttons would act the wrong way round. Take the state of
+    // the engine BEFORE any microphone setting at the entry (`joinMuted`).
     const enCours = await getVoiceNativeStatus().catch(() => null);
     if (closed) return;
     if (enCours) {
@@ -221,29 +200,12 @@ export function useLiveKit() {
         publishLocalVoiceState({ muted: enCours.muted, deafened: enCours.deafened });
       }
     }
-    // Décodage des cues dès l'entrée en vocal : sans ça le tout premier unmute
-    // attendait environ deux secondes le chargement du fichier (mesuré le
-    // 16/09), alors que l'opération moteur ne prenait que 91 ms.
+    // The cues are decoded as soon as a voice room is entered: otherwise the
+    // very first unmute waited about two seconds for the file, while the engine
+    // only needed 91 ms.
     void primeActionCues();
-    // L'overlay curseurs ne s'OUVRE qu'à la transition « je commence à
-    // partager ». Après un rechargement de webview en plein partage, le store
-    // front repart à zéro alors que le moteur publie toujours : cette
-    // transition n'a jamais lieu, et plus aucun curseur de viewer n'apparaît
-    // sur notre écran jusqu'au relancement manuel du partage (constaté le
-    // 16/09). On interroge donc la vérité terrain du moteur.
-    void getVoiceNativeStatus()
-      .then(async (status) => {
-        if (closed || !status?.screenshare_published) return;
-        const { useAppStore } = await import("../stores/useAppStore");
-        if (closed) return;
-        useAppStore.setState({ isScreenSharing: true });
-        const { openCursorOverlay } = await import("../services/cursorOverlayService");
-        if (closed) return;
-        await openCursorOverlay();
-      })
-      .catch(() => {});
-    // Heartbeat AFK natif : tout état manqué ou rassis chez les pairs se
-    // répare sous 30 s.
+    // Native AFK heartbeat: any state missed or stale at the peers is repaired
+    // within 30 s.
     if (closed) return;
     if (nativeAfkHeartbeat.current) clearInterval(nativeAfkHeartbeat.current);
     nativeAfkHeartbeat.current = setInterval(() => {

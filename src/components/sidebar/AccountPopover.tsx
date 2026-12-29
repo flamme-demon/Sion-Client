@@ -1,26 +1,21 @@
 import { useTranslation } from "react-i18next";
-import { useRef, useState, useEffect, type ReactNode } from "react";
+import { useRef, useState, useEffect } from "react";
 import { useAuthStore } from "../../stores/useAuthStore";
 import { useAppStore } from "../../stores/useAppStore";
 import { useMatrixStore } from "../../stores/useMatrixStore";
 import * as matrixService from "../../services/matrixService";
-import { UserAvatar } from "./UserAvatar";
-import { ArrowLeftIcon, PhoneIcon } from "../icons";
+import { CarteMonProfil } from "./CarteMonProfil";
+import { LigneCompte } from "./LigneCompte";
+import { ArrowLeftIcon } from "../icons";
 import { useIsMobile } from "../../hooks/useIsMobile";
 import { SIDEBAR_RAIL_WIDTH } from "../../stores/useLayoutStore";
-import { ImageCropper } from "../chat/ImageCropper";
-import { Banniere, Ignores, SuppressionCompte } from "./SectionsCompteRust";
-import { moteurRust } from "../../services/moteur";
-import { SUR_ANDROID } from "../../utils/plateforme";
-import { ConnexionTelephoneModal } from "../qr/ConnexionTelephoneModal";
+import { Deconnexion, Ignores, SuppressionCompte } from "./SectionsCompteRust";
+import { ConnecterOrdinateur } from "../qr/ConnecterOrdinateur";
+import { Icone, ReglesMotDePasse } from "../entree/pieces";
+import { usePageCompte } from "../../hooks/usePageCompte";
+import { codeErreur, motDePasseAccepte, phraseErreur, POLITIQUE_SION } from "../../services/entree";
+import { politiqueMotDePasse } from "../../services/matrixCore";
 import "./AccountPopover.css";
-
-function SectionCompte({ title, children }: { title: string; children: ReactNode }) {
-  return <section className="sion-account-section" aria-label={title}>
-    <h2>{title}</h2>
-    {children}
-  </section>;
-}
 
 export function AccountPopover({ compact = false }: { compact?: boolean }) {
   const { t } = useTranslation();
@@ -37,9 +32,6 @@ export function AccountPopover({ compact = false }: { compact?: boolean }) {
   const [newPassword, setNewPassword] = useState("");
   const [savingPassword, setSavingPassword] = useState(false);
   const [passwordMsg, setPasswordMsg] = useState<{ type: "success" | "error"; text: string } | null>(null);
-  const [uploadingAvatar, setUploadingAvatar] = useState(false);
-  /** Image brute en attente de recadrage avant upload. */
-  const [cropSource, setCropSource] = useState<File | null>(null);
   const [regenerating, setRegenerating] = useState(false);
   const [regenerateError, setRegenerateError] = useState<string | null>(null);
   const [confirmRegenerate, setConfirmRegenerate] = useState(false);
@@ -50,13 +42,14 @@ export function AccountPopover({ compact = false }: { compact?: boolean }) {
   const [deletePasswordFor, setDeletePasswordFor] = useState<string | null>(null);
   const [deletePassword, setDeletePassword] = useState("");
   const [sessionMsg, setSessionMsg] = useState<{ type: "success" | "error"; text: string } | null>(null);
-  const [connexionTelephone, setConnexionTelephone] = useState(false);
+  const [connexionOrdinateur, setConnexionOrdinateur] = useState(false);
+  const [politique, setPolitique] = useState(POLITIQUE_SION);
+  const ouvrirPage = usePageCompte();
   const needsVerification = useMatrixStore((s) => s.needsVerification);
-  const fileInputRef = useRef<HTMLInputElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
 
   const isMobile = useIsMobile();
-  const nameChanged = displayName !== (credentials?.displayName || "");
+  const nameChanged = !!displayName.trim() && displayName.trim() !== (credentials?.displayName || "");
 
   // Reset state when opening
   useEffect(() => {
@@ -69,24 +62,21 @@ export function AccountPopover({ compact = false }: { compact?: boolean }) {
       setNewPassword("");
       setShowSessions(false);
       setSessionMsg(null);
-      // Le panneau se contente d'un retour `null` quand il est fermé : son état
-      // survit. Sans cette remise à zéro, un recadrage abandonné rouvrait sa
-      // boîte à la visite suivante, sur une image qu'on ne demandait plus.
-      setCropSource(null);
     }
   }, [showAccountPanel, credentials?.displayName]);
 
-  // Moteur Rust : pas de client JS, l'appareil est celui de la session. Sans
-  // cela, l'appareil courant n'était pas reconnu — ni marqué, ni protégé :
-  // on pouvait le supprimer soi-même (2.0 beta 2).
-  const currentDeviceId = credentials?.deviceId || matrixService.getMatrixClient()?.getDeviceId();
+  // The device is that of the session: otherwise the current one would not be
+  // recognised, neither marked nor protected, and one could delete it.
+  const currentDeviceId = credentials?.deviceId;
 
   const loadSessions = async () => {
     setLoadingSessions(true);
     setSessionMsg(null);
     try {
       const result = await matrixService.getDevices();
-      setSessions(result.devices || []);
+      // This device first; the sort keeps the order of the server for the
+      // others.
+      setSessions([...(result.devices || [])].sort((a, b) => Number(b.device_id === currentDeviceId) - Number(a.device_id === currentDeviceId)));
     } catch {
       setSessionMsg({ type: "error", text: t("settings.errorDeleteSession") });
     } finally {
@@ -116,11 +106,10 @@ export function AccountPopover({ compact = false }: { compact?: boolean }) {
     if (!showAccountPanel) return;
     function handleClick(e: MouseEvent) {
       const target = e.target as Element | null;
-      // Le recadreur est rendu en `fixed`, à côté du panneau et non dedans :
-      // `contains` le voyait donc comme l'extérieur, et le moindre clic à
-      // l'intérieur — « Utiliser » compris — refermait le panneau. Sur
-      // « Utiliser » le mal était double, la fermeture devançant le rendu
-      // asynchrone du recadrage, qui n'était jamais appliqué.
+      // The cropper is rendered `fixed`, next to the panel and not inside:
+      // `contains` therefore saw it as the outside, and the slightest click in
+      // it, "Use" included, closed the panel. On "Use" the closing also came
+      // before the asynchronous crop, which was then never applied.
       if (target?.closest?.("[data-overlay]")) return;
       if (popoverRef.current && !popoverRef.current.contains(target as Node)) {
         toggleAccountPanel();
@@ -137,8 +126,8 @@ export function AccountPopover({ compact = false }: { compact?: boolean }) {
     setSavingProfile(true);
     setProfileMsg(null);
     try {
-      await matrixService.setDisplayName(displayName);
-      updateCredentials({ displayName });
+      await matrixService.setDisplayName(displayName.trim());
+      updateCredentials({ displayName: displayName.trim() });
       setProfileMsg({ type: "success", text: t("settings.profileSaved") });
     } catch {
       setProfileMsg({ type: "error", text: t("settings.errorProfile") });
@@ -147,30 +136,8 @@ export function AccountPopover({ compact = false }: { compact?: boolean }) {
     }
   };
 
-  const handleAvatarChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (fileInputRef.current) fileInputRef.current.value = "";
-    if (file) setCropSource(file);
-  };
-
-  /** Upload de l'avatar une fois recadré. */
-  const uploadAvatar = async (file: File) => {
-    setCropSource(null);
-    setUploadingAvatar(true);
-    setProfileMsg(null);
-    try {
-      const httpUrl = await matrixService.setAvatar(file);
-      updateCredentials({ avatarUrl: httpUrl });
-      setProfileMsg({ type: "success", text: t("settings.profileSaved") });
-    } catch {
-      setProfileMsg({ type: "error", text: t("settings.errorProfile") });
-    } finally {
-      setUploadingAvatar(false);
-    }
-  };
-
   const handleChangePassword = async () => {
-    if (!currentPassword || !newPassword || savingPassword) return;
+    if (!currentPassword || !motDePasseAccepte(politique, newPassword) || savingPassword) return;
     setSavingPassword(true);
     setPasswordMsg(null);
     try {
@@ -179,11 +146,38 @@ export function AccountPopover({ compact = false }: { compact?: boolean }) {
       setCurrentPassword("");
       setNewPassword("");
       setShowPasswordForm(false);
-    } catch {
-      setPasswordMsg({ type: "error", text: t("settings.errorPassword") });
+    } catch (e) {
+      // Rule of the server in plain words; otherwise, it is the current
+      // password.
+      const regle = /^M_(PASSWORD_|WEAK_PASSWORD)/.test(codeErreur(e) ?? "") ? phraseErreur(e, "", false) : null;
+      setPasswordMsg({ type: "error", text: regle ?? t("settings.errorPassword") });
     } finally {
       setSavingPassword(false);
     }
+  };
+
+  const basculerMotDePasse = async () => {
+    setPasswordMsg(null);
+    if (ouvrirPage) {
+      await ouvrirPage("profil")
+        .then(() => setPasswordMsg({ type: "success", text: t("entry.accountPageOpened") }))
+        .catch(() => setPasswordMsg({ type: "error", text: t("settings.errorPassword") }));
+      return;
+    }
+    setShowPasswordForm(!showPasswordForm);
+    if (!showPasswordForm) await politiqueMotDePasse().then(setPolitique).catch(() => {});
+  };
+
+  const demanderSuppression = async (deviceId: string) => {
+    setSessionMsg(null);
+    if (!ouvrirPage) {
+      setDeletePasswordFor(deviceId);
+      setDeletePassword("");
+      return;
+    }
+    await ouvrirPage("supprimerAppareil", deviceId)
+      .then(() => setSessionMsg({ type: "success", text: t("entry.accountPageOpened") }))
+      .catch(() => setSessionMsg({ type: "error", text: t("settings.errorDeleteSession") }));
   };
 
   const inputStyle: React.CSSProperties = {
@@ -200,14 +194,6 @@ export function AccountPopover({ compact = false }: { compact?: boolean }) {
   };
 
   return (
-    <>
-    {cropSource && (
-      <ImageCropper
-        file={cropSource}
-        onCancel={() => setCropSource(null)}
-        onCropped={uploadAvatar}
-      />
-    )}
     <div
       ref={popoverRef}
       style={isMobile ? {
@@ -221,8 +207,8 @@ export function AccountPopover({ compact = false }: { compact?: boolean }) {
         flexDirection: 'column',
         gap: 12,
       } : compact ? {
-        // Rail : le panneau s'ancre juste à droite du rail — calé sur la
-        // largeur du rail il ferait 72px, inutilisable.
+        // Rail: the panel is anchored just to the right of the rail; at the
+        // width of the rail it would be 72 px, unusable.
         position: 'fixed',
         left: SIDEBAR_RAIL_WIDTH + 8,
         bottom: 16,
@@ -273,146 +259,36 @@ export function AccountPopover({ compact = false }: { compact?: boolean }) {
       {/* Content wrapper for mobile padding */}
       <div style={{ padding: isMobile ? '0 16px 16px' : 0, display: 'flex', flexDirection: 'column', gap: 12 }}>
 
-      {moteurRust() && !SUR_ANDROID && (
-        <button
-          type="button"
-          className="sion-account-phone"
-          onClick={() => setConnexionTelephone(true)}
-          aria-label={t("qr.connectPhoneTitle")}
-          aria-describedby="sion-account-phone-hint"
-        >
-          <span className="sion-account-phone-icon" aria-hidden="true"><PhoneIcon size={26} /></span>
-          <span className="sion-account-phone-content">
-            <strong>{t("qr.phoneCardTitle")}</strong>
-            <span id="sion-account-phone-hint" className="sion-account-phone-hint">{t("qr.phoneCardHint")}</span>
-            <span className="sion-account-phone-action">
-              {t("qr.phoneCardAction")}
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
-            </span>
-          </span>
-        </button>
-      )}
-      {connexionTelephone && (
-        <ConnexionTelephoneModal
-          onFermer={() => setConnexionTelephone(false)}
-          onVerification={() => { setConnexionTelephone(false); toggleAccountPanel(); }}
-        />
-      )}
+      <button type="button" className="sion-account-phone" onClick={() => setConnexionOrdinateur(true)}>
+        <span className="sion-account-phone-icon" aria-hidden="true"><Icone nom="qr" taille={26} /></span>
+        <span className="sion-account-phone-content">
+          <strong>{t("connectPc.row")}</strong>
+          <span className="sion-account-phone-hint">{t("connectPc.rowText")}</span>
+        </span>
+      </button>
+      {connexionOrdinateur && <ConnecterOrdinateur onFermer={() => setConnexionOrdinateur(false)} />}
 
-      <SectionCompte title={t("account.profileSection")}>
-      {/* Avatar + Display Name */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-        <div
-          style={{ position: 'relative', cursor: 'pointer', flexShrink: 0, opacity: uploadingAvatar ? 0.5 : 1 }}
-          onClick={() => !uploadingAvatar && fileInputRef.current?.click()}
-          title={t("settings.changeAvatar")}
-        >
-          <UserAvatar
-            name={credentials?.displayName || credentials?.userId || "?"}
-            speaking={false}
-            size="md"
-            avatarUrl={credentials?.avatarUrl}
-          />
-          <div style={{
-            position: 'absolute',
-            bottom: -2,
-            right: -2,
-            width: 16,
-            height: 16,
-            borderRadius: '50%',
-            background: 'var(--color-primary)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            fontSize: 9,
-            color: 'var(--color-on-primary)',
-          }}>
-            ✎
-          </div>
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="image/*"
-            onChange={handleAvatarChange}
-            style={{ display: 'none' }}
-          />
-        </div>
-        <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 4 }}>
-          <div style={{ fontSize: 11, color: 'var(--color-on-surface-variant)' }}>{t("settings.displayName")}</div>
-          <input
-            type="text"
-            value={displayName}
-            onChange={(e) => setDisplayName(e.target.value)}
-            style={inputStyle}
-          />
-        </div>
-      </div>
-
-      {credentials?.userId && (
-        <dl style={{ margin: 0, fontSize: 12, minWidth: 0 }}>
-          <dt style={{ fontSize: 11, color: 'var(--color-on-surface-variant)' }}>{t("account.matrixId")}</dt>
-          <dd style={{ margin: '4px 0 0', color: 'var(--color-on-surface)', overflowWrap: 'anywhere', userSelect: 'text', WebkitUserSelect: 'text' }}>
-            {credentials.userId}
-          </dd>
-        </dl>
-      )}
-
-      {nameChanged && (
-        <button
-          onClick={handleSaveDisplayName}
-          disabled={savingProfile}
-          style={{
-            width: '100%',
-            padding: '8px 16px',
-            borderRadius: 20,
-            border: 'none',
-            background: 'var(--color-primary)',
-            color: 'var(--color-on-primary)',
-            fontSize: 13,
-            fontFamily: 'inherit',
-            fontWeight: 600,
-            cursor: savingProfile ? 'default' : 'pointer',
-            opacity: savingProfile ? 0.7 : 1,
-          }}
-        >
-          {savingProfile ? t("settings.saving") : t("settings.saveProfile")}
-        </button>
-      )}
-
+      <CarteMonProfil
+        nom={displayName}
+        onNom={(nom) => { setDisplayName(nom); setProfileMsg(null); }}
+        apresNom={nameChanged && (
+          <button type="button" className="sion-compte-enregistrer" onClick={handleSaveDisplayName} disabled={savingProfile}>
+            {savingProfile ? t("settings.saving") : t("common.save")}
+          </button>
+        )}
+      />
       {profileMsg && (
-        <div style={{
-          fontSize: 11,
-          color: profileMsg.type === "success" ? 'var(--color-green)' : 'var(--color-error)',
-        }}>
+        <div role="status" style={{ fontSize: 12, color: profileMsg.type === "success" ? 'var(--color-green)' : 'var(--color-error)' }}>
           {profileMsg.text}
         </div>
       )}
 
-      {moteurRust() && <Banniere />}
-      </SectionCompte>
-
-      <SectionCompte title={t("account.securitySection")}>
-      {/* Change Password */}
-      <button
-        onClick={() => { setShowPasswordForm(!showPasswordForm); setPasswordMsg(null); }}
-        style={{
-          width: '100%',
-          padding: '8px 12px',
-          borderRadius: 12,
-          border: '1px solid var(--color-outline-variant)',
-          background: 'var(--color-surface-container-high)',
-          color: 'var(--color-on-surface)',
-          fontSize: 13,
-          fontFamily: 'inherit',
-          cursor: 'pointer',
-          textAlign: 'left',
-        }}
-      >
-        {t("settings.changePassword")}
-      </button>
-
+      <section className="sion-compte-groupe" aria-label={t("account.securitySection")}>
+      <h2>{t("account.securitySection")}</h2>
+      <div className="sion-compte-liste">
+      <LigneCompte icone="cadenas" titre={t("common.password")} ouvert={showPasswordForm} onClick={() => void basculerMotDePasse()} />
       {showPasswordForm && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+        <div className="sion-compte-contenu">
           <input
             type="password"
             placeholder={t("settings.currentPassword")}
@@ -427,9 +303,10 @@ export function AccountPopover({ compact = false }: { compact?: boolean }) {
             onChange={(e) => setNewPassword(e.target.value)}
             style={inputStyle}
           />
+          <ReglesMotDePasse politique={politique} motDePasse={newPassword} />
           <button
             onClick={handleChangePassword}
-            disabled={savingPassword || !currentPassword || !newPassword}
+            disabled={savingPassword || !currentPassword || !motDePasseAccepte(politique, newPassword)}
             style={{
               padding: '8px 16px',
               borderRadius: 20,
@@ -439,54 +316,28 @@ export function AccountPopover({ compact = false }: { compact?: boolean }) {
               fontSize: 13,
               fontFamily: 'inherit',
               fontWeight: 600,
-              cursor: (savingPassword || !currentPassword || !newPassword) ? 'default' : 'pointer',
-              opacity: (savingPassword || !currentPassword || !newPassword) ? 0.5 : 1,
+              cursor: (savingPassword || !currentPassword || !motDePasseAccepte(politique, newPassword)) ? 'default' : 'pointer',
+              opacity: (savingPassword || !currentPassword || !motDePasseAccepte(politique, newPassword)) ? 0.5 : 1,
             }}
           >
             {savingPassword ? t("settings.saving") : t("settings.changePassword")}
           </button>
-          {passwordMsg && (
-            <div style={{
-              fontSize: 11,
-              color: passwordMsg.type === "success" ? 'var(--color-green)' : 'var(--color-error)',
-            }}>
-              {passwordMsg.text}
-            </div>
-          )}
+        </div>
+      )}
+      {/* Outside the form, which a success closes. */}
+      {passwordMsg && (
+        <div role="status" className="sion-compte-note" style={{ color: passwordMsg.type === "success" ? 'var(--color-green)' : 'var(--color-error)' }}>
+          {passwordMsg.text}
         </div>
       )}
 
-      {/* Regenerate Recovery Key — only visible when device is verified */}
-      {!needsVerification && <p className="sion-account-hint">{t("account.recoveryHint")}</p>}
-      {!needsVerification && !confirmRegenerate && (
-        <button
-          onClick={() => { setConfirmRegenerate(true); setRegenerateError(null); }}
-          style={{
-            width: '100%',
-            padding: '8px 12px',
-            borderRadius: 12,
-            border: '1px solid var(--color-outline-variant)',
-            background: 'var(--color-surface-container-high)',
-            color: 'var(--color-on-surface)',
-            fontSize: 13,
-            fontFamily: 'inherit',
-            cursor: 'pointer',
-            textAlign: 'left',
-          }}
-        >
-          {t("auth.regenerateKey")}
-        </button>
+      {/* New key: only from a verified device. */}
+      {!needsVerification && (
+        <LigneCompte icone="cle" titre={t("account.recoveryKey")} aide={t("account.recoveryShort")} ouvert={confirmRegenerate}
+          onClick={() => { setConfirmRegenerate(!confirmRegenerate); setRegenerateError(null); }} />
       )}
       {!needsVerification && confirmRegenerate && (
-        <div style={{
-          display: 'flex',
-          flexDirection: 'column',
-          gap: 8,
-          padding: 12,
-          borderRadius: 12,
-          border: '1px solid var(--color-error)',
-          background: 'var(--color-surface-container-high)',
-        }}>
+        <div className="sion-compte-contenu">
           <div style={{ fontSize: 12, color: 'var(--color-error)', fontWeight: 600 }}>
             {t("auth.regenerateKeyWarningTitle")}
           </div>
@@ -508,7 +359,7 @@ export function AccountPopover({ compact = false }: { compact?: boolean }) {
                 cursor: 'pointer',
               }}
             >
-              {t("auth.cancel")}
+              {t("common.cancel")}
             </button>
             <button
               onClick={async () => {
@@ -547,44 +398,22 @@ export function AccountPopover({ compact = false }: { compact?: boolean }) {
         </div>
       )}
       {regenerateError && (
-        <div style={{ fontSize: 11, color: 'var(--color-error)' }}>{regenerateError}</div>
+        <div role="alert" className="sion-compte-note" style={{ color: 'var(--color-error)' }}>{regenerateError}</div>
       )}
 
-      {/* Sessions */}
-      <button
-        onClick={() => {
-          const next = !showSessions;
-          setShowSessions(next);
-          setSessionMsg(null);
-          setDeletePasswordFor(null);
-          setDeletePassword("");
-          if (next) loadSessions();
-        }}
-        style={{
-          width: '100%',
-          padding: '8px 12px',
-          borderRadius: 12,
-          border: '1px solid var(--color-outline-variant)',
-          background: 'var(--color-surface-container-high)',
-          color: 'var(--color-on-surface)',
-          fontSize: 13,
-          fontFamily: 'inherit',
-          cursor: 'pointer',
-          textAlign: 'left',
-        }}
-      >
-        {t("account.devices")}
-      </button>
-
+      <LigneCompte icone="ecran" titre={t("account.devicesRow")} ouvert={showSessions} onClick={() => {
+        const next = !showSessions;
+        setShowSessions(next);
+        setSessionMsg(null);
+        setDeletePasswordFor(null);
+        setDeletePassword("");
+        if (next) loadSessions();
+      }} />
       {showSessions && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+        <div className="sion-compte-contenu">
           {loadingSessions ? (
             <div style={{ fontSize: 12, color: 'var(--color-on-surface-variant)', textAlign: 'center', padding: 8 }}>
-              {t("settings.loadingSessions")}
-            </div>
-          ) : sessions.length <= 1 && sessions.every(d => d.device_id === currentDeviceId) ? (
-            <div style={{ fontSize: 12, color: 'var(--color-on-surface-variant)', textAlign: 'center', padding: 8 }}>
-              {t("settings.noOtherSessions")}
+              {t("common.loading")}
             </div>
           ) : (
             sessions.map((device) => {
@@ -625,8 +454,9 @@ export function AccountPopover({ compact = false }: { compact?: boolean }) {
                     </div>
                     {!isCurrent && !showPasswordInput && (
                       <button
-                        onClick={() => { setDeletePasswordFor(device.device_id); setDeletePassword(""); setSessionMsg(null); }}
+                        onClick={() => void demanderSuppression(device.device_id)}
                         title={t("settings.deleteSession")}
+                        aria-label={t("settings.deleteSession")}
                         style={{
                           background: 'none',
                           border: 'none',
@@ -687,7 +517,7 @@ export function AccountPopover({ compact = false }: { compact?: boolean }) {
                             cursor: 'pointer',
                           }}
                         >
-                          {t("auth.cancel")}
+                          {t("common.cancel")}
                         </button>
                         <button
                           onClick={() => handleDeleteSession(device.device_id)}
@@ -715,6 +545,11 @@ export function AccountPopover({ compact = false }: { compact?: boolean }) {
               );
             })
           )}
+          {!loadingSessions && !sessionMsg && sessions.every((d) => d.device_id === currentDeviceId) && (
+            <div style={{ fontSize: 12, color: 'var(--color-on-surface-variant)', textAlign: 'center', padding: 8 }}>
+              {t("settings.noOtherSessions")}
+            </div>
+          )}
           {sessionMsg && (
             <div style={{
               fontSize: 11,
@@ -725,13 +560,12 @@ export function AccountPopover({ compact = false }: { compact?: boolean }) {
           )}
         </div>
       )}
-      {moteurRust() && <Ignores />}
-      </SectionCompte>
-      {moteurRust() && <SectionCompte title={t("account.deleteSection")}>
-        <SuppressionCompte />
-      </SectionCompte>}
+      <Ignores />
+      </div>
+      </section>
+      <div className="sion-compte-liste"><Deconnexion /></div>
+      <SuppressionCompte />
       </div>{/* end content wrapper */}
     </div>
-    </>
   );
 }

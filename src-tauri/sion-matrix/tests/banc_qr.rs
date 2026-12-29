@@ -1,9 +1,8 @@
-//! Connexion d'un téléphone par QR code, puis vérification par QR (29/09),
-//! sur le serveur Continuwuity JETABLE de `banc_local.rs` — ignoré par défaut,
-//! jamais en CI.
+//! Sign-in of a phone by QR code, then verification by QR code, on the DISPOSABLE
+//! Continuwuity server of `banc_local.rs`; ignored by default, never in CI.
 //!
 //! ```sh
-//! SION_BANC_SERVEUR=http://127.0.0.1:6167 SION_BANC_JETON=<jeton d'inscription> \
+//! SION_BANC_SERVEUR=http://127.0.0.1:6167 SION_BANC_JETON=<jeton> \
 //!   cargo test -p sion-matrix --test banc_qr -- --ignored --nocapture
 //! ```
 #![recursion_limit = "256"]
@@ -56,13 +55,13 @@ async fn connexion_et_verification_par_qr() {
     let bob = format!("bob{nonce}");
     let mdp = format!("mdp-de-test-{nonce}");
 
-    // Le PC : compte neuf, amorcé (identité de signature croisée).
+    // The computer: new account, set up (cross-signing identity).
     let pc = appareil("Sion — PC de Bob");
-    pc.coeur.inscrire(&serveur, &bob, &mdp, Some(&jeton_inscription), None).await.expect("inscription");
+    pc.coeur.inscrire(&serveur, sion_matrix::DemandeInscription::par_jeton(&bob, &mdp, &jeton_inscription)).await.expect("inscription");
     pc.coeur.amorcer(Some(&mdp)).await.expect("amorçage");
     assert!(pc.coeur.appareil_verifie().await.unwrap());
 
-    // ── Scan 1 : jeton de connexion (mot de passe exigé), téléphone connecté.
+    // --- Scan 1: sign-in token (password required), phone signed in ---
     assert!(pc.coeur.jeton_connexion("mauvais").await.is_err(), "mauvais mot de passe refusé");
     let (jeton, expire_ms) = pc.coeur.jeton_connexion(&mdp).await.expect("jeton de connexion");
     println!("1. jeton de connexion obtenu, valable {} s", expire_ms / 1000);
@@ -76,8 +75,10 @@ async fn connexion_et_verification_par_qr() {
     assert!(autre.coeur.connecter_par_jeton(&serveur, &jeton).await.is_err(), "jeton à usage unique");
     println!("2. téléphone connecté par le jeton ; second usage refusé");
 
-    // ── Scan 2 : vérification par QR. Le téléphone la demande dès sa connexion
-    // (son identité n'est peut-être pas encore arrivée par la synchro).
+    // --- Scan 2: verification by QR code ---
+    //
+    // The phone asks for it as soon as it is signed in (its identity may not
+    // have arrived through the sync yet).
     tel.coeur.demarrer_verification().await.expect("demande de vérification");
     let e_pc = etape_de_verification(&pc.coeur, "pret").await;
     let e_tel = etape_de_verification(&tel.coeur, "pret").await;
@@ -98,8 +99,10 @@ async fn connexion_et_verification_par_qr() {
     assert!(tel.coeur.appareil_verifie().await.unwrap(), "téléphone vérifié par le QR");
     println!("4. vérification par QR aboutie : téléphone vérifié");
 
-    // ── Les emojis restent proposés : un second téléphone les choisit à
-    // l'étape du QR. Le premier, déconnecté, ne reçoit pas la demande.
+    // --- The emojis stay available ---
+    //
+    // A second phone chooses them at the QR step. The first one, signed out,
+    // does not receive the request.
     let _ = tel.coeur.deconnecter().await;
     let (jeton, _) = pc.coeur.jeton_connexion(&mdp).await.expect("second jeton");
     let tel2 = appareil("Sion Android 2");
@@ -116,7 +119,7 @@ async fn connexion_et_verification_par_qr() {
     tel2.coeur.confirmer_emojis().await.expect("confirmation téléphone");
     etape_de_verification(&tel2.coeur, "done").await;
     etape_de_verification(&pc.coeur, "done").await;
-    // La confiance en sa propre identité suit la fin de l'échange de peu.
+    // Trust in one's own identity shortly follows the end of the exchange.
     let mut verifie = false;
     for _ in 0..40 {
         verifie = tel2.coeur.appareil_verifie().await.unwrap();

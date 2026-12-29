@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 
-/** Latence jusqu'au serveur vocal (aller-retour mesuré par WebRTC), relue
- *  toutes les 2 s pendant un appel. Affichée par la 1.x, disparue avec
- *  l'ancien moteur vocal JS, revenue avec le moteur natif (01/10). */
+/**
+ * Latency to the voice server (round trip measured by WebRTC), read every 2 s
+ * during a call.
+ */
 export function useLatence(actif: boolean): number | null {
   const [ms, setMs] = useState<number | null>(null);
   useEffect(() => {

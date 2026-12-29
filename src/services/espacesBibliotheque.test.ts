@@ -6,7 +6,6 @@ const mocks = vi.hoisted(() => ({ salons: [] as Channel[], vocal: null as string
 const salon = (id: string, reste: Partial<Channel> = {}): Channel => ({
   id, name: id, hasVoice: false, voiceUsers: [], createdAt: 0, lastActivity: 0, ...reste,
 });
-vi.mock("./moteur", () => ({ moteurRust: () => true }));
 vi.mock("./matrixCore", () => ({ etats: mocks.etats, salonSoundboard: mocks.legacy }));
 vi.mock("../stores/useMatrixStore", () => ({ useMatrixStore: { getState: () => ({ channels: mocks.salons }) } }));
 vi.mock("../stores/useAppStore", () => ({ useAppStore: { getState: () => ({ connectedVoiceChannel: mocks.vocal }) } }));

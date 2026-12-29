@@ -1,0 +1,46 @@
+diff --git a/src/vaapi/vaapi_encoder_factory.cpp b/src/vaapi/vaapi_encoder_factory.cpp
+index b683fb6..748bf2d 100644
+--- a/src/vaapi/vaapi_encoder_factory.cpp
++++ b/src/vaapi/vaapi_encoder_factory.cpp
+@@ -3,6 +3,9 @@
+ #include <memory>
+ #include <iostream>
+ #include <dlfcn.h>
++#if defined(__linux__)
++#include <unistd.h>
++#endif
+ 
+ #include "h264_encoder_impl.h"
+ #include "rtc_base/logging.h"
+@@ -53,7 +56,22 @@ bool VAAPIVideoEncoderFactory::IsSupported() {
+     return false;
+   }
+   dlclose(libvadrm_ptr);
+-  
++
++#if defined(__linux__)
++  // Sion: no VA display is opened here. vaInitialize loads the GPU's VA
++  // driver (Mesa: libgallium + libLLVM, about 130 MB resident, never unloaded)
++  // at every call start, only to list the encoders. Sion asks for the hardware
++  // backend only after its own out-of-process probe succeeded (vaapi_probe.rs),
++  // and the encoder opens its own display when it is created. Check only that
++  // a render node the encoder would try can be opened.
++  for (const char* path : {"/dev/dri/renderD128", "/dev/dri/renderD129"}) {
++    if (access(path, R_OK | W_OK) == 0) {
++      return true;
++    }
++  }
++  RTC_LOG(LS_INFO) << "No accessible DRM render node for VAAPI.";
++  return false;
++#else
+   // Check if VAAPI is supported by the environment.
+   // This could involve checking if the VAAPI display can be opened.
+   VaapiDisplay vaapi_display;
+@@ -66,6 +84,7 @@ bool VAAPIVideoEncoderFactory::IsSupported() {
+   // If we can open the VAAPI display, we consider it supported.
+   RTC_LOG(LS_INFO) << "VAAPI is supported.";
+   return true;
++#endif
+ }
+ 
+ std::unique_ptr<VideoEncoder> VAAPIVideoEncoderFactory::Create(

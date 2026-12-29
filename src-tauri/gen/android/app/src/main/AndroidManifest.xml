@@ -46,6 +46,40 @@
                 <!-- AndroidTV support -->
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
             </intent-filter>
+            <!-- Invitations to create an account. App Links verified by
+                 web/join/.well-known/assetlinks.json (certificate of the
+                 published APKs): only /inscription is claimed, room links
+                 (/#/…) stay with the browser. -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="join.sionchat.fr" android:path="/inscription" />
+            </intent-filter>
+            <!-- "Open the invitation in Sion" button of the page. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="sion" android:sspPrefix="inscription" />
+                <data android:scheme="sion" android:sspPrefix="//inscription" />
+            </intent-filter>
+            <!-- Back from the browser after a sign-in or an account created on
+                 the page of the server (sion-matrix/src/entree.rs). -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="fr.sionchat.join.sion" android:sspPrefix="/retour" />
+            </intent-filter>
+            <!-- "Share" menu of other applications: pictures, videos, contacts,
+                 documents, links (PartageRecu.kt). -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
         </activity>
 
         <service

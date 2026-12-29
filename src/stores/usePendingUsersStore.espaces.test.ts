@@ -6,8 +6,6 @@ const data = vi.hoisted(() => ({ channels: [
   { id: "!B", isSpace: true, spaceChildren: ["!communB"], commonRoomIds: ["!communB"] },
 ] }));
 vi.mock("./useMatrixStore", () => ({ useMatrixStore: { getState: () => data } }));
-vi.mock("../services/moteur", () => ({ moteurRust: () => true }));
-vi.mock("../services/matrixService", () => ({ getMatrixClient: () => null }));
 vi.mock("../services/adminCommandService", () => ({ findAdminRoom: () => null, sendAdminCommand: vi.fn(), parseUserList: vi.fn(), compteAnnonceInscrit: vi.fn() }));
 vi.mock("../services/adminService", () => ({ checkUserSuspended: vi.fn() }));
 it("la moulinette prend seulement l'Espace sélectionné, ses communs et sa bibliothèque", () => {

@@ -1,0 +1,38 @@
+Correctifs Sion pour livekit 0.13.0, en un seul patch pour l'instant.
+
+Le détail et les raisons sont dans README.md (même dossier). À découper
+par sujet au fil des mises à jour : un sujet corrigé en amont = un patch
+à retirer.
+
+diff --git a/src/room/participant/local_participant.rs b/src/room/participant/local_participant.rs
+index 238b96a..c5a8624 100644
+--- a/src/room/participant/local_participant.rs
++++ b/src/room/participant/local_participant.rs
+@@ -777,9 +777,27 @@ impl LocalParticipant {
+         publication: &LocalTrackPublication,
+         track: &LocalTrack,
+     ) -> EngineResult<()> {
++        // Sion: remember the transceiver before set_transceiver(None)
++        // drops it, to be able to stop it after remove_track.
++        let transceiver = track.transceiver();
+         let sender = track.transceiver().unwrap().sender();
+         let remove_result = self.inner.rtc_engine.remove_track(sender);
+ 
++        // Sion: remove_track does not destroy the transceiver; without stop(),
++        // the VideoSendStream and its VAAPI encoder outlive each share. An
++        // error (PC already closed) must not make the unpublish fail.
++        if let Some(transceiver) = transceiver.as_ref() {
++            let sid = publication.sid();
++            match transceiver.stop() {
++                Ok(()) => log::info!(
++                    "[Sion][livekit] transceiver arrêté après dépublication ({sid})"
++                ),
++                Err(e) => log::warn!(
++                    "[Sion][livekit] arrêt du transceiver impossible ({sid}) : {e:?}"
++                ),
++            }
++        }
++
+         // Release the local publication and track even if the peer connection already closed.
+         track.set_transceiver(None);
+         if let Some(local_track_unpublished) =

@@ -2,18 +2,18 @@ import { useEspacesStore } from "../../stores/useEspacesStore";
 import { useMatrixStore } from "../../stores/useMatrixStore";
 import { lireEtat, verifierResponsable } from "../../services/espacesService";
 import { salonCommun } from "../../utils/espaces";
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useMemo } from "react";
+import { espaceSuggere, marquerAdmis } from "../../services/invitationsEmises";
 import { useTranslation } from "react-i18next";
 import { checkUserSuspended, suspendUser, getRoomsList, clearDeactivatedCache } from "../../services/adminService";
-import { getMatrixClient } from "../../services/matrixService";
-import { sendAdminCommand, findAdminRoom } from "../../services/adminCommandService";
+import { sendAdminCommand, findAdminRoom, forcerEntree } from "../../services/adminCommandService";
 import {
   usePendingUsersStore,
   getPublicRoomIds,
   isInAnyPublicRoom,
 } from "../../stores/usePendingUsersStore";
 import * as cacheRust from "../../services/cacheRust";
-import { moteurRust } from "../../services/moteur";
+import { annoncerValidation } from "../../services/matrixCore";
 
 interface UserEntry {
   userId: string;
@@ -35,7 +35,7 @@ function usePendingUsers() {
     // Compute the public-room set once per pass instead of walking the
     // room graph for every user.
     const publicRoomIds = getPublicRoomIds();
-    if (moteurRust()) await Promise.all(publicRoomIds.map((id) => cacheRust.detailsFrais(id).catch(() => null)));
+    await Promise.all(publicRoomIds.map((id) => cacheRust.detailsFrais(id).catch(() => null)));
     const pending: UserEntry[] = [];
     const active: UserEntry[] = [];
 
@@ -83,41 +83,65 @@ function usePendingUsers() {
     queueMicrotask(() => { void checkAll(); });
   }, [checkAll]);
 
-  return { pendingUsers, activeUsers, loading, refresh };
+  /**
+   * Approved: leaves the list without waiting for the accounts to be read
+   * again.
+   */
+  const retirer = useCallback((userId: string) => setPendingUsers((liste) => liste.filter((u) => u.userId !== userId)), []);
+
+  return { pendingUsers, activeUsers, loading, refresh, retirer };
 }
 
 export function PendingUsers() {
   const { t } = useTranslation();
-  const { pendingUsers, activeUsers: _activeUsers, loading, refresh } = usePendingUsers();
+  const { pendingUsers, activeUsers: _activeUsers, loading, refresh, retirer } = usePendingUsers();
   const espaceActif = useEspacesStore((s) => s.espaceActif);
-  const espace = useMatrixStore((s) => s.channels.find((c) => c.id === espaceActif && c.isSpace));
+  const channels = useMatrixStore((s) => s.channels);
+  const espacesRejoints = useMemo(() => channels.filter((c) => c.isSpace && c.membership !== "invite"), [channels]);
+  // An invitation for a space has just been used: the approval offers it.
+  const suggestion = useMemo(() => espaceSuggere(espacesRejoints.map((c) => c.id)), [espacesRejoints]);
+  const [espaceChoisi, setEspaceChoisi] = useState<string | null>(null);
+  const espaceAdmission = espaceChoisi ?? suggestion ?? espaceActif;
   const [approvalError, setApprovalError] = useState("");
   const [actionLoading, setActionLoading] = useState<string | null>(null);
   const refreshPendingCount = usePendingUsersStore((s) => s.refresh);
+
+  /**
+   * Like a poke: their phone is notified, even with Sion closed. A failure does
+   * not cancel the approval.
+   */
+  const prevenir = async (userId: string) => {
+    retirer(userId);
+    await annoncerValidation(userId, t("admin.pending.approvedMessage"))
+      .catch((e) => console.warn("[Sion][admin] compte validé, pas prévenu :", e));
+  };
 
   const handleApprove = async (userId: string) => {
     setActionLoading(userId); setApprovalError("");
     try {
       const espaces = useMatrixStore.getState().channels.filter((c) => c.isSpace);
-      if (espaces.length && !espaceActif) throw new Error(t("spaces.selectForApproval"));
-      if (espaceActif) await verifierResponsable(espaceActif);
+      if (espaces.length && !espaceAdmission) throw new Error(t("spaces.selectForApproval"));
+      if (espaceAdmission) await verifierResponsable(espaceAdmission);
       // 1. Unsuspend
       await suspendUser(userId, false);
 
-      // L'admission dans l'équipe suit la validation du compte. Aucun autre Espace n'est parcouru.
-      if (espaceActif) {
-        const rooms = getPublicRoomIds();
+      // The admission to the team follows the approval of the account. No other space is browsed.
+      if (espaceAdmission) {
+        const rooms = getPublicRoomIds(espaceAdmission);
         const echecs: string[] = [];
         for (const id of rooms) {
-          if (id !== espaceActif && !salonCommun(await lireEtat(id, "m.room.join_rules"), espaceActif)) continue;
-          try { await sendAdminCommand(`!admin users force-join-room ${userId} ${id}`); }
+          if (id !== espaceAdmission && !salonCommun(await lireEtat(id, "m.room.join_rules"), espaceAdmission)) continue;
+          try { await forcerEntree(userId, id); }
           catch { echecs.push(id); }
         }
+        await prevenir(userId);
+        marquerAdmis(espaceAdmission, userId);
+        setEspaceChoisi(null);
         await refresh(); refreshPendingCount();
         if (echecs.length) throw new Error(t("spaces.approvalPartial", { count: echecs.length }));
         return;
       }
-      // Avant la création du premier Espace, conserver l'admission historique.
+      // Before the first space is created, keep the historical admission.
       const adminRoomId = findAdminRoom();
       let roomIds: string[] = [];
       try {
@@ -129,47 +153,30 @@ export function PendingUsers() {
           roomIds = res as string[];
         }
       } catch {
-        // Fallback : rooms visibles par le client
-        const client = getMatrixClient();
-        if (client) roomIds = client.getRooms().map((r) => r.roomId);
-        if (moteurRust()) roomIds = cacheRust.salonsConnus().map((c) => c.id);
+        // Fallback: rooms visible to the client
+        roomIds = cacheRust.salonsConnus().map((c) => c.id);
       }
 
-      // 3. Joindre toutes les rooms sauf l'admin room et les DM
-      const client = getMatrixClient();
-      // Collecter les room IDs qui sont des DM
-      const dmRoomIds = new Set<string>(moteurRust() ? cacheRust.salonsConnus().filter((c) => c.isDM).map((c) => c.id) : []);
-      try {
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const directEvent = client?.getAccountData("m.direct" as any);
-        const directContent = (directEvent?.getContent() || {}) as Record<string, string[]>;
-        for (const ids of Object.values(directContent)) {
-          for (const id of ids) dmRoomIds.add(id);
-        }
-      } catch { /* ignore */ }
-
+      // 3. Join all the rooms except the admin room and the direct messages
+      // Collect the ids of the rooms that are direct messages
+      const dmRoomIds = new Set<string>(cacheRust.salonsConnus().filter((c) => c.isDM).map((c) => c.id));
       for (const roomId of roomIds) {
         if (roomId === adminRoomId) continue;
         if (dmRoomIds.has(roomId)) continue;
 
-        // Exclure aussi les rooms sans nom ni type (probablement des DM non taggés)
-        const room = client?.getRoom(roomId);
-        if (room && !room.name && room.getJoinedMemberCount() <= 2) continue;
         try {
           // Only auto-join PUBLIC channels. Private (invite-only) rooms
           // must stay invite-only — a newly approved user shouldn't be
           // force-joined into a private channel they were never invited to.
-          const joinRuleEvent = room?.currentState.getStateEvents("m.room.join_rules", "");
-          const joinRule = moteurRust()
-            ? (await cacheRust.detailsFrais(roomId).catch(() => null))?.regleAcces
-            : joinRuleEvent?.getContent?.()?.join_rule;
+          const joinRule = (await cacheRust.detailsFrais(roomId).catch(() => null))?.regleAcces;
           if (joinRule !== "public") continue;
-          await sendAdminCommand(`!admin users force-join-room ${userId} ${roomId}`);
+          await forcerEntree(userId, roomId);
         } catch {
-          // Ignorer les erreurs individuelles
+          // Ignore individual errors
         }
       }
 
+      await prevenir(userId);
       await refresh();
       refreshPendingCount();
     } catch (err) {
@@ -200,7 +207,22 @@ export function PendingUsers() {
 
   return (
     <>
-      {espace && <p style={{ color: "var(--color-on-surface-variant)", fontSize: 13 }}>{t("spaces.approvalScope", { name: espace.name })}</p>}
+      {espacesRejoints.length > 0 && (
+        <label style={{ display: "flex", alignItems: "center", gap: 8, color: "var(--color-on-surface-variant)", fontSize: 13 }}>
+          {t("spaces.approvalSpace")}
+          <select
+            value={espaceAdmission ?? ""}
+            onChange={(e) => setEspaceChoisi(e.target.value || null)}
+            style={{ flex: 1, minHeight: 36, borderRadius: 10, border: "1px solid var(--color-outline-variant)", background: "var(--color-surface)", color: "var(--color-on-surface)", fontFamily: "inherit", fontSize: 13 }}
+          >
+            {!espaceAdmission && <option value="">—</option>}
+            {espacesRejoints.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+          </select>
+        </label>
+      )}
+      {suggestion && espaceAdmission === suggestion && (
+        <p style={{ color: "var(--color-primary)", fontSize: 12, margin: 0 }}>{t("spaces.approvalSuggested")}</p>
+      )}
       {approvalError && <p role="alert" style={{ color: "var(--color-error)" }}>{approvalError}</p>}
       {/* Pending approvals */}
       <div style={{
@@ -252,7 +274,7 @@ export function PendingUsers() {
               borderRadius: 8,
               opacity: loading ? 0.4 : 0.7,
             }}
-            title={t("admin.pending.refresh")}
+            title={t("common.refresh")}
           >
             ↻
           </button>

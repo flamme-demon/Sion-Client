@@ -8,17 +8,11 @@ import { useLayoutStore } from "../../stores/useLayoutStore";
 import { useAppStore } from "../../stores/useAppStore";
 import { useMatrixStore } from "../../stores/useMatrixStore";
 
-const services = vi.hoisted(() => ({ deleteSound: vi.fn(), playSoundLocal: vi.fn(), invalidateSoundCache: vi.fn(), canSendMessage: vi.fn(), android: false }));
+const services = vi.hoisted(() => ({ deleteSound: vi.fn(), playSoundLocal: vi.fn(), invalidateSoundCache: vi.fn(), canSendMessage: vi.fn() }));
 
-vi.mock("../../i18n", () => ({ default: { t: (key: string) => key, changeLanguage: vi.fn() } }));
-vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string, options?: { defaultValue?: string; count?: number; label?: string }) => options?.defaultValue?.replace("{{count}}", String(options.count)) ?? (options?.label ? `${key} ${options.label}` : key) }) }));
-vi.mock("../../services/moteur", () => ({ moteurRust: () => false }));
-vi.mock("../../services/matrixService", () => ({ canSendMessage: services.canSendMessage, getMatrixClient: () => null, getMemberPowerLevel: () => 100, getRoomMembers: () => [] }));
-vi.mock("../../utils/plateforme", () => ({ get SUR_ANDROID() { return services.android; } }));
+vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string, options?: { label?: string }) => options?.label ? `${key} ${options.label}` : key }) }));
+vi.mock("../../services/matrixService", () => ({ canSendMessage: services.canSendMessage, getMemberPowerLevel: () => 100, getRoomMembers: () => [] }));
 vi.mock("./SoundboardUploadModal", () => ({ SoundboardUploadModal: () => null }));
-vi.mock("./VoicePanel", () => ({ VoicePanel: () => <div data-voice-panel /> }));
-vi.mock("./HotkeyCaptureModal", () => ({ HotkeyCaptureModal: () => null }));
-vi.mock("../../services/soundboardHotkeys", () => ({ loadHotkeys: () => ({}), onHotkeysChange: () => () => {}, pruneHotkeys: vi.fn(), resyncHotkeys: vi.fn() }));
 vi.mock("../../services/soundboardService", () => ({
   getSoundboardRoomId: async () => "!sons",
   listSounds: async () => [
@@ -26,11 +20,10 @@ vi.mock("../../services/soundboardService", () => ({
     { eventId: "son2", label: "Au revoir", emoji: "✋", category: "Other", mxcUrl: "mxc://s/2", duration: 1000 },
   ],
   setPlaybackVolume: vi.fn(), playSoundLocal: services.playSoundLocal, broadcastSound: vi.fn(), playErrorBuzzer: vi.fn(),
-  deleteSound: services.deleteSound, invalidateSoundCache: services.invalidateSoundCache, fetchSoundFile: vi.fn(), SOUNDBOARD_MAX_FILE_SIZE: 100000,
+  deleteSound: services.deleteSound, invalidateSoundCache: services.invalidateSoundCache, SOUNDBOARD_MAX_FILE_SIZE: 100000,
 }));
 const vue = montage();
 beforeEach(() => {
-  services.android = false;
   services.canSendMessage.mockReset().mockReturnValue(true);
   useAppStore.setState({ connectedVoiceChannel: "!vocal" });
   useMatrixStore.setState({ currentUserId: "@admin:hs" });
@@ -40,28 +33,12 @@ beforeEach(() => {
   services.invalidateSoundCache.mockReset();
 });
 afterEach(() => vi.restoreAllMocks());
-it.each([
-  { android: false, upload: true },
-  { android: false, upload: false },
-  { android: true, upload: true },
-])("conserve seulement les onglets audio disponibles, même pour un administrateur ($android, $upload)", async ({ android, upload }) => {
-  services.android = android;
+it.each([true, false])("n'affiche que les sons, sans onglets, même pour un administrateur (%s)", async (upload) => {
   services.canSendMessage.mockReturnValue(upload);
   await vue.render(<SoundboardPanel />);
-  const voixDisponibles = !android && upload;
   expect(vue.container.textContent).not.toContain("soundboard.tabMembers");
-  expect(vue.container.querySelectorAll(".sion-board-onglets")).toHaveLength(voixDisponibles ? 1 : 0);
-  expect(vue.container.querySelector(".soundboard-panel")?.getAttribute("data-onglets")).toBe(String(voixDisponibles));
+  expect(vue.container.querySelectorAll(".sion-board-onglets")).toHaveLength(0);
   expect(vue.container.querySelectorAll(".sound-card")).toHaveLength(2);
-  if (voixDisponibles) {
-    expect(Array.from(vue.container.querySelectorAll(".sion-board-onglets-select option")).map((o) => o.textContent)).toEqual(["soundboard.tabSounds", "tts.tab"]);
-    await vue.click(".sion-board-onglets > button:last-child");
-    expect(vue.container.querySelector("[data-voice-panel]")).not.toBeNull();
-    services.canSendMessage.mockReturnValue(false);
-    await vue.render(<SoundboardPanel />);
-    expect(vue.container.querySelector("[data-voice-panel]")).toBeNull();
-    expect(vue.container.querySelectorAll(".sound-card")).toHaveLength(2);
-  }
 });
 it("Top, Tous et les catégories filtrent les sons et mémorisent le choix", async () => {
   await vue.render(<SoundboardPanel />);
@@ -99,7 +76,7 @@ it("migre la vue Favoris vers Top et nettoie le stockage sans perdre les compteu
 });
 it("conserve le volume en pied et les commandes de lecture", async () => {
   await vue.render(<SoundboardPanel />);
-  expect(vue.container.querySelector(".soundboard-panel")?.lastElementChild?.querySelector('[aria-label="soundboard.volume"]')).not.toBeNull();
+  expect(vue.container.querySelector(".soundboard-panel")?.lastElementChild?.querySelector('[aria-label="common.volume"]')).not.toBeNull();
   await vue.click(".sound-card");
   expect(services.playSoundLocal).toHaveBeenCalledWith("mxc://s/1", undefined);
 });
@@ -120,9 +97,9 @@ it("le panneau réel ne double pas la fermeture et publie son total", async () =
   useLayoutStore.getState().ouvrirPanneau("soundboard");
   await vue.render(<PanneauLateral />);
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
-  expect(vue.container.querySelectorAll('[aria-label="chat.close"]')).toHaveLength(1);
+  expect(vue.container.querySelectorAll('[aria-label="common.close"]')).toHaveLength(1);
   expect(vue.container.querySelectorAll('[title="soundboard.close"]')).toHaveLength(0);
-  expect(vue.container.querySelector(".sion-panneau-entete")?.textContent).toContain("2 sons");
+  expect(vue.container.querySelector(".sion-panneau-entete")?.textContent).toContain("soundboard.soundCount");
 });
 it("confirme la suppression dans Sion, sans dialogue système ni lecture du son", async () => {
   const native = vi.spyOn(window, "confirm").mockReturnValue(true);

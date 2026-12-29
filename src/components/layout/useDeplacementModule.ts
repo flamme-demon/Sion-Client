@@ -2,8 +2,10 @@ import { useCallback, useEffect, useRef, type PointerEvent } from "react";
 import { useLayoutStore, type ModuleId } from "../../stores/useLayoutStore";
 import { placementSousPointeur, useApercuPlacementModule } from "./apercuPlacementModule";
 
-/** Capture le pointeur : le geste reste actif au-dessus du chat et des vidéos,
- * sans passer par le glisser-déposer de fichiers de la fenêtre native. */
+/**
+ * Captures the pointer: the action stays active above the chat and the videos,
+ * without going through the file drag and drop of the native window.
+ */
 export function useDeplacementModule(id: ModuleId) {
   const geste = useRef<{ pointerId: number; x: number; y: number; actif: boolean; element: HTMLDivElement } | null>(null);
   const terminer = useCallback(() => {

@@ -8,13 +8,16 @@ class VoiceServiceBridge(private val context: Context) {
 
     companion object {
         const val DEMANDE_MICRO = 4242
-        /** Réponse à la dernière demande du micro : « attente », « accordée »
-         *  ou « refusée » (posée par MainActivity.onRequestPermissionsResult). */
+        /**
+         * Answer to the last microphone request: `attente`, `accordée` or
+         * `refusée` (set by MainActivity.onRequestPermissionsResult).
+         */
         @Volatile var reponseMicro: String = "attente"
     }
 
-    /** Voix Rust : le micro Java de WebRTC exige l'autorisation accordée à
-     *  l'exécution (l'ancienne voix JS l'obtenait par le WebView). */
+    /**
+     * The Java microphone of WebRTC needs the permission granted at run time.
+     */
     @JavascriptInterface
     fun hasMicPermission(): Boolean =
         androidx.core.content.ContextCompat.checkSelfPermission(
@@ -35,9 +38,11 @@ class VoiceServiceBridge(private val context: Context) {
     @JavascriptInterface
     fun micPermissionState(): String = if (hasMicPermission()) "accordée" else reponseMicro
 
-    /** Lien externe : l'application par défaut (navigateur, mail…). Sans ça,
-     *  le lien s'ouvrait dans le WebView de Sion — `open_url` côté Rust n'a
-     *  pas d'équivalent Android. */
+    /**
+     * External link: the default application (browser, mail…). `open_url` in
+     * Rust has no Android equivalent, and the link opened inside the WebView of
+     * Sion.
+     */
     @JavascriptInterface
     fun openUrl(url: String): Boolean {
         val uri = android.net.Uri.parse(url)
@@ -76,11 +81,6 @@ class VoiceServiceBridge(private val context: Context) {
     }
 
     @JavascriptInterface
-    fun isVoiceServiceRunning(): Boolean {
-        return VoiceCallService.isRunning
-    }
-
-    @JavascriptInterface
     fun voiceAudioState(): String = VoiceCallService.audioState
 
     @JavascriptInterface
@@ -93,34 +93,22 @@ class VoiceServiceBridge(private val context: Context) {
     fun setHeadsetButtonAction(action: String) { VoiceCallService.headsetAction = action.takeIf { it == "disconnect" } ?: "mute" }
 
     @JavascriptInterface
-    fun setSpeakerOn(on: Boolean) {
-        VoiceCallService.chooseAudioType(if (on) "speaker" else "earpiece")
-    }
-
-    @JavascriptInterface
-    fun getPendingAction(): String {
-        return VoiceCallService.consumePendingAction()
-    }
-
-    @JavascriptInterface
     fun requestBatteryOptimizationExemption() {
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
-            val pm = context.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
-            if (!pm.isIgnoringBatteryOptimizations(context.packageName)) {
-                val intent = Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
-                    data = android.net.Uri.parse("package:${context.packageName}")
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                context.startActivity(intent)
+        val pm = context.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
+        if (!pm.isIgnoringBatteryOptimizations(context.packageName)) {
+            val intent = Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                data = android.net.Uri.parse("package:${context.packageName}")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
+            context.startActivity(intent)
         }
     }
 
     @JavascriptInterface
     fun startPushListener(topicUrl: String) {
         val prefs = context.getSharedPreferences("sion_push", Context.MODE_PRIVATE)
-        // Nouveau sujet (premier lancement, ou passage au sujet secret) :
-        // les avis de l'ancien ne servent plus de repère.
+        // New topic (first launch, or move to the secret topic): the notices of
+        // the old one are no longer a mark.
         if (prefs.getString("topic_url", null) != topicUrl) PushRecus.repartir(context)
         prefs.edit().putString("topic_url", topicUrl).apply()
 
@@ -147,17 +135,11 @@ class VoiceServiceBridge(private val context: Context) {
     fun stopPushListener() {
         androidx.work.WorkManager.getInstance(context).cancelUniqueWork("sion_push_poll")
         NtfyListenerService.stop(context)
-        // Sans quoi le démarrage du téléphone (PushRestartReceiver) relançait
-        // l'écoute du sujet d'une session fermée.
+        // Otherwise the start of the phone (PushRestartReceiver) restarted the
+        // listening of a closed session.
         context.getSharedPreferences("sion_push", Context.MODE_PRIVATE).edit().remove("topic_url").apply()
         PushRecus.oublier(context)
         PushRecus.effacer(context)
-    }
-
-    @JavascriptInterface
-    fun saveRoomName(roomId: String, roomName: String) {
-        context.getSharedPreferences("sion_rooms", Context.MODE_PRIVATE)
-            .edit().putString(roomId, roomName).apply()
     }
 
     @JavascriptInterface
@@ -167,6 +149,12 @@ class VoiceServiceBridge(private val context: Context) {
             .putString(roomId, roomName)
             .putString("${roomId}_dm", if (isDM) "true" else "false")
             .apply()
+    }
+
+    /** Account waiting for approval: the next notice will announce it. */
+    @JavascriptInterface
+    fun setAttenteValidation(attente: Boolean) {
+        PushRecus.attendreValidation(context, attente)
     }
 
     @JavascriptInterface

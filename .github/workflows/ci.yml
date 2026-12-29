@@ -52,13 +52,30 @@ jobs:
       - name: Unit tests (vitest)
         run: bun run test
 
+      - name: Translation keys used by GPUI
+        # GPUI also reads `public/locales`: a key removed because the front no
+        # longer uses it can be missing in GPUI.
+        run: python3 build-scripts/check-gpui-translations.py
+
+      - name: Updater manifest tests
+        run: python3 build-scripts/test_updater_manifest.py
+
   test-rust:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v6
 
+      - name: Generate patched dependencies (crates.io + vendor-patches)
+        # vendor/ is not tracked: each directory is rebuilt from the crates.io
+        # release (SHA-256 checked) and vendor-patches/. A patch that no longer
+        # applies fails here. The GPUI jobs get it from run-gpui.sh.
+        run: |
+          python3 build-scripts/vendor-patches.py ensure
+          python3 build-scripts/vendor-patches.py outdated || echo "::warning::Newer upstream releases: run vendor-patches.py update"
+
       - name: Install system dependencies
-        # WRY (WebKitGTK), native audio and X11/Wayland overlay windows.
+        # The Android app's Rust code is unit-tested on the Linux host, where
+        # Tauri builds against WebKitGTK; libwebrtc links the audio/X11 libs.
         # Media regression tests generate and decode fixtures with ffmpeg.
         run: |
           sudo apt-get update
@@ -107,10 +124,221 @@ jobs:
           CXX: clang++-21
 
       - name: Rust unit tests — Matrix core (sion-matrix)
-        # Outside default-members; select it explicitly to run its tests.
+        # Outside default-members; select it explicitly to run its tests. The
+        # output goes through check-gpui-warnings.py: a warning in sion-matrix
+        # fails here, since the core is shared with GPUI.
         working-directory: src-tauri
-        run: cargo test -j4 -p sion-matrix
+        run: |
+          set -o pipefail
+          cargo test -j4 -p sion-matrix 2>&1 | tee "$RUNNER_TEMP/sion-matrix.log"
+          python3 ../build-scripts/check-gpui-warnings.py --log "$RUNNER_TEMP/sion-matrix.log"
 
       - name: Rust unit tests — camera effects
         working-directory: src-tauri
         run: cargo test -j4 -p sion-camera-effects
+
+  # FFmpeg 9.0.2 is compiled here once, STATIC and with its third parties
+  # (dav1d, libvpx, opus, libwebp+sharpyuv, SVT-AV1, aom, OpenH264), for linux64
+  # and win64 (x86_64-pc-windows-gnu). No ffmpeg program is downloaded: the
+  # sources are pinned by SHA-256 in build-scripts/build-ffmpeg-static.sh.
+  #
+  # This job produces the self-contained Linux archive (FFmpeg is inside the
+  # module) and the `sion-video-win64` artifact (sion_video.dll + smoke.exe)
+  # used by the native Windows job, which no longer compiles the module.
+  gpui-linux-video:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential pkg-config nasm curl patchelf python3 meson \
+            ninja-build cmake xz-utils unzip wine64 \
+            gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 binutils-mingw-w64-x86-64 \
+            libc6-dev linux-libc-dev libasound2-dev libudev-dev libpulse-dev \
+            libxcb1-dev libva-dev libxcb-render0-dev libxcb-shape0-dev \
+            libxcb-xfixes0-dev libxkbcommon-dev libwayland-dev libglib2.0-dev \
+            libdbus-1-dev libxkbcommon-x11-dev libxcb-xkb-dev zlib1g-dev \
+            libfontconfig1-dev libfreetype-dev
+
+      - name: Install clang 21 (libwebrtc hermetic libc++)
+        run: |
+          wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key \
+            | sudo tee /etc/apt/trusted.gpg.d/apt.llvm.org.asc > /dev/null
+          echo "deb http://apt.llvm.org/noble/ llvm-toolchain-noble-21 main" \
+            | sudo tee /etc/apt/sources.list.d/llvm-21.list > /dev/null
+          sudo apt-get update
+          sudo apt-get install -y clang-21 libclang-21-dev
+          echo "LIBCLANG_PATH=/usr/lib/llvm-21/lib" >> "$GITHUB_ENV"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+          targets: x86_64-unknown-linux-gnu, x86_64-pc-windows-gnu
+
+      - name: Cache FFmpeg statique (sources + prefixe)
+        uses: actions/cache@v5
+        with:
+          path: ~/.cache/sion-gpui/ffmpeg-static
+          key: ${{ runner.os }}-ffmpeg-static-9.0.2-${{ hashFiles('build-scripts/build-ffmpeg-static.sh') }}
+          restore-keys: ${{ runner.os }}-ffmpeg-static-9.0.2-
+
+      - name: Cache cargo registry + release build
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            sion-gpui/target-release
+          key: ${{ runner.os }}-cargo-gpui-release-${{ hashFiles('sion-gpui/Cargo.lock', 'crates/sion-video/Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-cargo-gpui-release-
+
+      - name: Build FFmpeg 9.0.2 statique (linux64 + win64)
+        run: |
+          bash build-scripts/build-ffmpeg-static.sh linux64
+          bash build-scripts/build-ffmpeg-static.sh win64
+
+      - name: Composants FFmpeg (filtres dont pad, codecs, conteneurs, indev)
+        run: |
+          python3 build-scripts/check-ffmpeg-static.py ~/.cache/sion-gpui/ffmpeg-static/linux64/prefix
+          python3 build-scripts/check-ffmpeg-static.py ~/.cache/sion-gpui/ffmpeg-static/win64/prefix
+
+      - name: Aucun avertissement dans sion-gpui, sion-matrix ou sion-video
+        # `--check` reads the cargo output
+        # (build-scripts/check-gpui-warnings.py) and fails when our crates emit
+        # a warning. The module links the static FFmpeg here, as in the package.
+        env:
+          CC: clang-21
+          CXX: clang++-21
+          SION_VIDEO_FFMPEG: static
+        run: bash build-scripts/run-gpui.sh --check
+
+      - name: Build the Linux package with the static FFmpeg
+        env:
+          CC: clang-21
+          CXX: clang++-21
+          SION_DENY_WARNINGS: "1"
+        run: bash build-scripts/package-gpui.sh
+
+      - name: Verify the package without ffmpeg on PATH
+        run: |
+          set -euo pipefail
+          shim="$RUNNER_TEMP/no-ffmpeg-path"
+          mkdir -p "$shim"
+          IFS=':' read -r -a entries <<< "$PATH"
+          for entry in "${entries[@]}"; do
+            [ -d "$entry" ] || continue
+            for file in "$entry"/*; do
+              [ -e "$file" ] || continue
+              case "$(basename "$file")" in ffmpeg|ffprobe|ffplay) continue ;; esac
+              ln -sf "$file" "$shim/$(basename "$file")" || true
+            done
+          done
+          export PATH="$shim"
+          if command -v ffmpeg >/dev/null 2>&1 || command -v ffprobe >/dev/null 2>&1; then
+            echo "ffmpeg/ffprobe encore joignable dans le PATH de verification" >&2
+            exit 1
+          fi
+          python3 build-scripts/check-gpui-package.py --no-gui
+
+      - name: Cross-build sion_video.dll and run the Wine smoke test
+        run: bash build-scripts/build-gpui-video-win.sh --smoke
+
+      - name: Upload the Windows video module for the native job
+        uses: actions/upload-artifact@v4
+        with:
+          name: sion-video-win64
+          path: |
+            target-win64/x86_64-pc-windows-gnu/release/sion-gpui-libs/sion_video.dll
+            target-win64/x86_64-pc-windows-gnu/release/sion-gpui-libs/FFMPEG-LICENSE.txt
+            target-win64/x86_64-pc-windows-gnu/release/sion-gpui-libs/FFMPEG-STATIC.txt
+            target-win64/x86_64-pc-windows-gnu/release/sion-gpui-libs/FFMPEG-BUILD.txt
+            target-win64/x86_64-pc-windows-gnu/release/examples/smoke.exe
+          if-no-files-found: error
+
+      - name: Upload the Linux package
+        uses: actions/upload-artifact@v4
+        with:
+          name: sion-gpui-linux-static
+          path: |
+            dist/gpui/sion-gpui-linux-*.tar.gz
+            dist/gpui/sion-gpui-linux-*.tar.gz.sha256
+          if-no-files-found: error
+
+  # Native Windows job: it uses the DLL built by the Linux job, and so proves
+  # that the cross-compiled DLL loads and works on a real Windows without Wine
+  # or ffmpeg (the smoke test encodes AV1/SVT-AV1 and H.264/OpenH264, reads both
+  # files back and lists the cameras).
+  gpui-windows-video:
+    needs: gpui-linux-video
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: sion-video-win64
+          path: ${{ runner.temp }}\sion-video-win64
+
+      - name: Stage the module and its trace in sion-gpui-libs
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $libs = "$env:GITHUB_WORKSPACE\src-tauri\target\release\sion-gpui-libs"
+          New-Item -ItemType Directory -Force -Path $libs | Out-Null
+          # The artifact keeps the common tree: sion-gpui-libs\ and examples\.
+          Copy-Item "$env:RUNNER_TEMP\sion-video-win64\sion-gpui-libs\*" $libs -Force
+          foreach ($required in @("sion_video.dll", "FFMPEG-LICENSE.txt", "FFMPEG-STATIC.txt")) {
+            if (-not (Test-Path (Join-Path $libs $required))) { throw "artefact incomplet : $required" }
+          }
+          # No shared FFmpeg DLL may come with the static module.
+          $shared = Get-ChildItem $libs -File | Where-Object { $_.Name -match '^(av|sw)[a-z]+-\d+\.dll$' -or $_.Name -match '^lib(av|sw)' }
+          if ($shared) { throw ("DLL FFmpeg partagees dans sion-gpui-libs : " + (($shared | ForEach-Object Name) -join ", ")) }
+          Get-ChildItem $libs -File | Sort-Object Name | ForEach-Object {
+            Write-Output ("  {0,-24} {1,12:N0} o" -f $_.Name, $_.Length)
+          }
+
+      - name: Module imports and exports (system DLLs only, sion_* only)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $module = "$env:GITHUB_WORKSPACE\src-tauri\target\release\sion-gpui-libs\sion_video.dll"
+          $dumpbin = (Get-Command dumpbin -ErrorAction SilentlyContinue)
+          if (-not $dumpbin) { throw "dumpbin absent : impossible de verifier les imports de la DLL" }
+          $dependents = & $dumpbin.Source /nologo /dependents $module
+          $safe = '^(api-ms-win-[a-z0-9-]+|kernel32|kernelbase|user32|gdi32|advapi32|shell32|shlwapi|ole32|oleaut32|uuid|bcrypt|bcryptprimitives|crypt32|secur32|ws2_32|wsock32|psapi|vfw32|strmiids|msvcrt|ntdll|userenv|setupapi|winmm|avicap32|comdlg32|comctl32|dwmapi|imm32|oleacc|powrprof|uxtheme|version|wldap32|wininet|wintrust|iphlpapi|dnsapi|netapi32|normaliz|rpcrt4)\.dll$'
+          $foreign = $dependents | Where-Object { $_ -match '^\s+\S+\.dll\s*$' } | ForEach-Object { $_.Trim() } | Where-Object { $_ -notmatch $safe }
+          if ($foreign) { throw ("imports non systeme : " + ($foreign -join ", ")) }
+          $exports = & $dumpbin.Source /nologo /exports $module
+          if (-not ($exports -match 'sion_video_check_v1')) { throw "sion_video_check_v1 absent des exports" }
+          $avExports = $exports | Where-Object { $_ -match '^\s+\d+\s+[0-9A-F]+\s+[0-9A-F]+\s+(av_|avcodec_|avformat_|sws_|swr_)' }
+          if ($avExports) { throw "le module exporte des symboles FFmpeg (conflit LiveKit possible)" }
+          Write-Output "imports : $($dependents | Where-Object { $_ -match '.dll' } | ForEach-Object { $_.Trim() } | Sort-Object -Unique | Join-String -Separator ', ')"
+
+      - name: Run the native smoke test (no ffmpeg on PATH)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $libs = "$env:GITHUB_WORKSPACE\src-tauri\target\release\sion-gpui-libs"
+          $stage = "$env:RUNNER_TEMP\gpui-video-smoke"
+          New-Item -ItemType Directory -Force -Path "$stage\out" | Out-Null
+          Copy-Item "$libs\sion_video.dll" $stage -Force
+          Copy-Item "$env:RUNNER_TEMP\sion-video-win64\examples\smoke.exe" $stage -Force
+          Copy-Item "$env:GITHUB_WORKSPACE\crates\sion-video\tests\fixtures\fixture-video-h264.mp4" $stage -Force
+          # PATH reduit a System32 : aucun ffmpeg externe joignable.
+          $env:PATH = "$stage;$env:SystemRoot\System32;$env:SystemRoot"
+          if (Get-Command ffmpeg -ErrorAction SilentlyContinue) { throw "ffmpeg encore joignable dans le PATH de fumee" }
+          Push-Location $stage
+          try {
+            & .\smoke.exe sion_video.dll fixture-video-h264.mp4 out
+            if ($LASTEXITCODE -ne 0) { throw "test de fumee echoue (code $LASTEXITCODE)" }
+          } finally {
+            Pop-Location
+          }
+          foreach ($file in @("out\smoke-av1.mp4", "out\smoke-h264.mp4")) {
+            if (-not (Test-Path "$stage\$file")) { throw "sortie d'encodage absente : $file" }
+          }
+          $programs = Get-ChildItem $stage -Recurse -File -Include "ffmpeg.exe", "ffprobe.exe", "ffplay.exe"
+          if ($programs) { throw "un programme FFmpeg a ete copie dans le paquet" }

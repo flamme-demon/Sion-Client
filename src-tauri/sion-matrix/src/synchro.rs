@@ -1,10 +1,9 @@
-//! Boucle de synchronisation et publication de la liste des salons.
+//! Sync loop and publication of the list of rooms.
 //!
-//! Synchro CLASSIQUE (`/v3/sync`, état complet) et non glissante : la liste
-//! de salons d'Element X (matrix-sdk-ui) ne demande qu'une liste d'états figée
-//! dans son code, sans `m.room.type` — le marqueur des salons vocaux de Sion.
-//! Un salon vocal dont on aurait changé le sujet y deviendrait un salon texte.
-//! Voir docs/plan-matrix-rust-sdk.md, T1.
+//! CLASSIC sync (`/v3/sync`, full state), not the sliding one: the room list of
+//! matrix-sdk-ui only asks for a fixed list of states, without `m.room.type`,
+//! the marker of Sion's voice rooms. A voice room whose topic had changed would
+//! become a text room. See docs/plan-matrix-rust-sdk.md, T1.
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -17,12 +16,12 @@ use matrix_sdk::room::MessagesOptions;
 use matrix_sdk::ruma::api::client::membership::joined_rooms;
 use matrix_sdk::ruma::events::room::member::MembershipState;
 use matrix_sdk::ruma::events::StateEventType;
-use matrix_sdk::ruma::{uint, OwnedRoomId};
+use matrix_sdk::ruma::{uint, OwnedRoomId, UserId};
 use matrix_sdk::{Client, Room, RoomDisplayName, RoomMemberships};
 use serde_json::Value;
 use tokio::sync::{broadcast, watch};
 
-use crate::appels::EvenementAppel;
+use crate::appels::{self, EvenementAppel, EvenementTemoin};
 use crate::fil::Fils;
 use crate::horloge::Horloge;
 use crate::medias::Medias;
@@ -31,9 +30,7 @@ use crate::session::FICHIER_ACTIVITE;
 use crate::voix::EvenementRtc;
 use crate::EtatConnexion;
 
-/// Réglages de synchro : 20 événements par salon, comme le
-/// `initialSyncLimit: 20` du moteur JS — les deux moteurs voient alors la
-/// même fenêtre (et l'outil de parité compare ce qui est comparable).
+/// Sync settings: 20 events per room.
 pub(crate) fn reglages(attente: Duration) -> SyncSettings {
     use matrix_sdk::ruma::api::client::filter::FilterDefinition;
     let mut filtre = FilterDefinition::default();
@@ -41,29 +38,57 @@ pub(crate) fn reglages(attente: Duration) -> SyncSettings {
     SyncSettings::default().timeout(attente).filter(filtre.into())
 }
 
-/// Ce que la boucle publie.
+/// What the loop publishes.
 #[derive(Clone)]
 pub(crate) struct Publication {
     pub salons: watch::Sender<Vec<Salon>>,
     pub etat: watch::Sender<EtatConnexion>,
     pub horloge: Arc<Horloge>,
     pub fils: Fils,
-    /// Vers la session vocale : synchros et clés d'appel reçues.
+    /// To the voice session: syncs and call keys received.
     pub rtc: broadcast::Sender<EvenementRtc>,
+    /// "A sync has arrived" signal, to read the call state again in the
+    /// application (self-repair after a departure witness).
+    pub synchronisations: broadcast::Sender<()>,
+    /// Rooms whose membership or power levels changed in the sync: the
+    /// interface then reads its member lists again, or a newcomer or a new role
+    /// only appeared when changing rooms.
+    pub membres: broadcast::Sender<String>,
 }
 
-/// Salons rejoints selon le magasin local, moins les fantômes.
+/// The state types that change a list of members: a membership (arrival,
+/// departure, new name or avatar) or a role.
+fn change_les_membres(type_: Result<Option<String>, serde_json::Error>) -> bool {
+    matches!(type_.ok().flatten().as_deref(), Some("m.room.member" | "m.room.power_levels"))
+}
+
+/// Joined rooms whose sync answer affects the members, in the state as in the
+/// thread.
+fn salons_aux_membres_changes(reponse: &matrix_sdk::sync::SyncResponse) -> Vec<String> {
+    reponse
+        .rooms
+        .joined
+        .iter()
+        .filter(|(_, maj)| {
+            let (matrix_sdk::sync::State::Before(etats) | matrix_sdk::sync::State::After(etats)) = &maj.state;
+            etats.iter().any(|e| change_les_membres(e.get_field("type")))
+                || maj.timeline.events.iter().any(|e| change_les_membres(e.raw().get_field("type")))
+        })
+        .map(|(salon, _)| salon.to_string())
+        .collect()
+}
+
+/// Joined rooms according to the local store, minus the ghosts.
 fn rejoints(client: &Client, fantomes: &HashSet<OwnedRoomId>) -> Vec<Room> {
     client.joined_rooms().into_iter().filter(|s| !fantomes.contains(s.room_id())).collect()
 }
 
-/// Salons que le magasin croit rejoints mais que le serveur ne compte plus
-/// (`/joined_rooms`) : quittés PUIS oubliés depuis un autre appareil pendant
-/// que celui-ci était éteint — le serveur ne renvoie jamais un salon oublié
-/// dans la synchro, cet appareil ne l'apprenait donc jamais (vu le 27/09 : deux
-/// salons de test restés affichés). On tente de le quitter (matrix-sdk le
-/// marque alors quitté pour de bon) ; sinon, il est seulement écarté. En cas
-/// d'échec de la requête, l'ensemble précédent est gardé.
+/// Rooms the store believes joined but the server no longer counts
+/// (`/joined_rooms`): left THEN forgotten from another device while this one
+/// was off. The server never sends a forgotten room in the sync, so this device
+/// never learned of it. An attempt is made to leave them (matrix-sdk then marks
+/// them as left for good); otherwise they are only set aside. When the request
+/// fails, the previous set is kept.
 async fn chercher_fantomes(client: &Client, precedents: HashSet<OwnedRoomId>) -> HashSet<OwnedRoomId> {
     let Ok(reponse) = client.send(joined_rooms::v3::Request::new()).await else { return precedents };
     let serveur: HashSet<OwnedRoomId> = reponse.joined_rooms.into_iter().collect();
@@ -83,8 +108,8 @@ async fn chercher_fantomes(client: &Client, precedents: HashSet<OwnedRoomId>) ->
     fantomes
 }
 
-/// Un fil suivi par salon rejoint ; un salon quitté cesse d'être suivi. Les
-/// tâches vivent dans un `JoinSet` : elles s'arrêtent avec la boucle.
+/// One followed thread per joined room; a room that was left is no longer
+/// followed. The tasks live in a `JoinSet`: they stop with the loop.
 fn suivre_les_salons(
     client: &Client,
     fantomes: &HashSet<OwnedRoomId>,
@@ -109,10 +134,10 @@ fn suivre_les_salons(
     }
 }
 
-// ── Dernière activité par salon, gardée d'un lancement à l'autre ─────────────
+// --- Last activity per room, kept between starts ---
 //
-// La synchro reprend là où elle s'était arrêtée : un salon calme ne renvoie
-// aucun événement, et son activité tomberait à 0 à chaque lancement.
+// The sync resumes where it stopped: a quiet room sends no event, and its
+// activity would fall to 0 at each start.
 
 struct Activites {
     chemin: PathBuf,
@@ -146,7 +171,7 @@ impl Activites {
     }
 }
 
-// ── Lecture d'un salon matrix-sdk ─────────────────────────────────────────────
+// --- Reading of a matrix-sdk room ---
 
 fn json_etat(brut: &RawAnySyncOrStrippedState) -> Option<Value> {
     let texte = match brut {
@@ -156,7 +181,7 @@ fn json_etat(brut: &RawAnySyncOrStrippedState) -> Option<Value> {
     serde_json::from_str(texte).ok()
 }
 
-/// Les appartenances à l'appel du salon (`call.member`), par clé d'état.
+/// The call memberships of the room (`call.member`), by state key.
 pub(crate) async fn evenements_appel(salon: &Room) -> matrix_sdk::Result<Vec<EvenementAppel>> {
     let mut liste: Vec<EvenementAppel> = salon
         .get_state_events(StateEventType::CallMember)
@@ -174,6 +199,42 @@ pub(crate) async fn evenements_appel(salon: &Room) -> matrix_sdk::Result<Vec<Eve
     Ok(liste)
 }
 
+/// The departure witnesses (`com.sion.call.left`) of the room, by state key.
+pub(crate) async fn evenements_temoin(salon: &Room) -> matrix_sdk::Result<Vec<EvenementTemoin>> {
+    let mut liste: Vec<EvenementTemoin> = salon
+        .get_state_events(StateEventType::from(appels::TYPE_TEMOIN_APPEL))
+        .await?
+        .iter()
+        .filter_map(json_etat)
+        .map(|v| EvenementTemoin {
+            expediteur: chaine(v.get("sender")),
+            cle_etat: chaine(v.get("state_key")),
+            contenu: v.get("content").cloned().unwrap_or(Value::Null),
+            // Missing: 0, and the witness hides nothing.
+            ts: v.get("origin_server_ts").and_then(Value::as_i64).unwrap_or(0),
+        })
+        .collect();
+    liste.sort_by(|a, b| a.cle_etat.cmp(&b.cle_etat));
+    Ok(liste)
+}
+
+/// Only keeps the witnesses whose author is still a joined member: an account
+/// that left can no longer hide the declarations of others. Only the senders
+/// are read, not the thousands of members of a large room.
+async fn temoins_de_membres(salon: &Room, temoins: Vec<EvenementTemoin>) -> Vec<EvenementTemoin> {
+    let mut envoyeurs: HashSet<String> = temoins.iter().map(|t| t.expediteur.clone()).filter(|e| !e.is_empty()).collect();
+    let mut membres = HashSet::new();
+    for expediteur in envoyeurs.drain() {
+        let Ok(id) = UserId::parse(&expediteur) else { continue };
+        if let Ok(Some(membre)) = salon.get_member_no_sync(&id).await {
+            if *membre.membership() == MembershipState::Join {
+                membres.insert(expediteur);
+            }
+        }
+    }
+    temoins.into_iter().filter(|t| membres.contains(&t.expediteur)).collect()
+}
+
 async fn etat_unique(salon: &Room, type_: StateEventType) -> Option<Value> {
     salon.get_state_event(type_, "").await.ok().flatten().as_ref().and_then(json_etat)
 }
@@ -189,26 +250,82 @@ async fn lire(salon: &Room, moi: &str, medias: &Medias, activite: i64, horloge: 
     };
     let creation = etat_unique(salon, StateEventType::RoomCreate).await;
     let type_personnalise = etat_unique(salon, StateEventType::from("m.room.type")).await;
+    // Transcript session room: the parent comes from the non-standard key of
+    // `m.room.create`, else from the fallback state.
+    let mut transcript_parent = creation
+        .as_ref()
+        .and_then(|v| v.get("content"))
+        .and_then(salons::est_salon_transcription);
+    if transcript_parent.as_deref() == Some("") {
+        transcript_parent = etat_unique(salon, StateEventType::from("com.sion.transcript.parent"))
+            .await
+            .and_then(|v| v.pointer("/content/parent").and_then(Value::as_str).map(str::to_owned));
+    }
 
     let membres_appel = evenements_appel(salon).await?;
     for ev in &membres_appel {
         horloge.noter_horodatage(ev.ts);
     }
+    // A witness from an account that left is worthless: only members are kept.
+    let temoins = temoins_de_membres(salon, evenements_temoin(salon).await.unwrap_or_default()).await;
 
-    let membres = salon.members_no_sync(RoomMemberships::all()).await?;
+    // Membership is only needed for the two-person/orphan-DM heuristic.
+    // Large public rooms must not hydrate/decrypt every member on each sync.
+    let (membres_joints, membres_historiques) = if salon.joined_members_count() <= 2 {
+        let client = salon.client();
+        let store = client.state_store();
+        let joints = store.get_user_ids(salon.room_id(), RoomMemberships::JOIN).await?;
+        let actifs: HashSet<_> = store.get_user_ids(salon.room_id(), RoomMemberships::JOIN | RoomMemberships::INVITE).await?.into_iter().collect();
+        let tous = store.get_user_ids(salon.room_id(), RoomMemberships::all()).await?;
+        (joints.into_iter().map(|id| id.to_string()).collect(),
+         tous.into_iter().map(|id| { let actif = actifs.contains(&id); (id.to_string(), actif) }).collect())
+    } else { (Vec::new(), Vec::new()) };
+    // Resolve profiles only for people in the call, not thousands of viewers.
+    let mut profils = HashMap::new();
+    for personne in crate::appels::participants(&membres_appel, &temoins, horloge.maintenant_serveur(), |_| true, |_| (None, None)) {
+        let Ok(id) = matrix_sdk::ruma::UserId::parse(&personne.id) else { continue };
+        if let Some(membre) = salon.get_member_no_sync(&id).await? {
+            let avatar = membre.avatar_url().and_then(|u| medias.url_avatar(u.as_str()));
+            profils.insert(personne.id, (Some(membre.name().to_owned()), avatar));
+        }
+    }
+    let enfants = salon.get_state_events(StateEventType::from("m.space.child")).await.unwrap_or_default();
+    // Requests to join: read from the local store, and counted only when this
+    // account can answer them (right to invite).
+    let demandes_acces = if salon.state() == matrix_sdk::RoomState::Joined {
+        let demandes = salon.client().state_store().get_user_ids(salon.room_id(), RoomMemberships::KNOCK).await?;
+        let peut_inviter = !demandes.is_empty()
+            && match UserId::parse(moi) {
+                Ok(id) => salon.power_levels().await.is_ok_and(|niveaux| niveaux.user_can_invite(&id)),
+                Err(_) => false,
+            };
+        if peut_inviter { demandes.len() as u32 } else { 0 }
+    } else {
+        0
+    };
+    // Invitation: its author (display name when known in the state sent with
+    // the invitation, else the identifier).
+    let invite_par = if salon.state() == matrix_sdk::RoomState::Invited {
+        salon.invite_details().await.ok().map(|details| {
+            details
+                .inviter
+                .map(|membre| membre.name().to_owned())
+                .unwrap_or_else(|| details.inviter_id.to_string())
+        })
+    } else {
+        None
+    };
     Ok(EntreesSalon {
         id: salon.room_id().to_string(),
         nom,
         sujet: salon.topic(),
         icone: salon.avatar_url().and_then(|m| medias.url_avatar(m.as_str())),
         type_creation: chaine(creation.as_ref().and_then(|v| v.pointer("/content/type"))),
-        enfants_espace: salon.get_state_events(StateEventType::from("m.space.child")).await.unwrap_or_default()
-            .iter().filter_map(json_etat)
+        enfants_espace: enfants.iter().filter_map(json_etat)
             .filter(|v| v.pointer("/content/via").and_then(Value::as_array).is_some_and(|a| !a.is_empty()))
             .filter_map(|v| v.get("state_key").and_then(Value::as_str).map(str::to_owned)).collect(),
         adhesion: if salon.state() == matrix_sdk::RoomState::Invited { "invite" } else { "join" }.to_owned(),
-        salons_communs: salon.get_state_events(StateEventType::from("m.space.child")).await.unwrap_or_default()
-            .iter().filter_map(json_etat)
+        salons_communs: enfants.iter().filter_map(json_etat)
             .filter(|v| v.pointer("/content/suggested").and_then(Value::as_bool) == Some(true)
                 && v.pointer("/content/via").and_then(Value::as_array).is_some_and(|a| !a.is_empty()))
             .filter_map(|v| v.get("state_key").and_then(Value::as_str).map(str::to_owned)).collect(),
@@ -217,48 +334,76 @@ async fn lire(salon: &Room, moi: &str, medias: &Medias, activite: i64, horloge: 
         type_personnalise: chaine(type_personnalise.as_ref().and_then(|v| v.pointer("/content/type"))),
         a_evenement_appel: etat_unique(salon, StateEventType::from("org.matrix.msc3401.call")).await.is_some(),
         membres_appel,
+        temoins,
         alias: salon.canonical_alias().map(|a| a.to_string()),
         cree_a: creation.as_ref().and_then(|v| v.get("origin_server_ts")).and_then(Value::as_i64).unwrap_or(0),
         derniere_activite: activite,
         cibles_directes: salon.direct_targets().iter().map(|c| c.to_string()).collect(),
         moi: moi.to_owned(),
-        membres_joints: membres
-            .iter()
-            .filter(|m| *m.membership() == MembershipState::Join)
-            .map(|m| m.user_id().to_string())
-            .collect(),
-        membres_historiques: membres
-            .iter()
-            .map(|m| (m.user_id().to_string(), matches!(m.membership(), MembershipState::Join | MembershipState::Invite)))
-            .collect(),
-        profils: membres
-            .iter()
-            .map(|m| {
-                let avatar = m.avatar_url().and_then(|u| medias.url_avatar(u.as_str()));
-                (m.user_id().to_string(), (Some(m.name().to_owned()), avatar))
-            })
-            .collect(),
+        membres_joints,
+        membres_historiques,
+        profils,
+        transcript_parent,
+        demandes_acces,
+        invite_par,
     })
 }
 
-/// La liste des salons rejoints. Un salon illisible est sauté (avec trace)
-/// plutôt que de vider toute la barre latérale — comme `safeMapRoomToChannel`.
+/// Completes the avatar of a direct room from the **local** profile of the
+/// other person. A single member is read, without loading a list or calling the
+/// network: a member missing from the cache leaves the badge with an initial
+/// (someone else's picture is never shown).
+async fn completer_avatar_mp(salon: &Room, entrees: &EntreesSalon, classe: &mut Salon, medias: &Medias) {
+    if !classe.is_dm || classe.is_space || classe.icon.is_some() {
+        return;
+    }
+    let Some(correspondant) = classe.dm_user_id.as_deref() else { return };
+    // Profile already read for the call participants: reused.
+    if let Some((_, Some(url))) = entrees.profils.get(correspondant) {
+        classe.dm_avatar_url = Some(url.clone());
+        return;
+    }
+    let Ok(id) = UserId::parse(correspondant) else { return };
+    if let Ok(Some(membre)) = salon.get_member_no_sync(&id).await {
+        classe.dm_avatar_url = membre.avatar_url().and_then(|u| medias.url_avatar(u.as_str()));
+    }
+}
+
+/// The list of the joined rooms. An unreadable room is skipped (with a log
+/// line) rather than emptying the whole side bar.
 async fn tous_les_salons(client: &Client, fantomes: &HashSet<OwnedRoomId>, activites: &Activites, horloge: &Horloge, medias: &Medias) -> Vec<Salon> {
     let moi = client.user_id().map(|u| u.to_string()).unwrap_or_default();
     let maintenant = horloge.maintenant_serveur();
     let mut liste = Vec::new();
     for salon in rejoints(client, fantomes) {
         match lire(&salon, &moi, medias, activites.get(salon.room_id().as_str()), horloge).await {
-            Ok(entrees) => liste.push(salons::classer(&entrees, maintenant)),
+            Ok(entrees) => {
+                let mut classe = salons::classer(&entrees, maintenant);
+                completer_avatar_mp(&salon, &entrees, &mut classe, medias).await;
+                liste.push(classe);
+            }
             Err(e) => log::error!("[Sion][matrix] salon ignoré ({}) : {e}", salon.room_id()),
         }
     }
     for salon in client.invited_rooms() {
-        if etat_unique(&salon, StateEventType::RoomCreate).await
-            .is_some_and(|v| v.pointer("/content/type").and_then(Value::as_str) == Some("m.space")) {
+        // Like spaces, transcript session rooms this account is invited to are
+        // published: GPUI decides whether to join them (automatic acceptance
+        // rule).
+        let creation = etat_unique(&salon, StateEventType::RoomCreate).await;
+        let contenu = creation.as_ref().and_then(|v| v.get("content"));
+        let espace = contenu
+            .and_then(|c| c.get("type"))
+            .and_then(Value::as_str)
+            == Some("m.space");
+        let transcription = contenu.and_then(salons::est_salon_transcription).is_some();
+        if espace || transcription {
             match lire(&salon, &moi, medias, 0, horloge).await {
-                Ok(e) => liste.push(salons::classer(&e, maintenant)),
-                Err(e) => log::warn!("[Sion][matrix] invitation Espace illisible : {e}"),
+                Ok(e) => {
+                    let mut classe = salons::classer(&e, maintenant);
+                    completer_avatar_mp(&salon, &e, &mut classe, medias).await;
+                    liste.push(classe);
+                }
+                Err(e) => log::warn!("[Sion][matrix] invitation illisible : {e}"),
             }
         }
     }
@@ -266,22 +411,26 @@ async fn tous_les_salons(client: &Client, fantomes: &HashSet<OwnedRoomId>, activ
     liste
 }
 
-/// Invitations acceptées d'office, comme le moteur JS. Une invitation en MP
-/// met aussi `m.direct` à jour : sans cela, le prochain « écrire à… » créerait
-/// un MP en double.
+/// Invitations accepted by default. A direct invitation also updates
+/// `m.direct`: otherwise the next message to that person would create a
+/// duplicate direct room.
 ///
-/// Une seule tentative par invitation et par session, comme le JS : une
-/// invitation vers un salon banni du serveur (403) échoue à coup sûr, et la
-/// retenter à chaque synchro martelait le serveur (vu le 26/09).
+/// A single attempt per invitation and per session: an invitation to a room
+/// banned from the server (403) fails for sure, and retrying at each sync
+/// hammered the server.
 async fn accepter_invitations(client: &Client, tentees: &mut HashSet<OwnedRoomId>) {
     for salon in client.invited_rooms() {
-        // Une équipe invitée se rejoint explicitement depuis le rail.
-        if etat_unique(&salon, StateEventType::RoomCreate).await
-            .is_some_and(|v| v.pointer("/content/type").and_then(Value::as_str) == Some("m.space")) { continue; }
+        let creation = etat_unique(&salon, StateEventType::RoomCreate).await;
+        let contenu = creation.as_ref().and_then(|v| v.get("content"));
+        // An invitation to a space is joined explicitly from the rail.
+        if contenu.and_then(|c| c.get("type")).and_then(Value::as_str) == Some("m.space") { continue; }
+        // A transcript session room is never joined here: GPUI applies the
+        // automatic acceptance rule and decides.
+        if contenu.and_then(salons::est_salon_transcription).is_some() { continue; }
         if !tentees.insert(salon.room_id().to_owned()) {
             continue;
         }
-        // L'état d'un salon où l'on est seulement invité est « dépouillé ».
+        // The state of a room one is only invited to is "stripped".
         let directe = salon
             .invite_details()
             .await
@@ -291,8 +440,8 @@ async fn accepter_invitations(client: &Client, tentees: &mut HashSet<OwnedRoomId
                 SyncOrStrippedState::Sync(ev) => ev.as_original().and_then(|o| o.content.is_direct),
             })
             .unwrap_or(false);
-        // Bornée : rejoindre un salon d'un autre serveur peut traîner des
-        // minutes, et la synchro attendrait avec.
+        // Bounded: joining a room of another server can take minutes, and the
+        // sync would wait with it.
         let jointure = match tokio::time::timeout(Duration::from_secs(30), salon.join()).await {
             Ok(r) => r,
             Err(_) => {
@@ -314,11 +463,10 @@ async fn accepter_invitations(client: &Client, tentees: &mut HashSet<OwnedRoomId
     }
 }
 
-/// Dernière activité des salons que la carte ne connaît pas encore (premier
-/// lancement du moteur sur une session existante, ou appareil neuf) : un seul
-/// événement chacun, six salons à la fois. Chaque réponse est notée dès son
-/// arrivée : si l'étape est abandonnée en route (voir `borne`), ce qui est
-/// acquis le reste.
+/// Last activity of the rooms the map does not know yet (first start on an
+/// existing session, or new device): a single event each, six rooms at a time.
+/// Each answer is recorded as it arrives: when the step is dropped on the way
+/// (see `borne`), what was obtained stays.
 async fn amorcer_activites(client: &Client, activites: &mut Activites) {
     let a_amorcer: Vec<Room> = client.joined_rooms().into_iter().filter(|s| activites.get(s.room_id().as_str()) == 0).collect();
     let mut reponses = futures_util::stream::iter(a_amorcer)
@@ -341,9 +489,8 @@ async fn amorcer_activites(client: &Client, activites: &mut Activites) {
     }
 }
 
-/// Une étape de démarrage qui parle au serveur, bornée : au-delà, on passe
-/// — la liste des salons et la synchro n'ont pas à l'attendre (vu le 28/09 :
-/// un utilisateur restait sans aucun salon affiché, en ligne et en vocal).
+/// A startup step that talks to the server, bounded: beyond the limit it is
+/// skipped, since the room list and the sync need not wait for it.
 async fn borne<T>(quoi: &str, limite: Duration, etape: impl std::future::Future<Output = T>) -> Option<T> {
     let debut = std::time::Instant::now();
     let resultat = tokio::time::timeout(limite, etape).await;
@@ -369,18 +516,17 @@ async fn publier(client: &Client, fantomes: &HashSet<OwnedRoomId>, activites: &A
     });
 }
 
-fn connecte(client: &Client) -> EtatConnexion {
+pub(crate) fn connecte(client: &Client) -> EtatConnexion {
     EtatConnexion::Connecte {
         utilisateur: client.user_id().map(|u| u.to_string()).unwrap_or_default(),
         appareil: client.device_id().map(|d| d.to_string()).unwrap_or_default(),
+        navigateur: client.oauth().client_id().is_some(),
     }
 }
 
-/// Lance la boucle de synchro. Elle vit jusqu'à `abort()` (déconnexion).
-/// Clés d'appel reçues, puis le signal « synchro arrivée », vers la session
-/// vocale. Seules les clés DÉCHIFFRÉES comptent : en clair, n'importe qui
-/// pourrait en glisser une.
-fn transmettre_rtc(to_device: &[ProcessedToDeviceEvent], rtc: &broadcast::Sender<EvenementRtc>) {
+/// Received call keys, then the "sync arrived" signal, to the voice session.
+/// Only DECRYPTED keys count: in clear, anyone could slip one in.
+fn transmettre_rtc(to_device: &[ProcessedToDeviceEvent], rtc: &broadcast::Sender<EvenementRtc>, synchronisations: &broadcast::Sender<()>) {
     for ev in to_device {
         let brut = ev.as_raw();
         if brut.get_field::<String>("type").ok().flatten().as_deref() != Some(crate::rtc::TYPE_CLES) {
@@ -399,6 +545,7 @@ fn transmettre_rtc(to_device: &[ProcessedToDeviceEvent], rtc: &broadcast::Sender
         }
     }
     let _ = rtc.send(EvenementRtc::Synchro);
+    let _ = synchronisations.send(());
 }
 
 pub(crate) fn demarrer(client: Client, dossier: PathBuf, publication: Publication) -> tokio::task::JoinHandle<()> {
@@ -408,16 +555,16 @@ pub(crate) fn demarrer(client: Client, dossier: PathBuf, publication: Publicatio
         let base = client.homeserver().to_string();
         let mut taches = tokio::task::JoinSet::new();
         let mut suivis = HashMap::new();
-        // La liste d'abord, depuis le magasin local : tout ce qui suit parle
-        // au serveur et peut traîner.
+        // The list first, from the local store: everything that follows talks
+        // to the server and can be slow.
         let mut fantomes = HashSet::new();
         publier(&client, &fantomes, &activites, &publication).await;
         suivre_les_salons(&client, &fantomes, &publication.fils, &mut taches, &mut suivis);
         log::info!("[Sion][matrix] démarrage : {} salon(s) publié(s)", publication.salons.borrow().len());
 
         borne("horloge", Duration::from_secs(10), publication.horloge.sonder(&base)).await;
-        // Heure du serveur au démarrage : une appartenance plus récente est
-        // celle d'un appel rejoint depuis, pas une orpheline.
+        // Server time at startup: a more recent membership belongs to a call
+        // joined since, it is not an orphan.
         let debut_serveur = publication.horloge.maintenant_serveur() - debut.elapsed().as_millis() as i64;
         let mut invitations_tentees = HashSet::new();
         borne("invitations", Duration::from_secs(90), accepter_invitations(&client, &mut invitations_tentees)).await;
@@ -453,11 +600,16 @@ pub(crate) fn demarrer(client: Client, dossier: PathBuf, publication: Publicatio
                     if change {
                         activites.enregistrer();
                     }
-                    transmettre_rtc(&reponse.to_device, &publication.rtc);
+                    transmettre_rtc(&reponse.to_device, &publication.rtc, &publication.synchronisations);
+                    // The store has already taken the answer in: a reading
+                    // started on this signal sees the new members.
+                    for salon in salons_aux_membres_changes(&reponse) {
+                        let _ = publication.membres.send(salon);
+                    }
                     accepter_invitations(&client, &mut invitations_tentees).await;
                     if publication.horloge.perimee() {
                         borne("horloge", Duration::from_secs(10), publication.horloge.sonder(&base)).await;
-                        // Même cadence (10 min) pour les salons fantômes.
+                        // Same rate (10 min) for the ghost rooms.
                         let precedents = fantomes.clone();
                         fantomes = borne("salons fantômes", Duration::from_secs(20), chercher_fantomes(&client, fantomes))
                             .await
@@ -474,4 +626,41 @@ pub(crate) fn demarrer(client: Client, dossier: PathBuf, publication: Publicatio
             }
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use matrix_sdk::ruma::events::AnySyncStateEvent;
+    use matrix_sdk::ruma::serde::Raw;
+
+    fn etat(type_: &str) -> Raw<AnySyncStateEvent> {
+        serde_json::from_value(serde_json::json!({
+            "type": type_, "state_key": "", "event_id": "$e", "sender": "@a:hs",
+            "origin_server_ts": 1, "content": {}
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn seuls_les_adhesions_et_les_niveaux_relisent_les_membres() {
+        assert!(change_les_membres(etat("m.room.member").get_field("type")));
+        assert!(change_les_membres(etat("m.room.power_levels").get_field("type")));
+        assert!(!change_les_membres(etat("m.room.topic").get_field("type")));
+        assert!(!change_les_membres(etat("m.room.name").get_field("type")));
+    }
+
+    #[test]
+    fn une_synchro_signale_le_salon_dont_un_membre_arrive() {
+        let mut reponse = matrix_sdk::sync::SyncResponse::default();
+        let arrivee = matrix_sdk::ruma::owned_room_id!("!arrivee:hs");
+        let calme = matrix_sdk::ruma::owned_room_id!("!calme:hs");
+        let mut maj = matrix_sdk::sync::JoinedRoomUpdate::default();
+        maj.state = matrix_sdk::sync::State::After(vec![etat("m.room.member")]);
+        reponse.rooms.joined.insert(arrivee, maj);
+        let mut maj = matrix_sdk::sync::JoinedRoomUpdate::default();
+        maj.state = matrix_sdk::sync::State::Before(vec![etat("m.room.topic")]);
+        reponse.rooms.joined.insert(calme, maj);
+        assert_eq!(salons_aux_membres_changes(&reponse), vec!["!arrivee:hs".to_owned()]);
+    }
 }

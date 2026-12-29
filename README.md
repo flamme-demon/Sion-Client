@@ -1,8 +1,14 @@
+<p align="center">
+  <img src="src-tauri/icons/icon.png" alt="Sion logo" width="128">
+</p>
+
 # Sion Client
 
 A TeamSpeak-like voice and text client built on the [Matrix](https://matrix.org/) protocol with [LiveKit](https://livekit.io/) for real-time audio/video — on Linux, Windows and Android.
 
-> **Current release:** [Sion Client 2.0.0](https://github.com/flamme-demon/Sion-Client/releases/tag/v2.0.0), for Linux (AppImage), Windows (installer) and Android (APK). See the [release notes](docs/release-notes-2.0.0.md) for the major changes since 1.6.4. Supported upgrades start at **2.0.0-beta.6**. The 1.x session/key-store migration has been retired; current native sessions and encryption keys use the Rust core's stores. The 1.x maintenance branch is `release/1.6`.
+> **Current release:** [Sion 3.0.0](https://github.com/flamme-demon/Sion-Client/releases/tag/v3.0.0), for Linux (AppImage), Windows (installer) and Android (APK). See the [release notes](docs/release-notes-3.0.0.md) for the major changes since 2.0.2. Supported upgrades start at **2.0.0-beta.6**. The 1.x session/key-store migration has been retired; current native sessions and encryption keys use the Rust core's stores. The 1.x maintenance branch is `release/1.6`.
+
+![A Sion space: text and voice channels with who is talking, the chat, and the soundboard docked on the right](docs/screenshots/en/hero.png)
 
 ## Features
 
@@ -17,7 +23,7 @@ A TeamSpeak-like voice and text client built on the [Matrix](https://matrix.org/
 
 **Text**
 - Markdown, replies, reactions, edits, polls, pinned messages, file attachments, link previews
-- Video and audio playback in chat (ffmpeg bundled on desktop)
+- Video and audio playback in chat (FFmpeg linked statically into the desktop client)
 - Unread tracking with a "new messages" marker; desktop notifications (with inline reply on KDE)
 
 **Security & accounts**
@@ -37,33 +43,73 @@ A TeamSpeak-like voice and text client built on the [Matrix](https://matrix.org/
 - Admin panel for [Continuwuity](https://github.com/continuwuation/continuwuity) (pending users, registration tokens, server stats and actions)
 - French (default) and English
 
+## A closer look
+
+<table>
+<tr>
+<td width="50%" valign="top">
+<img src="docs/screenshots/en/memeboard.png" alt="Memeboard panel with video meme thumbnails">
+<br><b>Memeboard</b> — video memes with thumbnails, categories and a "Top" tab, played to the whole call. The soundboard works the same way for short sounds, with an emoji, a hotkey and a gain per sound.
+</td>
+<td width="50%" valign="top">
+<img src="docs/screenshots/en/voices.png" alt="Generated voices tab of the soundboard">
+<br><b>Generated voices</b> — pick a voice and type what it should say. Speech is synthesized on your machine from a short reference clip (Chatterbox, Qwen3-TTS, Higgs Audio); add your own voice from a local file.
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+<img src="docs/screenshots/en/transcript.png" alt="Live transcription panel during a call">
+<br><b>Live transcription</b> — nobody is transcribed without consent: each participant turns on "My voice transcribed" and their own microphone is transcribed locally (whisper.cpp or Parakeet v3). The panel shows who speaks, in real time.
+</td>
+<td width="50%" valign="top">
+<img src="docs/screenshots/en/minutes.png" alt="Meeting minutes generated from a transcript">
+<br><b>Meeting minutes</b> — every session is kept in the history; a local model (llama.cpp) writes the minutes: decisions and actions per person. Copy them or export the session as Markdown; each participant can withdraw their part.
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+<img src="docs/screenshots/en/share.png" alt="Screen sharing options with advanced settings open">
+<br><b>Screen sharing options</b> — automatic quality (up to 1440p at 30 fps, adaptive bitrate) or your own resolution and frame rate, a video encoder choice (hardware first, H.264 so everyone can decode), system audio, and viewers' cursors and clicks shown on your screen.
+</td>
+<td width="50%" valign="top">
+<img src="docs/screenshots/en/appearance.png" alt="Appearance settings with themes and accent colours">
+<br><b>Make it yours</b> — dark, light and AMOLED themes, accent colours, JSON themes to import and share, and a background image for each panel.
+</td>
+</tr>
+</table>
+
+The screenshots show a fictional community; the same ones in French (the default language) are in [docs/screenshots/fr](docs/screenshots/fr). They are generated from the client's debug preview, without any Matrix account: `python3 build-scripts/capture-readme-screenshots.py`.
+
 ## Stack
 
 | Layer | Technology |
 |-------|-----------|
 | Runtime | [Bun](https://bun.sh/) 1.4+ |
 | Frontend | React 19.3, TypeScript 6.0, Vite 8.3, Tailwind CSS v4, Zustand 5 |
-| App shell | [Tauri 2](https://tauri.app/) with WRY — WebKitGTK (Linux), WebView2 (Windows), Android WebView |
-| Matrix | Native Rust core `sion-matrix` on [matrix-sdk](https://crates.io/crates/matrix-sdk) 0.19 (sync, crypto, verification, MatrixRTC). matrix-js-sdk supports the browser/development alternative |
+| Desktop app | `sion-gpui`: native Rust UI on [GPUI](https://www.gpui.rs/) (Linux, Windows) |
+| Android app | [Tauri 2](https://tauri.app/) with the Android WebView and the React frontend. The Tauri desktop client was archived in December 2026 |
+| Matrix | Native Rust core `sion-matrix` on [matrix-sdk](https://crates.io/crates/matrix-sdk) 0.19 (sync, crypto, verification, MatrixRTC). |
 | Voice/Video | LiveKit Rust SDK (`livekit` + a patched `webrtc-sys`), native audio device and RNNoise |
-| i18n | react-i18next 17, i18next 26 |
+| i18n | react-i18next 18, i18next 27 |
 
 ## Project Structure
 
 ```
-src/                     # React UI
+sion-gpui/               # desktop client (GPUI): UI, voice, video, updates
+src/                     # React UI of the Android app
 ├── services/            # matrixCore.ts (bridge to the Rust core), push, updates…
 ├── stores/              # Zustand stores
 ├── components/          # layout, sidebar, chat, admin, qr…
 └── pages/               # login
 src-tauri/
-├── src/                 # Tauri app: commands, native voice (voice_engine.rs),
-│                        #   media server, notifications, Android glue
-├── sion-matrix/         # Rust Matrix core (matrix-sdk): rooms, timelines,
-│                        #   verification, MatrixRTC voice membership and keys
+├── src/                 # Android Tauri app: commands, native voice (voice_engine.rs),
+│                        #   media server, notifications, JNI glue
+├── sion-matrix/         # Rust Matrix core (matrix-sdk), shared with sion-gpui: rooms,
+│                        #   timelines, verification, MatrixRTC voice membership and keys
 ├── native-audio/        # RNNoise and audio processing for WebRTC capture
-├── vendor/webrtc-sys/   # patched LiveKit webrtc-sys (see its SION_PATCH.md)
+├── camera-effects/      # camera background blur and replacement (shared)
 └── gen/android/         # Android project (Kotlin services, Gradle)
+crates/                  # sion-video (FFmpeg module), sion-asr, sion-inference
 build-scripts/           # run, build and release scripts (see below)
 docs/                    # plans and release notes
 ```
@@ -72,16 +118,19 @@ docs/                    # plans and release notes
 
 - [Bun](https://bun.sh/) ≥ 1.4 and [Rust](https://rustup.rs/) stable (≥ 1.96, required by matrix-sdk)
 - clang ≥ 21 on Linux (the prebuilt libwebrtc ships a hermetic libc++), CMake + Ninja
+- Python ≥ 3.11 and git (patched dependencies are generated by `build-scripts/vendor-patches.py`)
 - Android: SDK, NDK 30.0.16248370, JDK 17 and the `aarch64-linux-android` Rust target
 - A Matrix homeserver (tested with [Continuwuity](https://github.com/continuwuation/continuwuity)) and a LiveKit server with its MatrixRTC token service (`/sfu/get`)
-- Optional, downloaded in-app when needed: ffmpeg, yt-dlp, audio.cpp
+- Optional, downloaded in-app by the desktop client when needed: yt-dlp, audio.cpp models
 
 ## Development
 
 ```bash
 bun install
-./build-scripts/run-native.sh        # desktop app (Linux), Vite hot reload
-bun run tauri dev                    # desktop app (Windows)
+python3 build-scripts/vendor-patches.py ensure   # patched crates (vendor/, not tracked);
+                                     #   the build scripts and .githooks rerun it
+./build-scripts/run-gpui.sh          # desktop client (Linux), debug build
+./build-scripts/run-gpui.sh --check  # type-check every target, no linking
 ./build-scripts/build-android.sh debug   # "Sion Dev" APK, installed next to the released app
 ```
 
@@ -93,7 +142,9 @@ bunx tsc -b                          # typecheck (the root tsconfig is a solutio
 bun run lint
 bun run code:check                   # unused frontend files, exports and dependencies
 bun run test                         # vitest
-cd src-tauri && cargo test -j4       # Rust suites (app + sion-matrix core)
+./build-scripts/run-gpui.sh --test   # desktop client tests (one thread: shared audio state)
+cd src-tauri && cargo test -j4       # Android app's Rust code, on the host
+cd src-tauri && cargo test -j4 -p sion-matrix   # Matrix core
 ```
 
 Integration tests of the Matrix core (`src-tauri/sion-matrix/tests/`) run against a disposable local Continuwuity server and are ignored by default; each file explains how to run it.
@@ -107,12 +158,11 @@ git config core.hooksPath .githooks
 ## Build
 
 ```bash
-./build-scripts/build-appimage.sh          # Linux AppImage → dist-appimage/
-./build-scripts/install-linux.sh           # install on Linux
+./build-scripts/package-gpui.sh            # Linux archive, static FFmpeg (then package-gpui-appimage.sh)
 ./build-scripts/build-android.sh build     # Android release APK → build-apps/
 ```
 
-On Windows, `build-scripts\build-windows.ps1` (PowerShell as administrator) installs the missing tools and produces the NSIS installer.
+On Windows, `build-scripts\package-gpui.ps1` builds `sion-gpui.exe` and assembles the package around the video module cross-built from Linux (`build-gpui-video-win.sh`); `package-gpui-installer.sh` turns it into the NSIS installer.
 
 The Android release APK must be signed with the key of the published versions, or Android refuses to install it over them: `build-scripts/verifier-cle-android.sh` checks a keystore (password, alias, certificate) without building anything.
 

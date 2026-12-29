@@ -1,9 +1,6 @@
-// Une seule vidéo lue à la fois.
+// A single video plays at a time.
 //
-// La surface native est unique et porte un identifiant de flux fixe : deux
-// lecteurs simultanés se disputeraient le même rectangle, et le second
-// arrêterait le premier côté Rust sans que sa carte le sache. Ce registre
-// donne à chaque carte le moyen de savoir si c'est encore son tour.
+// This registry lets each card know whether it is still its turn.
 import { useSyncExternalStore } from "react";
 
 let actif: string | null = null;
@@ -13,16 +10,17 @@ function prevenir() {
   for (const f of abonnes) f();
 }
 
-/** Désigne la vidéo en cours de lecture, ou `null` pour n'en avoir aucune. */
+/** Designates the video being played, or `null` for none. */
 export function definirLecteurActif(id: string | null) {
   if (actif === id) return;
   actif = id;
   prevenir();
 }
 
-/** Libère la place, mais seulement si c'est bien cette vidéo qui l'occupe :
- *  une carte qui se démonte après qu'une autre a pris la main ne doit pas
- *  arrêter la nouvelle. */
+/**
+ * Frees the place, but only when this video holds it: a card unmounted after
+ * another took over must not stop the new one.
+ */
 export function libererLecteurActif(id: string) {
   if (actif === id) definirLecteurActif(null);
 }
@@ -34,7 +32,7 @@ function sabonner(f: () => void) {
   };
 }
 
-/** Vrai tant que cette vidéo est celle qui joue. */
+/** True as long as this video is the one playing. */
 export function useEstLecteurActif(id: string): boolean {
   return useSyncExternalStore(
     sabonner,

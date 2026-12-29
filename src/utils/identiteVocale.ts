@@ -1,19 +1,21 @@
 /**
- * Identités LiveKit des participants : `@utilisateur:serveur:APPAREIL`.
+ * LiveKit identities of the participants: `@user:server:DEVICE`.
  *
- * Un même compte peut être en appel depuis plusieurs appareils (PC et
- * téléphone) : « c'est moi » veut dire « c'est CET appareil », sinon l'état
- * local (micro, sourdine) s'affichait sur les deux lignes (29/09).
+ * One account can be in a call from several devices (computer and phone): "it
+ * is me" means "it is THIS device", or the local state (microphone, deafened)
+ * would show on both lines.
  */
 
-/** Appareil d'une identité (`@alice:hs:APPAREIL` → `APPAREIL`). */
+/** Device of an identity (`@alice:hs:DEVICE` → `DEVICE`). */
 export function appareilDeIdentite(identite: string): string | null {
   const m = identite.match(/^@[^:]+:[^:]+:(.+)$/);
   return m ? m[1] : null;
 }
 
-/** L'identité est-elle celle de cet appareil ? Sans appareil connu (ancienne
- *  session), repli sur le compte. */
+/**
+ * Is the identity that of this device? Without a known device (old session),
+ * falls back to the account.
+ */
 export function estCetAppareil(
   identite: string,
   moi: string | null | undefined,

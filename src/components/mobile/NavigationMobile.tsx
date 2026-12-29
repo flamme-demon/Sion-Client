@@ -28,10 +28,10 @@ function EnteteSalonsMobile() {
   const espace = useMatrixStore((s) => s.channels.find((c) => c.id === espaceId && c.isSpace));
   const prive = useSettingsStore((s) => s.sidebarView === "dm");
   const compte = useAuthStore((s) => s.credentials);
-  const titre = prive ? t("channels.directMessages") : espace?.name ?? t("channels.outsideSpaces", { defaultValue: "Salons hors espace" });
+  const titre = prive ? t("channels.directMessages") : espace?.name ?? t("channels.outsideSpaces");
   return <header className="sion-mobile-canaux-entete">
-    <button type="button" className="sion-mobile-ouvrir-espaces" aria-label={t("spaces.title")}
-      title={t("spaces.title")} onClick={() => useAppStore.getState().setMobileView("sidebar")}>
+    <button type="button" className="sion-mobile-ouvrir-espaces" aria-label={t("admin.actions.sectionSpaces")}
+      title={t("admin.actions.sectionSpaces")} onClick={() => useAppStore.getState().setMobileView("sidebar")}>
       {prive ? <DirectMessagesIcon /> : espace?.icon ? <ImageAvatar src={espace.icon} alt="" loading="eager" fallback={<HashIcon />} /> : <HashIcon />}
     </button>
     <button type="button" className="sion-mobile-nom-espace sion-titre" title={titre}
@@ -45,7 +45,7 @@ function EnteteSalonsMobile() {
   </header>;
 }
 
-/** Un chat monté en permanence, derrière une navigation à deux paliers. */
+/** A chat mounted permanently, behind a two-level navigation. */
 export function NavigationMobile() {
   const { t } = useTranslation();
   const vue = useAppStore((s) => s.mobileView);
@@ -76,7 +76,7 @@ export function NavigationMobile() {
         <ConversationMobile />
       </div>
       {vue === "channels" && !enGeste && <button ref={refRetourChat} type="button" className="sion-mobile-retour-chat"
-        aria-label={t("app.returnToChat", { defaultValue: "Revenir au chat" })}
+        aria-label={t("app.returnToChat")}
         onClick={() => useAppStore.getState().setMobileView("chat")} />}
     </div>
     <AccountPopover />

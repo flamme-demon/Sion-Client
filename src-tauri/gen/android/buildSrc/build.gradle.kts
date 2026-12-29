@@ -18,8 +18,8 @@ repositories {
 
 dependencies {
     compileOnly(gradleApi())
-    implementation("com.android.tools.build:gradle:9.4.1")
+    implementation("com.android.tools.build:gradle:9.5.3")
     // Keep AGP’s transitive Kotlin plugin from shadowing the project version.
-    implementation("org.jetbrains.kotlin:kotlin-gradle-plugin:2.4.21")
+    implementation("org.jetbrains.kotlin:kotlin-gradle-plugin:2.5.0")
 }
 

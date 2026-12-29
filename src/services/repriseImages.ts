@@ -1,33 +1,32 @@
 /**
- * Moteur Matrix Rust : reprise des images servies par le cœur.
+ * Retry of the pictures served by the core.
  *
- * WebKitGTK ne sait pas réutiliser une image `sion-media://` déjà chargée
- * dans la page : un second `<img>` à la même adresse échoue aussitôt, SANS
- * redemander le cœur (constaté le 27/09 : une seule requête servie pour un
- * avatar, puis une dizaine d'échecs immédiats pour les autres `<img>` du même
- * avatar ; `Cache-Control: no-store` n'y change rien). Or les mêmes adresses
- * reviennent partout — un avatar à chaque message, une image du fil démontée
- * puis remontée au défilement (`ImageDuFil`), tout après une reconnexion.
+ * A web engine may fail to reuse a `sion-media://` picture already loaded in
+ * the page: a second `<img>` with the same address fails at once, WITHOUT
+ * asking the core again. Yet the same addresses come back everywhere: an avatar
+ * at each message, a picture of the thread unmounted then mounted again while
+ * scrolling (`ImageDuFil`), everything after a reconnection.
  *
- * Une image du cœur qui échoue est donc rechargée UNE fois sous une adresse
- * unique (le cœur ignore le paramètre ajouté et sert depuis son cache) ; si
- * la reprise échoue aussi, l'erreur suit son cours normal (`onError` du
- * composant).
+ * A picture of the core that fails is therefore loaded ONCE more under a unique
+ * address (the core ignores the added parameter and serves from its cache); if
+ * the retry fails too, the error follows its normal course (`onError` of the
+ * component).
  */
 const PREFIXES = ["sion-media://", "http://sion-media.localhost/"];
 const MARQUE = "reprise";
 
 let installee = false;
 let compteur = 0;
-// Unique aussi d'un chargement de page à l'autre : WebKitGTK se souvient des
-// adresses d'avant un rechargement, et un compteur reparti de 1 retombait sur
-// l'une d'elles — la reprise échouait à son tour, l'avatar restait vide
-// (« de temps à autre et pas partout », 30/09, après des rechargements).
+// Unique from one loading of the page to the next as well: the engine remembers
+// the addresses from before a reload, and a counter starting from 1 again would
+// fall on one of them.
 const PAGE = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 
-/** Adresse de reprise, unique, ou `null` si l'image n'est pas du cœur ou a
- *  déjà été reprise. Aussi pour une image détachée (`new Image()`), dont
- *  l'erreur ne passe pas par `window`. */
+/**
+ * Retry address, unique, or `null` when the picture is not from the core or was
+ * already retried. Also for a detached picture (`new Image()`), whose error
+ * does not go through `window`.
+ */
 export function adresseDeReprise(src: string): string | null {
   if (!PREFIXES.some((p) => src.startsWith(p))) return null;
   let url: URL;
@@ -44,9 +43,9 @@ export function adresseDeReprise(src: string): string | null {
 export function installerRepriseImages(): void {
   if (installee) return;
   installee = true;
-  // Phase de capture sur `window` : passe avant le `onError` du composant,
-  // qu'on arrête pendant la reprise (sinon une vignette basculerait
-  // inutilement sur l'original, un avatar sur ses initiales…).
+  // Capture phase on `window`: runs before the `onError` of the component,
+  // which is stopped during the retry (otherwise a thumbnail would needlessly
+  // fall back to the original, an avatar to its initials…).
   window.addEventListener(
     "error",
     (e) => {

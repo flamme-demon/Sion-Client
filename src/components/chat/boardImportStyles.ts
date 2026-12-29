@@ -1,6 +1,6 @@
 import type { CSSProperties } from "react";
 
-/** Présentation commune aux fenêtres d'ajout et d'édition des deux boards. */
+/** Presentation shared by the add and edit windows of both boards. */
 export const FOND_IMPORT_BOARD: CSSProperties = {
   position: 'fixed', inset: 0, background: 'var(--color-scrim, rgba(0,0,0,0.5))',
   display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000,

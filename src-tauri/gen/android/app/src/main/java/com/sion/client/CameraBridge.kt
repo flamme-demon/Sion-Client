@@ -14,7 +14,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.lang.ref.WeakReference
 
-/** Capture Camera2 → plans I420 → JNI ; aucun pixel ne traverse JavaScript. */
+/** Camera2 capture → I420 planes → JNI; no pixel goes through JavaScript. */
 class CameraBridge(private val activity: MainActivity) {
   init { owner = WeakReference(activity) }
 
@@ -30,10 +30,11 @@ class CameraBridge(private val activity: MainActivity) {
     @Volatile var permissionResult = "attente"
     private var owner = WeakReference<MainActivity>(null)
     @Volatile private var current: Capture? = null
+    private fun text(id: Int): String = owner.get()?.getString(id) ?: "camera interface unavailable"
     @JvmStatic external fun frame(token: Long, bytes: ByteArray, width: Int, height: Int, rotation: Int)
     @JvmStatic external fun failure(token: Long, message: String)
 
-    /** Une courte boucle décodée une fois, jamais pendant la capture. */
+    /** A short loop decoded once, never during the capture. */
     @JvmStatic fun normaliserFondVideo(path: String, folder: String): String {
       val reader = android.media.MediaMetadataRetriever()
       return try {
@@ -51,8 +52,8 @@ class CameraBridge(private val activity: MainActivity) {
           } ?: break
           try { java.io.File(folder, "$i.png").outputStream().use { frame.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }; count++ } finally { frame.recycle() }
         }
-        if (count > 0) "" else "Cette vidéo ne contient pas d'image lisible."
-      } catch (e: Exception) { e.message ?: "Ce fond vidéo ne peut pas être lu." } finally { reader.release() }
+        if (count > 0) "" else text(R.string.fond_sans_image)
+      } catch (e: Exception) { e.message ?: text(R.string.fond_illisible) } finally { reader.release() }
     }
 
     @JvmStatic fun lister(): String {
@@ -63,20 +64,20 @@ class CameraBridge(private val activity: MainActivity) {
           val c = manager.getCameraCharacteristics(id)
           val front = c.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_FRONT
           if (c.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)?.getOutputSizes(ImageFormat.YUV_420_888)?.isNotEmpty() == true) {
-            put(JSONObject().put("id", id).put("label", if (front) "Caméra avant" else "Caméra arrière").put("front", front))
+            put(JSONObject().put("id", id).put("label", activity.getString(if (front) R.string.camera_avant else R.string.camera_arriere)).put("front", front))
           }
         }
       }.toString()
     }
 
     @JvmStatic @Synchronized fun demarrer(id: String, token: Long): String {
-      val activity = owner.get() ?: return "Interface Android indisponible."
-      if (!MainActivity.auPremierPlan) return "Ouvre Sion pour activer la caméra."
-      if (activity.checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) return "Autorise l'accès à la caméra."
+      val activity = owner.get() ?: return "camera interface unavailable"
+      if (!MainActivity.auPremierPlan) return activity.getString(R.string.camera_ouvrir_sion)
+      if (activity.checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) return activity.getString(R.string.camera_autoriser)
       current?.close()
       val capture = Capture(activity, id, token)
       current = capture
-      return try { capture.start(); "" } catch (e: Exception) { capture.close(); current = null; e.message ?: "Impossible d'ouvrir la caméra." }
+      return try { capture.start(); "" } catch (e: Exception) { capture.close(); current = null; e.message ?: activity.getString(R.string.camera_echec) }
     }
 
     @JvmStatic @Synchronized fun arreter(token: Long) {
@@ -84,7 +85,7 @@ class CameraBridge(private val activity: MainActivity) {
     }
 
     @Synchronized fun pause() {
-      current?.let { current = null; it.close(); failure(it.token, "La caméra a été arrêtée quand Sion est passé en arrière-plan.") }
+      current?.let { current = null; it.close(); failure(it.token, it.activity.getString(R.string.camera_arriere_plan)) }
     }
   }
 
@@ -100,9 +101,9 @@ class CameraBridge(private val activity: MainActivity) {
     fun start() {
       val manager = activity.getSystemService(Context.CAMERA_SERVICE) as CameraManager
       val characteristics = manager.getCameraCharacteristics(id)
-      val sizes = characteristics.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)?.getOutputSizes(ImageFormat.YUV_420_888) ?: error("Format caméra indisponible.")
+      val sizes = characteristics.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)?.getOutputSizes(ImageFormat.YUV_420_888) ?: error(activity.getString(R.string.camera_indisponible))
       val size = sizes.filter { it.width <= 1280 && it.height <= 1280 && it.width % 2 == 0 && it.height % 2 == 0 }
-        .minByOrNull { kotlin.math.abs(it.width * it.height - 640 * 480) } ?: error("Résolution caméra indisponible.")
+        .minByOrNull { kotlin.math.abs(it.width * it.height - 640 * 480) } ?: error(activity.getString(R.string.camera_indisponible))
       val sensor = characteristics.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 0
       val front = characteristics.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_FRONT
       val range = characteristics.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)?.filter { it.upper <= 30 }?.maxByOrNull { it.upper }
@@ -141,13 +142,13 @@ class CameraBridge(private val activity: MainActivity) {
                   if (range != null) set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, range)
                 }.build()
                 s.setRepeatingRequest(request, null, handler)
-              } catch (e: Exception) { fail(e.message ?: "Capture caméra interrompue.") }
+              } catch (e: Exception) { fail(e.message ?: activity.getString(R.string.camera_interrompue)) }
             }
-            override fun onConfigureFailed(s: CameraCaptureSession) { s.close(); fail("La caméra ne peut pas fournir d'image.") }
+            override fun onConfigureFailed(s: CameraCaptureSession) { s.close(); fail(activity.getString(R.string.camera_echec)) }
           }, handler)
         }
-        override fun onDisconnected(device: CameraDevice) { device.close(); fail("La caméra a été déconnectée.") }
-        override fun onError(device: CameraDevice, code: Int) { device.close(); fail("Caméra indisponible (code $code).") }
+        override fun onDisconnected(device: CameraDevice) { device.close(); fail(activity.getString(R.string.camera_deconnectee)) }
+        override fun onError(device: CameraDevice, code: Int) { device.close(); fail(activity.getString(R.string.camera_indisponible)) }
       }, handler)
     }
 

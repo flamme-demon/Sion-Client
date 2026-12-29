@@ -1,7 +1,7 @@
-//! La voix côté Matrix (étape 3) entre deux comptes, sur le serveur
-//! Continuwuity JETABLE de `banc_local.rs` (même lancement, mêmes variables).
-//! Sans LiveKit : appartenances, clés des médias échangées en to-device
-//! chiffré, rotation au départ, mute visible depuis l'autre compte.
+//! The Matrix side of the voice between two accounts, on the DISPOSABLE
+//! Continuwuity server of `banc_local.rs` (same start, same variables). Without
+//! LiveKit: memberships, media keys exchanged by encrypted to-device, rotation
+//! when someone leaves, mute visible from the other account.
 //!
 //! ```sh
 //! SION_BANC_SERVEUR=http://127.0.0.1:6167 SION_BANC_JETON=<jeton> \
@@ -32,11 +32,11 @@ async fn inscrire(serveur: &str, jeton: &str, nom: &str) -> Compte {
     let dossier = tempfile::tempdir().unwrap();
     let coeur = Arc::new(CoeurMatrix::nouveau(PathBuf::from(dossier.path()), nom, Arc::new(CoffreMemoire::default())));
     let mdp = format!("mdp-de-test-{nom}");
-    coeur.inscrire(serveur, nom, &mdp, Some(jeton), None).await.expect("inscription par jeton");
+    coeur.inscrire(serveur, sion_matrix::DemandeInscription::par_jeton(nom, &mdp, jeton)).await.expect("inscription par jeton");
     let client = coeur.client().await.unwrap();
     let id = client.user_id().unwrap().to_string();
     let identite = format!("{id}:{}", client.device_id().unwrap());
-    // Toutes les clés remises au « moteur média ».
+    // All the keys handed to the "media engine".
     let cles = Arc::new(Mutex::new(Vec::new()));
     let mut flux = coeur.cles_voix();
     let tampon = cles.clone();
@@ -72,13 +72,13 @@ async fn voix_entre_deux_comptes() {
     let alice = inscrire(&serveur, &jeton, &format!("alicevoix{nonce}")).await;
     let bob = inscrire(&serveur, &jeton, &format!("bobvoix{nonce}")).await;
 
-    // Salon vocal chiffré ; Bob accepte l'invitation tout seul (synchro).
+    // Encrypted voice room; the sync accepts the invitation by itself.
     let salon = alice.coeur.creer_salon("Banc voix", true, false, true).await.expect("salon vocal chiffré");
     alice.coeur.inviter(&salon, &bob.id).await.expect("invitation");
     attendre("Bob dans le salon", || bob.coeur.salons_actuels().into_iter().find(|s| s.id == salon)).await;
     println!("1. salon vocal chiffré, Alice et Bob membres");
 
-    // ── Jonction : chacun reçoit la clé de l'autre, sous son identité.
+    // --- Joining: each receives the key of the other, under their identity ---
     let service = "https://livekit.exemple";
     let a = alice.coeur.rejoindre_appel_seul(&salon, service).await.expect("Alice rejoint");
     assert!(a.chiffre, "salon chiffré : médias chiffrés");
@@ -95,14 +95,14 @@ async fn voix_entre_deux_comptes() {
     assert_ne!(de_alice, de_bob);
     println!("2. clés échangées : {} ↔ {}", alice.identite, bob.identite);
 
-    // Les deux apparaissent dans l'appel, vus de l'autre compte.
+    // Both appear in the call, seen from the other account.
     attendre("deux participants vus par Bob", || {
         let s = bob.coeur.salons_actuels().into_iter().find(|s| s.id == salon)?;
         (s.voice_users.len() == 2).then_some(())
     })
     .await;
 
-    // ── Mute annoncé dans l'appartenance, visible depuis l'autre compte.
+    // --- Mute announced in the membership, visible from the other account ---
     assert!(alice.coeur.etat_voix(true, false).await);
     attendre("Alice muette vue par Bob", || {
         let s = bob.coeur.salons_actuels().into_iter().find(|s| s.id == salon)?;
@@ -111,7 +111,8 @@ async fn voix_entre_deux_comptes() {
     .await;
     println!("3. mute d'Alice visible chez Bob");
 
-    // ── Départ de Bob : Alice renouvelle sa clé (index 1), sans la lui envoyer.
+    // --- Bob leaves: Alice renews the key (index 1) without sending it to Bob
+    // ---
     bob.coeur.quitter_voix().await;
     let nouvelle = attendre("clé renouvelée d'Alice", || cle(&alice, &alice.identite, 1)).await;
     assert_ne!(nouvelle, de_alice);
@@ -124,8 +125,8 @@ async fn voix_entre_deux_comptes() {
     .await;
     println!("4. départ de Bob : clé d'Alice renouvelée (index 1), gardée pour les suivants");
 
-    // ── Retour de Bob : il reçoit la clé qu'Alice UTILISE — la même si elle
-    // est récente, une neuve sinon (période de grâce de 10 s).
+    // --- Bob comes back: receives the key Alice USES, the same one when
+    // recent, else a new one (grace period of 10 s) ---
     bob.coeur.rejoindre_appel_seul(&salon, service).await.expect("Bob revient");
     let index = attendre("clé courante d'Alice chez Bob revenu", || {
         let courante = alice.cles.lock().unwrap().iter().rev().find(|c| c.identite == alice.identite).cloned()?;

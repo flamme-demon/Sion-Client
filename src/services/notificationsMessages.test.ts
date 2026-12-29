@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-// Les stores lisent localStorage dès leur import.
+// The stores read localStorage as soon as they are imported.
 vi.hoisted(() => {
   const valeurs = new Map<string, string>();
   Object.defineProperty(globalThis, "localStorage", { configurable: true, value: {

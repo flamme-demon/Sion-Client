@@ -36,7 +36,7 @@ export function ConservationPanel({ scopeId, onBusyChange }: { scopeId: string; 
   return <ConservationContenu key={scopeId} scopeId={scopeId} onBusyChange={onBusyChange} />;
 }
 function ConservationContenu({ scopeId, onBusyChange }: { scopeId: string; onBusyChange?: (busy: boolean) => void }) {
-  const { t, i18n } = useTranslation(undefined, { bindI18n: "languageChanged loaded" });
+  const { t, i18n } = useTranslation();
   const [vue, setVue] = useState<VueConservation | null>(null);
   const [modifications, setModifications] = useState<ModificationConservation[]>([]);
   const [apercu, setApercu] = useState<ApercuConservation | null>(null);
@@ -46,9 +46,6 @@ function ConservationContenu({ scopeId, onBusyChange }: { scopeId: string; onBus
   const verrou = useRef(false);
   const vivant = useRef(true);
   const lecture = useRef(0);
-  useEffect(() => {
-    if (import.meta.env.DEV && !i18n.exists("conservation.title")) void i18n.reloadResources().catch(() => {});
-  }, [i18n]);
   useEffect(() => { vivant.current = true; return () => { vivant.current = false; }; }, []);
   const messageErreur = (e: unknown) => e instanceof ErreurApiAdmin
     ? e.errcode === "M_SION_PREVIEW_STALE" ? "conservation.previewExpired"
@@ -90,7 +87,7 @@ function ConservationContenu({ scopeId, onBusyChange }: { scopeId: string; onBus
         {vue?.available && !salon.editable && <small>{t("conservation.adminOnly")}</small>}</>}
   </div>;
   return <div className="sion-conservation" aria-busy={occupe}>
-    <section><div className="sion-espaces-titre-liste"><h3>{t("conservation.title")}</h3><button type="button" disabled={occupe} onClick={() => void action(charger)}><RefreshIcon />{t("spaces.refresh")}</button></div>
+    <section><div className="sion-espaces-titre-liste"><h3>{t("conservation.title")}</h3><button type="button" disabled={occupe} onClick={() => void action(charger)}><RefreshIcon />{t("common.refresh")}</button></div>
       <p className="sion-conservation-introduction">{t("conservation.description")}</p>
       {!vue && !erreur && <p role="status">{t("conservation.loading")}</p>}
       {vue && <><div className="sion-conservation-statut" role="status"><HistoryIcon /><div>
@@ -121,7 +118,7 @@ function ConservationContenu({ scopeId, onBusyChange }: { scopeId: string; onBus
           if (!apercu || apercu.expiresAt <= Date.now()) { setApercu(null); throw new Error("conservation.previewExpired"); }
           const resultat = await enregistrerConservation(scopeId, modifications, apercu.revision);
           if (vivant.current) { setVue(resultat); setModifications([]); setApercu(null); setEnregistre(true); }
-        })}>{t("spaces.save")}</button>
+        })}>{t("common.save")}</button>
     </div>}
   </div>;
 }

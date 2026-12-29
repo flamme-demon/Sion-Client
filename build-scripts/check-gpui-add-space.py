@@ -1,0 +1,598 @@
+#!/usr/bin/env python3
+"""Checks the "Add a space" dialog of the GPUI client on Xvfb/Lavapipe.
+
+The scenario `parity-add-space` starts from an existing space (no migrations)
+and `parity-add-space-first` from an account without any space (migrations
+offered). The real "+" button of the rail is clicked in both layouts (vertical
+rail and horizontal bar); `compact-browse`, the other "+" of the compact rail,
+must never open this dialog.
+
+No real account, server or device: the preview intercepts the changes and logs
+them in `preview-add-space-actions.jsonl`, including the exact payload of
+`matrix.to` with its `via`.
+"""
+import importlib.util
+import json
+from pathlib import Path
+import time
+
+ROOT = Path(__file__).resolve().parent.parent
+spec = importlib.util.spec_from_file_location(
+    "feedback", ROOT / "build-scripts/check-gpui-feedback.py"
+)
+feedback = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(feedback)
+
+ADRESSE = (
+    "https://matrix.to/#/%21preview-join%3Asion.test"
+    "?via=sion.test&via=autre.test"
+)
+LIBRARY = "!preview-soundboard:sion.test"
+
+
+def exercise(window, process, log, destination, premier=False, suffixe=""):
+    f = feedback.Fixture(window, process, log, destination)
+    journal = f.profile / "preview-add-space-actions.jsonl"
+    commande = f.profile / "preview-add-space-command.json"
+
+    def command(action, **fields):
+        commande.write_text(json.dumps({"action": action, **fields}))
+
+    def layout():
+        return f.load("preview-layout.json")
+
+    def has(name):
+        return name in layout()
+
+    def capture(name):
+        f.capture(name + suffixe)
+
+    def actions():
+        if not journal.exists():
+            return []
+        return [
+            json.loads(ligne)
+            for ligne in journal.read_text().splitlines()
+            if ligne.strip()
+        ]
+
+    consommees = {"lignes": 0}
+
+    def attendre_action(action, message):
+        def arrivee():
+            lignes = actions()
+            return len(lignes) > consommees["lignes"] and lignes[-1]["action"] == action
+
+        f.wait(arrivee, message)
+        consommees["lignes"] = len(actions())
+        return actions()[-1]
+
+    def etat():
+        return f.status().get("add_space") or {}
+
+    def attendre_etat(cle, valeur, message, delai=8):
+        # A matrix.to address has ~76 characters; under Lavapipe each key press
+        # triggers a frame and the state may take more than 8 s to catch up. The
+        # exact value is expected, never a prefix.
+        fin = time.monotonic() + delai
+        while time.monotonic() < fin:
+            try:
+                if etat().get(cle) == valeur:
+                    return
+            except (FileNotFoundError, json.JSONDecodeError):
+                pass
+            time.sleep(0.1)
+        raise AssertionError(message)
+
+    def type_into(name, texte, parent=None):
+        f.click(name, parent)
+        f.key("ctrl+a")
+        f.xdo("type", "--window", window, "--clearmodifiers", texte)
+        # Under Lavapipe each key press triggers a frame (~10 characters/s):
+        # wait for the exact value before clicking elsewhere, or the next click
+        # slips into the key queue and the tab change is lost.
+        cle = name.removeprefix("add-space-field-")
+        fin = time.monotonic() + 20
+        while time.monotonic() < fin:
+            try:
+                if etat().get(cle) == texte:
+                    return
+            except (FileNotFoundError, json.JSONDecodeError):
+                pass
+            time.sleep(0.1)
+        raise AssertionError(f"valeur absente du champ {cle}")
+
+    def stable_bounds(name, essais=40):
+        # `preview-layout.json` is rewritten at each frame: a reading between
+        # the purge and the paint does not hold the probe yet. Two identical
+        # readings are required, never a single snapshot.
+        precedent = None
+        for _ in range(essais):
+            courant = layout().get(name)
+            if courant is not None and courant == precedent:
+                return courant
+            precedent = courant
+            time.sleep(0.05)
+        raise AssertionError(f"bornes absentes ou instables : {name}")
+
+    def aucune_action(message, delai=1.0):
+        # The submit guard must come before the preview log: an invalid input
+        # produces neither network nor an action line.
+        avant = len(actions())
+        fin = time.monotonic() + delai
+        while time.monotonic() < fin:
+            assert len(actions()) == avant, message
+            time.sleep(0.05)
+
+    def dedans(name, parent="add-space-dialog"):
+        borne = stable_bounds(name)
+        cadre = stable_bounds(parent)
+        assert borne[0] >= cadre[0] - 1 and borne[0] + borne[2] <= cadre[0] + cadre[2] + 1, (
+            name,
+            borne,
+            cadre,
+        )
+        assert borne[1] >= cadre[1] - 1 and borne[1] + borne[3] <= cadre[1] + cadre[3] + 1, (
+            name,
+            borne,
+            cadre,
+        )
+
+    def molette(name, crans=5):
+        # Real wheel over the surface: the event goes through the scroller of
+        # the body, the test never touches a handle.
+        borne = stable_bounds(name)
+        f.point(borne[0] + borne[2] / 2, borne[1] + borne[3] / 2)
+        for _ in range(crans):
+            f.xdo("click", 5)
+        time.sleep(0.45)
+
+    def absent_stable(cle):
+        # A purge frame may lack the probe: require two absent readings before
+        # concluding that it closed.
+        if has(cle):
+            return False
+        time.sleep(0.12)
+        return not has(cle)
+
+    def echap_jusqua(cle, message, essais=3):
+        # The first Escape in a focused field removes the focus (binding of the
+        # Input); the next one reaches CloseOverlay. Real, bounded actions.
+        for _ in range(essais):
+            if absent_stable(cle):
+                return
+            f.key("Escape")
+            fin = time.monotonic() + 1.0
+            while time.monotonic() < fin:
+                if absent_stable(cle):
+                    return
+                time.sleep(0.05)
+        raise AssertionError(message)
+
+    def fermer_modale():
+        echap_jusqua("add-space-dialog", "modale non refermée par Échap")
+        f.wait(lambda: etat() == {}, "état de la modale conservé après fermeture")
+
+    def fermer_gestion():
+        # The "Manage the space" window is not an `add-space-*` probe: its state
+        # is the reference (the `space-*` keys are not purged by the render).
+        # The click in the veil is the real action; Escape depends on the focus
+        # given by `close_add_space`.
+        if not (f.status().get("space") or {}):
+            return
+        f.point(6, 6)
+        f.xdo("click", 1)
+        f.wait(lambda: not (f.status().get("space") or {}), "gestion non refermée")
+
+    def ouvrir_plus():
+        f.wait(lambda: has("add-space"), "bouton + absent du rail")
+        f.click("add-space")
+        f.wait(lambda: has("add-space-dialog"), "modale « Ajouter un Espace » absente")
+        # Never the other "+" of the compact rail.
+        assert not has("choose-dialog"), "le + a ouvert « Choisir des salons »"
+
+    # 0. The scenario must not open a dialog at startup: the harness starts from
+    #    the real button, not from a fabricated state.
+    assert not has("add-space-dialog"), "modale déjà ouverte au démarrage"
+    if not premier:
+        f.wait(lambda: has("compact-browse"), "bouton « Parcourir » absent du rail")
+        # The other "+" of the compact rail stays the room browser: it must
+        # never become the creation dialog.
+        f.click("compact-browse")
+        f.wait(lambda: has("choose-dialog"), "le + compact n'ouvre pas le parcours")
+        assert not has("add-space-dialog"), "le + compact ouvre la modale de création"
+        echap_jusqua("choose-dialog", "parcours compact non refermé")
+        f.wait(lambda: has("add-space"), "sonde du rail absente après fermeture")
+    else:
+        assert not has("compact-browse"), "le rail compact n'a pas d'Espace actif"
+    rail_initial = stable_bounds("add-space")
+
+    # 1. Real click on the + in the vertical rail: 520 px, Join tab by default,
+    #    keyboard focus already in the address field.
+    ouvrir_plus()
+    cadre = stable_bounds("add-space-dialog")
+    assert 500 <= cadre[2] <= 540, ("largeur de la modale", cadre)
+    for controle in (
+        "add-space-tab-join",
+        "add-space-tab-create",
+        "add-space-field-address",
+        "add-space-cancel",
+        "add-space-submit",
+    ):
+        dedans(controle)
+    assert etat().get("tab") == "join", etat()
+    assert etat().get("address") == "" and etat().get("name") == "", etat()
+    # Layout: the help text, then the Address label and its field (the
+    # placeholder lives in the field). No paragraph of examples.
+    assert not has("add-space-formats"), "paragraphe d'exemples encore peint"
+    assert not has("add-space-format-error"), "erreur affichée sur un champ vide"
+    assert etat().get("join_ready") is False, etat()
+    f.wait(lambda: has("add-space-help"), "aide de Rejoindre absente")
+    for controle in ("add-space-help", "add-space-field-address"):
+        dedans(controle, "add-space-body")
+    aide = stable_bounds("add-space-help")
+    champ = stable_bounds("add-space-field-address")
+    onglets = stable_bounds("add-space-tab-join")
+    assert onglets[1] + onglets[3] <= aide[1] + 1, ("onglets sous l'aide", onglets, aide)
+    assert aide[1] + aide[3] <= champ[1] + 1, ("aide sous le champ", aide, champ)
+    # No empty scrolling: the wheel on the body moves neither the tabs, nor the
+    # help, nor the field, and reveals no example.
+    avant = {
+        nom: stable_bounds(nom)
+        for nom in (
+            "add-space-tab-join",
+            "add-space-help",
+            "add-space-field-address",
+            "add-space-submit",
+        )
+    }
+    molette("add-space-body")
+    apres = {nom: stable_bounds(nom) for nom in avant}
+    assert apres == avant, ("molette sur Rejoindre a déplacé le formulaire", avant, apres)
+    assert not has("add-space-formats"), "paragraphe d'exemples apparu après molette"
+    capture("join-empty")
+
+    # A bare name is invalid: message under the field BEFORE any action, button
+    # visibly inert, and neither click nor Enter writes to the log. Typing
+    # without clicking also proves that the address has the initial focus.
+    f.xdo("type", "--window", window, "--clearmodifiers", "gdfgdfg")
+    attendre_etat("address", "gdfgdfg", "focus initial absent du champ d'adresse", delai=30)
+    attendre_etat("address_state", "invalid", "nom nu non signalé invalide")
+    f.wait(lambda: has("add-space-format-error"), "erreur de format absente sous le champ")
+    assert etat().get("join_ready") is False, etat()
+    assert etat().get("format_error"), etat()
+    dedans("add-space-format-error")
+    capture("join-invalid")
+    f.click("add-space-submit")
+    aucune_action("un clic sur Rejoindre invalide a été journalisé")
+    f.click("add-space-field-address")
+    f.key("Return")
+    aucune_action("Entrée sur une adresse invalide a été journalisée")
+    assert has("add-space-dialog"), "la modale a réagi à une adresse invalide"
+
+    # Correcting it removes the error and makes the button ready; the decoder is
+    # that of the backend (matrix.to with percent encoding and via).
+    type_into("add-space-field-address", ADRESSE)
+    attendre_etat("address_state", "valid", "adresse corrigée non reconnue")
+    assert etat().get("join_ready") is True, etat()
+    f.wait(
+        lambda: not has("add-space-format-error"),
+        "erreur de format conservée après correction",
+    )
+    capture("join")
+
+    # 2. Tab change without loss: the typed address survives going through
+    #    Create, the typed name survives the return to Join.
+    f.click("add-space-tab-create")
+    attendre_etat("tab", "create", "onglet Créer non sélectionné")
+    assert etat().get("address") == ADRESSE, "adresse perdue en changeant d'onglet"
+    type_into("add-space-field-name", "Atelier", parent="add-space-body")
+    type_into("add-space-field-description", "Un espace de test", parent="add-space-body")
+    f.click("add-space-tab-join")
+    attendre_etat("tab", "join", "onglet Rejoindre non restauré")
+    assert etat().get("address") == ADRESSE, "adresse effacée au retour"
+    assert etat().get("name") == "Atelier", etat()
+    assert etat().get("description") == "Un espace de test", etat()
+    f.click("add-space-cancel")
+    f.wait(lambda: not has("add-space-dialog"), "Annuler ne ferme pas la modale")
+
+    # 3. Reopened: brand new state, Join tab, empty fields.
+    ouvrir_plus()
+    assert etat().get("tab") == "join", "réouverture sur le dernier onglet"
+    assert etat().get("address") == "" and etat().get("name") == "", etat()
+    # Click in the veil: closes, without touching the input of the other
+    # surfaces.
+    f.point(6, 6)
+    f.xdo("click", 1)
+    f.wait(lambda: not has("add-space-dialog"), "le clic dans le voile ne ferme pas")
+    ouvrir_plus()
+
+    # 4. Join with Enter: exact matrix.to payload, then the browser of the
+    #    joined space opens.
+    f.click("add-space-field-address")
+    f.key("ctrl+a")
+    f.xdo("type", "--window", window, "--clearmodifiers", ADRESSE)
+    attendre_etat("address", ADRESSE, "adresse incomplète avant Entrée", delai=30)
+    f.key("Return")
+    action = attendre_action("join", "adhésion non journalisée")
+    assert action["target"] == ADRESSE, action
+    assert action["fields"]["address"] == ADRESSE, action
+    f.wait(lambda: not has("add-space-dialog"), "modale encore ouverte après l'adhésion")
+    # The common rooms are joined by default; the browser only opens for what
+    # remains: here a room on request (and a private one, inert).
+    f.wait(lambda: has("choose-dialog"), "parcours non ouvert après l'adhésion")
+    entree = json.loads((f.profile / "preview-space-entry.json").read_text())
+    assert entree["space"] == "!preview-space-joined:sion.test", entree
+    assert "!preview-nouveau:sion.test" in entree["joined"], entree
+    for interdit in ("!preview-demande:sion.test", "!preview-prive:sion.test", "!preview-sub:sion.test"):
+        assert interdit not in entree["joined"], (interdit, entree)
+    assert entree["on_request"] == ["!preview-demande:sion.test"], entree
+    f.wait(lambda: has("choose-knock-!preview-demande:sion.test"), "bouton « Demander à rejoindre » absent")
+    f.wait(lambda: has("choose-invite-only-!preview-prive:sion.test"), "mention « Sur invitation » absente")
+    f.wait(lambda: has("choose-joined-!preview-nouveau:sion.test"), "salon commun non marqué rejoint")
+    capture("join-success")
+    echap_jusqua("choose-dialog", "parcours non refermé")
+
+    # 5. Joining error: the card stays open, input and logo are kept, then a new
+    #    attempt succeeds.
+    ouvrir_plus()
+    type_into("add-space-field-address", ADRESSE)
+    command("fail", message="Adresse introuvable")
+    time.sleep(0.35)
+    f.click("add-space-submit")
+    f.wait(lambda: has("add-space-error"), "erreur d'adhésion non affichée")
+    assert etat().get("address") == ADRESSE, "adresse perdue après l'erreur"
+    capture("join-error")
+    # A plain render or the next click must not erase an m.space answer: only a
+    # real change of the address removes it.
+    time.sleep(0.35)
+    assert has("add-space-error"), "erreur réseau effacée sans modification"
+    # Real change: `type_into` proves that the field received the key press
+    # (exact value); a mere click could be lost under Lavapipe, leaving the
+    # error displayed without any change.
+    type_into("add-space-field-address", ADRESSE + " ")
+    f.key("BackSpace")
+    attendre_etat("address", ADRESSE, "adresse non restaurée après modification", delai=20)
+    # The state of the card no longer carries the network error; its paint probe
+    # must have gone with it.
+    f.wait(lambda: etat().get("error") is None, "erreur réseau conservée dans l'état")
+    f.wait(lambda: not has("add-space-error"), "erreur réseau conservée après modification")
+    f.click("add-space-submit")
+    attendre_action("join", "second essai non journalisé")
+    f.wait(lambda: has("choose-dialog"), "parcours absent après le second essai")
+    echap_jusqua("choose-dialog", "parcours non refermé")
+
+    # 6. Creation: cropped logo (draft), cropping cancelled without loss, then
+    #    creation and opening of "Manage the space".
+    ouvrir_plus()
+    f.click("add-space-tab-create")
+    attendre_etat("tab", "create", "onglet Créer non sélectionné")
+    if premier:
+        f.wait(lambda: has("add-space-migrate-rooms"), "migrations absentes à la première création")
+        f.wait(lambda: has("add-space-migrate-library"), "bibliothèque migrable absente")
+    else:
+        assert not has("add-space-migrate-rooms"), "migrations proposées avec un Espace existant"
+        assert not has("add-space-migrate-library"), "bibliothèque proposée avec un Espace existant"
+    type_into("add-space-field-name", "Atelier", parent="add-space-body")
+    type_into("add-space-field-description", "Un espace de test", parent="add-space-body")
+    f.click("add-space-public")
+    attendre_etat("public", True, "interrupteur public non coché")
+    f.click("add-space-logo", )
+    f.wait(lambda: has("image-cropper"), "éditeur de recadrage absent pour le logo")
+    f.click("crop-confirm")
+    f.wait(lambda: (etat().get("logo") or {}).get("bytes", 0) > 0, "logo recadré absent du brouillon")
+    logo = etat()["logo"]
+    assert logo["name"] == "logo-preview.png", logo
+    # Cancelling a second cropping must not erase the logo already chosen.
+    f.click("add-space-logo")
+    f.wait(lambda: has("image-cropper"), "second recadrage absent")
+    f.click("crop-cancel")
+    f.wait(lambda: not has("image-cropper"), "recadreur non refermé")
+    assert etat().get("logo") == logo, "logo perdu après annulation du recadrage"
+    capture("create")
+
+    if premier:
+        # Two rooms ticked and the library: complete migration payload.
+        f.wait(lambda: has("add-space-room-0"), "liste des salons migrables absente")
+        f.click("add-space-room-0", parent="add-space-body")
+        f.click("add-space-room-1", parent="add-space-body")
+        attendre_etat("selection", ["!preview-0:sion.test", "!preview-1:sion.test"], "sélection de migration")
+        f.wait(lambda: etat().get("migrate_library") is True, "bibliothèque non cochée par défaut")
+        capture("create-migrations")
+
+    # The footer of the card (Cancel / Create) is outside the scrolling body:
+    # targeting it through `add-space-body` would always call it unreachable.
+    f.click("add-space-submit")
+    action = attendre_action("create", "création non journalisée")
+    champs = action["fields"]
+    assert champs["name"] == "Atelier", champs
+    assert champs["topic"] == "Un espace de test", champs
+    assert champs["public"] is True, champs
+    assert isinstance(champs["logo_jpeg"], list) and champs["logo_jpeg"], champs
+    assert len(champs["logo_jpeg"]) == logo["bytes"], (len(champs["logo_jpeg"]), logo)
+    if premier:
+        assert champs["migration_rooms"] == ["!preview-0:sion.test", "!preview-1:sion.test"], champs
+        assert champs["migration_library"] == LIBRARY, champs
+    else:
+        assert "migration_rooms" not in champs, champs
+        assert "migration_library" not in champs, champs
+    f.wait(lambda: not has("add-space-dialog"), "modale encore ouverte après création")
+    f.wait(
+        lambda: (f.status().get("space") or {}).get("space")
+        == "!preview-space-created:sion.test",
+        "« Gérer l'Espace » non ouvert après création",
+    )
+    f.wait(lambda: has("space-tab-general"), "onglet Général absent")
+    capture("create-success")
+    fermer_gestion()
+
+    # 7. Partial failure: the space exists, the card stays open with its error
+    #    and the second attempt sends `created_space` (no duplicate).
+    ouvrir_plus()
+    f.click("add-space-tab-create")
+    type_into("add-space-field-name", "Atelier bis", parent="add-space-body")
+    command("partial")
+    time.sleep(0.35)
+    f.click("add-space-submit")
+    premiere = attendre_action("create", "échec partiel non journalisé")
+    assert premiere["fields"]["name"] == "Atelier bis", premiere
+    assert "created_space" not in premiere["fields"], premiere
+    f.wait(lambda: has("add-space-error"), "erreur partielle non affichée")
+    attendre_etat("created", "!preview-space-created:sion.test", "Espace créé non mémorisé")
+    assert has("add-space-dialog"), "la carte a été détruite par l'échec partiel"
+    capture("create-partial")
+    f.click("add-space-submit")
+    action = attendre_action("create", "reprise non journalisée")
+    assert action["fields"]["created_space"] == "!preview-space-created:sion.test", action
+    f.wait(
+        lambda: (f.status().get("space") or {}).get("space")
+        == "!preview-space-created:sion.test",
+        "gestion non ouverte après la reprise",
+    )
+    fermer_gestion()
+
+    # 8. Both layouts of the rail: horizontal bar, then vertical rail.
+    command("position", position="top")
+    f.wait(
+        lambda: layout().get("add-space") not in (None, rail_initial),
+        "le + n'a pas suivi le rail horizontal",
+    )
+    ouvrir_plus()
+    capture("rail-horizontal")
+    fermer_modale()
+    command("position", position="left")
+    f.wait(lambda: has("add-space"), "le + absent du rail vertical restauré")
+    ouvrir_plus()
+    fermer_modale()
+
+    # 9. Narrow and low window: Join fits without scrolling, the same local
+    #    error stays under the field and the footer is not cut. Create keeps its
+    #    scrolling (migrations) and its visible footer.
+    f.xdo("windowsize", "--sync", window, 420, 480)
+    time.sleep(0.4)
+    ouvrir_plus()
+    cadre = stable_bounds("add-space-dialog")
+    assert 300 <= cadre[2] <= 420, ("largeur étroite", cadre)
+    assert cadre[0] >= 0 and cadre[0] + cadre[2] <= 420, ("modale hors écran", cadre)
+    assert cadre[1] >= 0 and cadre[1] + cadre[3] <= 480, ("modale hors écran en bas", cadre)
+    assert etat().get("tab") == "join", etat()
+    assert not has("add-space-formats"), "paragraphe d'exemples en fenêtre basse"
+    for controle in (
+        "add-space-tab-join",
+        "add-space-cancel",
+        "add-space-submit",
+    ):
+        dedans(controle)
+    f.wait(lambda: has("add-space-help"), "aide de Rejoindre absente en fenêtre basse")
+    for controle in (
+        "add-space-tab-join",
+        "add-space-help",
+        "add-space-field-address",
+    ):
+        dedans(controle, "add-space-body")
+    aide = stable_bounds("add-space-help")
+    champ = stable_bounds("add-space-field-address")
+    assert aide[1] + aide[3] <= champ[1] + 1, ("aide sous le champ en bas", aide, champ)
+    avant = {
+        nom: stable_bounds(nom)
+        for nom in (
+            "add-space-tab-join",
+            "add-space-help",
+            "add-space-field-address",
+            "add-space-submit",
+        )
+    }
+    molette("add-space-body")
+    apres = {nom: stable_bounds(nom) for nom in avant}
+    assert apres == avant, ("molette sur Rejoindre bas a défilé", avant, apres)
+    # Same error as in a large window: invalid empty field, local message under
+    # the field, click without a request.
+    f.xdo("type", "--window", window, "--clearmodifiers", "gdfgdfg")
+    attendre_etat("address_state", "invalid", "nom nu non signalé invalide en bas")
+    f.wait(lambda: has("add-space-format-error"), "erreur de format absente en bas")
+    dedans("add-space-format-error", "add-space-body")
+    f.click("add-space-submit")
+    aucune_action("un clic sur Rejoindre invalide a été journalisé en bas")
+    capture("narrow-invalid")
+    # The footer can really be clicked at this height: a valid address leaves
+    # through the button, not only with Enter.
+    type_into("add-space-field-address", ADRESSE)
+    attendre_etat("address_state", "valid", "adresse corrigée non reconnue en bas")
+    f.wait(lambda: etat().get("join_ready") is True, etat())
+    f.wait(
+        lambda: not has("add-space-format-error"),
+        "erreur de format conservée après correction en bas",
+    )
+    f.click("add-space-submit")
+    action = attendre_action("join", "adhésion non journalisée depuis le pied bas")
+    assert action["target"] == ADRESSE, action
+    f.wait(lambda: has("choose-dialog"), "parcours absent après l'adhésion en bas")
+    capture("narrow-join-success")
+    echap_jusqua("choose-dialog", "parcours non refermé en bas")
+    f.wait(lambda: not has("add-space-dialog"), "modale encore ouverte après l'adhésion en bas")
+    ouvrir_plus()
+    f.click("add-space-tab-create")
+    attendre_etat("tab", "create", "onglet Créer non sélectionné en bas")
+    dedans("add-space-cancel")
+    dedans("add-space-submit")
+    if premier:
+        f.wait(lambda: has("add-space-migrate-rooms"), "migrations absentes en fenêtre basse")
+        # The body of Create still scrolls: the wheel moves the content, the
+        # footer stays painted in place.
+        avant = stable_bounds("add-space-field-name")
+        pied = stable_bounds("add-space-submit")
+        molette("add-space-body")
+        apres = stable_bounds("add-space-field-name")
+        assert apres[1] < avant[1] - 2, ("Créer ne défile plus en fenêtre basse", avant, apres)
+        assert stable_bounds("add-space-submit") == pied, "le pied a défilé avec le corps"
+    capture("narrow-create")
+    fermer_modale()
+    f.xdo("windowsize", "--sync", window, 1440, 900)
+    time.sleep(0.4)
+
+    print(
+        f"OK add-space{suffixe} : + réel (2 rails), 520 px, onglets sans perte, "
+        "aide + champ sans défilement à vide (normal et 420x480), "
+        "adresse invalide bloquée avant action, "
+        "matrix.to avec via, erreur/retour, logo recadré conservé, "
+        f"migrations={'oui' if premier else 'non'}, création et échec partiel",
+        flush=True,
+    )
+
+
+def main(suffixe, langue, premier):
+    destination = ROOT / "sion-gpui/artifacts/add-space"
+    destination.mkdir(parents=True, exist_ok=True)
+    spec_ui = importlib.util.spec_from_file_location(
+        "gpui_ui", ROOT / "build-scripts/check-gpui-ui.py"
+    )
+    ui = importlib.util.module_from_spec(spec_ui)
+    spec_ui.loader.exec_module(ui)
+    scenario = "parity-add-space" + ("-first" if premier else "") + (
+        "-en" if langue == "en" else ""
+    )
+    ui.run_scenario(
+        ROOT / "src-tauri/target/debug/sion-gpui",
+        destination,
+        scenario,
+        exercise=lambda window, process, log, destination: exercise(
+            window,
+            process,
+            log,
+            destination,
+            premier=premier,
+            suffixe=suffixe,
+        ),
+    )
+
+
+if __name__ == "__main__":
+    import argparse
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--english", action="store_true")
+    arguments = parser.parse_args()
+    langue = "en" if arguments.english else "fr"
+    suffixe = "-en" if arguments.english else ""
+    main(suffixe, langue, False)
+    main(suffixe + "-first", langue, True)

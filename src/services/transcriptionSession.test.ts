@@ -1,20 +1,10 @@
 /** @vitest-environment jsdom */
 import { describe, it, expect, beforeEach, vi } from "vitest";
 
-// handleSessionEvent is pure store logic + a couple of livekit signals; the
-// heavy engine paths (Tauri invoke, mic tap) are never reached in this suite
-// because we never arm. Stub every side-effectful import.
-vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+// handleSessionEvent is pure store logic + a couple of livekit signals.
+// Stub the app store subscription.
 vi.mock("../stores/useAppStore", () => ({
   useAppStore: { getState: () => ({}), subscribe: vi.fn(() => vi.fn()) },
-}));
-vi.mock("../stores/useSettingsStore", () => ({
-  useSettingsStore: { getState: () => ({}), subscribe: vi.fn(() => vi.fn()) },
-}));
-vi.mock("./matrixService", () => ({
-  sendTranscriptSegment: vi.fn(),
-  sendTranscriptSession: vi.fn().mockResolvedValue(undefined),
-  sendSummaryMessage: vi.fn(),
 }));
 
 import { handleSessionEvent, handleArmData, syncArmedTranscribers } from "./transcriptionService";
@@ -48,12 +38,12 @@ describe("handleSessionEvent — adoption d'un start", () => {
   });
 
   it("course : le ts le plus ancien gagne, quel que soit l'ordre d'arrivée", () => {
-    // Le plus ancien arrive en premier → le plus récent est ignoré.
+    // The oldest arrives first → the most recent is ignored.
     handleSessionEvent(ROOM, "start", "aaa", NOW - 5000, "@alice:hs");
     handleSessionEvent(ROOM, "start", "bbb", NOW - 1000, "@bob:hs");
     expect(liveSession()?.id).toBe("aaa");
 
-    // Ordre inverse → le plus ancien remplace.
+    // Reverse order → the oldest replaces it.
     useTranscriptStore.setState({ sessions: {}, history: {} });
     handleSessionEvent(ROOM, "start", "bbb", NOW - 1000, "@bob:hs");
     handleSessionEvent(ROOM, "start", "aaa", NOW - 5000, "@alice:hs");
@@ -72,8 +62,8 @@ describe("handleSessionEvent — adoption d'un start", () => {
   });
 
   it("gate 12 h : un start périmé ne ressuscite PAS la session mais nourrit l'historique", () => {
-    // Session dont le client a crashé sans envoyer `end` : au replay de
-    // l'historique elle ne doit pas repartir en live.
+    // Session whose client crashed without sending `end`: replaying the history
+    // must not bring it back live.
     handleSessionEvent(ROOM, "start", "old", NOW - H12 - 60_000, "@alice:hs");
     expect(liveSession()).toBeUndefined();
     expect(historyOf()).toHaveLength(1);
@@ -101,7 +91,7 @@ describe("handleSessionEvent — fin de session", () => {
     handleSessionEvent(ROOM, "start", "aaa", NOW - 60_000, "@alice:hs");
     handleSessionEvent(ROOM, "end", "autre", NOW - 1000, "@bob:hs");
     expect(liveSession()?.endedAt).toBeUndefined();
-    // Mais l'historique enregistre quand même la fin de l'autre session.
+    // But the history still records the end of the other session.
     expect(historyOf().find((h) => h.id === "autre")?.endedAt).toBe(NOW - 1000);
   });
 
@@ -129,7 +119,7 @@ describe("invitation : un pair armé s'affiche chez les autres", () => {
     });
     handleArmData("@flamme:hs:PC", paquet(true));
     await vi.waitFor(() => expect(pairs()).toEqual([{ identity: "@flamme:hs:PC", name: "Flamme" }]));
-    // Désarmé, ou parti de l'appel : l'invitation disparaît.
+    // Disarmed, or gone from the call: the invitation disappears.
     handleArmData("@flamme:hs:PC", paquet(false));
     await vi.waitFor(() => expect(pairs()).toEqual([]));
     handleArmData("@flamme:hs:PC", paquet(true));

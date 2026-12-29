@@ -1,22 +1,12 @@
-# Ressources livrées avec l'application
+# Ressources partagées
 
-Ce dossier est copié tel quel dans le paquet — AppImage, installeur Windows —
-et son contenu se retrouve à côté de l'exécutable chez l'utilisateur.
+Les fichiers de ce dossier ne sont plus copiés dans un paquet : le client
+Tauri bureau, qui les livrait à côté de l'exécutable, a été archivé en
+décembre 2026. Ils sont intégrés à la compilation (`include_bytes!`).
 
-## ffmpeg
-
-`ffmpeg` (ou `ffmpeg.exe`) y est déposé **au moment de la construction**, par
-`build-scripts/fetch-ffmpeg.sh`. Il n'est pas versionné : 76 Mo n'ont rien à
-faire dans l'historique d'un dépôt.
-
-Sion en a besoin pour trois choses : lire les vidéos du fil, en extraire
-l'affiche, et convertir celles qui dépassent la limite d'envoi du serveur.
-Compter sur celui du système laissait ces fonctions muettes chez qui ne l'a
-pas, et le téléchargement au premier usage ne sert à rien hors ligne.
-
-Le code le cherche dans cet ordre : chemin choisi dans les réglages, binaire
-livré ici, téléchargement géré, voisin de l'exécutable, emplacements usuels,
-`PATH` (voir `resolve_ffmpeg` dans `lib.rs`).
-
-Ce fichier existe aussi pour que le motif `resources/*` de `tauri.conf.json`
-trouve toujours quelque chose : sur un dossier vide, la construction échoue.
+- `camera/` : modèles de segmentation de personne et de détection de visage
+  du flou et des fonds de caméra (`camera-effects/src/vision.rs`), pour l'APK
+  Android et le client GPUI. Licences dans `camera/` et `camera-NOTICES.txt`.
+- `silero-vad-v6.2-F32.gguf` : détecteur de voix de la transcription
+  (`sion-gpui/src/transcription.rs`, `crates/sion-asr`). Licences dans
+  `transcription-NOTICES.txt`.

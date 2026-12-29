@@ -1,10 +1,10 @@
-//! Administration (tranche T4), partie pure : ports de `adminCommandService.ts`
-//! et des heuristiques de `matrixService.ts`, avec leurs règles exactes.
+//! Administration, pure part: reading of the bot answers and rules for finding
+//! the administration room.
 use std::collections::HashMap;
 
 use serde_json::Value;
 
-/// Ce qu'on sait d'un salon pour reconnaître le salon d'administration.
+/// What is known of a room, to recognise the administration room.
 pub(crate) struct CandidatAdmin<'a> {
     pub id: &'a str,
     pub nom: &'a str,
@@ -12,14 +12,14 @@ pub(crate) struct CandidatAdmin<'a> {
     pub membres: &'a [String],
 }
 
-/// Le robot d'administration de Continuwuity.
+/// The administration bot of Continuwuity.
 pub(crate) fn robot(serveur: &str) -> String {
     format!("@conduit:{serveur}")
 }
 
-/// `findAdminRoom` : le salon au meilleur score. Un MP avec le robot (deux
-/// membres) contient lui aussi le robot : il compte moins que la vraie salle
-/// où le robot répond aux commandes.
+/// The room with the best score. A direct room with the bot (two members) also
+/// contains the bot: it counts less than the real room where the bot answers
+/// commands.
 pub(crate) fn salon_admin<'a>(candidats: &[CandidatAdmin<'a>], serveur: &str) -> Option<&'a str> {
     let robot = robot(serveur);
     let mut meilleur = None;
@@ -52,8 +52,7 @@ pub(crate) fn salon_admin<'a>(candidats: &[CandidatAdmin<'a>], serveur: &str) ->
     meilleur
 }
 
-/// `getServerAdminUserIds` choisit SON salon avec un barème un peu différent
-/// de `findAdminRoom` ; porté tel quel.
+/// Slightly different scale from `salon_admin`, used to read the power levels.
 pub(crate) fn salon_admin_pour_les_niveaux<'a>(candidats: &[CandidatAdmin<'a>], serveur: &str) -> Option<&'a str> {
     let robot = robot(serveur);
     let mut meilleur = None;
@@ -79,15 +78,15 @@ pub(crate) fn salon_admin_pour_les_niveaux<'a>(candidats: &[CandidatAdmin<'a>], 
     meilleur
 }
 
-/// Comptes-robots du serveur, reconnus à leur partie locale EXACTE (un
-/// utilisateur dont le nom contient « admin » n'en est pas un).
+/// Bot accounts of the server, recognised by their EXACT local part (someone
+/// whose name contains "admin" is not one).
 pub(crate) fn est_robot(utilisateur: &str, avec_admin: bool) -> bool {
     let local = utilisateur.split(':').next().unwrap_or("").to_lowercase();
     matches!(local.as_str(), "@conduit" | "@conduwuit" | "@continuwuity" | "@server") || (avec_admin && local == "@admin")
 }
 
-/// Administrateurs du serveur : niveau ≥ 100 dans le salon d'administration,
-/// comptes locaux, hors robots (`getServerAdminUserIds`).
+/// Server administrators: level ≥ 100 in the administration room, local
+/// accounts, without bots.
 pub(crate) fn admins_du_serveur(niveaux: &Value, serveur: &str) -> Vec<String> {
     let suffixe = format!(":{serveur}");
     niveaux
@@ -105,8 +104,8 @@ pub(crate) fn admins_du_serveur(niveaux: &Value, serveur: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// `parseUserList` : les identifiants cités dans la réponse du robot, sans
-/// ceux des robots eux-mêmes, dans l'ordre, sans doublon.
+/// The identifiers quoted in the answer of the bot, without the bots
+/// themselves, in order, without duplicates.
 pub(crate) fn liste_utilisateurs(reponse: &str) -> Vec<String> {
     // Balises HTML → espaces.
     let mut texte = String::with_capacity(reponse.len());
@@ -154,17 +153,17 @@ pub(crate) fn liste_utilisateurs(reponse: &str) -> Vec<String> {
     ids
 }
 
-/// Chemins que le mandataire d'administration accepte : l'API de
-/// Continuwuity et la suspension MSC4323 (`adminService.ts`). Rien d'autre —
-/// sinon ce serait un accès authentifié à toute l'API au nom de l'utilisateur.
+/// Paths accepted by the administration proxy: the Continuwuity API and the
+/// MSC4323 suspension. Nothing else, or it would be an authenticated access to
+/// the whole API in the name of the account.
 pub(crate) fn chemin_admin_autorise(chemin: &str) -> bool {
     let sans_requete = chemin.split(['?', '#']).next().unwrap_or("");
     (sans_requete.starts_with("/_continuwuity/") || sans_requete.starts_with("/_matrix/client/unstable/uk.timedout.msc4323/admin/suspend/"))
         && !sans_requete.contains("..")
 }
 
-/// Niveaux lus dans le contenu de `m.room.power_levels`, avec les valeurs
-/// par défaut du moteur JS (salon sans niveaux : état 50, invitation 0).
+/// Levels read from `m.room.power_levels`, with the default values of the
+/// specification (room without levels: state 50, invitation 0).
 pub(crate) struct Niveaux {
     pub etat: i64,
     pub invitation: i64,
@@ -210,7 +209,7 @@ mod tests {
         let autre = vec!["@a:hs".to_owned(), "@b:hs".to_owned()];
         let candidats = [c("!mp", "", "", &mp), c("!salle", "Admin Room", "", &salle), c("!x", "Général", "", &autre)];
         assert_eq!(salon_admin(&candidats, "hs"), Some("!salle"));
-        // Sans vraie salle, le MP avec le robot fait l'affaire.
+        // Without a real room, the direct room with the bot will do.
         assert_eq!(salon_admin(&candidats[..1], "hs"), Some("!mp"));
         assert_eq!(salon_admin(&candidats[2..], "hs"), None);
     }

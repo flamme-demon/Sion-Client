@@ -3,8 +3,6 @@ import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { getRoomsList, banRoom } from "../../services/adminService";
 import { findAdminRoom, sendAdminCommand } from "../../services/adminCommandService";
-import { getMatrixClient } from "../../services/matrixService";
-import { moteurRust } from "../../services/moteur";
 import * as cacheRust from "../../services/cacheRust";
 import { hierarchieEspace } from "../../services/espacesService";
 import { useMatrixStore } from "../../stores/useMatrixStore";
@@ -19,7 +17,7 @@ import "./GestionSalonsServeur.css";
 
 const groupes: TypeSalonServeur[] = ["espaces", "salons", "mp", "bibliotheques", "autres"];
 const cles: Record<TypeSalonServeur, string> = {
-  espaces: "admin.actions.sectionSpaces", salons: "admin.actions.sectionChannels", mp: "admin.actions.sectionDMs",
+  espaces: "admin.actions.sectionSpaces", salons: "layout.channels", mp: "channels.directMessages",
   bibliotheques: "admin.actions.sectionLibraries", autres: "admin.actions.sectionUnknown",
 };
 const icone = (type: TypeSalonServeur, vocal = false) => type === "espaces" ? <UsersIcon />
@@ -54,7 +52,8 @@ export function GestionSalonsServeur({ onFermer }: { onFermer: () => void }) {
         const salons = lireListeSalonsServeur(await getRoomsList());
         if (!vivant) return;
         setListe(salons); setChargement(false);
-        // Lire la hiérarchie donne aussi les noms des salons non rejoints.
+        // Reading the hierarchy also gives the names of the rooms that are not
+        // joined.
         const espaces = useMatrixStore.getState().channels.filter((c) => c.isSpace && c.membership !== "invite");
         const informations: InfoSalonServeur[] = [];
         for (let debut = 0; debut < espaces.length; debut += 4) {
@@ -73,11 +72,6 @@ export function GestionSalonsServeur({ onFermer }: { onFermer: () => void }) {
   }, []);
   const salons = useMemo(() => {
     const directs = new Set(channels.filter((c) => c.isDM).map((c) => c.id));
-    if (!moteurRust()) {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const contenu = getMatrixClient()?.getAccountData("m.direct" as any)?.getContent() as Record<string, string[]> | undefined;
-      for (const ids of Object.values(contenu ?? {})) if (Array.isArray(ids)) for (const id of ids) directs.add(id);
-    }
     return classerSalonsServeur(liste, channels, infos, directs, findAdminRoom());
   }, [liste, channels, infos]);
   const query = recherche.trim().toLocaleLowerCase();
@@ -87,12 +81,10 @@ export function GestionSalonsServeur({ onFermer }: { onFermer: () => void }) {
     if (enCours.current) return;
     enCours.current = true; setSuppression(salon); setErreur("");
     try {
-      const membres = moteurRust()
-        ? (await cacheRust.detailsFrais(salon).catch(() => null))?.membres.map((m) => m.userId) ?? []
-        : getMatrixClient()?.getRoom(salon)?.getJoinedMembers().map((m) => m.userId) ?? [];
+      const membres = (await cacheRust.detailsFrais(salon).catch(() => null))?.membres.map((m) => m.userId) ?? [];
       for (const membre of membres) {
         if (membre.includes("conduit")) continue;
-        try { await sendAdminCommand(`!admin users force-leave-room ${membre} ${salon}`); } catch { /* Le blocage reste demandé au serveur. */ }
+        try { await sendAdminCommand(`!admin users force-leave-room ${membre} ${salon}`); } catch { /* The block is still asked of the server. */ }
       }
       await banRoom(salon, true);
       setListe((avant) => avant.filter((r) => r.id !== salon)); setConfirmation(null);
@@ -112,15 +104,15 @@ export function GestionSalonsServeur({ onFermer }: { onFermer: () => void }) {
     <div className="sion-espaces-dialogue sion-gestion-serveur" ref={dialogue} role="dialog" aria-modal="true" aria-labelledby={`${id}-titre`} aria-describedby={`${id}-description`}>
       <header><span className="sion-espaces-entete-icone" aria-hidden="true"><ServerIcon /></span>
         <div className="sion-gestion-serveur-entete" style={{ flex: 1, minWidth: 0 }}><h2 id={`${id}-titre`}>{t("admin.actions.manageRooms")}</h2><small>{serveur}</small></div>
-        <button type="button" className="sion-espaces-fermer" ref={fermeture} disabled={!!suppression} onClick={fermer} aria-label={t("chat.close")}><CloseIcon /></button></header>
+        <button type="button" className="sion-espaces-fermer" ref={fermeture} disabled={!!suppression} onClick={fermer} aria-label={t("common.close")}><CloseIcon /></button></header>
       <p id={`${id}-description`}>{t("admin.actions.roomsScope")}</p>
       <input aria-label={t("admin.actions.searchRooms")} placeholder={t("admin.actions.searchRooms")} value={recherche} onChange={(e) => { setRecherche(e.target.value); setConfirmation(null); }} disabled={!!suppression} />
       <nav className="sion-gestion-serveur-filtres" aria-label={t("admin.actions.roomTypes")}>
         {(["tous", ...groupes] as const).map((type) => <button type="button" key={type} disabled={!!suppression} aria-pressed={filtre === type}
-          onClick={() => { setFiltre(type); setConfirmation(null); }}>{t(type === "tous" ? "admin.actions.allRooms" : cles[type])} · {type === "tous" ? salons.length : salons.filter((r) => r.type === type).length}</button>)}
+          onClick={() => { setFiltre(type); setConfirmation(null); }}>{t(type === "tous" ? "common.all" : cles[type])} · {type === "tous" ? salons.length : salons.filter((r) => r.type === type).length}</button>)}
       </nav>
       {erreur && <p role="alert" className="sion-espaces-erreur">{t(erreur)}</p>}
-      {chargement ? <p role="status">{t("settings.loadingSessions")}</p> : <div className="sion-gestion-serveur-liste">
+      {chargement ? <p role="status">{t("common.loading")}</p> : <div className="sion-gestion-serveur-liste">
         {groupes.filter((type) => filtre === "tous" || filtre === type).map((type) => {
           const lignes = visibles.filter((r) => r.type === type);
           if (!lignes.length) return null;
@@ -129,24 +121,24 @@ export function GestionSalonsServeur({ onFermer }: { onFermer: () => void }) {
               <div className="sion-gestion-serveur-ligne" data-salon-serveur={r.id}>
                 <span className="sion-gestion-serveur-icone" aria-hidden="true">{icone(r.type, r.hasVoice)}</span>
                 <div className="sion-gestion-serveur-texte"><strong>{r.name || t(r.type === "bibliotheques" ? "spaces.library" : "admin.actions.unknownRoomName")}</strong>
-                  <small>{t(r.type === "salons" ? (r.hasVoice ? "channels.typeVoice" : "channels.typeText") : cles[r.type])}{r.espaceNoms.length > 0 && ` · ${r.espaceNoms.join(", ")}`}</small>
+                  <small>{t(r.type === "salons" ? (r.hasVoice ? "common.voice" : "common.text") : cles[r.type])}{r.espaceNoms.length > 0 && ` · ${r.espaceNoms.join(", ")}`}</small>
                   <small>{r.id}</small></div>
                 <div className="sion-gestion-serveur-actions">
                   {r.type === "espaces" && channels.some((c) => c.id === r.id && c.isSpace) && <button type="button" disabled={!!suppression} onClick={() => { onFermer(); choisirEspace(r.id); useEspacesStore.getState().ouvrir("gerer"); }}>{t("spaces.manage")}</button>}
-                  {r.type !== "mp" && <button type="button" className="sion-gestion-serveur-supprimer" disabled={!!suppression} aria-label={t("admin.actions.deleteNamedRoom", { name: r.name || r.id })} onClick={() => { setConfirmation(r.id); setErreur(""); }}>{t("admin.actions.deleteRoom")}</button>}
+                  {r.type !== "mp" && <button type="button" className="sion-gestion-serveur-supprimer" disabled={!!suppression} aria-label={t("admin.actions.deleteNamedRoom", { name: r.name || r.id })} onClick={() => { setConfirmation(r.id); setErreur(""); }}>{t("common.delete")}</button>}
                 </div>
               </div>
               {confirmation === r.id && <div className="sion-gestion-serveur-confirmation" role="group" aria-label={t("admin.actions.deleteNamedRoom", { name: r.name || r.id })}>
                 <p>{t("admin.actions.confirmDeleteNamed", { name: r.name || r.id })}</p>
-                <div className="sion-gestion-serveur-actions"><button type="button" disabled={!!suppression} onClick={() => setConfirmation(null)}>{t("auth.cancel")}</button>
-                  <button type="button" className="sion-gestion-serveur-supprimer" disabled={!!suppression} onClick={() => void supprimer(r.id)}>{t("admin.actions.confirmYes")}</button></div>
+                <div className="sion-gestion-serveur-actions"><button type="button" disabled={!!suppression} onClick={() => setConfirmation(null)}>{t("common.cancel")}</button>
+                  <button type="button" className="sion-gestion-serveur-supprimer" disabled={!!suppression} onClick={() => void supprimer(r.id)}>{t("common.confirm")}</button></div>
               </div>}
             </div>)}</div>
           </div>;
         })}
         {!visibles.some((r) => filtre === "tous" || filtre === r.type) && !erreur && <p>{t(query ? "admin.actions.noMatchingRooms" : "admin.actions.noRooms")}</p>}
       </div>}
-      <footer><button type="button" disabled={!!suppression} onClick={fermer}>{t("chat.close")}</button></footer>
+      <footer><button type="button" disabled={!!suppression} onClick={fermer}>{t("common.close")}</button></footer>
     </div>
   </div>, document.body);
 }

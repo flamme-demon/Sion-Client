@@ -1,0 +1,31 @@
+diff --git a/build.rs b/build.rs
+index 718dc4f..ca1f460 100644
+--- a/build.rs
++++ b/build.rs
+@@ -22,7 +22,12 @@ fn resolve_cuda_home(default: &str) -> PathBuf {
+         if path.join("include").join("cuda.h").exists() {
+             return path;
+         }
+-        println!("cargo:warning=CUDA_HOME is set but cuda.h was not found under {}", path.display());
++        // Sion: `sion-gpui/.cargo/config.toml` sets CUDA_HOME=/opt/cuda by
++        // default. On a machine without CUDA this folder does not exist:
++        // nothing to report. A folder without cuda.h is a broken installation.
++        if path.is_dir() {
++            println!("cargo:warning=CUDA_HOME is set but cuda.h was not found under {}", path.display());
++        }
+     }
+ 
+     let root = PathBuf::from(default);
+@@ -443,7 +448,11 @@ fn main() {
+                         "nvidia",
+                         ["cuda", "nvcuvid"].map(String::from).to_vec(),
+                     );
+-                } else {
++                } else if Path::new("/proc/driver/nvidia").exists() {
++                    // Sion: only with a loaded NVIDIA driver.
++                    // Elsewhere (AMD, Intel, CI) NVENC would be of no
++                    // use on this machine, and the release checks by
++                    // itself that the binary embeds the NVIDIA codecs.
+                     println!("cargo:warning=cuda.h not found; building without hardware accelerated video codec support for NVidia GPUs");
+                 }
+             }

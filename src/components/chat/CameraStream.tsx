@@ -1,12 +1,11 @@
 import { useEffect, useRef } from "react";
-import { isNativeVideoSurfaceAvailable, registerNativeVideoSurface, type VoiceNativeBinaryFrame } from "../../services/voiceNativeService";
+import type { VoiceNativeBinaryFrame } from "../../services/voiceNativeService";
 import { subscribeVideoFrames } from "../../services/videoFramesService";
 
 export function CameraStream({ streamKey, label }: { streamKey: string; label: string }) {
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     let disposed = false;
-    let cleanup: (() => void) | null = null;
     let pendingFrame: VoiceNativeBinaryFrame | null = null;
     let drawing = false;
     const paint = async (frame: VoiceNativeBinaryFrame) => {
@@ -41,15 +40,11 @@ export function CameraStream({ streamKey, label }: { streamKey: string; label: s
             ctx.drawImage(image, (w - next.width * scale) / 2, (h - next.height * scale) / 2, next.width * scale, next.height * scale);
           } finally { release(); }
         }
-      } catch { /* La frame suivante remplace celle qui n'a pas été décodée. */ }
+      } catch { /* The next frame replaces the one that was not decoded. */ }
       finally { drawing = false; }
     };
-    void isNativeVideoSurfaceAvailable().then(async (native) => {
-      if (disposed || !ref.current) return;
-      const close = native ? await registerNativeVideoSurface(ref.current, streamKey) : subscribeVideoFrames(streamKey, (frame) => { void paint(frame); });
-      if (disposed) close(); else cleanup = close;
-    }).catch((error) => console.warn("[Sion][caméra] aperçu indisponible", error));
-    return () => { disposed = true; pendingFrame = null; cleanup?.(); };
+    const close = subscribeVideoFrames(streamKey, (frame) => { void paint(frame); });
+    return () => { disposed = true; pendingFrame = null; close(); };
   }, [streamKey]);
   return <canvas ref={ref} width={1} height={1} aria-label={label} className="sion-camera-stream" style={{ aspectRatio: "16 / 9" }} />;
 }

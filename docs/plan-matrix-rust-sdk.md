@@ -1,11 +1,19 @@
 # Passage à matrix-rust-sdk — plan de l'étape 2
 
+## Update — 2026-12-24
+
+The JavaScript engine is gone: `matrix-js-sdk`, its WebAssembly crypto, the
+`moteur-matrix-rust` feature and the `SION_MATRIX_MOTEUR` switch were removed,
+with the four benches that compared both engines (`parite-moteurs.sh`,
+`aller-retour.sh`, `verification-croisee.sh`, `voix-croisee.sh`). Everything
+below about the JS engine is history. Benches still in use: `banc_local.rs`,
+`voix_locale.rs`, `compte_reel.rs`, `gestion_reelle.rs`.
+
 ## Update — 2026-10-13
 
 The 1.x JS-to-Rust session/key-store migration has been retired. Supported
 upgrades start at 2.0.0-beta.6. The migration references below describe the
 historical rollout; current native sign-in and resume use the Rust stores directly.
-The browser/development Matrix JS runtime remains separate and available.
 
 *Document de conception, ouvert le 26/09/2026. À tenir à jour : il doit
 permettre de reprendre le travail sans rien savoir de la discussion qui l'a
@@ -64,7 +72,8 @@ test sur sionchat.fr (Continuwuity 26.9.0) :
 
 Serveur : spec v1.18, `org.matrix.msc4143` (MatrixRTC), `org.matrix.simplified_msc3575`
 (synchro glissante simplifiée). Ni MSC4354 (événements « collants ») ni MSC4140
-(événements différés).
+(événements différés) — cette dernière n'est employée depuis le 14/11 que si le
+serveur l'annonce, voir `docs/protocole-temoin-appel.md`.
 
 ## L'architecture retenue
 

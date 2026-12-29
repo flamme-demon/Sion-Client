@@ -1,0 +1,336 @@
+<pre><code># dalon-kling — Callback Config Regression Report
+
+**Date:** 2026-10-26
+**Scope:** `config/dalon-kling/config.json` → `svc.callbacks` generation chain
+**Verdict:** The callback block is **missing from the live configuration**. It is not recoverable from any git stash — only from git history and old backups.
+
+---
+
+## 1. Symptom
+
+The live generated file `/srv/dalon/Dalon.meet/config/dalon-kling/config.json` contains:
+
+```json
+&quot;svc&quot;: {}
+</code></pre>
+<p>The deployed runtime value in <code>/srv/dalon/Dalon.meet/.env</code> (line 714, <code>DALON_KLING_CONFIG_BODY</code>) likewise parses to <code>&quot;svc&quot;: {}</code>.</p>
+<p>Consequences, because <code>internal/app.go:191</code> and <code>internal/service_nats.go:236,257</code> gate the whole callback path on <code>config.Svc.Callbacks.Enabled</code>:</p>
+<ul>
+<li><code>CallbackHandler.Start()</code> returns immediately with <code>&quot;Callbacks disabled, skipping callback handler&quot;</code> (<code>internal/callback_handler.go:52-55</code>).</li>
+<li>The <code>dmz_callback</code> WQ stream and its durable consumers are never created.</li>
+<li><code>finalizeCallbackRequest</code> never runs → the tool returns the raw Kling payload (<code>task_id</code>, <code>status</code>) instead of an <code>obs://</code> URI.</li>
+<li>Runtime confirmation: <code>docker logs dalonmeet-dalon-kling-1 | grep -i callback</code> → <strong>no output at all</strong> (container up 9 days).</li>
+</ul>
+<hr />
+<h2>2. Root cause</h2>
+<p><code>dalon-kling/scripts/init_env.sh</code> <strong>regenerates</strong> <code>$DALON_INFRA_DIR/config/dalon-kling/config.json</code> from scratch on every <code>install.sh</code> run (heredoc at <code>setup_dalon_kling_config</code>, lines 92-119 of HEAD). The heredoc emits a hardcoded <code>&quot;svc&quot;: {}</code>.</p>
+<p>Git history of that file:</p>
+<table>
+<thead>
+<tr>
+<th>Commit</th>
+<th>Date</th>
+<th>Commit subject</th>
+<th><code>svc</code> emitted</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>43ea7d5</code></td>
+<td>2026-07-21</td>
+<td>Initial generation of dalon-kling (go-nats-bridge v0.1.0)</td>
+<td><code>{}</code></td>
+</tr>
+<tr>
+<td><code>dbc4724</code></td>
+<td>2026-07-21</td>
+<td>Customize init_env.sh for callback flow + auth key</td>
+<td>✅ callbacks, hardcoded <code>https://callback.ara-oman.com/kling</code></td>
+</tr>
+<tr>
+<td><code>6845d2b</code></td>
+<td>2026-07-22</td>
+<td>fix: complete callback flow — uniqueID mismatch, url field, spec corrections</td>
+<td>✅ callbacks, parametrized <code>${CALLBACK_FQDN}</code></td>
+</tr>
+<tr>
+<td><strong><code>9621215</code></strong></td>
+<td><strong>2026-07-23</strong></td>
+<td><strong>feat: one-shot generation — no manual files needed</strong></td>
+<td>❌ <strong><code>{}</code> — block deleted</strong></td>
+</tr>
+</tbody>
+</table>
+<p><code>9621215</code> regenerated all of <code>dalon-kling</code> from the codegen templates. The generator template that produces <code>init_env.sh</code> — <code>codegen/src/main/resources/go-nats-bridge/init_env.mustache</code> — has <strong>no callback awareness whatsoever</strong>:</p>
+<pre><code>grep -i callback codegen/src/main/resources/go-nats-bridge/init_env.mustache
+→ 0 matches
+</code></pre>
+<p>The <code>{{#x-has-callbacks}}</code> gate exists in codegen, but only for <strong>Go sources</strong> (<code>config.mustache:64-83</code>, <code>app.mustache</code>, <code>service_nats.mustache</code>, <code>callback_*.mustache</code>, <code>object_store_helper.mustache</code>). The <code>init_env</code> config emission was never wired to it. <code>codegen/src/main/resources/go-nats-bridge/init_env.mustache:141</code> hardcodes <code>&quot;svc&quot;: {}</code> unconditionally.</p>
+<p><strong>So the loss is structural, not accidental:</strong> any regeneration (<code>infra generate dalon-kling</code>) or any <code>install.sh</code> run re-empties <code>svc</code>. It was patched back by hand on 2026-07-29 (see <code>/memories</code> note &quot;dalon-kling Callback + Obfuscation Fix&quot;), and the next generation cycle wiped it again.</p>
+<hr />
+<h2>3. Stash audit — negative result</h2>
+<table>
+<thead>
+<tr>
+<th>Repo</th>
+<th>Stash</th>
+<th>Contains kling callback config?</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>dalon-kling</code></td>
+<td><code>stash@{0}</code> — WIP on main (<code>eee4dd1</code>)</td>
+<td>❌ Only <code>internal/*.go</code> + tests, <code>go.sum</code>, <code>docker-compose.yml</code>, <code>DEV_README.md</code>. <strong>No</strong> <code>scripts/init_env.sh</code>, no config files.</td>
+</tr>
+<tr>
+<td><code>Dalon.meet</code> (root)</td>
+<td><code>stash@{0..4}</code></td>
+<td>❌ No <code>kling</code> / <code>init_env</code> / <code>callback</code> paths in any of them.</td>
+</tr>
+<tr>
+<td><code>natsgw</code></td>
+<td>none</td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>nsc</code></td>
+<td>none</td>
+<td>—</td>
+</tr>
+</tbody>
+</table>
+<p>Explicit check: <code>git stash show --stat stash@{0} | grep -E &quot;scripts/|init_env|config&quot;</code> in <code>dalon-kling</code> → exit 1 (no match). Both <code>stash@{0}^:scripts/init_env.sh</code> and <code>HEAD:scripts/init_env.sh</code> have <code>&quot;svc&quot;: {}</code>.</p>
+<hr />
+<h2>4. Backup archive audit</h2>
+<p>Every archive containing <code>config/dalon-kling/config.json</code>, classified by whether <code>svc.callbacks</code> is populated:</p>
+<table>
+<thead>
+<tr>
+<th>Archive</th>
+<th><code>svc.callbacks</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>configFolder-backup-20260728-172947.tar.gz</code></td>
+<td>EMPTY</td>
+</tr>
+<tr>
+<td><code>configFolder-backup-20260728-230202.tar.gz</code></td>
+<td>EMPTY</td>
+</tr>
+<tr>
+<td><code>configFolder-backup-20260728-232543.tar.gz</code></td>
+<td>EMPTY</td>
+</tr>
+<tr>
+<td><code>configFolder-backup-20260728-233608.tar.gz</code></td>
+<td>EMPTY</td>
+</tr>
+<tr>
+<td><strong><code>configFolder-backup-20260730-224638.tar.gz</code></strong></td>
+<td><strong>✅ CALLBACKS</strong></td>
+</tr>
+<tr>
+<td><strong><code>configFolder-backup-20260731-092802.tar.gz</code></strong></td>
+<td><strong>✅ CALLBACKS</strong></td>
+</tr>
+<tr>
+<td><strong><code>configFolder-backup-20260731-094857.tar.gz</code></strong></td>
+<td><strong>✅ CALLBACKS</strong></td>
+</tr>
+<tr>
+<td><strong><code>configFolder-backup-20260807-110703.tar.gz</code></strong></td>
+<td><strong>✅ CALLBACKS</strong> ← newest good</td>
+</tr>
+<tr>
+<td><code>configFolder-backup-20260819-154159.tar.gz</code></td>
+<td>EMPTY ← first bad</td>
+</tr>
+<tr>
+<td><code>configFolder-backup-20260819-154625.tar.gz</code></td>
+<td>EMPTY</td>
+</tr>
+<tr>
+<td><code>configFolder-backup-20260819-154743.tar.gz</code></td>
+<td>EMPTY</td>
+</tr>
+<tr>
+<td><code>configFolder-backup-20260819-154918.tar.gz</code></td>
+<td>EMPTY</td>
+</tr>
+<tr>
+<td><code>configFolder-backup-20260819-155233.tar.gz</code></td>
+<td>EMPTY</td>
+</tr>
+<tr>
+<td><code>configFolder-backup-20260819-160032.tar.gz</code></td>
+<td>EMPTY</td>
+</tr>
+<tr>
+<td><code>configFolder-backup-20260923-201642.tar.gz</code></td>
+<td>EMPTY</td>
+</tr>
+<tr>
+<td><code>configFolder-backup-20260924-160153.tar.gz</code></td>
+<td>EMPTY</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Windows:</strong> the <code>20260728</code> snapshots predate the 2026-07-29 manual patch (still empty). The <code>20260730 → 20260807</code> window carries the working config. Between <strong>2026-08-07</strong> and <strong>2026-08-19</strong> the block was lost again, and it has stayed lost through 2026-10-26.</p>
+<p>The four good archives are byte-identical in the <code>svc</code> block.</p>
+<hr />
+<h2>5. The recovered config (authoritative)</h2>
+<p>Taken from <code>configFolder-backup-20260807-110703.tar.gz</code> (and identical in the other three). This is the version that was actually running successfully, and it differs from commit <code>6845d2b</code> in two ways worth noting: the subject domain is correct (<code>api-singapore.klingai.com</code>, dot present — <code>6845d2b</code> had the typo <code>api-singaporeklingai.com</code>), and the <code>base_url</code> key is absent.</p>
+<pre><code class="language-json">&quot;svc&quot;: {
+    &quot;callbacks&quot;: {
+        &quot;enabled&quot;: true,
+        &quot;callback_base_url&quot;: &quot;https://callback.picsou.cloud/kling&quot;,
+        &quot;callback_stream&quot;: &quot;dmz_callback&quot;,
+        &quot;callback_subjects&quot;: [
+            &quot;DMZ.natsgw.https.443.POST.api-singapore.klingai.com.path.kling.&gt;&quot;,
+            &quot;DMZ.natsgw.https.443.POST.reverse_dns_lookup_failed.path.kling.&gt;&quot;
+        ],
+        &quot;kv_bucket&quot;: &quot;dalon_kling_callbacks&quot;,
+        &quot;kv_ttl_hours&quot;: 24,
+        &quot;reverse_dns_lookup_failed&quot;: true
+    }
+}
+</code></pre>
+<h3>Field mapping against <code>CallbackConfig</code> (<code>dalon-kling/internal/config.go:67-79</code>)</h3>
+<table>
+<thead>
+<tr>
+<th>JSON key</th>
+<th>Go field</th>
+<th>Recovered value</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>enabled</code></td>
+<td><code>Enabled</code></td>
+<td><code>true</code></td>
+<td>Gates everything</td>
+</tr>
+<tr>
+<td><code>callback_base_url</code></td>
+<td><code>CallbackBaseURL</code></td>
+<td><code>https://callback.picsou.cloud/kling</code></td>
+<td>Injected as <code>callback_url</code> into Kling requests</td>
+</tr>
+<tr>
+<td><code>callback_stream</code></td>
+<td><code>CallbackStream</code></td>
+<td><code>dmz_callback</code></td>
+<td>WQ stream, 24 h MaxAge, created by <code>CallbackHandler.Start</code></td>
+</tr>
+<tr>
+<td><code>callback_subjects</code></td>
+<td><code>CallbackSubjects</code></td>
+<td>2 subjects</td>
+<td>Must match natsgw's actual publish subjects</td>
+</tr>
+<tr>
+<td><code>kv_bucket</code></td>
+<td><code>KvBucket</code></td>
+<td><code>dalon_kling_callbacks</code></td>
+<td>KV TTL hours = 24</td>
+</tr>
+<tr>
+<td><code>kv_ttl_hours</code></td>
+<td><code>KvTTLHours</code></td>
+<td><code>24</code></td>
+<td></td>
+</tr>
+<tr>
+<td><code>reverse_dns_lookup_failed</code></td>
+<td><code>ReverseDNSLookupFailed</code></td>
+<td><code>true</code></td>
+<td></td>
+</tr>
+<tr>
+<td><code>api_key</code></td>
+<td><code>ApiKey</code></td>
+<td><em>(absent)</em></td>
+<td><code>omitempty</code>; resolved via the KV auth bucket instead</td>
+</tr>
+<tr>
+<td><code>base_url</code></td>
+<td><code>BaseURL</code></td>
+<td><em>(absent)</em></td>
+<td>Dropped in the backup build; <code>6845d2b</code> had <code>https://api-singapore.klingai.com</code></td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2>6. Infrastructure prerequisites — all still in place</h2>
+<p>The config loss is isolated to the config file; the surrounding plumbing was verified intact:</p>
+<table>
+<thead>
+<tr>
+<th>Component</th>
+<th>Evidence</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>CALLBACK_FQDN</code></td>
+<td><code>/srv/dalon/Dalon.meet/.env:374</code> → <code>callback.picsou.cloud</code></td>
+</tr>
+<tr>
+<td>natsgw path allow-list</td>
+<td><code>natsgw/pkg/httpserver/api_default.go:19</code> → <code>ALLOWED_PATHS = []string{&quot;paypal&quot;, &quot;kling&quot;}</code></td>
+</tr>
+<tr>
+<td>natsgw subject format</td>
+<td><code>api_default.go:242</code> → <code>natsgw.&lt;proto&gt;.&lt;port&gt;.&lt;method&gt;.&lt;domain&gt;.path&lt;path with / → .&gt;</code> — confirms both <code>POST.api-singapore.klingai.com.path.kling.&gt;</code> and the <code>reverse_dns_lookup_failed</code> fallback variants</td>
+</tr>
+<tr>
+<td>Reverse proxy</td>
+<td><code>reverse_proxy/install.sh:1182+</code> writes the <code>${CALLBACK_FQDN}.conf</code> vhost</td>
+</tr>
+<tr>
+<td>Kling binary</td>
+<td><code>gitea.osef.cloud/dalon/dalon-kling:0.1.0</code>, container <code>dalonmeet-dalon-kling-1</code> up</td>
+</tr>
+</tbody>
+</table>
+<p>Note on the <code>reverse_dns_lookup_failed</code> subject: it is not cosmetic. <code>api_default.go:133-155</code> falls back to the literal hostname <code>reverse_dns_lookup_failed</code> whenever <code>net.LookupAddr</code> fails, and only permits that fallback for paths in <code>ALLOWED_PATHS</code>. Without the second subject, those callbacks land on a subject no consumer watches and are silently lost.</p>
+<hr />
+<h2>7. Fix plan</h2>
+<h3>7.1 Stop the bleeding (permanent — codegen)</h3>
+<p>Add an <code>{{#x-has-callbacks}}</code>-gated <code>svc.callbacks</code> block to <code>codegen/src/main/resources/go-nats-bridge/init_env.mustache</code> (currently <code>&quot;svc&quot;: {}</code> at line 141). Values must be template-driven from context, not literal: <code>${CALLBACK_FQDN}</code> for the base URL, and the callback subjects derived from the spec's <code>x-has-callbacks</code> host.</p>
+<p>Then rebuild and re-emit:</p>
+<pre><code class="language-bash">cd /srv/dalon/Dalon.meet/codegen &amp;&amp; sudo rm -rf target &amp;&amp; mvn -q package -DskipTests
+infra generate dalon-kling
+</code></pre>
+<p>Also apply the same gate to <code>go-nats-custom/init_env.mustache:141</code> — it is a copy with the identical hardcoded <code>&quot;svc&quot;: {}</code>.</p>
+<h3>7.2 Restore the live config now (without waiting for codegen)</h3>
+<p>Three places must agree, since the container reads <code>DALON_KLING_CONFIG_BODY</code> (env), not the file — the file exists so <code>init_env.sh</code> can derive the env var.</p>
+<ol>
+<li><code>dalon-kling/scripts/init_env.sh</code> — replace <code>&quot;svc&quot;: {}</code> with the block from §5, using <code>https://${CALLBACK_FQDN}/kling</code> so it tracks <code>.env</code>.</li>
+<li><code>config/dalon-kling/config.json</code> — write the resolved block (§5 as-is).</li>
+<li><code>.env</code> line 714 — re-emit <code>DALON_KLING_CONFIG_BODY</code> with the populated <code>svc</code> (or re-run <code>./dalon-kling/scripts/install.sh</code> after step 1).</li>
+</ol>
+<p>Then:</p>
+<pre><code class="language-bash">docker compose -f docker-compose.yml -f dalon-kling/docker-compose.yml up -d dalon-kling
+sudo docker logs dalonmeet-dalon-kling-1 2&gt;&amp;1 | grep -i &quot;Callback stream\|Callback consumer&quot;
+</code></pre>
+<p>Expected log lines: <code>Callback stream &quot;dmz_callback&quot; created (subjects=[...])</code> and two <code>Callback consumer &quot;dalonKling-callback-&lt;n&gt;&quot; listening on &quot;...&quot;</code> messages.</p>
+<h3>7.3 Verification</h3>
+<ul>
+<li><code>docker logs ... | grep -i &quot;Callbacks disabled&quot;</code> → must be <strong>absent</strong>.</li>
+<li>Call any <code>*_text_to_video*</code> tool; the reply must be an <code>obs://</code> URI, not a raw <code>task_id</code>.</li>
+<li><code>nats kv ls dalon_kling_callbacks --context dalon-service-admin</code> must show the created key.</li>
+<li>Deliver a synthetic callback and confirm the OBS metadata <code>status</code> field transitions (<code>submitted</code> → <code>processing</code> → <code>succeeded</code>).</li>
+</ul>
+<h3>7.4 Add a regression guard</h3>
+<p><code>dalon-kling/scripts/install.sh</code> currently validates nothing about the config body. Add a post-generation assertion in <code>setup_dalon_kling_config</code>: if <code>jq -e '.svc.callbacks.enabled' config/dalon-kling/config.json</code> fails for a service whose <code>.to-generate/openapi.json</code> declares <code>&quot;x-has-callbacks&quot;: true</code>, abort with a clear error instead of silently deploying <code>&quot;svc&quot;: {}</code>.</p>
+<p>The spec already carries the gate in two places — <code>dalon-kling/.to-generate/openapi.json:7</code> and <code>:2548</code> both have <code>&quot;x-has-callbacks&quot;: true</code> — so the check is cheap and self-describing.</p>
+<hr />
+<h2>8. Why this keeps recurring</h2>
+<p><code>9621215</code>'s stated goal was <em>&quot;one-shot generation — no manual files needed&quot;</em>. That goal is not yet met for infrastructure config: the generator owns the Go sources, but the <code>init_env</code> heredoc it emits is still blind to <code>x-has-callbacks</code>. Every <code>infra generate</code> cycle therefore converts a correct runtime config into <code>&quot;svc&quot;: {}</code> — and because <code>install.sh</code> re-runs <code>init_env.sh</code> unconditionally, the regression re-applies on every deploy, not just on regeneration. Until §7.1 lands, any hand-edit to <code>config.json</code> has an expiry date.</p>
+<pre><code></code></pre>

@@ -5,8 +5,9 @@ node_modules
 dist/
 dist-appimage/
 build-apps/
-# Cache partagé utilisé aussi par les worktrees (peut être un lien symbolique).
+# Shared cache also used by the worktrees (may be a symbolic link).
 /src-tauri/target
+/sion-gpui/target/
 *.apk
 *.apk.idsig
 *.exe
@@ -33,23 +34,35 @@ sion-release.keystore
 keystore.properties
 package-for-windows.sh
 
-# Local experiment/patch notes (not shipped)
-patches/
+# Local experiment/patch notes (not shipped). Root only: the vendored crates
+# (webrtc-sys/libwebrtc/patches) keep their fixes.
+/patches/
 
 # Claude Code workspace (project-local skills, settings, etc.)
 .claude/
 
-# DeepFilterNet models (fetched via ./build-scripts/fetch-dfn-models.sh)
+# Old downloads of the Tauri desktop client (archived in December 2026):
+# DeepFilterNet models, ONNX Runtime and embedded ffmpeg. Kept ignored for the
+# working copies that still have them.
 src-tauri/resources/denoise/
 src-tauri/android/libonnxruntime/
-
-# ONNX Runtime native libs (fetched via ./build-scripts/fetch-onnxruntime-desktop.sh)
 src-tauri/lib/
-
-# ffmpeg embarqué : récupéré au build par build-scripts/fetch-ffmpeg.sh,
-# 76 Mo qui n'ont rien à faire dans l'historique.
 src-tauri/resources/ffmpeg
 src-tauri/resources/ffmpeg.exe
 
 # Python build-script caches
 __pycache__/
+
+# Build folders outside the repository (Windows GPUI cross build, static targets, video crate)
+/target-*/
+/crates/sion-video/target/
+
+# Porting sources of vendor-patches.py (update) and cargo outputs at the root.
+/target/
+
+# Patched dependencies: generated from crates.io + vendor-patches/ by
+# build-scripts/vendor-patches.py (`ensure`, called by the build scripts).
+/sion-gpui/vendor/
+# Old patches of the Tauri desktop client (wry, softbuffer…), archived.
+/src-tauri/vendor/
+/src-tauri/vendor-softbuffer/

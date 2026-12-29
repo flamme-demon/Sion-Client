@@ -14,7 +14,7 @@ export function SalonsHorsEspace({ compact }: { compact: boolean }) {
   const espaceActif = useEspacesStore((s) => s.espaceActif);
   const sidebarView = useSettingsStore((s) => s.sidebarView);
   const { unreadChannels } = useNonLusNavigation();
-  const libelle = t("channels.outsideSpaces", { defaultValue: "Salons hors espace" });
+  const libelle = t("channels.outsideSpaces");
   return <button type="button" data-salons-hors-espace
     className={`sion-salons-hors-espace${compact ? " sion-salons-hors-espace--compact" : ""}`}
     aria-label={libelle + (unreadChannels ? ` — ${t("chat.unreadCount", { count: unreadChannels })}` : "")}

@@ -1,11 +1,6 @@
 import { CloseIcon, FileIcon } from "../icons";
 import { useAppStore } from "../../stores/useAppStore";
-
-function formatFileSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
+import { formatBytes } from "../../utils/formatBytes";
 
 export function FilePreview() {
   const pendingFiles = useAppStore((s) => s.pendingFiles);
@@ -34,7 +29,7 @@ export function FilePreview() {
           )}
           <div style={{ display: 'flex', flexDirection: 'column' as const, maxWidth: 120 }}>
             <span style={{ fontSize: 11, color: 'var(--color-on-surface)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' as const }}>{pf.name}</span>
-            <span style={{ fontSize: 10, color: 'var(--color-outline)' }}>{formatFileSize(pf.size)}</span>
+            <span style={{ fontSize: 10, color: 'var(--color-outline)' }}>{formatBytes(pf.size)}</span>
           </div>
           <button
             type="button"

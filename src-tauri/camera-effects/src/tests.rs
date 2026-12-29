@@ -1,6 +1,37 @@
 use super::*;
 
 #[test]
+fn la_revision_n_avance_qu_au_commit_et_jamais_sur_un_echec() {
+    let control = Control::default();
+    let before = control.revision();
+    assert!(!control.applying());
+    let mut settings = Settings::default();
+    settings.background = BackgroundMode::Image;
+    settings.background_path = "/chemin/inexistant/fond.png".into();
+    assert!(control.configure(settings).is_err());
+    // A failure leaves the previous configuration active and does not change
+    // the revision: a frame of the old snapshot stays valid.
+    assert_eq!(control.revision(), before);
+    assert!(!control.applying());
+    assert_eq!(control.settings().background, BackgroundMode::None);
+
+    control.configure(Settings::default()).unwrap();
+    assert_eq!(control.revision(), before + 1);
+    assert!(!control.applying());
+}
+
+#[test]
+fn une_preparation_en_cours_est_visible_des_producteurs() {
+    // Window where the revision is still stable but the snapshot outdated: the
+    // flag must stay up during the whole decoding.
+    let control = Control::default();
+    control.applying.store(1, Ordering::Release);
+    assert!(control.applying());
+    control.applying.store(0, Ordering::Release);
+    assert!(!control.applying());
+}
+
+#[test]
 fn matte_is_reused_until_segmentation_or_framing_changes() {
     let mut pixels = vec![0.0; PERSON_SIZE * PERSON_SIZE];
     for y in 40..150 {

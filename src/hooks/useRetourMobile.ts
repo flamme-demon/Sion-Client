@@ -3,9 +3,12 @@ import { useAppStore, type MobileView } from "../stores/useAppStore";
 import { useEspacesStore } from "../stores/useEspacesStore";
 import { fermerFeuilleMobile } from "../components/layout/panneaux";
 import { EVENEMENT_RETOUR_MOBILE, superpositionMobileOuverte, vueApresRetour, type RetourMobile } from "../services/navigationMobile";
+import { usePartageRecuStore } from "../services/partageRecu";
 import { fermerMenuContextuel } from "../utils/menuContextuel";
 
-/** Un seul chemin pour le bouton Retour, le geste prédictif et la fermeture de l'app. */
+/**
+ * A single path for the Back button, the predictive gesture and the closing of the app.
+ */
 export function useRetourMobile(actif: boolean, quitterVocal: (salon: string) => Promise<void>) {
   const [backToast, setBackToast] = useState(false);
   const quitterRef = useRef(quitterVocal);
@@ -22,6 +25,7 @@ export function useRetourMobile(actif: boolean, quitterVocal: (salon: string) =>
     const revenir = (destination?: MobileView) => {
       const s = useAppStore.getState();
       if (document.fullscreenElement) { void document.exitFullscreen().catch(() => {}); return; }
+      if (usePartageRecuStore.getState().partage) { usePartageRecuStore.getState().oublier(); return; }
       if (fermerMenuContextuel()) return;
       if (s.userContextMenu) { s.closeUserContextMenu(); return; }
       if (useEspacesStore.getState().fenetre) { useEspacesStore.getState().ouvrir(null); return; }
@@ -69,13 +73,14 @@ export function useRetourMobile(actif: boolean, quitterVocal: (salon: string) =>
       return true;
     };
     window.__SION_MOBILE_BACK__ = natif;
-    // Le pont natif s'inscrit après Tauri, afin de recevoir aussi la progression.
+    // The native bridge registers after Tauri, so that it also receives the
+    // progress.
     void import("@tauri-apps/api/app").then(async ({ onBackButtonPress }) => {
       const inscrit = await onBackButtonPress(() => { revenir(); avertir({ phase: "commit" }); });
       if (detruit) { await inscrit.unregister(); return; }
       listener = inscrit;
       window.__SION_NAVIGATION__?.setEnabled(true);
-    }).catch(() => { /* Le glissement reste disponible dans un navigateur. */ });
+    }).catch(() => { /* The swipe stays available in a browser. */ });
     return () => {
       detruit = true;
       clearTimeout(timer);

@@ -1,3 +1,4 @@
+import i18n from "../i18n";
 import { invoke } from "@tauri-apps/api/core";
 import { create } from "zustand";
 import { useSettingsStore } from "../stores/useSettingsStore";
@@ -30,10 +31,10 @@ async function permission(version: number): Promise<void> {
     if (version !== requestVersion) throw new Error("Aperçu annulé.");
     const state = bridge.permissionState();
     if (state === "accordée") return;
-    if (state === "refusée") throw new Error("L’accès à la caméra a été refusé.");
+    if (state === "refusée") throw new Error(i18n.t("camera.permissionDenied"));
     await new Promise((resolve) => window.setTimeout(resolve, 200));
   }
-  throw new Error("L’autorisation caméra n’a pas été accordée.");
+  throw new Error(i18n.t("camera.permissionDenied"));
 }
 
 export async function cameraAvailable(): Promise<boolean> {
@@ -42,7 +43,7 @@ export async function cameraAvailable(): Promise<boolean> {
   return available;
 }
 export function cameraDevices(): Promise<CameraDevice[]> {
-  return invoke("voice_native_camera_devices", { ffmpegPath: useSettingsStore.getState().ffmpegPath || null });
+  return invoke("voice_native_camera_devices");
 }
 export function previewCamera(deviceId: string): Promise<CameraState> {
   const version = ++requestVersion;
@@ -52,7 +53,7 @@ export function previewCamera(deviceId: string): Promise<CameraState> {
     if (version !== requestVersion) throw new Error("Aperçu annulé.");
     await restoreCameraEffects();
     if (version !== requestVersion) throw new Error("Aperçu annulé.");
-    const state = await invoke<CameraState>("voice_native_camera_preview", { deviceId, ffmpegPath: useSettingsStore.getState().ffmpegPath || null });
+    const state = await invoke<CameraState>("voice_native_camera_preview", { deviceId });
     useCameraStore.setState(state);
     useSettingsStore.getState().setCameraDeviceId(deviceId);
     return state;

@@ -40,8 +40,8 @@
   user-select: none;
 }
 
-/* Le navigateur arrête la recherche de touch-action au premier conteneur
-   défilant : ces listes gardent le scroll vertical et cèdent le geste horizontal. */
+/* The browser stops looking for touch-action at the first scrolling container: these
+   lists keep the vertical scroll and give up the horizontal gesture. */
 .sion-mobile-navigation :is(.sion-liste-salons, .sion-espaces-rail-liste, .sion-messages) {
   touch-action: pan-y;
 }

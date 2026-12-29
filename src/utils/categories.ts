@@ -1,6 +1,6 @@
 export type TreeNode = { name: string; fullPath: string; children: Map<string, TreeNode> };
 
-/** Catégories imbriquées : Films/Kaamelott. */
+/** Nested categories: Films/Kaamelott. */
 export function buildTree(categories: string[]): TreeNode {
   const root: TreeNode = { name: "", fullPath: "", children: new Map() };
   for (const cat of categories) {

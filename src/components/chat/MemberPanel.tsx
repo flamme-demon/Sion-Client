@@ -4,26 +4,23 @@ import { useCompteurPanneau } from "../layout/panneauxCompteurs";
 import { useContext, useEffect, useState, useMemo, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
-import { UserEvent } from "matrix-js-sdk";
 import type { MatrixPresence } from "../../types/matrix";
 import { useAppStore } from "../../stores/useAppStore";
 import { useMatrixStore } from "../../stores/useMatrixStore";
 import { useLiveKitStore } from "../../stores/useLiveKitStore";
 import { HeadphoneIcon } from "../icons";
-import { getMatrixClient, getMemberPowerLevel } from "../../services/matrixService";
+import { getMemberPowerLevel } from "../../services/matrixService";
 import { UserAvatar } from "../sidebar/UserAvatar";
 import { ListeMembres } from "./ListeMembres";
 import { RecherchePanneau } from "./RecherchePanneau";
 import { RechercheEntetePanneau } from "../layout/RechercheEntetePanneau";
 import * as cacheRust from "../../services/cacheRust";
-import { moteurRust } from "../../services/moteur";
 import { getRoomMembers } from "../../services/matrixService";
 import { gestesMenuContextuel, STYLE_SANS_SELECTION } from "../../utils/menuContextuel";
 import "./MemberPanel.css";
 
 type Role = "admin" | "moderator" | "user";
 type Group = "voice" | "online" | "afk" | "offline";
-const GROUP_LABELS: Record<Group, string> = { voice: "En vocal", online: "En ligne", afk: "AFK", offline: "Hors ligne" };
 
 interface Entry {
   userId: string;
@@ -43,14 +40,16 @@ function plToRole(pl: number): Role {
 const normaliserRecherche = (texte: string) => texte.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 
 /**
- * Liste des membres du salon courant ; le titre et la fermeture sont portés
- * par le panneau latéral ou la feuille mobile.
+ * List of the members of the current room; the title and the closing belong to
+ * the side panel or the mobile sheet.
  */
 export function MemberPanel() {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const enteteRecherche = useContext(RechercheEntetePanneau);
   const activeChannel = useAppStore((s) => s.activeChannel);
   const openUserContextMenu = useAppStore((s) => s.openUserContextMenu);
+  const ouvrirProfil = (e: { userId: string; displayName: string; avatarUrl: string | null }) =>
+    openUserContextMenu({ userId: e.userId, userName: e.displayName, avatarUrl: e.avatarUrl ?? undefined });
   const channels = useMatrixStore((s) => s.channels);
   const channel = channels.find((c) => c.id === activeChannel);
   const espaceActif = useEspacesStore((s) => s.espaceActif);
@@ -60,24 +59,14 @@ export function MemberPanel() {
   if (recherche.salon !== salonMembres) setRecherche({ salon: salonMembres, valeur: "" });
   const texteRecherche = recherche.salon === salonMembres ? recherche.valeur : "";
   const filtre = normaliserRecherche(texteRecherche.trim());
-  const [tick, setTick] = useState(0);
-  // Moteur Rust : une réponse du cœur arrivée dans le cache fait redessiner.
+  // An answer of the core that arrived in the cache triggers a redraw.
   const versionCache = useMatrixStore((s) => s.pinnedVersion);
   const connected = useMatrixStore((s) => s.connectionStatus === "connected");
   const voiceConnected = useLiveKitStore((s) => s.connected);
   const participants = useLiveKitStore((s) => s.participants);
   const connectedVoiceChannel = useAppStore((s) => s.connectedVoiceChannel);
 
-  // Les fichiers publics changent en dev, mais i18next conserve le dictionnaire
-  // déjà chargé. Relire les ressources si cette session ignore les nouveaux titres.
-  useEffect(() => {
-    if (i18n.exists("members.groups.online") && i18n.exists("members.search")) return;
-    let actif = true;
-    void i18n.reloadResources().then(() => { if (actif) setTick((n) => n + 1); }).catch(() => {});
-    return () => { actif = false; };
-  }, [i18n]);
-
-  // Les appels visibles dans tous les salons, même sans les rejoindre.
+  // The calls visible in all the rooms, even without joining them.
   const voiceMembers = useMemo(() => {
     const appareils = new Map<string, { sourdines: boolean[]; salons: Map<string, string> }>();
     for (const c of (espaceActif ? salonsDansEspace(channels, espaceActif, hierarchies) : channels).filter((c) => c.hasVoice)) {
@@ -89,8 +78,8 @@ export function MemberPanel() {
         appareils.set(u.id, vocal);
       }
     }
-    // Un téléphone encore à l'écoute évite de classer le compte AFK
-    // seulement parce que le PC est en sourdine.
+    // A phone still listening avoids calling the account AFK only because the
+    // PC is deafened.
     return new Map([...appareils].map(([id, vocal]) => [id, {
       group: vocal.sourdines.every(Boolean) ? "afk" as const : "voice" as const,
       salons: vocal.salons,
@@ -100,34 +89,14 @@ export function MemberPanel() {
   // Refresh list on Matrix state events (member joins/leaves, power level changes)
   useEffect(() => {
     if (!salonMembres) return;
-    if (moteurRust()) {
-      // Pas d'événements de salon ici : les membres sont redemandés au cœur
-      // tant que le panneau est ouvert (l'arrivée fait redessiner).
-      cacheRust.oublierDetails(salonMembres);
-      const minuterie = setInterval(() => cacheRust.oublierDetails(salonMembres), 15_000);
-      return () => clearInterval(minuterie);
-    }
-    const client = getMatrixClient();
-    if (!client) return;
-    const room = client.getRoom(salonMembres);
-    if (!room) return;
-    const bump = () => setTick((n) => n + 1);
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const r = room as any;
-    r.on("RoomMember.membership", bump);
-    r.on("RoomMember.powerLevel", bump);
-    r.on("RoomState.events", bump);
-    client.on(UserEvent.Presence, bump);
-    return () => {
-      r.off("RoomMember.membership", bump);
-      r.off("RoomMember.powerLevel", bump);
-      r.off("RoomState.events", bump);
-      client.off(UserEvent.Presence, bump);
-    };
+    // No room events here: the members are asked of the core again as long as
+    // the panel is open (their arrival triggers a redraw).
+    cacheRust.oublierDetails(salonMembres);
+    const minuterie = setInterval(() => cacheRust.oublierDetails(salonMembres), 15_000);
+    return () => clearInterval(minuterie);
   }, [salonMembres]);
 
   const entries = useMemo<Entry[]>(() => {
-    void tick;
     void versionCache;
     if (!salonMembres) return [];
     return getRoomMembers(salonMembres)
@@ -136,7 +105,7 @@ export function MemberPanel() {
         return { ...m, role: plToRole(pl), pl };
       })
       .sort((a, b) => (a.pl !== b.pl ? b.pl - a.pl : a.displayName.localeCompare(b.displayName)));
-  }, [salonMembres, tick, versionCache]);
+  }, [salonMembres, versionCache]);
 
   useCompteurPanneau("members", entries.length);
 
@@ -149,30 +118,30 @@ export function MemberPanel() {
   const groupOf = (e: Entry): Group => {
     const vocal = connected ? voiceMembers.get(e.userId) : undefined;
     if (vocal) return vocal.group;
-    // « unavailable » reste connecté à Matrix ; AFK désigne la sourdine
-    // d'un membre en vocal, et non l'inactivité de son compte Matrix.
+    // "unavailable" is still connected to Matrix; AFK means that a member in a
+    // voice room is deafened, not that their Matrix account is idle.
     if (connected && (e.presence === "online" || e.presence === "unavailable")) return "online";
     return "offline";
   };
   const sections = (["voice", "online", "afk", "offline"] as const)
     .map((group) => ({ group, entries: membresFiltres.filter((e) => groupOf(e) === group) }));
-  const groupLabel = (group: Group) => t(`members.groups.${group}`, { defaultValue: GROUP_LABELS[group] });
+  const groupLabel = (group: Group) => t(`members.groups.${group}`);
   const champRecherche = <div className="sion-membres-recherche">
     <RecherchePanneau valeur={texteRecherche} onChange={(valeur) => setRecherche({ salon: salonMembres, valeur })}
-      libelle={t("members.search", { defaultValue: "Rechercher un membre…" })}
-      effacer={t("members.clearSearch", { defaultValue: "Effacer la recherche" })} />
+      libelle={t("members.search")}
+      effacer={t("members.clearSearch")} />
   </div>;
 
   return (
     <div className="sion-membres">
       {enteteRecherche ? createPortal(champRecherche, enteteRecherche) : champRecherche}
-      {/* Un nouveau filtre repart au début, même après avoir défilé loin dans une grande liste. */}
+      {/* A new filter starts from the beginning, even after scrolling far in a long list. */}
       <div key={`${salonMembres}:${filtre}`} className="sion-membres-groupes" style={{
         "--sion-membres-colonnes": sections.map((sec) => sec.entries.length
           ? `minmax(170px, ${Math.min(4, sec.entries.length)}fr)` : "max-content").join(" "),
       } as CSSProperties}>
         {filtre && membresFiltres.length === 0 ? <p className="sion-membres-vide" role="status">
-          {t("members.noResults", { defaultValue: "Aucun membre trouvé." })}
+          {t("members.noResults")}
         </p> : sections.map((sec) => (
           <section key={sec.group} className="sion-membres-groupe" aria-label={groupLabel(sec.group)}>
             <div className="sion-membres-groupe-titre">
@@ -184,14 +153,16 @@ export function MemberPanel() {
               const speaking = sec.group === "voice" && voiceConnected && !!connectedVoiceChannel &&
                 vocal?.salons.has(connectedVoiceChannel) && participants.some((p) =>
                   (p.identity === e.userId || p.identity.startsWith(e.userId + ":")) && p.isSpeaking && !p.isMuted && !p.isDeafened);
-              // Le vocal prouve la connexion même si Matrix n'annonce pas de présence.
+              // Being in a voice room proves the connection even if Matrix announces
+              // no presence.
               const presence = sec.group !== "offline" ? "online" : connected && e.presence === "offline" ? "offline" : undefined;
               return (
               <div
                 key={e.userId}
                 className="sion-membre"
                 title={[e.displayName, salons, groupLabel(sec.group)].filter(Boolean).join(" — ")}
-                {...gestesMenuContextuel((x, y) => openUserContextMenu({ userId: e.userId, userName: e.displayName, x, y }))}
+                {...gestesMenuContextuel(() => ouvrirProfil(e))}
+                onClick={() => ouvrirProfil(e)}
                 style={STYLE_SANS_SELECTION}
               >
                 <UserAvatar className="sion-membre-avatar" name={e.displayName} size="md" speaking={false} avatarUrl={e.avatarUrl || undefined}
@@ -211,12 +182,12 @@ export function MemberPanel() {
                   {salons && <span className="sion-membre-salon" title={salons}>{salons}</span>}
                   {sec.group === "offline" && (!connected || !e.presence) && (
                     <span className="sion-membre-presence-inconnue">
-                      {t("members.presenceUnknown", { defaultValue: "Présence inconnue" })}
+                      {t("members.presenceUnknown")}
                     </span>
                   )}
                 </div>
                 {sec.group === "afk" && (
-                  <span className="sion-membre-afk" role="img" aria-label={groupLabel("afk")} title={t("members.deafened", { defaultValue: "AFK — sourdine activée" })}>
+                  <span className="sion-membre-afk" role="img" aria-label={groupLabel("afk")} title={t("members.deafened")}>
                     <HeadphoneIcon muted />
                   </span>
                 )}

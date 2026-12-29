@@ -13,7 +13,7 @@ export interface SalonServeur extends InfoSalonServeur {
   espaceNoms: string[];
 }
 
-/** L'API peut fournir des IDs seuls ou des entrées avec leurs métadonnées. */
+/** The API may give IDs alone or entries with their metadata. */
 export function lireListeSalonsServeur(reponse: unknown): InfoSalonServeur[] {
   if (!reponse || typeof reponse !== "object" || !("rooms" in reponse) || !Array.isArray(reponse.rooms)) {
     throw new Error("admin.actions.roomsLoadFailed");
@@ -34,7 +34,10 @@ export function lireListeSalonsServeur(reponse: unknown): InfoSalonServeur[] {
   return [...salons.values()];
 }
 
-/** Les MP se reconnaissent via le compte, jamais par leur nombre de membres. */
+/**
+ * Direct messages are recognised through the account, never by their number of
+ * members.
+ */
 export function classerSalonsServeur(liste: InfoSalonServeur[], channels: Channel[], informations: InfoSalonServeur[] = [],
   directs: Set<string> = new Set(), salonAdmin: string | null = null): SalonServeur[] {
   const connus = new Map(channels.map((c) => [c.id, c]));

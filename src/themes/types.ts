@@ -1,13 +1,13 @@
 /**
- * Système de thèmes — définitions partagées.
+ * Theme system: shared definitions.
  *
- * La LISTE BLANCHE des tokens fait foi partout : application runtime
- * (`applyTheme` pose chaque `--<nom>` sur `:root`), fichiers d'échange
- * communautaires (import/export JSON) et validation. Ajouter un token = une
- * ligne ici + sa valeur dans les thèmes fournis.
+ * The WHITELIST of the tokens applies everywhere: at runtime (`applyTheme` sets
+ * each `--<name>` on `:root`), in the community exchange files (JSON
+ * import/export) and in the validation. Adding a token = one line here + its
+ * value in the built-in themes.
  */
 
-/** Noms des tokens (le préfixe `--` est ajouté à l'application). */
+/** Names of the tokens (the `--` prefix is added when applied). */
 export const THEME_TOKEN_NAMES = [
   // Surfaces (M3)
   "color-surface",
@@ -23,7 +23,7 @@ export const THEME_TOKEN_NAMES = [
   "color-on-surface-variant",
   "color-outline",
   "color-outline-variant",
-  /** Séparateurs fins (bordures de zones, menus) — indépendant du texte. */
+  /** Thin separators (borders of areas, menus), independent of the text. */
   "color-border",
   // Primary
   "color-primary",
@@ -44,13 +44,13 @@ export const THEME_TOKEN_NAMES = [
   "color-error",
   "color-on-error",
   "color-error-container",
-  // Sémantiques
+  // Semantic
   "color-green",
   "color-red",
   "color-yellow",
   "color-orange",
   "color-accent",
-  // États étendus
+  // Extended states
   "color-warning",
   "color-pending",
   "color-amber",
@@ -65,18 +65,20 @@ export const THEME_TOKEN_NAMES = [
 
 export type ThemeTokenName = (typeof THEME_TOKEN_NAMES)[number];
 
-/** Jeu de tokens — partiel autorisé : fusionné sur Sion Dark à l'application,
- *  pour qu'un thème communautaire puisse ne redéfinir que quelques couleurs. */
+/**
+ * Set of tokens, may be partial: merged over Sion Dark when applied, so that a
+ * community theme can redefine only a few colours.
+ */
 export type ThemeTokens = Partial<Record<ThemeTokenName, string>>;
 
-/** Un thème — aussi le format d'échange JSON (voir themeService). */
+/** A theme, also the JSON exchange format (see themeService). */
 export interface Theme {
-  /** Identifiant unique ; les thèmes importés sont préfixés `custom-`. */
+  /** Unique identifier; the imported themes are prefixed with `custom-`. */
   id: string;
   name: string;
-  /** Auteur, affiché dans la galerie pour les thèmes importés. */
+  /** Author, shown in the gallery for the imported themes. */
   author?: string;
-  /** Version du format d'échange — refuser ce qu'on ne sait pas lire. */
+  /** Version of the exchange format: refuse what cannot be read. */
   format: 1;
   /** Pilotera `color-scheme` quand Sion Light existera. */
   mode: "dark" | "light";

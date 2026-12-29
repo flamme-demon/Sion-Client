@@ -10,7 +10,6 @@ import { useSettingsStore } from "../../stores/useSettingsStore";
 import { useIsMobile } from "../../hooks/useIsMobile";
 import * as matrixService from "../../services/matrixService";
 import { EMOJI_DATA } from "../../utils/emojiData";
-import { readClipboardFiles } from "../../utils/clipboardImage";
 import { EmojiGridPanel } from "./EmojiGridPanel";
 import { LargeMessageModal } from "./LargeMessageModal";
 import { jEcris, jArrete } from "../../services/frappe";
@@ -41,8 +40,8 @@ export function ChatInput() {
   // Holds the size (KB) of an oversized draft awaiting the user's choice to
   // send it as a .txt attachment. null = no modal shown.
   const [largeMessageKb, setLargeMessageKb] = useState<number | null>(null);
-  // Conversion d'une vidéo avant envoi : la progression seule. ffmpeg est
-  // livré avec l'application, il n'y a plus d'absence à réparer.
+  // Conversion of a video before sending: only the progress. ffmpeg ships with
+  // the application, there is no absence to repair any more.
   const [convertPct, setConvertPct] = useState<number | null>(null);
   const [sending, setSending] = useState(false);
   const envoiEnCours = useRef(false);
@@ -99,9 +98,9 @@ export function ChatInput() {
   // room where only moderators can upload).
   const canSend = activeChannel ? matrixService.canSendMessage(activeChannel) : false;
 
-  // Le miroir est hors du flux : une lettre ne redimensionne pas toute la
-  // conversation. On ajuste la hauteur uniquement lorsqu'une ligne change,
-  // après le calcul du navigateur, sans lecture synchrone de scrollHeight.
+  // The mirror is out of the flow: one letter does not resize the whole
+  // conversation. The height is only adjusted when a line changes, after the
+  // computation of the browser, without a synchronous read of scrollHeight.
   useEffect(() => {
     const mesure = mesureRef.current;
     const champ = mesure?.parentElement;
@@ -128,7 +127,6 @@ export function ChatInput() {
         warnedMissingKlipyKey = true;
         console.warn("[Sion] VITE_KLIPY_API_KEY missing at build time — GIF search disabled");
       }
-      setGifResults([]);
       return;
     }
     // Abort the in-flight request when the search changes or the picker
@@ -192,7 +190,7 @@ export function ChatInput() {
     };
   }, [showEmojiPicker]);
 
-  // « En train d'écrire » : terminé en changeant de salon ou en quittant.
+  // "Typing": ended when changing room or leaving.
   useEffect(() => () => jArrete(), [activeChannel]);
 
   // Pre-fill input when editing a message
@@ -203,6 +201,14 @@ export function ChatInput() {
       textareaRef.current?.focus();
     }
   }, [editingMessage]);
+
+  // Text shared by another application: appended to what is written.
+  const texteRecu = useAppStore((s) => s.texteRecu);
+  useEffect(() => {
+    if (texteRecu === null) return;
+    setInputText((courant) => courant.trim() ? `${courant}\n${texteRecu}` : texteRecu);
+    useAppStore.getState().setTexteRecu(null);
+  }, [texteRecu]);
 
   // Focus textarea when replying to a message
   useEffect(() => {
@@ -255,9 +261,9 @@ export function ChatInput() {
   const performSendContent = async (asFile: boolean) => {
     const trimmed = inputText.trim();
     const avecLegende = !!trimmed && pendingFiles.length > 0 && !asFile && !replyingTo;
-    // Send files first. Une vidéo est ré-encodée par l'expéditeur avant
-    // téléversement : on suit la progression et on garde les pièces jointes en
-    // attente si ça échoue, pour que l'utilisateur puisse réessayer.
+    // Send files first. A video is re-encoded by the sender before the upload:
+    // follow the progress and keep the pending attachments if it fails, so that
+    // the user can try again.
     const hasVideo = pendingFiles.some((pf) => pf.file.type.startsWith("video/"));
     let unlisten: (() => void) | null = null;
     if (hasVideo) {
@@ -267,15 +273,15 @@ export function ChatInput() {
           "video-import-progress",
           (e) => setConvertPct(Math.round(e.payload.pct)),
         );
-      } catch { /* hors Tauri : pas de progression, l'envoi marche quand même */ }
+      } catch { /* outside Tauri: no progress, sending still works */ }
     }
     try {
       for (const [index, pf] of pendingFiles.entries()) {
         if (pf.file.type.startsWith("video/")) setConvertPct(0);
         if (avecLegende && index === 0) await sendFile(activeChannel, pf.file, inputText);
         else await sendFile(activeChannel, pf.file);
-        // Un texte envoyé après les fichiers peut encore échouer : les
-        // pièces déjà transmises ne doivent pas repartir à la reprise.
+        // A text sent after the files may still fail: the files already sent
+        // must not leave again on retry.
         useAppStore.getState().removePendingFile(pf.id);
         setConvertPct(null);
       }
@@ -301,9 +307,9 @@ export function ChatInput() {
       }
     }
     if (useAppStore.getState().activeChannel !== activeChannel) return;
-    // Un fichier ajouté pendant l'attente appartient au prochain brouillon.
+    // A file added while waiting belongs to the next draft.
     for (const pf of pendingFiles) useAppStore.getState().removePendingFile(pf.id);
-    // Une réponse lente ne doit pas effacer le texte saisi entre-temps.
+    // A slow answer must not erase the text typed in the meantime.
     setInputText((courant) => courant === inputText ? "" : courant);
     jArrete();
     setHistoryIndex(-1);
@@ -316,7 +322,7 @@ export function ChatInput() {
     try {
       await performSendContent(asFile);
     } catch (err) {
-      // Le brouillon reste présent pour réessayer ; l'écho raté est retiré.
+      // The draft stays there to try again; the failed echo is removed.
       useAppStore.getState().setFileError(String(err));
     } finally {
       envoiEnCours.current = false;
@@ -324,7 +330,7 @@ export function ChatInput() {
     }
   };
 
-  // Le miroir CSS reprend une seule ligne quand le brouillon est vidé.
+  // The CSS mirror goes back to a single line when the draft is emptied.
   const cancelEdit = () => {
     clearEditingMessage();
     setInputText("");
@@ -406,26 +412,12 @@ export function ChatInput() {
         }
       }
     }
-    if (added) {
-      e.preventDefault();
-      return;
-    }
-    // Les fichiers copiés dans l'explorateur et les captures peuvent être
-    // absents de `items`. Les URI de fichiers ne sont pas du texte à envoyer.
-    const uris = e.clipboardData.getData("text/uri-list");
-    const hasFileUris = uris.split(/\r?\n/).some((uri) => uri.startsWith("file://"));
-    const hasText = e.clipboardData.getData("text/plain").length > 0;
-    if (!hasText || hasFileUris) e.preventDefault();
-    void readClipboardFiles().then((files) => {
-      // Une lecture native peut finir après un changement de salon.
-      if (useAppStore.getState().activeChannel !== activeChannel) return;
-      for (const file of files) void addPendingFile(file);
-    });
+    if (added) e.preventDefault();
   };
 
   const handleChange = (value: string, position?: number) => {
     setInputText(value);
-    // Une modification de message n'est pas « écrire » pour les autres.
+    // Editing a message is not "typing" for the others.
     if (value.trim() && !editingMessage) jEcris(activeChannel);
     else jArrete();
 
@@ -530,7 +522,7 @@ export function ChatInput() {
   const hasContent = inputText.trim().length > 0 || pendingFiles.length > 0;
 
   const boutonEnvoi = <button type="button" className={isMobile ? undefined : "sion-envoyer"} onClick={handleSend}
-    aria-label={t("chat.send")} disabled={sending || !canSend || (!isMobile && !hasContent)}
+    aria-label={t("common.send")} disabled={sending || !canSend || (!isMobile && !hasContent)}
     style={isMobile ? { border: 'none', cursor: canSend ? 'pointer' : 'not-allowed', padding: 10, display: 'flex', flexShrink: 0, borderRadius: '50%', background: hasContent && canSend ? 'var(--color-primary)' : 'transparent', color: hasContent && canSend ? 'var(--color-on-primary)' : 'var(--color-outline)', opacity: hasContent && canSend ? 1 : 0.4 } : undefined}>
     <SendIcon />
   </button>;
@@ -545,14 +537,14 @@ export function ChatInput() {
           onClose={() => setLargeMessageKb(null)}
         />
       )}
-      {/* Conversion vidéo en cours avant envoi */}
+      {/* Video being converted before sending */}
       {convertPct !== null && (
         <div style={{
           padding: '8px 16px', marginBottom: 4, borderRadius: 12,
           background: 'var(--color-surface-container-high)',
           color: 'var(--color-on-surface-variant)', fontSize: 12, fontWeight: 500,
         }}>
-          {t("chat.videoPreparing", { defaultValue: "Préparation de la vidéo…" })} {convertPct}%
+          {t("chat.videoPreparing")} {convertPct}%
         </div>
       )}
       {/* File error banner (auto-dismiss) */}
@@ -601,7 +593,7 @@ export function ChatInput() {
               fontSize: 12, fontWeight: 600, padding: '7px 14px', borderRadius: 12,
               fontFamily: 'inherit', whiteSpace: 'nowrap',
             }}>{t("voice.reconnect")}</button>
-            <button onClick={dismissKick} title={t("auth.cancel")} style={{
+            <button onClick={dismissKick} title={t("common.cancel")} style={{
               background: 'transparent', border: 'none', cursor: 'pointer',
               color: 'var(--color-on-error-container)', display: 'flex',
               padding: 4, borderRadius: 8, opacity: 0.8,
@@ -671,7 +663,7 @@ export function ChatInput() {
               borderRadius: 6,
             }}
           >
-            {t("auth.cancel")}
+            {t("common.cancel")}
           </button>
         </div>
       )}
@@ -889,7 +881,7 @@ export function ChatInput() {
                       <div style={{ flex: 1, overflowY: 'auto', padding: '4px 8px 8px 8px', display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 4, alignContent: 'flex-start', gridAutoRows: 100 }}>
                         {gifLoading && (
                           <div style={{ gridColumn: '1 / -1', textAlign: 'center', padding: 20, color: 'var(--color-on-surface-variant)', fontSize: 13 }}>
-                            {t("chat.loading")}
+                            {t("common.loading")}
                           </div>
                         )}
                         {!gifLoading && gifResults.map((gif) => (
@@ -960,7 +952,6 @@ export function ChatInput() {
         {!isMobile && <div className="sion-saisie-actions">
           {!editingMessage && <>
             <button type="button" aria-label={t("chat.mention")} title={t("chat.mention")} disabled={!canSend} onMouseDown={(e) => e.preventDefault()} onClick={() => inserer("@")}>@</button>
-            <AttachButton action="video" disabled={!canSend} />
             <AttachButton action="file" disabled={!canSend} />
             <AttachButton action="poll" disabled={!canSend} />
           </>}

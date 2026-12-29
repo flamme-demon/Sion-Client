@@ -1,29 +1,21 @@
-//! Contenus envoyés — construits À L'IDENTIQUE du moteur JS
-//! (`matrixService.ts`, `utils/mentions.ts`), pour qu'une instance sur l'un ou
-//! l'autre moteur lise la même chose. Pur : l'adaptateur (`coeur.rs`) envoie
-//! par matrix-sdk, qui chiffre d'office dans un salon chiffré.
-//!
-//! Différences VOULUES avec le moteur JS :
-//! - une édition part chiffrée dans un salon chiffré ; le JS l'envoyait en
-//!   clair (requête REST brute, contournant son SDK) ;
-//! - un fichier ou un GIF est chiffré dans un salon chiffré (`file` au lieu de
-//!   `url`) ; le JS le téléversait en clair.
+//! Sent contents. Pure: the adapter (`emission.rs`) sends through matrix-sdk,
+//! which encrypts by itself in an encrypted room.
 use serde_json::{json, Map, Value};
 
-/// Un membre rejoint, pour les mentions.
+/// A joined member, for mentions.
 pub(crate) struct Membre {
     pub id: String,
     pub nom: String,
 }
 
-/// `parseMentions` : `formatted_body` avec liens matrix.to, et les
-/// identifiants pour `m.mentions` (MSC3952). `None` sans mention.
+/// `formatted_body` with matrix.to links, and the identifiers for `m.mentions`
+/// (MSC3952). `None` without a mention.
 pub(crate) fn mentions(corps: &str, membres: &[Membre]) -> Option<(String, Vec<String>)> {
     if !corps.contains('@') || membres.is_empty() {
         return None;
     }
-    // Le nom le plus long d'abord (« @John Doe » avant « @John ») ; longueur
-    // en UTF-16 et tri stable, comme en JS.
+    // Longest name first ("@John Doe" before "@John"); length in UTF-16 and
+    // stable sort, as in JavaScript.
     let mut tries: Vec<&Membre> = membres.iter().filter(|m| !m.nom.is_empty() && !m.id.is_empty()).collect();
     tries.sort_by_key(|m| std::cmp::Reverse(m.nom.encode_utf16().count()));
 
@@ -36,11 +28,12 @@ pub(crate) fn mentions(corps: &str, membres: &[Membre]) -> Option<(String, Vec<S
         while let Some(pos) = corps[depuis..].find(&aiguille) {
             let debut = depuis + pos;
             let fin = debut + aiguille.len();
-            depuis = debut + 1; // « @ » tient sur un octet
+            depuis = debut + 1; // "@" takes one byte
             if pris[debut..fin].iter().any(|&p| p) {
                 continue;
             }
-            // Ni collé à un mot avant (« email@picsou »), ni prolongé après (« @picsouz »).
+            // Neither stuck to a word before ("email@picsou") nor continued after
+            // ("@picsouz").
             if mot(corps[..debut].chars().next_back()) || mot(corps[fin..].chars().next()) {
                 continue;
             }
@@ -110,13 +103,37 @@ pub(crate) fn texte(corps: &str, membres: &[Membre]) -> Value {
     avec_mentions(c, corps, membres)
 }
 
-/// `sendReply` (sans citation de repli dans le corps, comme le JS).
+/// Reply, without a fallback quote in the body.
 pub(crate) fn reponse(cible: &str, corps: &str, membres: &[Membre]) -> Value {
     let mut c = Map::new();
     c.insert("msgtype".into(), "m.text".into());
     c.insert("body".into(), corps.into());
     c.insert("m.relates_to".into(), json!({ "m.in_reply_to": { "event_id": cible } }));
     avec_mentions(c, corps, membres)
+}
+
+/// Reply in a thread (`m.thread`). `repli`: the target is only the last message
+/// of the thread, quoted for clients without threads (`is_falling_back`), not a
+/// real reply.
+pub(crate) fn reponse_fil(racine: &str, cible: &str, corps: &str, repli: bool, membres: &[Membre]) -> Value {
+    let mut c = Map::new();
+    c.insert("msgtype".into(), "m.text".into());
+    c.insert("body".into(), corps.into());
+    lier_au_fil(&mut c, racine, cible, repli);
+    avec_mentions(c, corps, membres)
+}
+
+/// `m.thread` relation of a message (text or media) to the thread `racine`.
+pub(crate) fn lier_au_fil(contenu: &mut Map<String, Value>, racine: &str, cible: &str, repli: bool) {
+    contenu.insert(
+        "m.relates_to".into(),
+        json!({
+            "rel_type": "m.thread",
+            "event_id": racine,
+            "is_falling_back": repli,
+            "m.in_reply_to": { "event_id": cible }
+        }),
+    );
 }
 
 /// Change the text or caption without discarding media, keys or custom metadata.
@@ -153,13 +170,19 @@ pub(crate) fn reaction(cible: &str, cle: &str) -> Value {
     json!({ "m.relates_to": { "rel_type": "m.annotation", "event_id": cible, "key": cle } })
 }
 
+/// Announces the approval of an account: an ordinary text (`m.notice` does not
+/// notify), marked so that Sion knows what it says.
+pub(crate) fn validation(texte: &str) -> Value {
+    json!({ "msgtype": "m.text", "body": texte, "fr.sionchat.validation": true })
+}
+
 /// `sendPoke`.
 pub(crate) fn poke() -> Value {
     json!({ "msgtype": "m.poke", "body": "👉 Poke!" })
 }
 
-/// `createPoll` (type `m.poll.start`). `fin` : échéance Sion en ms, gardée
-/// seulement si elle est dans le futur.
+/// Poll (`m.poll.start` type). `fin`: Sion deadline in ms, kept only when it is
+/// in the future.
 pub(crate) fn sondage(question: &str, options: &[String], secret: bool, max: u32, fin: Option<i64>, maintenant: i64) -> Value {
     let reponses: Vec<Value> = options.iter().enumerate().map(|(i, t)| json!({ "id": i.to_string(), "m.text": t })).collect();
     let repli = std::iter::once(question.to_owned())
@@ -181,7 +204,7 @@ pub(crate) fn sondage(question: &str, options: &[String], secret: bool, max: u32
     c
 }
 
-/// `votePoll` (type `m.poll.response`) ; une liste vide retire le vote.
+/// Vote (`m.poll.response` type); an empty list withdraws it.
 pub(crate) fn vote(sondage: &str, reponses: &[String]) -> Value {
     json!({
         "m.poll.response": { "answers": reponses },
@@ -198,7 +221,7 @@ pub(crate) fn fin_sondage(sondage: &str) -> Value {
     })
 }
 
-/// `pinMessage` : épingle, ou désépingle s'il l'était déjà.
+/// Pins, or unpins when it was already pinned.
 pub(crate) fn epinglage(actuels: &[String], cible: &str) -> Value {
     let mut epingles: Vec<&str> = actuels.iter().map(String::as_str).filter(|e| *e != cible).collect();
     if epingles.len() == actuels.len() {
@@ -207,15 +230,15 @@ pub(crate) fn epinglage(actuels: &[String], cible: &str) -> Value {
     json!({ "pinned": epingles })
 }
 
-/// Où se trouve le fichier téléversé.
+/// Where the uploaded file is.
 pub(crate) enum Televerse {
-    /// Salon en clair : `url`.
+    /// Unencrypted room: `url`.
     Clair(String),
-    /// Salon chiffré : `file` (EncryptedFile).
+    /// Encrypted room: `file` (EncryptedFile).
     Chiffre(Value),
 }
 
-/// Dimensions, durée et légende du média envoyé.
+/// Size, duration and caption of the sent media.
 #[derive(Clone, Debug, Default)]
 pub struct InfosMedia {
     pub largeur: Option<u32>,
@@ -225,7 +248,7 @@ pub struct InfosMedia {
     pub miniature: Option<MiniatureMedia>,
 }
 
-/// Image extraite côté expéditeur, indépendante du fichier vidéo.
+/// Picture extracted by the sender, independent of the video file.
 #[derive(Clone, Debug)]
 pub struct MiniatureMedia {
     pub octets: Vec<u8>,
@@ -233,7 +256,7 @@ pub struct MiniatureMedia {
     pub hauteur: u32,
 }
 
-/// Le chiffrement de la miniature suit celui du fichier principal.
+/// The encryption of the thumbnail follows that of the main file.
 pub(crate) fn avec_miniature(contenu: &mut Value, source: Televerse, miniature: &MiniatureMedia) {
     let info = &mut contenu["info"];
     match source {
@@ -288,7 +311,7 @@ mod tests {
         mentions(corps, &membres()).map(|m| m.1).unwrap_or_default()
     }
 
-    // — mentions : les 6 tests de mentions.test.ts
+    // --- Mentions ---
 
     #[test]
     fn sans_mention() {
@@ -330,7 +353,7 @@ mod tests {
 
     #[test]
     fn html_complet_identique_au_js() {
-        // Sortie de parseMentions("a @John b", …) côté JS.
+        // Same output as `parseMentions("a @John b", …)` in the front.
         let (html, _) = mentions("a @John b", &membres()).unwrap();
         assert_eq!(html, "a <a href=\"https://matrix.to/#/%40john%3Ahs\">John</a> b");
     }
@@ -353,6 +376,22 @@ mod tests {
         assert_eq!(e["body"], "* corrigé");
         assert_eq!(e["m.new_content"], json!({ "msgtype": "m.text", "body": "corrigé" }));
         assert_eq!(e["m.relates_to"], json!({ "rel_type": "m.replace", "event_id": "$a" }));
+    }
+
+    #[test]
+    fn reponse_dans_un_fil() {
+        let r = reponse_fil("$racine", "$lou", "ok", false, &[]);
+        assert_eq!(
+            r["m.relates_to"],
+            json!({ "rel_type": "m.thread", "event_id": "$racine", "is_falling_back": false,
+                    "m.in_reply_to": { "event_id": "$lou" } })
+        );
+        assert_eq!((r["msgtype"].as_str(), r["body"].as_str()), (Some("m.text"), Some("ok")));
+        let suite = reponse_fil("$racine", "$dernier", "suite", true, &[]);
+        assert_eq!(suite["m.relates_to"]["is_falling_back"], true);
+        let mention = reponse_fil("$racine", "$lou", "salut @John", false, &membres());
+        assert_eq!(mention["m.mentions"], json!({ "user_ids": ["@john:hs"] }));
+        assert_eq!(mention["m.relates_to"]["rel_type"], "m.thread");
     }
 
     #[test]
@@ -397,7 +436,7 @@ mod tests {
         assert_eq!(c["m.poll.start"]["kind"], "m.poll.disclosed");
         assert_eq!(c["m.poll.start"]["answers"][1], json!({ "id": "1", "m.text": "Non" }));
         assert_eq!(c["app.sion.poll_ends_ts"], 2_000);
-        // Échéance passée : ignorée.
+        // Deadline in the past: ignored.
         assert!(sondage("q", &options, true, 2, Some(500), 1_000).get("app.sion.poll_ends_ts").is_none());
         assert_eq!(vote("$s", &["0".into()])["m.relates_to"]["rel_type"], "m.reference");
         assert_eq!(fin_sondage("$s")["m.text"], "Sondage terminé");

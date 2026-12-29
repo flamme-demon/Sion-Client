@@ -1,9 +1,11 @@
 name: Release
 
-# Triggered when we push a `v*` tag (e.g. `v1.1.0`). Builds Linux AppImage,
-# Windows NSIS installer (.exe) and Android APK in parallel, then publishes a
-# GitHub Release with the artifacts attached. The version string is derived from the tag itself
-# so we don't have to keep the workflow in sync with package.json.
+# Triggered when we push a `v*` tag (e.g. `v1.1.0`). Builds the GPUI desktop
+# client (Linux AppImage, Windows NSIS installer) and the Android APK in
+# parallel, then publishes a GitHub Release with the artifacts attached. The
+# Tauri desktop client was archived in December 2026 (Android keeps Tauri).
+# The version string is derived from the tag itself so we don't have to keep
+# the workflow in sync with package.json.
 
 on:
   push:
@@ -24,246 +26,245 @@ permissions:
   contents: write   # needed to create a GitHub Release
 
 jobs:
-  # -------------------------------------------------------------------------
-  # Linux AppImage. Uses the existing build-scripts/build-appimage.sh which
-  # downloads linuxdeploy on demand, so the workflow only has to install
-  # bun + rust + the WRY/WebKitGTK and audio system libs.
-  # -------------------------------------------------------------------------
-  build-linux:
+  # GPUI Linux: FFmpeg 9.0.2 compiled here as STATIC libraries for linux64 and win64 (sources
+  # pinned by SHA-256 in build-ffmpeg-static.sh), a checked self-contained .tar.gz then the
+  # AppImage, and sion_video.dll cross-compiled for the Windows job, which no longer compiles the
+  # module. Same steps as `gpui-linux-video` (ci.yml).
+  build-gpui-linux:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v6
         with:
-          # Re-run/manuel : construit la ref du tag demandé (workflow_dispatch →
-          # inputs.tag) ou la ref qui a déclenché (push de tag → github.ref).
           ref: ${{ inputs.tag || github.ref }}
 
-      - name: Install system dependencies
+      # Two static FFmpegs, libwebrtc and the release build barely fit on the
+      # runner (~14 GB free).
+      - name: Libérer de la place
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost \
+            /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/local/share/powershell \
+            /usr/local/lib/android
+          df -h /
+
+      - name: Install build dependencies
         run: |
           sudo apt-get update
-          # WRY s'appuie sur WebKitGTK au runtime : les paquets -dev sont donc
-          # requis par les build scripts glib/gtk/soup. Plus l'audio
-          # (alsa/pulse), la fenêtre overlay (xcb/wayland) et l'outillage
-          # AppImage (zstd, fuse2). binutils = `strings`, utilisé par l'étape
-          # de vérification NVENC.
           sudo apt-get install -y \
-            build-essential pkg-config curl wget file zstd squashfs-tools binutils \
-            libwebkit2gtk-4.1-dev libssl-dev libgtk-3-dev libsoup-3.0-dev \
-            libayatana-appindicator3-dev librsvg2-dev libxdo-dev libglib2.0-dev \
-            libasound2-dev libudev-dev libpulse-dev libxcb1-dev \
-            libva-dev \
-            libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
-            libxkbcommon-dev libwayland-dev \
-            libnss3 libgbm1 libxss1 libasound2t64 libxshmfence1 \
-            libdrm2 libxcomposite1 libxdamage1 libxfixes3 libxkbcommon0 \
-            libpango-1.0-0 libcairo2 libatk-bridge2.0-0 libatk1.0-0 \
-            libgtk-3-0t64 libfuse2t64
+            build-essential pkg-config nasm curl patchelf python3 meson \
+            ninja-build cmake xz-utils unzip wine64 \
+            gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 binutils-mingw-w64-x86-64 \
+            libc6-dev linux-libc-dev libasound2-dev libudev-dev libpulse-dev \
+            libxcb1-dev libva-dev libxcb-render0-dev libxcb-shape0-dev \
+            libxcb-xfixes0-dev libxkbcommon-dev libwayland-dev libglib2.0-dev \
+            libdbus-1-dev libxkbcommon-x11-dev libxcb-xkb-dev zlib1g-dev \
+            libfontconfig1-dev libfreetype-dev
 
-      # NOTE `libva-dev` ci-dessus : VAAPI couvre Intel et AMD, soit la
-      # grande majorité des machines Linux. Sans lui, webrtc-sys compile
-      # « without hardware accelerated video codecs » et la demande explicite
-      # de `VideoEncoderBackend::Hardware` faite par `screenshare_publish_options`
-      # retombe silencieusement sur libvpx/openH264 — le partageur y brûle
-      # nettement plus de CPU. `libva.so.2` est présent sur pratiquement toute
-      # installation de bureau, rien à empaqueter dans l'AppImage.
-      #
-      # Codecs NVIDIA (NVENC/NVDEC) pour l'AppImage : le crate webrtc-sys
-      # compile son implémentation NVIDIA quand cuda.h est présent, et n'a
-      # besoin de RIEN d'autre (libcuda et libnvcuvid sont dlopen'ées depuis
-      # le pilote chez l'utilisateur). D'où l'archive cudart de NVIDIA (1 Mo)
-      # au lieu du paquet nvidia-cuda-toolkit (1,5 Go par apt : 50 s pour la
-      # beta 6, 39 min pour la beta 7 selon le miroir). Même version que le
-      # paquet d'Ubuntu 24.04 (12.0.146) : même cuda.h, même binaire — en
-      # particulier pas de cuCtxCreate_v4, qui exigerait un pilote récent.
-      - name: En-têtes CUDA (NVENC)
-        run: |
-          ARCHIVE=cuda_cudart-linux-x86_64-12.0.146-archive.tar.xz
-          curl -fsSL --retry 3 -o "$RUNNER_TEMP/$ARCHIVE" \
-            "https://developer.download.nvidia.com/compute/cuda/redist/cuda_cudart/linux-x86_64/$ARCHIVE"
-          echo "af047b03ea261db8413fe61cd9c5d480e784b41f286d1cd31925eddaf8b2e84c  $RUNNER_TEMP/$ARCHIVE" | sha256sum -c -
-          mkdir -p "$RUNNER_TEMP/cuda"
-          tar -xJf "$RUNNER_TEMP/$ARCHIVE" -C "$RUNNER_TEMP/cuda" --strip-components=1
-          test -f "$RUNNER_TEMP/cuda/include/cuda.h"
-          echo "CUDA_HOME=$RUNNER_TEMP/cuda" >> "$GITHUB_ENV"
-
-      - uses: actions/setup-node@v6
-        with:
-          node-version: '26'
-
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: '1.4.0'
-
-      - name: Install clang 21 (libc++ hermétique de libwebrtc)
-        # Le webrtc-sys vendored exige clang >= 21 : le libc++ hermétique
-        # embarqué dans libwebrtc.a utilise des builtins récents. Ubuntu 24.04
-        # n'a que clang 18 → dépôt LLVM officiel.
+      - name: Install clang 21 (libwebrtc hermetic libc++)
         run: |
           wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key \
             | sudo tee /etc/apt/trusted.gpg.d/apt.llvm.org.asc > /dev/null
           echo "deb http://apt.llvm.org/noble/ llvm-toolchain-noble-21 main" \
             | sudo tee /etc/apt/sources.list.d/llvm-21.list > /dev/null
           sudo apt-get update
-          sudo apt-get install -y clang-21
+          sudo apt-get install -y clang-21 libclang-21-dev
+          echo "LIBCLANG_PATH=/usr/lib/llvm-21/lib" >> "$GITHUB_ENV"
 
-      - uses: dtolnay/rust-toolchain@stable
+      # Same toolchain as sion-gpui/ and crates/sion-video/
+      # (rust-toolchain.toml).
+      - uses: dtolnay/rust-toolchain@master
         with:
-          # Le dépôt tauri épinglé (git rev) contient tauri-cli qui exige
-          # edition 2024 (Rust ≥ 1.85) : Cargo parse tous les membres du
-          # workspace de la dépendance git, donc un toolchain récent est requis.
-          toolchain: 'stable'
-          targets: x86_64-unknown-linux-gnu
+          toolchain: '1.100.1'
+          components: rustfmt, clippy
+          targets: x86_64-unknown-linux-gnu, x86_64-pc-windows-gnu, x86_64-pc-windows-msvc
 
-      - name: Cache cargo registry + build artifacts
-        uses: actions/cache@v5
+      # Caches are restored here and saved right after their step: a later
+      # failure (package, Windows) does not force FFmpeg to be compiled again
+      # (~25 min).
+      - name: Restore FFmpeg statique (sources + prefixe)
+        id: ffmpeg-cache
+        uses: actions/cache/restore@v5
+        with:
+          path: ~/.cache/sion-gpui/ffmpeg-static
+          key: ${{ runner.os }}-ffmpeg-static-9.0.2-${{ hashFiles('build-scripts/build-ffmpeg-static.sh') }}
+          restore-keys: ${{ runner.os }}-ffmpeg-static-9.0.2-
+
+      - name: Restore cargo registry + release build
+        id: cargo-cache
+        uses: actions/cache/restore@v5
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-            src-tauri/target
-          # Cargo.lock pinpoints the exact dependency graph; bust the cache
-          # when it changes so we don't keep stale build outputs around.
-          key: ${{ runner.os }}-cargo-${{ hashFiles('src-tauri/Cargo.lock') }}
-          restore-keys: ${{ runner.os }}-cargo-
+            sion-gpui/target-release
+          key: ${{ runner.os }}-cargo-gpui-release-${{ hashFiles('sion-gpui/Cargo.lock', 'crates/sion-video/Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-cargo-gpui-release-
 
-      - name: Install JS dependencies
-        run: bun install --frozen-lockfile
+      - name: Build FFmpeg 9.0.2 statique (linux64 + win64)
+        run: |
+          bash build-scripts/build-ffmpeg-static.sh linux64
+          bash build-scripts/build-ffmpeg-static.sh win64
 
-      # ffmpeg est LIVRÉ avec l'application : le lecteur vidéo, l'affiche des
-      # vidéos du fil et la conversion à l'envoi en dépendent. Compter sur
-      # celui du système laissait ces fonctions muettes chez qui ne l'a pas.
-      - name: Embarquer ffmpeg
-        run: ./build-scripts/fetch-ffmpeg.sh
+      - name: Save FFmpeg statique
+        if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: ~/.cache/sion-gpui/ffmpeg-static
+          key: ${{ runner.os }}-ffmpeg-static-9.0.2-${{ hashFiles('build-scripts/build-ffmpeg-static.sh') }}
 
-      - name: Build AppImage
-        run: ./build-scripts/build-appimage.sh
+      - name: Composants FFmpeg (filtres, codecs, conteneurs, indev)
+        run: |
+          python3 build-scripts/check-ffmpeg-static.py ~/.cache/sion-gpui/ffmpeg-static/linux64/prefix
+          python3 build-scripts/check-ffmpeg-static.py ~/.cache/sion-gpui/ffmpeg-static/win64/prefix
+
+      - name: Build the Linux package
         env:
-          CARGO_PROFILE_RELEASE_DEBUG: "1"
-          # Baked into the JS bundle by Vite (GIF search — Klipy).
-          VITE_KLIPY_API_KEY: ${{ secrets.KLIPY_API_KEY }}
-          # webrtc-sys vendored : libc++ hermétique → clang >= 21.
           CC: clang-21
           CXX: clang++-21
-          # CUDA_HOME : posé par l'étape « En-têtes CUDA » ($GITHUB_ENV). Ne
-          # pas le redéfinir ici, une variable d'étape l'écraserait.
+        run: bash build-scripts/package-gpui.sh
 
-      # Preuve embarquée, à chaque release : le code NVENC/NVDEC (LiveKit
-      # vendored) doit être compilé dans le binaire. Sans ce contrôle, un
-      # cuda.h introuvable donnerait une release silencieusement en logiciel
-      # (webrtc-sys se contente d'un avertissement). Calibration mesurée :
-      # 0 marqueur sans CUDA, ~51 avec.
-      - name: Verify NVIDIA codecs in the AppImage
+      # Even after a failure: what was compiled serves the next attempt.
+      - name: Save cargo registry + release build
+        if: always() && steps.cargo-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            sion-gpui/target-release
+          key: ${{ runner.os }}-cargo-gpui-release-${{ hashFiles('sion-gpui/Cargo.lock', 'crates/sion-video/Cargo.lock') }}
+
+      - name: Verify the package without ffmpeg on PATH
         run: |
-          APPIMAGE=$(ls dist-appimage/*.AppImage | head -1)
-          chmod +x "$APPIMAGE"
-          "$APPIMAGE" --appimage-extract >/dev/null
-          BIN=squashfs-root/usr/bin/sion-client
-          test -s squashfs-root/usr/lib/sion-client/resources/silero-vad-v6.2-F32.gguf
-          test -s squashfs-root/usr/lib/sion-client/resources/transcription-NOTICES.txt
-          # Desktop chat and memes use bundled ffmpeg. Prove AV1 decoding
-          # on that exact binary, rather than requiring the retired web player.
-          FFMPEG="$PWD/squashfs-root/usr/lib/sion-client/resources/ffmpeg"
-          "$FFMPEG" -v error -f lavfi -i color=c=black:s=64x64:d=0.2:r=10 \
-            -c:v libaom-av1 -cpu-used 8 -y "$RUNNER_TEMP/sion-av1.ivf"
-          "$FFMPEG" -v error -c:v libdav1d -i "$RUNNER_TEMP/sion-av1.ivf" -f null -
-          COUNT=$(strings -a "$BIN" | grep -ciE "NvEncoderCuda|nvEncodeAPI|libnvidia-encode|NvDecoder" || true)
-          echo "marqueurs NVIDIA dans le binaire : $COUNT (attendu ≥ 5)"
-          if [ "$COUNT" -lt 5 ]; then
-            echo "::error::NVENC/NVDEC absents du binaire — build sans CUDA (toolkit manquant au runner) ?"
+          set -euo pipefail
+          shim="$RUNNER_TEMP/no-ffmpeg-path"
+          mkdir -p "$shim"
+          IFS=':' read -r -a entries <<< "$PATH"
+          for entry in "${entries[@]}"; do
+            [ -d "$entry" ] || continue
+            for file in "$entry"/*; do
+              [ -e "$file" ] || continue
+              case "$(basename "$file")" in ffmpeg|ffprobe|ffplay) continue ;; esac
+              ln -sf "$file" "$shim/$(basename "$file")" || true
+            done
+          done
+          export PATH="$shim"
+          if command -v ffmpeg >/dev/null 2>&1 || command -v ffprobe >/dev/null 2>&1; then
+            echo "ffmpeg/ffprobe encore joignable dans le PATH de verification" >&2
             exit 1
           fi
-          strings -a "$BIN" | grep -iE "NvEncoderCuda|libnvidia-encode" | sort -u | head -3
-          echo "✓ codecs matériels NVIDIA compilés dans l'AppImage"
+          python3 build-scripts/check-gpui-package.py --no-gui
 
-      - name: Sign final AppImage for in-app updates
-        run: ./build-scripts/sign-update.sh dist-appimage/*.AppImage
-        env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+      # The archive checked above stays internal: the release publishes the
+      # AppImage, which updates itself by replacing its own file (updater.rs).
+      - name: Build the AppImage
+        run: bash build-scripts/package-gpui-appimage.sh
 
-      - name: Upload Linux debug symbols
+      - name: Upload the Linux package
         uses: actions/upload-artifact@v7
         with:
-          name: linux-symboles
-          path: src-tauri/target/release/sion-client
-          retention-days: 90
-          if-no-files-found: error
-
-      - name: Upload AppImage as artifact
-        uses: actions/upload-artifact@v7
-        with:
-          name: linux-appimage
+          name: gpui-linux
           path: |
-            dist-appimage/*.AppImage
-            dist-appimage/*.AppImage.sig
+            dist/gpui/sion-gpui-x86_64.AppImage
+            dist/gpui/sion-gpui-x86_64.AppImage.sha256
           if-no-files-found: error
 
-  # -------------------------------------------------------------------------
-  # Windows NSIS installer (.exe). We invoke the Tauri CLI directly instead
-  # of the PowerShell helper script — the helper does dev-machine setup
-  # that's unnecessary on a fresh GHA runner. ONE compilation
-  # (`tauri build --no-bundle`), then `tauri bundle` packages that very
-  # binary.
-  # -------------------------------------------------------------------------
-  build-windows:
+  # Windows video module (sion_video.dll), cross-compiled on Linux against the
+  # static win64 FFmpeg. A separate job next to the Linux package: the Windows
+  # job only waits for this one (~4 min) and not for the whole Linux package
+  # (~20-30 min). The FFmpeg cache is only read here; build-gpui-linux builds it
+  # (linux64 + win64) and saves it when missing.
+  build-gpui-video-win:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      # Same list as build-gpui-linux: without the FFmpeg cache, the win64
+      # FFmpeg is built here with the same tools.
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential pkg-config nasm curl patchelf python3 meson \
+            ninja-build cmake xz-utils unzip wine64 \
+            gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 binutils-mingw-w64-x86-64 \
+            libc6-dev linux-libc-dev zlib1g-dev
+
+      # libclang for bindgen: same version as the Linux package.
+      - name: Install clang 21
+        run: |
+          wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key \
+            | sudo tee /etc/apt/trusted.gpg.d/apt.llvm.org.asc > /dev/null
+          echo "deb http://apt.llvm.org/noble/ llvm-toolchain-noble-21 main" \
+            | sudo tee /etc/apt/sources.list.d/llvm-21.list > /dev/null
+          sudo apt-get update
+          sudo apt-get install -y clang-21 libclang-21-dev
+          echo "LIBCLANG_PATH=/usr/lib/llvm-21/lib" >> "$GITHUB_ENV"
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: '1.100.1'
+          targets: x86_64-unknown-linux-gnu, x86_64-pc-windows-gnu
+
+      - name: Restore FFmpeg statique (sources + prefixe)
+        uses: actions/cache/restore@v5
+        with:
+          path: ~/.cache/sion-gpui/ffmpeg-static
+          key: ${{ runner.os }}-ffmpeg-static-9.0.2-${{ hashFiles('build-scripts/build-ffmpeg-static.sh') }}
+          restore-keys: ${{ runner.os }}-ffmpeg-static-9.0.2-
+
+      - name: Build FFmpeg 9.0.2 statique (win64)
+        run: bash build-scripts/build-ffmpeg-static.sh win64
+
+      - name: Composants FFmpeg win64 (filtres, codecs, conteneurs, indev)
+        run: python3 build-scripts/check-ffmpeg-static.py ~/.cache/sion-gpui/ffmpeg-static/win64/prefix
+
+      - name: Cross-build sion_video.dll and run the Wine smoke test
+        run: bash build-scripts/build-gpui-video-win.sh --smoke
+
+      # Files from one folder: the artifact is flat (sion_video.dll and its
+      # traces at the root), as the Windows job expects.
+      - name: Upload the Windows video module for the native job
+        uses: actions/upload-artifact@v7
+        with:
+          name: gpui-video-win64
+          path: |
+            target-win64/x86_64-pc-windows-gnu/release/sion-gpui-libs/sion_video.dll
+            target-win64/x86_64-pc-windows-gnu/release/sion-gpui-libs/FFMPEG-LICENSE.txt
+            target-win64/x86_64-pc-windows-gnu/release/sion-gpui-libs/FFMPEG-STATIC.txt
+          if-no-files-found: error
+
+  # GPUI Windows: sion-gpui.exe (MSVC) with the NVIDIA codecs, the video module
+  # from build-gpui-video-win and the transcription DLLs; package-gpui.ps1
+  # checks the content and produces sion-gpui-windows-x64.zip.
+  build-gpui-windows:
+    needs: build-gpui-video-win
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v6
         with:
           ref: ${{ inputs.tag || github.ref }}
 
-      - uses: actions/setup-node@v6
+      - uses: dtolnay/rust-toolchain@master
         with:
-          node-version: '26'
+          toolchain: '1.100.1'
+          components: rustfmt, clippy
+          targets: x86_64-pc-windows-msvc, x86_64-unknown-linux-gnu, x86_64-pc-windows-gnu
 
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: '1.4.0'
-
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          toolchain: 'stable'
-          targets: x86_64-pc-windows-msvc
-
-      - name: Cache cargo registry + build artifacts
-        uses: actions/cache@v5
+      - name: Restore cargo registry + build artifacts
+        id: cargo-cache
+        uses: actions/cache/restore@v5
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
             src-tauri/target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('src-tauri/Cargo.lock') }}
-          restore-keys: ${{ runner.os }}-cargo-
+          key: ${{ runner.os }}-cargo-gpui-${{ hashFiles('sion-gpui/Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-cargo-gpui-
 
-      - name: Install JS dependencies
-        run: bun install --frozen-lockfile
-
-      # ffmpeg livré avec l'application, comme sous Linux. Variante LGPL :
-      # elle suffit à tout ce que Sion fait et n'impose rien sur la licence.
-      - name: Embarquer ffmpeg
-        shell: pwsh
-        run: |
-          $ProgressPreference = "SilentlyContinue"
-          $zip = "$env:RUNNER_TEMP\ffmpeg.zip"
-          $url = "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n9.0-latest-win64-lgpl-shared-9.0.zip"
-          Invoke-WebRequest -Uri $url -OutFile $zip -UseBasicParsing
-          Expand-Archive -Path $zip -DestinationPath "$env:RUNNER_TEMP\ffmpeg" -Force
-          $racine = (Get-ChildItem "$env:RUNNER_TEMP\ffmpeg" -Directory | Select-Object -First 1).FullName
-          New-Item -ItemType Directory -Force -Path src-tauri\resources | Out-Null
-          # `ffmpeg.exe` et les DLL dont il dépend ; ni ffplay, ni ffprobe,
-          # ni les en-têtes de développement.
-          Copy-Item "$racine\bin\ffmpeg.exe" src-tauri\resources\ -Force
-          Get-ChildItem "$racine\bin" -Filter *.dll | Copy-Item -Destination src-tauri\resources\ -Force
-          $total = (Get-ChildItem src-tauri\resources | Measure-Object Length -Sum).Sum
-          Write-Output ("ffmpeg embarqué : {0:N0} Mo" -f ($total/1MB))
-
-      # Codecs NVIDIA (NVENC/NVDEC) : même logique que Linux — le crate
-      # webrtc-sys compile son implémentation NVIDIA quand cuda.h est présent,
-      # et lie cuda.lib (bibliothèque d'import de nvcuda.dll, le pilote). Ces
-      # deux fichiers sont dans l'archive cudart de NVIDIA (2 Mo) : plus de
-      # `choco install cuda`, qui installait le toolkit entier (20 min). Même
-      # version que le toolkit 13.3.1 que choco installait jusqu'à la beta 7,
-      # mais épinglée : choco prenait la dernière, sans prévenir.
+      # webrtc-sys compiles NVENC/NVDEC as soon as it finds
+      # <CUDA_HOME>\include\cuda.h and lib\x64\cuda.lib. The archive is pinned.
       - name: En-têtes CUDA (NVENC)
         shell: pwsh
         run: |
@@ -281,177 +282,71 @@ jobs:
           foreach ($f in @("include\cuda.h", "lib\x64\cuda.lib")) {
             if (-not (Test-Path "$racine\$f")) { Write-Error "$f absent de $archive"; exit 1 }
           }
-          # Le build.rs de webrtc-sys cherche précisément
-          # `<CUDA_HOME>\include\cuda.h` et `<CUDA_HOME>\lib\x64\cuda.lib`.
           "CUDA_HOME=$racine" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           Write-Host "CUDA_HOME = $racine"
 
-      # CRT/BLAS build knobs for the transcribe.cpp dep live in
-      # src-tauri/.cargo/config.toml (committed), so local and CI builds agree.
-      - name: Compile Rust binary
-        # Compile first, bundle later, because we need the native DLLs
-        # (ggml/transcribe) that build.rs drops next to the binary before
-        # staging them into the bundle. `tauri build --no-bundle` builds the
-        # frontend and compiles EXACTLY what ships (custom-protocol) : a plain
-        # `cargo build` here compiled a different binary, and the old
-        # `tauri build` step recompiled for 10+ minutes (28/09).
+      - uses: actions/download-artifact@v8
+        with:
+          name: gpui-video-win64
+          path: ${{ runner.temp }}\gpui-video-win64
+
+      - name: Build and package sion-gpui.exe
         shell: pwsh
-        env:
-          # Baked into the JS bundle by Vite (GIF search — Klipy).
-          VITE_KLIPY_API_KEY: ${{ secrets.KLIPY_API_KEY }}
         run: |
-          # CUDA_HOME vient de l'étape « En-têtes CUDA » ($GITHUB_ENV).
-          # Symboles de la version exacte livrée, conservés en artefact dédié
-          # pour analyser les rapports mémoire des utilisateurs Windows.
-          $env:CARGO_PROFILE_RELEASE_DEBUG = "1"
+          $ErrorActionPreference = "Stop"
           Write-Host "CUDA_HOME = $env:CUDA_HOME"
-          bun run tauri build --no-bundle
+          .\build-scripts\package-gpui.ps1 -VideoModule "$env:RUNNER_TEMP\gpui-video-win64\sion_video.dll"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      # Preuve embarquée, comme pour l'AppImage : sans ce contrôle, un runner
-      # sans toolkit produirait un installeur silencieusement en logiciel.
+      - name: Save cargo registry + build artifacts
+        if: always() && steps.cargo-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            src-tauri/target
+          key: ${{ runner.os }}-cargo-gpui-${{ hashFiles('sion-gpui/Cargo.lock') }}
+
       - name: Verify NVIDIA codecs in the binary
         shell: pwsh
         run: |
-          $bin = "src-tauri/target/release/sion-client.exe"
-          $bytes = [System.IO.File]::ReadAllBytes($bin)
-          $text = [System.Text.Encoding]::ASCII.GetString($bytes)
+          $bin = "src-tauri/target/release/sion-gpui.exe"
+          $text = [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes($bin))
           $count = ([regex]::Matches($text, "NvEncoderCuda|nvEncodeAPI|libnvidia-encode|NvDecoder")).Count
           Write-Host "marqueurs NVIDIA dans le binaire : $count (attendu >= 5)"
           if ($count -lt 5) {
-            Write-Error "NVENC/NVDEC absents du binaire Windows — build sans CUDA (toolkit manquant au runner) ?"
+            Write-Error "NVENC/NVDEC absents de sion-gpui.exe : build sans CUDA ?"
             exit 1
           }
-          Write-Host "OK codecs matériels NVIDIA compilés dans le binaire Windows"
 
-      - name: Stage native DLLs + patch tauri.conf.json
-        # `tauri bundle --bundles nsis` ne connait pas les DLL natives.
-        # On les copie dans src-tauri/native-dist/, puis on injecte un
-        # `bundle.resources` dans tauri.conf.json. La config d'origine est
-        # sauvegardee puis restauree apres le build.
-        shell: pwsh
-        run: |
-          $nativeDist = "src-tauri/native-dist"
-          if (Test-Path $nativeDist) { Remove-Item -Recurse -Force $nativeDist }
-          New-Item -ItemType Directory -Force -Path $nativeDist | Out-Null
-
-          # Variantes CPU de ggml + moteur transcribe. Elles sont liees
-          # dynamiquement pour que ggml choisisse son noyau selon le processeur
-          # de l'utilisateur ; un lien statique embarquerait le jeu
-          # d'instructions du RUNNER (AVX-512) et planterait en SIGILL ailleurs.
-          # build.rs les depose a cote du binaire, mais le bundler ne les
-          # connait pas : sans cette etape l'application ne demarre pas du tout
-          # (« transcribe.dll est introuvable »). Le glob native-dist/*.dll
-          # ci-dessous les embarque ensuite sans carte supplementaire.
-          $staged = @()
-          foreach ($pattern in @("ggml*.dll", "libggml*.dll", "transcribe*.dll", "libtranscribe*.dll")) {
-            Get-ChildItem -Path "src-tauri/target/release" -Filter $pattern -File -ErrorAction SilentlyContinue | ForEach-Object {
-              Copy-Item $_.FullName "$nativeDist/" -Force
-              $staged += $_.Name
-            }
-          }
-          # Noms journalises, pas seulement leur nombre : c'est la seule trace
-          # consultable apres coup pour savoir ce que l'installeur embarquait.
-          Write-Host "DLL ggml/transcribe staged ($($staged.Count)) : $($staged -join ', ')"
-          # Compter les fichiers ne suffit pas. Les variantes ggml sont
-          # nombreuses et transcribe.dll unique : un lot ampute d'elle seule
-          # passait la garde tout en reproduisant exactement la panne signalee
-          # en 1.6.2 (« transcribe.dll est introuvable »). On exige donc chaque
-          # famille separement.
-          $hasEngine = @($staged | Where-Object { $_ -like "transcribe*.dll" -or $_ -like "libtranscribe*.dll" }).Count
-          # Les variantes CPU comptent a part. `ggml*.dll` est satisfait par les
-          # seules ggml-base.dll et ggml.dll, liees a l'edition des liens et donc
-          # toujours la ; les ggml-cpu-*.dll, elles, sont chargees a l'execution
-          # et leur absence ne se voit qu'au demarrage du moteur — c'est le
-          # « backend error (status 8) » de la 1.6.2, pas une erreur de chargement.
-          $hasCpu = @($staged | Where-Object { $_ -like "ggml-cpu-*.dll" -or $_ -like "libggml-cpu-*.dll" }).Count
-          $hasGgml = @($staged | Where-Object { $_ -like "ggml*.dll" -or $_ -like "libggml*.dll" }).Count
-          if ($hasEngine -eq 0 -or $hasGgml -eq 0 -or $hasCpu -eq 0) {
-            Write-Error "DLL manquantes (transcribe: $hasEngine, ggml: $hasGgml, variantes CPU: $hasCpu) — la transcription ne demarrerait pas"
-            exit 1
-          }
-          Write-Host "Controle OK — transcribe: $hasEngine, ggml: $hasGgml, variantes CPU: $hasCpu"
-
-          Copy-Item "src-tauri/tauri.conf.json" "src-tauri/tauri.conf.json.bak"
-          foreach ($resource in @("silero-vad-v6.2-F32.gguf", "transcription-NOTICES.txt")) {
-            if (-not (Test-Path "src-tauri/resources/$resource")) {
-              Write-Error "Missing transcription resource: $resource"
-              exit 1
-            }
-          }
-          $conf = Get-Content "src-tauri/tauri.conf.json" -Raw | ConvertFrom-Json
-          # `resources/*` doit figurer ici AUSSI : cette injection remplace
-          # la valeur de tauri.conf.json, elle ne s'y ajoute pas. Sans cette
-          # ligne, le ffmpeg embarqué disparaîtrait de l'installeur.
-          $conf.bundle | Add-Member -NotePropertyName "resources" -NotePropertyValue @{
-            "native-dist/*.dll" = "./"
-            "resources/*" = "./"
-          } -Force
-          [System.IO.File]::WriteAllText("$PWD/src-tauri/tauri.conf.json", ($conf | ConvertTo-Json -Depth 10), [System.Text.UTF8Encoding]::new($false))
-
-      - name: Build Tauri NSIS installer (.exe)
-        # `bun run tauri` uses @tauri-apps/cli (already in devDependencies)
-        # so we don't have to recompile tauri-cli from source. NSIS is
-        # downloaded automatically on first invocation. `tauri bundle`
-        # packages the binary compiled above — no second compilation, and
-        # the NVIDIA check above is on the binary that actually ships.
-        run: bun run tauri bundle --bundles nsis
-
-      - name: Sign final NSIS installer for in-app updates
-        shell: bash
-        run: ./build-scripts/sign-update.sh src-tauri/target/release/bundle/nsis/*.exe
-        env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-
-      - name: Restore tauri.conf.json
-        # Always run, even on previous-step failure, so a re-run starts
-        # from a clean config.
-        if: always()
-        shell: pwsh
-        run: |
-          if (Test-Path "src-tauri/tauri.conf.json.bak") {
-            Move-Item -Force "src-tauri/tauri.conf.json.bak" "src-tauri/tauri.conf.json"
-          }
-
-      - name: Upload Windows debug symbols
+      - name: Upload the Windows package
         uses: actions/upload-artifact@v7
         with:
-          name: windows-symboles
+          name: gpui-windows
           path: |
-            src-tauri/target/release/sion-client.exe
-            src-tauri/target/release/*.pdb
-          retention-days: 90
+            dist/gpui/sion-gpui-windows-x64.zip
+            dist/gpui/sion-gpui-windows-x64.zip.sha256
           if-no-files-found: error
 
-      - name: Upload NSIS installer as artifact
-        uses: actions/upload-artifact@v7
-        with:
-          name: windows-nsis
-          path: |
-            src-tauri/target/release/bundle/nsis/*.exe
-            src-tauri/target/release/bundle/nsis/*.exe.sig
-          if-no-files-found: error
-
-  # -------------------------------------------------------------------------
-  # Android (APK arm64). Même script qu'en local (build-scripts/build-android.sh
-  # build) : moteur Matrix Rust, voix Rust (libwebrtc Android précompilée,
-  # libwebrtc.jar). Signé avec la clé des 1.x — secrets ANDROID_* — sans quoi
-  # Android refuserait de l'installer par-dessus : le certificat est vérifié.
-  # -------------------------------------------------------------------------
+  # Android (arm64 APK). Same script as locally (build-scripts/build-android.sh
+  # build): Rust Matrix core, Rust voice (prebuilt Android libwebrtc,
+  # libwebrtc.jar). Signed with the key of the 1.x versions (ANDROID_* secrets),
+  # without which Android would refuse to install over them: the certificate is
+  # checked.
   build-android:
     runs-on: ubuntu-24.04
     env:
       NDK_VERSION: '30.0.16248370'
-      # Empreinte du certificat des APK publiés (1.0.0 comprise).
+      # Fingerprint of the certificate of the published APKs (1.0.0 included).
       CERTIFICAT_ATTENDU: '1b43b5f11f07ba1560ffc6929c325c8909ebe4ec25bd7859fb20cbec503fce1e'
     steps:
       - uses: actions/checkout@v6
         with:
           ref: ${{ inputs.tag || github.ref }}
 
-      # Rust (release, deux cibles) + libwebrtc + Gradle : le disque du runner
-      # (~14 Go libres) n'y suffit pas. Le SDK Android, lui, reste.
+      # Rust (release, two targets) + libwebrtc + Gradle do not fit on the
+      # runner (~14 GB free). The Android SDK stays.
       - name: Libérer de la place
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost \
@@ -463,10 +358,10 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      # Avant les 40 minutes de compilation : un secret faux (mot de passe,
-      # alias, base64 mal copié) ou une autre clé que celle des 1.x fait
-      # échouer ici, en une minute. L'alias est trouvé seul s'il n'y a
-      # qu'une clé dans le keystore.
+      # Before the 40 minutes of compilation: a wrong secret (password, alias,
+      # badly copied base64) or another key than the one of the 1.x versions
+      # fails here, within a minute. The alias is found on its own when the
+      # keystore holds a single key.
       - name: Clé de signature (celle des 1.x)
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -504,7 +399,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             src-tauri/target
-          # Clé à part : le cache Linux (x86_64) ne servirait à rien ici.
+          # Separate key: the Linux cache (x86_64) would be useless here.
           key: android-cargo-${{ hashFiles('src-tauri/Cargo.lock') }}
           restore-keys: android-cargo-
 
@@ -514,9 +409,9 @@ jobs:
       - name: Build APK
         env:
           VITE_KLIPY_API_KEY: ${{ secrets.KLIPY_API_KEY }}
-          # Lus par build.gradle.kts (signingConfigs) : pas de fichier de
-          # propriétés, où un « \ » ou un « : » d'un mot de passe serait mal lu.
-          # SION_KEYSTORE_FILE et SION_KEY_ALIAS : posés par l'étape de la clé.
+          # Read by build.gradle.kts (signingConfigs): no properties file, where
+          # a "\" or a ":" in a password would be misread. SION_KEYSTORE_FILE
+          # and SION_KEY_ALIAS are set by the key step.
           SION_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           SION_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD || secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: ./build-scripts/build-android.sh build
@@ -531,10 +426,9 @@ jobs:
           APK=$(ls build-apps/*.apk | head -1)
           APKSIGNER=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner
           echo "outil : $APKSIGNER"
-          # Sortie affichée en entier (certificat et empreintes : publics).
-          # L'empreinte est cherchée sans dépendre de la formulation, qui
-          # varie selon la version des outils (« certificat : » vide au
-          # premier essai, 30/09).
+          # Output shown in full (certificate and fingerprints are public). The
+          # fingerprint is searched for without relying on the wording, which
+          # changes with the version of the tools.
           SORTIE=$("$APKSIGNER" verify --print-certs "$APK" 2>&1) || {
             echo "$SORTIE"; echo "::error::apksigner refuse l'APK (non signé ?)"; exit 1; }
           echo "$SORTIE" | grep -v "^WARNING"
@@ -553,9 +447,9 @@ jobs:
           path: build-apps/*.apk
           if-no-files-found: error
 
-      # L'APK embarque la bibliothèque native SANS ses symboles (41 Mo au
-      # lieu de 156) : sa version complète est gardée ici, non publiée, pour
-      # lire la trace d'un plantage natif (ndk-stack, llvm-symbolizer).
+      # The APK embeds the native library WITHOUT its symbols (41 MB instead of
+      # 156): the full version is kept here, unpublished, to read the trace of a
+      # native crash (ndk-stack, llvm-symbolizer).
       - name: Upload native symbols as artifact
         uses: actions/upload-artifact@v7
         with:
@@ -570,10 +464,10 @@ jobs:
   # release post-publish to add a curated changelog.
   # -------------------------------------------------------------------------
   release:
-    needs: [build-linux, build-windows, build-android]
-    # Stable releases require all three advertised platforms. Prereleases may
-    # publish desktop artifacts while Android is repaired separately.
-    if: ${{ !cancelled() && (github.event_name == 'push' || inputs.publish) && needs.build-linux.result == 'success' && needs.build-windows.result == 'success' && (contains(inputs.tag || github.ref_name, '-') || needs.build-android.result == 'success') }}
+    needs: [build-android, build-gpui-linux, build-gpui-windows]
+    # GPUI Linux + Windows are always required. Stable releases also require
+    # Android; prereleases may publish while Android is repaired separately.
+    if: ${{ !cancelled() && (github.event_name == 'push' || inputs.publish) && needs.build-gpui-linux.result == 'success' && needs.build-gpui-windows.result == 'success' && (contains(inputs.tag || github.ref_name, '-') || needs.build-android.result == 'success') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -581,17 +475,53 @@ jobs:
           fetch-depth: 0   # need history to compute "since previous tag"
           ref: ${{ inputs.tag || github.ref }}
 
-      - name: Download Linux artifact
+      - name: Download GPUI packages
         uses: actions/download-artifact@v8
         with:
-          name: linux-appimage
-          path: ./artifacts
+          pattern: gpui-*
+          merge-multiple: true
+          path: ./gpui
 
-      - name: Download Windows artifact
-        uses: actions/download-artifact@v8
+      # The release publishes the AppImage and the installer, named after the
+      # version. The NSIS installer is made here, on Linux, from the zip checked
+      # by the Windows job (same command as locally).
+      - name: Name the AppImage and build the Windows installer
+        run: |
+          set -euo pipefail
+          VERSION="${{ inputs.tag || github.ref_name }}"
+          VERSION="${VERSION#v}"
+          mkdir -p ./artifacts
+          # The 3.0 client (GPUI) keeps the package names of 2.0 (Sion Client).
+          mv ./gpui/sion-gpui-x86_64.AppImage "./artifacts/Sion_Client-${VERSION}-x86_64.AppImage"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq nsis
+          ./build-scripts/package-gpui-installer.sh ./gpui/sion-gpui-windows-x64.zip "$VERSION" \
+            "./artifacts/Sion.Client_${VERSION}_x64-setup.exe"
+          rm -f ./artifacts/*.sha256
+          ls -la ./artifacts
+
+      # The GPUI client only installs an update carrying a valid minisign
+      # signature from the update key: the `.sig` of each package is published
+      # next to it (updater.rs).
+      - uses: actions/setup-node@v6
         with:
-          name: windows-nsis
-          path: ./artifacts
+          node-version: '26'
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.0'
+
+      - name: Install JS dependencies (tauri signer)
+        run: bun install --frozen-lockfile
+
+      - name: Sign GPUI packages for in-place updates
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          ./build-scripts/sign-update.sh ./artifacts/Sion_Client-*.AppImage ./artifacts/Sion.Client_*_x64-setup.exe
+          ls -la ./artifacts/*.sig
 
       - name: Download Android artifact
         if: ${{ needs.build-android.result == 'success' }}
@@ -600,6 +530,11 @@ jobs:
           name: android-apk
           path: ./artifacts
 
+      # Manifest read by the updater of the 2.0 client (Tauri); without it, that
+      # client only offers "Download". It points to the 3.0 AppImage and
+      # installer, signed with the same key: "Install" replaces the AppImage, or
+      # runs the installer in passive mode (/P /R). Android does not depend on
+      # it (updateService.ts).
       - name: Create signed update manifest
         env:
           RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
@@ -615,28 +550,44 @@ jobs:
           # update banner (updateService.ts) never offers a beta to everyone.
           PRERELEASE=""
           case "$TAG" in *-*) PRERELEASE="--prerelease" ;; esac
-          # Notes rédigées si le dépôt en fournit pour ce tag
-          # (docs/release-notes-<version>.md), sinon notes auto depuis les
-          # commits (`gh release create --generate-notes`).
+          # Written notes when the repository has some for this tag
+          # (docs/release-notes-<version>.md), otherwise automatic notes from
+          # the commits (`gh release create --generate-notes`).
           NOTES_FILE="docs/release-notes-${TAG#v}.md"
           if [ -f "$NOTES_FILE" ]; then
             NOTES_ARGS=(--notes-file "$NOTES_FILE")
           else
             NOTES_ARGS=(--generate-notes)
           fi
-          # APK présent seulement si le job Android a réussi.
+          # The APK is only there when the Android job succeeded: nullglob drops
+          # a missing file only when it is written as a pattern.
           shopt -s nullglob
-          FICHIERS=(./artifacts/*.AppImage ./artifacts/*.exe ./artifacts/*.apk ./artifacts/*.sig ./artifacts/updater.json)
-          gh release create "$TAG" \
-            --title "Sion Client $TAG" \
-            "${NOTES_ARGS[@]}" \
-            $PRERELEASE \
-            "${FICHIERS[@]}" 2>/dev/null || {
+          FICHIERS=(./artifacts/*.AppImage ./artifacts/*.exe ./artifacts/*.apk ./artifacts/*.sig ./artifacts/updater*.json)
+          printf '%s\n' "${FICHIERS[@]}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
             # Rebuilds of an existing release replace its assets and refresh
             # curated notes from the same source revision as the binaries.
             echo "Release $TAG déjà existante — remplacement des artefacts."
             gh release upload "$TAG" "${FICHIERS[@]}" --clobber
+            # GPUI packages of a previous build that are no longer published
+            # (.tar.gz/.zip archives, "Sion-GPUI-…" names) are removed.
+            PUBLIES=$(printf '%s\n' "${FICHIERS[@]}" | xargs -n1 basename)
+            gh release view "$TAG" --json assets --jq '.assets[].name' | while read -r NOM; do
+              case "$NOM" in
+                Sion-GPUI-*|SHA256SUMS-GPUI.txt)
+                  if ! grep -qxF "$NOM" <<< "$PUBLIES"; then
+                    echo "Retrait de l'ancien fichier $NOM"
+                    gh release delete-asset "$TAG" "$NOM" -y
+                  fi ;;
+              esac
+            done
             if [ -f "$NOTES_FILE" ]; then
               gh release edit "$TAG" --notes-file "$NOTES_FILE"
             fi
-          }
+          else
+            gh release create "$TAG" \
+              --title "Sion $TAG" \
+              "${NOTES_ARGS[@]}" \
+              $PRERELEASE \
+              "${FICHIERS[@]}"
+          fi

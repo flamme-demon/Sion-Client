@@ -1,4 +1,4 @@
 import { createContext } from "react";
 
-/** Emplacement de recherche proposé par les panneaux horizontaux. */
+/** Search slot offered by the horizontal panels. */
 export const RechercheEntetePanneau = createContext<HTMLElement | null>(null);

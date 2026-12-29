@@ -124,11 +124,11 @@ export function PollCreateModal({ roomId, onClose }: Props) {
         <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
           <button type="button" onClick={onClose}
             style={{ padding: '8px 14px', borderRadius: 10, border: 'none', cursor: 'pointer', fontSize: 13, fontFamily: 'inherit', background: 'var(--color-surface-container-highest)', color: 'var(--color-on-surface)' }}>
-            {t("poll.cancel")}
+            {t("common.cancel")}
           </button>
           <button type="button" onClick={create} disabled={!valid || busy}
             style={{ padding: '8px 16px', borderRadius: 10, border: 'none', cursor: valid && !busy ? 'pointer' : 'default', fontSize: 13, fontWeight: 600, fontFamily: 'inherit', background: 'var(--color-primary)', color: 'var(--color-on-primary)', opacity: valid && !busy ? 1 : 0.5 }}>
-            {t("poll.send")}
+            {t("common.create")}
           </button>
         </div>
       </div>

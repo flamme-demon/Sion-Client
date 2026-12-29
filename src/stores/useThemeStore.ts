@@ -5,15 +5,17 @@ import type { Theme } from "../themes/types";
 import { normaliserAccent } from "../themes/accent";
 
 interface ThemeState {
-  /** Thème actif (id d'un thème fourni ou importé). */
+  /** Active theme (id of a built-in or imported theme). */
   themeId: string;
-  /** Thèmes importés (fichiers JSON communautaires). */
+  /** Imported themes (community JSON files). */
   customThemes: Theme[];
-  /** Couleur d'accent choisie (`#rrggbb`), ou `null` pour celle du thème. */
+  /** Chosen accent colour (`#rrggbb`), or `null` for that of the theme. */
   accent: string | null;
   setThemeId: (id: string) => void;
   setAccent: (accent: string | null) => void;
-  /** Ajoute l'importé — même id = remplacement (réimport d'une mise à jour). */
+  /**
+   * Adds the imported one; same id = replacement (an update imported again).
+   */
   upsertCustomTheme: (theme: Theme) => void;
   removeCustomTheme: (id: string) => void;
 }
@@ -25,7 +27,7 @@ export const useThemeStore = create<ThemeState>()(
       customThemes: [],
       accent: null,
       setThemeId: (id) => set({ themeId: id }),
-      // Une valeur qui n'est pas une couleur retombe sur l'accent du thème.
+      // A value that is not a colour falls back to the accent of the theme.
       setAccent: (accent) => set({ accent: normaliserAccent(accent) }),
       upsertCustomTheme: (theme) =>
         set((s) => ({

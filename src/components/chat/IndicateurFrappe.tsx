@@ -5,8 +5,10 @@ import type { Personne } from "../../services/matrixCore";
 
 const PERSONNE: Personne[] = [];
 
-/** « X écrit… » au bas du fil, par-dessus : sans hauteur propre, il ne
- *  fait pas sauter les messages en apparaissant. */
+/**
+ * "X is typing…" at the bottom of the thread, on top of it: without a height of
+ * its own, it does not make the messages jump when it appears.
+ */
 export function IndicateurFrappe() {
   const { t } = useTranslation();
   const salon = useAppStore((s) => s.activeChannel);

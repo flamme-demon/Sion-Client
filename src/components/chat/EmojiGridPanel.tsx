@@ -60,7 +60,7 @@ export function EmojiGridPanel({ onPick, emojiSize = 34, autoFocusSearch = true 
       {search.length < 2 && (
         <div style={{ display: 'flex', padding: '0 6px', borderBottom: '1px solid var(--color-outline-variant)' }}>
           {EMOJI_GROUPS.map((g) => (
-            <button key={g.id} onMouseDown={(e) => { e.preventDefault(); setGroup(g.id); }} title={g.label}
+            <button key={g.id} onMouseDown={(e) => { e.preventDefault(); setGroup(g.id); }} title={t(g.label)}
               style={{ flex: 1, padding: '6px 0', border: 'none', background: 'transparent', fontSize: 14, cursor: 'pointer',
                 borderBottom: group === g.id ? '2px solid var(--color-primary)' : '2px solid transparent',
                 opacity: group === g.id ? 1 : 0.5, transition: 'all 150ms' }}

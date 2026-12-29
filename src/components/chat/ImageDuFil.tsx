@@ -1,15 +1,12 @@
-// Image du fil, déchargée quand elle sort de l'écran.
+// Picture of the thread, unloaded when it leaves the screen.
 //
-// Une image reste décodée en mémoire tant que son `<img>` est monté, où qu'elle
-// se trouve dans le défilement. Mesuré le 22/09 : après une remontée complète
-// de l'historique, 349 images pour 264 Mo — environ 0,9 Mo pièce, la taille
-// d'une vignette décodée. C'est ce qui a imposé le plafond de remontée, bien
-// plus que la timeline du SDK ou le chiffrement (dont le module WebAssembly ne
-// pèse que 6 Mo).
+// A picture stays decoded in memory as long as its `<img>` is mounted, wherever
+// it is in the scrolling. Measured: after scrolling up a whole history, 349
+// pictures took 264 MB, about 0.9 MB each, the size of a decoded thumbnail.
 //
-// On ne monte donc l'image que lorsqu'elle approche de la vue, et on la
-// démonte lorsqu'elle s'en éloigne. La place reste réservée — le fil ne
-// sursaute pas — et le cache du moteur rend le retour immédiat.
+// The picture is therefore only mounted when it comes close to the view, and
+// unmounted when it moves away. Its place stays reserved, so the thread does
+// not jump, and the cache of the engine makes the return immediate.
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 
 interface Props {
@@ -23,11 +20,12 @@ interface Props {
   className?: string;
 }
 
-/** Marge autour de la vue où l'image reste montée.
+/**
+ * Margin around the view where the picture stays mounted.
  *
- *  Assez large pour qu'un défilement normal ne fasse jamais apparaître de
- *  place vide, assez étroite pour qu'une remontée de plusieurs centaines de
- *  messages n'en garde qu'une poignée en mémoire. */
+ * Wide enough for normal scrolling to never show an empty place, narrow enough
+ * for a climb of several hundred messages to keep only a handful in memory.
+ */
 const MARGE = "600px";
 
 export function ImageDuFil({ src, alt, style, onClick, onError, title, onContextMenu, className }: Props) {
@@ -38,13 +36,13 @@ export function ImageDuFil({ src, alt, style, onClick, onError, title, onContext
     const el = boiteRef.current;
     if (!el) return;
     if (typeof IntersectionObserver === "undefined") {
-      // Pas d'observateur : on montre tout, comme avant. Différé d'une image
-      // pour ne pas poser d'état pendant l'effet lui-même.
+      // No observer: show everything. Deferred by one frame so that no state is
+      // set during the effect itself.
       const t = requestAnimationFrame(() => setVisible(true));
       return () => cancelAnimationFrame(t);
     }
-    // L'observateur reste actif : contrairement au chargement paresseux
-    // habituel, on veut aussi savoir quand l'image S'ÉLOIGNE.
+    // The observer stays active: unlike the usual lazy loading, it must also
+    // tell when the picture MOVES AWAY.
     const io = new IntersectionObserver(
       (entrees) => setVisible(entrees.some((e) => e.isIntersecting)),
       { rootMargin: MARGE },
@@ -65,8 +63,8 @@ export function ImageDuFil({ src, alt, style, onClick, onError, title, onContext
           style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
         />
       ) : (
-        // Fond neutre à la place de l'image : la boîte garde ses dimensions,
-        // donc le défilement ne bouge pas quand on décharge.
+        // Neutral background in place of the picture: the box keeps its
+        // dimensions, so the scrolling does not move when unloading.
         <div style={{ width: '100%', height: '100%', background: 'var(--color-surface-container-high)' }} />
       )}
     </div>

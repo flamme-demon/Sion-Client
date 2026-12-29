@@ -1,4 +1,3 @@
-import { moteurRust } from "./moteur";
 
 interface AdminConfig {
   homeserverUrl: string;
@@ -24,41 +23,16 @@ export function initAdminService(adminConfig: AdminConfig) {
 async function fetchJson<T>(url: string, opts: { auth?: boolean; method?: string; body?: unknown } = {}): Promise<T> {
   if (!config) throw new Error("Admin service not initialized");
 
-  if (moteurRust()) {
-    // Le jeton reste dans le cœur : la requête part de Rust, par son
-    // mandataire (limité à l'API d'administration).
-    const { requeteAdmin, ErreurApiAdmin } = await import("./matrixCore");
-    const chemin = url.startsWith(config.homeserverUrl) ? url.slice(config.homeserverUrl.length) : new URL(url).pathname;
-    try {
-      return await requeteAdmin<T>(chemin, { methode: opts.method, corps: opts.body, authentifiee: opts.auth });
-    } catch (err) {
-      if (err instanceof ErreurApiAdmin) throw new AdminApiError(err.status, "", err.errcode);
-      throw err;
-    }
+  // The token stays in the core: the request leaves from Rust, through its
+  // proxy (limited to the administration API).
+  const { requeteAdmin, ErreurApiAdmin } = await import("./matrixCore");
+  const chemin = url.startsWith(config.homeserverUrl) ? url.slice(config.homeserverUrl.length) : new URL(url).pathname;
+  try {
+    return await requeteAdmin<T>(chemin, { methode: opts.method, corps: opts.body, authentifiee: opts.auth });
+  } catch (err) {
+    if (err instanceof ErreurApiAdmin) throw new AdminApiError(err.status, "", err.errcode);
+    throw err;
   }
-
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-  };
-  if (opts.auth) {
-    headers["Authorization"] = `Bearer ${config.accessToken}`;
-  }
-
-  const response = await fetch(url, {
-    method: opts.method || "GET",
-    headers,
-    body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
-  });
-
-  if (!response.ok) {
-    let errcode: string | undefined;
-    try {
-      errcode = (await response.json())?.errcode;
-    } catch { /* body not JSON */ }
-    throw new AdminApiError(response.status, response.statusText, errcode);
-  }
-
-  return response.json();
 }
 
 // GET /_continuwuity/server_version (no auth required)

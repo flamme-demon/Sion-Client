@@ -1,42 +1,42 @@
 import { useCallback, useEffect, useRef } from "react";
 
 /**
- * Poignée de redimensionnement d'un panneau (brique partagée : sidebar, dock
- * droite, zone de partage d'écran).
+ * Resize handle of a panel (shared part: sidebar, right dock, screen share
+ * area).
  *
- * - Drag au pointeur avec capture : les événements continuent d'arriver même
- *   au-dessus d'un canvas/vidéo voisin (partage d'écran).
- * - Clavier accessible : `role="separator"` + flèches (pas de 8 px),
- *   Origine/Fin pour les bornes, double-clic pour réinitialiser.
- * - Pendant le drag, `body.layout-resizing` coupe la sélection de texte, fixe
- *   le curseur global et neutralise `pointer-events` sur canvas/vidéo —
- *   WebKitGTK avale sinon les pointermove au-dessus d'eux.
- * - `side` désigne le BORD du panneau porté par la poignée et en déduit l'axe :
- *   `left`/`right` = poignée verticale (largeurs) ; `top`/`bottom` = poignée
- *   horizontale (hauteurs). Tirer vers l'extérieur du panneau l'agrandit.
+ * - Pointer drag with capture: the events keep arriving even above a
+ *   neighbouring canvas/video (screen share).
+ * - Keyboard: `role="separator"` + arrows (8 px steps), Home/End for the
+ *   limits, double click to reset.
+ * - During the drag, `body.layout-resizing` disables text selection, sets the
+ *   global cursor and neutralises `pointer-events` on canvas/video, which may
+ *   otherwise swallow the pointermove events.
+ * - `side` is the EDGE of the panel that carries the handle and gives the axis:
+ *   `left`/`right` = vertical handle (widths); `top`/`bottom` = horizontal
+ *   handle (heights). Dragging away from the panel enlarges it.
  */
 export interface ResizeHandleProps {
-  /** Bord du panneau : "right" (grandit en tirant à droite), "left" (à
-   *  gauche), "bottom" (vers le bas), "top" (vers le haut). */
+  /**
+   * Edge of the panel: "right" (grows when dragged to the right), "left" (to
+   * the left), "bottom" (down), "top" (up).
+   */
   side: "left" | "right" | "top" | "bottom";
-  /** Taille actuelle du panneau — affichée en aria, sert d'ancrage de drag
-   *  par défaut. */
+  /** Current size of the panel: shown in aria, default anchor of the drag. */
   value: number;
   /**
-   * Ancre de drag explicite (défaut : `value`). La sidebar s'en sert pour
-   * ancrer un drag démarré depuis le rail au seuil de redéploiement : sans
-   * ça, sortir du rail demanderait un geste de ~120 px avant le premier
-   * pixel de croissance.
+   * Explicit drag anchor (default: `value`). The sidebar uses it to anchor a
+   * drag started from the rail at the unfolding threshold: otherwise, leaving
+   * the rail would take ~120 px of movement before the first pixel of growth.
    */
   startValue?: number;
   min: number;
   max: number;
-  /** Taille demandée (peut sortir de [min, max] : le store arbitre). */
+  /** Requested size (may leave [min, max]: the store decides). */
   onChange: (size: number) => void;
   onReset: () => void;
-  /** Libellé accessible + infobulle. */
+  /** Accessible label + tooltip. */
   label: string;
-  /** Pas des flèches clavier, en px. */
+  /** Step of the keyboard arrows, in px. */
   step?: number;
 }
 
@@ -54,7 +54,7 @@ export function ResizeHandle({
   step = 8,
 }: ResizeHandleProps) {
   const horizontal = side === "top" || side === "bottom";
-  // Une poignée de bord droit/bas grandit quand on tire vers le bas/la droite.
+  // A handle on the right/bottom edge grows when dragged down/to the right.
   const growsOutward = side === "right" || side === "bottom";
   const dragRef = useRef<{ pointerId: number; start: number; base: number } | null>(null);
 
@@ -63,8 +63,8 @@ export function ResizeHandle({
     document.body.classList.remove(DRAG_CLASS);
   }, []);
 
-  // Filet de sécurité : démontage en plein drag (changement de vue, hot
-  // reload) — la classe body ne doit pas rester collée.
+  // Safety net: unmounted in the middle of a drag (change of view, hot reload),
+  // the body class must not stay stuck.
   useEffect(() => {
     return () => document.body.classList.remove(DRAG_CLASS);
   }, []);
@@ -99,8 +99,8 @@ export function ResizeHandle({
   const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     const growKey = side === "right" ? "ArrowRight" : side === "left" ? "ArrowLeft" : side === "bottom" ? "ArrowDown" : "ArrowUp";
     const shrinkKey = side === "right" ? "ArrowLeft" : side === "left" ? "ArrowRight" : side === "bottom" ? "ArrowUp" : "ArrowDown";
-    // En mode rail, `startValue` porte l'ancre de déploiement : les flèches
-    // doivent partir de là pour que l'expansion fonctionne aussi au clavier.
+    // In rail mode, `startValue` carries the unfolding anchor: the arrows must
+    // start from there for the expansion to work with the keyboard too.
     const base = startValue ?? value;
     if (e.key === growKey) {
       e.preventDefault();

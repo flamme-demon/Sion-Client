@@ -3,23 +3,22 @@ import { choisirEspace } from "../../hooks/useEspaces";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
-import { DirectMessagesIcon, PlusIcon, SettingsIcon, ShareIcon, UsersIcon } from "../icons";
+import { DirectMessagesIcon, PlusIcon, SettingsIcon, ShareIcon, UserAddIcon, UsersIcon } from "../icons";
 import { useMatrixStore } from "../../stores/useMatrixStore";
 import { useAppStore } from "../../stores/useAppStore";
 import { useSettingsStore } from "../../stores/useSettingsStore";
 import { useLayoutStore } from "../../stores/useLayoutStore";
 import { useNonLusNavigation } from "../../hooks/useNonLusNavigation";
 import { salonsDansEspace } from "../../utils/espaces";
-import { getMatrixClient, leaveRoom } from "../../services/matrixService";
+import { leaveRoom } from "../../services/matrixService";
 import * as cacheRust from "../../services/cacheRust";
-import { moteurRust } from "../../services/moteur";
 import { partagerInvitation } from "../../services/partageInvitation";
 import { gestesMenuContextuel, ouvertALInstant, STYLE_SANS_SELECTION } from "../../utils/menuContextuel";
 import { MenuMessage } from "../chat/MenuMessage";
 import "./NavigationEspaces.css";
 import { ImageAvatar } from "./ImageAvatar";
 
-/** Les mêmes espaces sur desktop (rail) et mobile (onglets). */
+/** The same spaces on the wide layout (rail) and on mobile (tabs). */
 export function NavigationEspaces({ rail = false, horizontal = false, mobile = false }: { rail?: boolean; horizontal?: boolean; mobile?: boolean }) {
   const { t } = useTranslation();
   const channels = useMatrixStore((s) => s.channels);
@@ -65,7 +64,8 @@ export function NavigationEspaces({ rail = false, horizontal = false, mobile = f
     useSettingsStore.getState().setSidebarView("dm");
     const layout = useLayoutStore.getState();
     if (rail && !mobile && layout.sidebarMode === "hidden") layout.setSidebarMode("rail");
-    // Revenir à la dernière conversation de cet espace n'agit pas sur le vocal.
+    // Going back to the last conversation of this space does not act on the
+    // voice room.
     if (rail && !mobile) {
       const dernier = channels.find((c) => c.id === derniers.current.dm && !c.isSoundboard && c.isDM);
       if (dernier && dernier.id !== activeChannel) {
@@ -90,37 +90,23 @@ export function NavigationEspaces({ rail = false, horizontal = false, mobile = f
           && !!myUserId
           // Only "empty" DMs: ours is the sole surviving member
           && (() => {
-            if (moteurRust()) {
-              const membres = cacheRust.detailsSalon(ch.id)?.membres ?? [];
-              return membres.length === 1 && membres[0].userId === myUserId;
-            }
-            try {
-              const cli = getMatrixClient();
-              const room = cli?.getRoom(ch.id);
-              if (!room) return false;
-              // eslint-disable-next-line @typescript-eslint/no-explicit-any
-              const live = (room.getMembers?.() || []).filter((m: any) =>
-                m.membership === "join" || m.membership === "invite",
-              );
-              return live.length === 1 && live[0].userId === myUserId;
-            } catch { return false; }
+            const membres = cacheRust.detailsSalon(ch.id)?.membres ?? [];
+            return membres.length === 1 && membres[0].userId === myUserId;
           })()
         );
         if (empties.length === 0) {
-          window.alert("Aucune conversation vide à nettoyer.");
+          window.alert(t("channels.cleanDmsNone"));
           return;
         }
-        if (!window.confirm(`Quitter ${empties.length} conversation(s) vide(s) ?`)) return;
-        const cli = getMatrixClient();
+        if (!window.confirm(t("channels.cleanDmsConfirm", { count: empties.length }))) return;
         for (const ch of empties) {
           try {
-            if (moteurRust()) await leaveRoom(ch.id);
-            else await cli?.leave(ch.id);
+            await leaveRoom(ch.id);
           } catch (err) {
             console.warn("[Sion][DM] bulk leave failed for", ch.id, err);
           }
         }
-        window.alert(`${empties.length} conversation(s) vide(s) quittée(s).`);
+        window.alert(t("channels.cleanDmsDone", { count: empties.length }));
       }}>
       <DirectMessagesIcon />{!rail && t("channels.tabDM")}
       {compteur(unreadDMs)}
@@ -157,7 +143,12 @@ export function NavigationEspaces({ rail = false, horizontal = false, mobile = f
         if (mobile) useAppStore.getState().setMobileView("sidebar");
         useEspacesStore.getState().ouvrir("gerer");
       } },
-      ...(espaceMenu.membership === "invite" ? [] : [{ label: t("spaces.members"), icon: <UsersIcon />, action: () => {
+      // The link of the space only serves those who already have an account.
+      ...(espaceMenu.membership === "invite" ? [] : [{ label: t("spaces.inviteWithoutAccount"), icon: <UserAddIcon />, action: () => {
+        choisirEspace(espaceMenu.id);
+        if (mobile) useAppStore.getState().setMobileView("sidebar");
+        useEspacesStore.getState().ouvrir("gerer", "membres", true);
+      } }, { label: t("spaces.members"), icon: <UsersIcon />, action: () => {
         choisirEspace(espaceMenu.id);
         if (mobile) useAppStore.getState().setMobileView("sidebar");
         useEspacesStore.getState().ouvrir("gerer", "membres");

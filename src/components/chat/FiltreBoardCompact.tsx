@@ -5,7 +5,7 @@ function chemins(noeud: TreeNode): TreeNode[] {
   return sortedChildren(noeud).flatMap((enfant) => [enfant, ...chemins(enfant)]);
 }
 
-/** Le même filtre et le même arbre que les pilules, dans une bande horizontale. */
+/** The same filter and the same tree as the pills, in a horizontal band. */
 export function FiltreBoardCompact({ arbre, mode, categorie, toutes, libelle, onChange, onMasquer }: {
   arbre: TreeNode;
   mode: "all" | "top";

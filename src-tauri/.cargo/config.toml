@@ -20,19 +20,17 @@ jobs = 4
 # inert on non-MSVC platforms.
 TRANSCRIBE_CMAKE_ARGS = "-DTRANSCRIBE_USE_SYSTEM_BLAS=OFF -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded"
 
-# Codecs matériels NVIDIA (NVENC/NVDEC) : le crate webrtc-sys compile son
-# implémentation NVIDIA quand `cuda.h` est présent. IMPORTANT : une entrée
-# `[env]` de cargo écrase l'environnement par défaut — sans `force = false`,
-# le chemin Linux ci-dessous masquait le CUDA_HOME que la CI Windows pose
-# depuis CUDA_PATH (vécu : build Windows en logiciel, 0 marqueur NVIDIA).
-# `force = false` = « valeur par défaut » : un CUDA_HOME déjà présent gagne,
-# sur toutes les plateformes. Le toolkit ne sert qu'à la COMPILATION —
-# libcuda/libnvcuvid sont dlopen'ées depuis le pilote chez l'utilisateur.
+# NVIDIA hardware codecs (NVENC/NVDEC): webrtc-sys compiles its NVIDIA
+# implementation when `cuda.h` is present. IMPORTANT: a cargo `[env]` entry
+# overrides the environment by default; without `force = false`, the Linux path
+# below hid the CUDA_HOME set by the Windows CI (build without any NVIDIA
+# codec). The toolkit is only needed to COMPILE: libcuda/libnvcuvid are opened
+# at run time from the driver.
 CUDA_HOME = { value = "/opt/cuda", force = false }
 
-# Static MSVC CRT (/MT): les dépendances C++ natives (webrtc/libwebrtc,
-# transcribe.cpp) doivent utiliser la même CRT que Rust, sinon link.exe
-# échoue avec LNK2038 RuntimeLibrary mismatch. `+crt-static` fait sélectionner
-# /MT au crate cmake pour toutes les dépendances natives.
+# Static MSVC CRT (/MT): the native C++ dependencies (libwebrtc, transcribe.cpp)
+# must use the same CRT as Rust, or link.exe fails with an LNK2038
+# RuntimeLibrary mismatch. `+crt-static` makes the cmake crate choose /MT for
+# all of them.
 [target.'cfg(all(windows, target_env = "msvc"))']
 rustflags = ["-Ctarget-feature=+crt-static"]

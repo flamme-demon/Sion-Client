@@ -1,7 +1,6 @@
 import { montage } from "../../test/interface";
 import { act, useState } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { UserEvent } from "matrix-js-sdk";
 import { MemberPanel } from "./MemberPanel";
 import { useAppStore } from "../../stores/useAppStore";
 import { useMatrixStore } from "../../stores/useMatrixStore";
@@ -11,22 +10,16 @@ import { RechercheEntetePanneau } from "../layout/RechercheEntetePanneau";
 import type { Channel, MatrixPresence, VoiceChannelUser } from "../../types/matrix";
 
 const serveur = vi.hoisted(() => ({
-  natif: false, presence: "online" as MatrixPresence | undefined,
+  presence: "online" as MatrixPresence | undefined,
   membres: undefined as { userId: string; displayName: string; avatarUrl: null; presence?: MatrixPresence }[] | undefined,
   pouvoirs: {} as Record<string, number>,
-  textesManquants: false,
-  on: vi.fn(), off: vi.fn(), roomOn: vi.fn(), roomOff: vi.fn(), relire: vi.fn(),
+  relire: vi.fn(),
 }));
-const dictionnaire = vi.hoisted(() => ({ exists: vi.fn(() => true), reloadResources: vi.fn().mockResolvedValue(undefined) }));
 vi.mock("react-i18next", () => ({ useTranslation: () => ({
-  t: (key: string, options?: { defaultValue?: string }) => serveur.textesManquants ? options?.defaultValue ?? key : key,
-  i18n: dictionnaire,
+  t: (key: string) => key,
 }) }));
-vi.mock("../../i18n", () => ({ default: { t: (key: string) => key, changeLanguage: vi.fn() } }));
-vi.mock("../../services/moteur", () => ({ moteurRust: () => serveur.natif }));
 vi.mock("../../services/cacheRust", () => ({ oublierDetails: serveur.relire }));
 vi.mock("../../services/matrixService", () => ({
-  getMatrixClient: () => ({ on: serveur.on, off: serveur.off, getRoom: () => ({ on: serveur.roomOn, off: serveur.roomOff }) }),
   getMemberPowerLevel: (_salon: string, userId: string) => serveur.pouvoirs[userId] ?? 0,
   getRoomMembers: () => serveur.membres ?? [
     { userId: "@alice:hs", displayName: "Alice", avatarUrl: null, presence: serveur.presence },
@@ -38,12 +31,9 @@ const vue = montage();
 beforeEach(() => {
   vi.clearAllMocks();
   vi.spyOn(performance, "now").mockReturnValue(10_000);
-  serveur.natif = false;
   serveur.presence = "online";
   serveur.membres = undefined;
   serveur.pouvoirs = {};
-  serveur.textesManquants = false;
-  dictionnaire.exists.mockReturnValue(true);
   useAppStore.setState({ activeChannel: "!salon", userContextMenu: null, connectedVoiceChannel: null });
   useMatrixStore.setState({ channels: [], pinnedVersion: 0, connectionStatus: "connected" });
   useLiveKitStore.setState({ connected: false, participants: [] });
@@ -72,21 +62,6 @@ const chercher = async (texte: string) => {
 };
 const membresVisibles = () => Array.from(vue.container.querySelectorAll(".sion-membre-nom")).map((e) => e.textContent);
 
-it("affiche la présence hors vocal et l'actualise depuis les événements Matrix", async () => {
-  await vue.render(<MemberPanel />);
-  expect(badge()?.getAttribute("aria-label")).toBe("members.groups.online");
-  expect(vue.container.querySelectorAll("[data-presence]")).toHaveLength(1);
-  const changer = serveur.on.mock.calls.find(([type]) => type === UserEvent.Presence)![1];
-  serveur.presence = "unavailable";
-  await act(async () => changer());
-  expect(badge()?.getAttribute("title")).toBe("members.groups.online");
-  serveur.presence = "offline";
-  await act(async () => changer());
-  expect(badge()?.getAttribute("data-presence")).toBe("offline");
-  await vue.render(<></>);
-  expect(serveur.off).toHaveBeenCalledWith(UserEvent.Presence, changer);
-});
-
 it("ne déduit pas hors ligne d'une présence absente et masque les états pendant une coupure", async () => {
   serveur.presence = undefined;
   await vue.render(<MemberPanel />);
@@ -99,7 +74,6 @@ it("ne déduit pas hors ligne d'une présence absente et masque les états penda
 });
 
 it("actualise les présences du cœur avec les détails du salon et conserve le clic droit", async () => {
-  serveur.natif = true;
   vi.useFakeTimers();
   await vue.render(<MemberPanel />);
   expect(serveur.relire).toHaveBeenCalledWith("!salon");
@@ -109,7 +83,7 @@ it("actualise les présences du cœur avec les détails du salon et conserve le 
   expect(badge()?.getAttribute("data-presence")).toBe("offline");
   const nom = Array.from(vue.container.querySelectorAll("span")).find((e) => e.textContent === "Alice")!;
   await act(async () => { nom.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: 180, clientY: 120 })); });
-  expect(useAppStore.getState().userContextMenu).toEqual({ userId: "@alice:hs", userName: "Alice", x: 180, y: 120 });
+  expect(useAppStore.getState().userContextMenu).toEqual({ userId: "@alice:hs", userName: "Alice" });
   await vue.render(<></>);
   await act(async () => { vi.advanceTimersByTime(15_000); });
   expect(serveur.relire).toHaveBeenCalledTimes(2);
@@ -139,7 +113,7 @@ it("regroupe par connexion, avec AFK réservé aux membres en vocal et en sourdi
   expect(noms("offline")).toEqual(["Ted", "Zoé"]);
   expect(groupe("voice").firstElementChild?.textContent).toBe("members.groups.voice — 2");
   expect(groupe("offline").textContent).toContain("members.presenceUnknown");
-  // Retirer la sourdine déplace Bob sans changer sa connexion au vocal.
+  // Undeafening moves Bob without changing his voice connection.
   await act(async () => useMatrixStore.setState({ channels: [
     salonVocal("!autre-salon", [vocal("alice"), vocal("bob"), vocal("micro", false, true)]),
   ] }));
@@ -164,15 +138,10 @@ it("un appareil à l'écoute suffit pour rester En vocal", async () => {
   expect(noms("afk")).toEqual(["Alice"]);
 });
 
-it("affiche des libellés lisibles et recharge le dictionnaire d'une session déjà ouverte", async () => {
-  serveur.textesManquants = true;
-  dictionnaire.exists.mockReturnValue(false);
+it("shows every group, even an empty one", async () => {
   await vue.render(<MemberPanel />);
-  expect(dictionnaire.reloadResources).toHaveBeenCalledOnce();
   expect(Array.from(vue.container.querySelectorAll("section")).map((e) => e.getAttribute("aria-label")))
-    .toEqual(["En vocal", "En ligne", "AFK", "Hors ligne"]);
-  expect(vue.container.textContent).not.toContain("members.");
-  expect(vue.container.textContent).toContain("Présence inconnue");
+    .toEqual(["voice", "online", "afk", "offline"].map((group) => `members.groups.${group}`));
 });
 
 it("le vocal et les AFK ont un point vert, leur indicateur et le nom de leurs salons", async () => {
@@ -212,7 +181,7 @@ it("retrouve un membre hors de la fenêtre visible par son pseudo ou son identif
   expect(membresVisibles()).toEqual(["Zoé Narkow"]);
   await act(async () => vue.container.querySelector(".sion-membre")!.dispatchEvent(
     new MouseEvent("contextmenu", { bubbles: true, clientX: 180, clientY: 120 })));
-  expect(useAppStore.getState().userContextMenu).toEqual({ userId: "@narkow:manjaro.org", userName: "Zoé Narkow", x: 180, y: 120 });
+  expect(useAppStore.getState().userContextMenu).toEqual({ userId: "@narkow:manjaro.org", userName: "Zoé Narkow" });
 });
 
 it("annonce une recherche vide et permet de retrouver la liste par le bouton ou Échap", async () => {

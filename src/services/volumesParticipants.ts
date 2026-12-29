@@ -1,16 +1,13 @@
 /**
- * Volume d'écoute de chaque personne en vocal, réglé pour soi seul (menu du
- * participant) : coupée, ou de 0 à 200 %. Gardé dans les réglages et par le
- * moteur vocal, qui l'applique à toutes les pistes de la personne, appareils
- * et appels suivants compris.
- *
- * Disparus avec l'ancien moteur vocal JS (1.x : « Couper le son »), revenus
- * avec le moteur Rust (01/10).
+ * Listening volume of each person in a voice room, set for the user only (menu
+ * of the participant): muted, or from 0 to 200 %. Kept in the settings and by
+ * the voice engine, which applies it to all the tracks of the person, including
+ * their other devices and the next calls.
  */
 import { invoke } from "@tauri-apps/api/core";
 import { useSettingsStore, type ReglageEcoute } from "../stores/useSettingsStore";
 
-/** Volume envoyé au moteur : 0 quand la personne est coupée. */
+/** Volume sent to the engine: 0 when the person is muted. */
 export function volumeEffectif(reglage: ReglageEcoute | undefined): number {
   if (!reglage) return 1;
   return reglage.coupe ? 0 : Math.min(2, Math.max(0, reglage.volume));
@@ -24,8 +21,10 @@ export async function appliquerVolume(utilisateur: string, reglage: ReglageEcout
   }
 }
 
-/** Au démarrage : le moteur ne garde les réglages que le temps du
- *  processus, les réglages de Sion les gardent d'un lancement à l'autre. */
+/**
+ * At startup: the engine only keeps the settings for the life of the process,
+ * the settings of Sion keep them from one start to the next.
+ */
 export function appliquerTousLesVolumes(): void {
   const volumes = useSettingsStore.getState().volumesParticipants;
   for (const [utilisateur, reglage] of Object.entries(volumes)) void appliquerVolume(utilisateur, reglage);

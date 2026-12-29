@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import { sendAdminCommand } from "../../services/adminCommandService";
+import { revoquerInvitationsEchues } from "../../services/invitationsEmises";
 
 /**
  * Extract token identifiers from the bot's `!admin token list` response.
@@ -43,7 +44,7 @@ function hasTokens(extracted: string[]): boolean {
   return extracted.length > 0;
 }
 
-export function RegistrationTokens() {
+export function RegistrationTokens({ relecture = 0 }: { relecture?: number }) {
   const { t } = useTranslation();
   const [response, setResponse] = useState<string | null>(null);
   const [tokens, setTokens] = useState<string[]>([]);
@@ -54,7 +55,9 @@ export function RegistrationTokens() {
     setLoading(true);
     setError(null);
     try {
-      const raw = await sendAdminCommand("!admin token list");
+      let raw = await sendAdminCommand("!admin token list");
+      // Expired invitations created here: revoked, then the list is read again.
+      if (await revoquerInvitationsEchues(extractTokens(raw))) raw = await sendAdminCommand("!admin token list");
       setResponse(raw);
       setTokens(extractTokens(raw));
     } catch (err) {
@@ -68,7 +71,7 @@ export function RegistrationTokens() {
 
   useEffect(() => {
     refresh();
-  }, [refresh]);
+  }, [refresh, relecture]);
 
   const hasAnyTokens = response !== null && hasTokens(tokens);
 
@@ -122,7 +125,7 @@ export function RegistrationTokens() {
             borderRadius: 8,
             opacity: loading ? 0.4 : 0.7,
           }}
-          title={t("admin.tokens.refresh")}
+          title={t("common.refresh")}
         >
           ↻
         </button>
@@ -151,7 +154,7 @@ export function RegistrationTokens() {
         </div>
       ) : error ? (
         <div style={{ padding: '12px 8px', textAlign: 'center', color: 'var(--color-error)', fontSize: 11 }}>
-          {t("admin.tokens.error", { defaultValue: "Erreur" })} — {error}
+          {t("admin.tokens.error")} — {error}
         </div>
       ) : tokens.length === 0 ? (
         <div style={{ padding: '12px 8px', textAlign: 'center', color: 'var(--color-outline)', fontSize: 12 }}>

@@ -1,21 +1,18 @@
-//! Chiffrement et confiance (tranche T5) : vérification par emojis entre
-//! deux appareils du compte, récupération par clé, restauration de la
-//! sauvegarde des clés, amorçage d'un compte neuf.
+//! Encryption and trust: emoji verification between two devices of the account,
+//! recovery with a key, restoration of the key backup, setup of a new account.
 //!
-//! La vérification suit la machine à états de `useMatrixStore.ts`
-//! (`startCrossDeviceVerification`, `VerificationRequestReceived`) et publie
-//! les mêmes étapes : `idle`, `requesting`, `waiting`, `comparing`,
-//! `confirmed`, `done`, `cancelled`, `error`.
+//! The verification publishes these steps: `idle`, `requesting`, `waiting`,
+//! `comparing`, `confirmed`, `done`, `cancelled`, `error`.
 //!
-//! QR code (standard Matrix, `m.qr_code.*`) : quand les deux appareils le
-//! permettent — l'un affiche, l'autre a une caméra (téléphone) —, l'étape
-//! `pret` propose le QR et laisse le choix des emojis ; l'appareil qui a
-//! affiché le QR confirme ensuite le scan (`qr-scanne`), l'autre attend
-//! (`qr-attente`). Sans QR possible, les emojis partent d'office, comme avant.
+//! QR code (Matrix standard, `m.qr_code.*`): when both devices allow it (one
+//! displays, the other has a camera), the `pret` step offers the QR code and
+//! leaves the choice of emojis; the device that displayed the QR code then
+//! confirms the scan (`qr-scanne`), the other one waits (`qr-attente`). Without
+//! a possible QR code, the emojis start by themselves.
 //!
-//! Invariant : l'amorçage (`amorcer`) REFUSE de s'exécuter si le compte a déjà
-//! un stockage de secrets — il remplacerait l'identité de signature croisée et
-//! la sauvegarde existantes (voir docs/plan-matrix-rust-sdk.md).
+//! Invariant: the setup (`amorcer`) REFUSES to run when the account already has
+//! a secret storage, since it would replace the existing cross-signing identity
+//! and backup (see docs/plan-matrix-rust-sdk.md).
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 
@@ -39,24 +36,24 @@ use tokio::sync::watch;
 use crate::coeur::CoeurMatrix;
 use crate::{Erreur, Resultat};
 
-/// Un emoji de la comparaison (`EmojiData` du JS).
+/// An emoji of the comparison.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct EmojiSas {
     pub emoji: String,
     pub name: String,
 }
 
-/// État de la vérification publié à l'interface.
+/// State of the verification, published to the interface.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct EtatVerification {
     pub etape: &'static str,
     pub emojis: Vec<EmojiSas>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub erreur: Option<String>,
-    /// Étape `pret` : QR code à afficher (octets `m.qr_code`, en base64).
+    /// `pret` step: QR code to display (`m.qr_code` bytes, in base64).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub qr: Option<String>,
-    /// Étape `pret` : cet appareil peut scanner le QR de l'autre.
+    /// `pret` step: this device can scan the QR code of the other one.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub scanner: bool,
 }
@@ -70,8 +67,7 @@ impl EtatVerification {
         Self { etape: "error", erreur: Some(e.to_string()), ..Self::default() }
     }
 
-    /// Une vérification est-elle en cours (une nouvelle demande reçue est
-    /// alors ignorée, comme le JS) ?
+    /// Is a verification running? A new incoming request is then ignored.
     fn occupe(&self) -> bool {
         !matches!(self.etape, "idle" | "cancelled" | "error" | "done")
     }
@@ -82,7 +78,7 @@ pub(crate) struct Confiance {
     requete: Mutex<Option<VerificationRequest>>,
     sas: Mutex<Option<SasVerification>>,
     qr: Mutex<Option<QrVerification>>,
-    /// Cet appareil a une caméra (téléphone) : il peut scanner un QR.
+    /// This device has a camera (phone): it can scan a QR code.
     camera: AtomicBool,
 }
 
@@ -97,8 +93,8 @@ impl Confiance {
         })
     }
 
-    /// Méthodes annoncées : emojis toujours ; QR affiché partout ; scanné
-    /// seulement avec une caméra.
+    /// Announced methods: emojis always; QR code displayed everywhere; scanned
+    /// only with a camera.
     fn methodes(&self) -> Vec<VerificationMethod> {
         let mut m = vec![VerificationMethod::SasV1, VerificationMethod::QrCodeShowV1, VerificationMethod::ReciprocateV1];
         if self.camera.load(Ordering::Relaxed) {
@@ -118,7 +114,7 @@ impl Confiance {
         self.publier(EtatVerification::etape("idle"));
     }
 
-    /// Branche la réception des demandes de vérification sur ce client.
+    /// Listens to the verification requests received by this client.
     pub fn brancher(self: &Arc<Self>, client: &Client) {
         client.add_event_handler_context(self.clone());
         client.add_event_handler(
@@ -128,8 +124,8 @@ impl Confiance {
         );
     }
 
-    /// Demande venue d'un autre appareil du compte (Element, ou une autre
-    /// instance de Sion) : acceptée, puis suivie.
+    /// Request from another device of the account (Element, or another Sion):
+    /// accepted, then followed.
     async fn demande_recue(self: &Arc<Self>, client: &Client, ev: ToDeviceKeyVerificationRequestEvent) {
         if Some(ev.sender.as_ref()) != client.user_id() || self.etat.borrow().occupe() {
             return;
@@ -149,14 +145,14 @@ impl Confiance {
         tokio::spawn(self.clone().suivre_requete(client.clone(), requete, false));
     }
 
-    /// Suit une demande jusqu'à son issue. Prêts des deux côtés : QR proposé
-    /// si l'un affiche et l'autre scanne (`pret`), sinon l'initiateur lance
-    /// la comparaison par emojis. Celui qui n'a pas lancé les emojis les
-    /// accepte.
+    /// Follows a request until its outcome. Ready on both sides: QR code
+    /// offered when one displays and the other scans (`pret`), otherwise the
+    /// initiator starts the emoji comparison. The side that did not start the
+    /// emojis accepts them.
     async fn suivre_requete(self: Arc<Self>, client: Client, requete: VerificationRequest, initiateur: bool) {
-        // L'état présent d'abord : celui qui accepte une demande est déjà
-        // « prêt » au retour de `accept`, avant ce suivi. Abonné avant de le
-        // lire, rien ne se perd ; `pret_vu` évite de traiter « prêt » deux fois.
+        // The current state first: whoever accepts a request is already "ready"
+        // when `accept` returns. Subscribed before reading it, nothing is lost;
+        // `pret_vu` avoids handling "ready" twice.
         let changements = requete.changes();
         let mut etats = futures_util::stream::iter([requete.state()]).chain(changements);
         let mut pret_vu = false;
@@ -205,7 +201,7 @@ impl Confiance {
                     tokio::spawn(self.clone().suivre_sas(client.clone(), sas));
                 }
                 VerificationRequestState::Transitioned { verification: Verification::QrV1(qr) } => {
-                    // Notre QR, déjà suivi, ou celui qu'on vient de scanner.
+                    // Our QR code, already followed, or the one just scanned.
                     let deja = self.qr.lock().unwrap().as_ref().map(|q| q.we_started() == qr.we_started());
                     if deja != Some(true) {
                         self.qr.lock().unwrap().replace(qr.clone());
@@ -228,8 +224,8 @@ impl Confiance {
         }
     }
 
-    /// QR : l'appareil qui l'a affiché confirme le scan (`qr-scanne`) ;
-    /// celui qui a scanné attend cette confirmation (`qr-attente`).
+    /// QR code: the device that displayed it confirms the scan (`qr-scanne`);
+    /// the one that scanned waits for this confirmation (`qr-attente`).
     async fn suivre_qr(self: Arc<Self>, client: Client, qr: QrVerification) {
         let mut changements = qr.changes();
         while let Some(etat) = changements.next().await {
@@ -274,8 +270,8 @@ impl Confiance {
         }
     }
 
-    /// Vérification réussie : comme le JS, restauration de la sauvegarde avec
-    /// les secrets reçus de l'autre appareil.
+    /// Successful verification: the backup is restored with the secrets
+    /// received from the other device.
     async fn termine(&self, client: &Client) {
         if self.etat.borrow().etape == "done" {
             return;
@@ -289,10 +285,9 @@ impl Confiance {
     }
 }
 
-/// La clé de la sauvegarde arrive de l'autre appareil (`m.secret.send`) un peu
-/// APRÈS la fin de la vérification : téléchargée aussitôt, la sauvegarde
-/// n'était pas encore active et rien n'était restauré (29/09, téléphone :
-/// « clés de 0 salon(s) restaurées », historique chiffré illisible).
+/// The key of the backup arrives from the other device (`m.secret.send`) a
+/// little AFTER the end of the verification: downloaded at once, the backup was
+/// not active yet and nothing was restored.
 const ATTENTE_CLE_SAUVEGARDE: std::time::Duration = std::time::Duration::from_secs(30);
 
 async fn attendre_la_cle_de_sauvegarde(client: &Client) {
@@ -308,9 +303,9 @@ async fn attendre_la_cle_de_sauvegarde(client: &Client) {
     log::info!("[Sion][matrix] après vérification : clé de la sauvegarde reçue en {} ms", debut.elapsed().as_millis());
 }
 
-/// Télécharge les clés de la sauvegarde pour tous les salons chiffrés
-/// rejoints ; rend le nombre de salons traités (0 si la sauvegarde n'est pas
-/// utilisable ici). Le cache d'événements re-déchiffre ensuite de lui-même.
+/// Downloads the keys of the backup for all the joined encrypted rooms; returns
+/// the number of rooms handled (0 when the backup cannot be used here). The
+/// event cache then decrypts again by itself.
 async fn telecharger_la_sauvegarde(client: &Client) -> Resultat<usize> {
     let sauvegardes = client.encryption().backups();
     if !sauvegardes.are_enabled().await {
@@ -332,13 +327,11 @@ async fn telecharger_la_sauvegarde(client: &Client) -> Resultat<usize> {
     Ok(n)
 }
 
-/// Demande au re-déchiffreur du cache d'événements de retenter les messages
-/// indéchiffrables d'un salon. Nécessaire après un import depuis la
-/// sauvegarde : la clé est bien là (le déchiffrement direct réussit), mais le
-/// re-déchiffreur ne s'en aperçoit pas de lui-même — constaté sur le banc
-/// local, le fil restait « 🔒 » indéfiniment.
+/// Asks the event cache to retry the undecryptable messages of a room. Needed
+/// after an import from the backup: the key is there, but the cache does not
+/// notice it by itself.
 async fn relancer_dechiffrement(client: &Client, salon: &matrix_sdk::Room) {
-    let Ok((cache, _)) = salon.event_cache().await else { return };
+    let Ok((cache, _)) = crate::fil::cache_du_salon(salon).await else { return };
     let sessions: BTreeSet<String> = cache
         .events()
         .await
@@ -351,22 +344,23 @@ async fn relancer_dechiffrement(client: &Client, salon: &matrix_sdk::Room) {
     if sessions.is_empty() {
         return;
     }
-    client.event_cache().request_decryption(DecryptionRetryRequest {
-        room_id: salon.room_id().to_owned(),
-        utd_session_ids: sessions,
-        refresh_info_session_ids: BTreeSet::new(),
-    });
+    if let Some(cache_client) = client.event_cache() {
+        cache_client.request_decryption(DecryptionRetryRequest {
+            room_id: salon.room_id().to_owned(),
+            utd_session_ids: sessions,
+            refresh_info_session_ids: BTreeSet::new(),
+        });
+    }
 }
 
 fn recuperation(e: matrix_sdk::encryption::recovery::RecoveryError) -> Erreur {
     Erreur::Autre(e.to_string())
 }
 
-/// Le compte a-t-il déjà un stockage de secrets ? Demandé au SERVEUR : le
-/// magasin local n'apprend l'account data qu'à la synchro suivante — un
-/// second amorçage, juste après le premier, passait (vu sur le banc local).
-/// Dans le doute (serveur injoignable), on répond oui : mieux vaut refuser un
-/// amorçage que remplacer une identité.
+/// Does the account already have a secret storage? Asked to the SERVER: the
+/// local store only learns the account data at the next sync, so a second setup
+/// right after the first one went through. When in doubt (server unreachable),
+/// the answer is yes: refusing a setup is better than replacing an identity.
 async fn stockage_de_secrets_present(client: &Client) -> bool {
     match client.account().fetch_account_data(GlobalAccountDataEventType::SecretStorageDefaultKey).await {
         Ok(contenu) => contenu.and_then(|brut| brut.get_field::<String>("key").ok().flatten()).is_some(),
@@ -377,17 +371,16 @@ async fn stockage_de_secrets_present(client: &Client) -> bool {
     }
 }
 
-/// Le compte a-t-il déjà une identité de signature croisée ? Demandé au
-/// serveur, même prudence.
+/// Does the account already have a cross-signing identity? Asked to the server,
+/// with the same caution.
 async fn identite_presente(client: &Client) -> bool {
     let Some(moi) = client.user_id() else { return true };
     client.encryption().request_user_identity(moi).await.map(|i| i.is_some()).unwrap_or(true)
 }
 
-// Chaque méthode publique rend un futur en boîte (voir `recursion_limit`
-// dans lib.rs).
+// Each public method returns a boxed future (see `recursion_limit` in lib.rs).
 impl CoeurMatrix {
-    /// Suit l'état de la vérification.
+    /// Follows the state of the verification.
     pub fn verification(&self) -> watch::Receiver<EtatVerification> {
         self.confiance.etat.subscribe()
     }
@@ -396,8 +389,7 @@ impl CoeurMatrix {
         self.confiance.etat.borrow().clone()
     }
 
-    /// Lance la vérification de cet appareil par un autre appareil du compte
-    /// (`startCrossDeviceVerification`).
+    /// Starts the verification of this device by another device of the account.
     pub async fn demarrer_verification(&self) -> Resultat<()> {
         Box::pin(self.demarrer_verification_()).await
     }
@@ -412,8 +404,8 @@ impl CoeurMatrix {
         let resultat = async {
             let chiffrement = client.encryption();
             let connue = chiffrement.get_user_identity(&moi).await.map_err(|e| Erreur::Autre(e.to_string()))?;
-            // Juste après une connexion (par QR code), l'identité n'est pas
-            // encore arrivée par la synchro : on la demande au serveur.
+            // Right after a sign-in (by QR code), the identity has not arrived
+            // through the sync yet: it is asked to the server.
             let identite = match connue {
                 Some(i) => Some(i),
                 None => chiffrement.request_user_identity(&moi).await.map_err(|e| Erreur::Autre(e.to_string()))?,
@@ -436,7 +428,7 @@ impl CoeurMatrix {
         }
     }
 
-    /// Les emojis concordent (`confirmVerificationEmojis`).
+    /// The emojis match.
     pub async fn confirmer_emojis(&self) -> Resultat<()> {
         let sas = self.confiance.sas.lock().unwrap().clone();
         let Some(sas) = sas else { return Ok(()) };
@@ -448,7 +440,7 @@ impl CoeurMatrix {
         Ok(())
     }
 
-    /// Les emojis diffèrent (`rejectVerificationEmojis`).
+    /// The emojis differ.
     pub async fn refuser_emojis(&self) -> Resultat<()> {
         let sas = self.confiance.sas.lock().unwrap().take();
         if let Some(sas) = sas {
@@ -459,13 +451,13 @@ impl CoeurMatrix {
         Ok(())
     }
 
-    /// Cet appareil a une caméra (téléphone) : il annonce qu'il sait scanner
-    /// un QR de vérification.
+    /// This device has a camera (phone): it announces that it can scan a
+    /// verification QR code.
     pub fn definir_camera(&self, camera: bool) {
         self.confiance.camera.store(camera, Ordering::Relaxed);
     }
 
-    /// Étape `pret` : comparer des emojis plutôt que le QR.
+    /// `pret` step: compare emojis rather than use the QR code.
     pub async fn verification_emojis(&self) -> Resultat<()> {
         let requete = self.confiance.requete.lock().unwrap().clone();
         let Some(requete) = requete else { return Ok(()) };
@@ -476,7 +468,7 @@ impl CoeurMatrix {
         Ok(())
     }
 
-    /// Étape `pret` : le QR de l'autre appareil vient d'être scanné.
+    /// `pret` step: the QR code of the other device has just been scanned.
     pub async fn verification_scanner(&self, octets: &[u8]) -> Resultat<()> {
         let requete = self.confiance.requete.lock().unwrap().clone();
         let Some(requete) = requete else { return Err(Erreur::Autre("aucune vérification en cours".into())) };
@@ -496,8 +488,8 @@ impl CoeurMatrix {
         }
     }
 
-    /// Étape `qr-scanne` : l'autre appareil a bien scanné NOTRE QR (il
-    /// l'affiche) — on confirme, la vérification aboutit.
+    /// `qr-scanne` step: the other device did scan OUR QR code (it says so);
+    /// confirming completes the verification.
     pub async fn verification_confirmer_qr(&self) -> Resultat<()> {
         let qr = self.confiance.qr.lock().unwrap().clone();
         let Some(qr) = qr else { return Ok(()) };
@@ -521,8 +513,8 @@ impl CoeurMatrix {
         Ok(())
     }
 
-    /// Cet appareil est-il vérifié (`checkDeviceVerified`) : l'identité de
-    /// signature croisée du compte lui est-elle de confiance ?
+    /// Is this device verified: does the cross-signing identity of the account
+    /// trust it?
     pub async fn appareil_verifie(&self) -> Resultat<bool> {
         Box::pin(self.appareil_verifie_()).await
     }
@@ -533,15 +525,9 @@ impl CoeurMatrix {
         Ok(client.encryption().get_user_identity(&moi).await.ok().flatten().is_some_and(|i| i.is_verified()))
     }
 
-    /// Des messages indéchiffrables dans les fils chargés
-    /// (`hasUndecryptableMessages`) ?
-    pub fn messages_indechiffrables(&self) -> bool {
-        self.fils_actuels().iter().flat_map(|f| &f.messages).any(|m| m.msgtype.as_deref() == Some("m.encrypted"))
-    }
-
-    /// Récupération par la clé de récupération (`restoreKeyBackup`) : secrets
-    /// importés (l'appareil devient vérifié), puis clés de la sauvegarde.
-    /// Rend le nombre de salons dont les clés ont été restaurées.
+    /// Recovery with the recovery key: secrets imported (the device becomes
+    /// verified), then keys of the backup. Returns the number of rooms whose
+    /// keys were restored.
     pub async fn restaurer_par_cle(&self, cle: &str) -> Resultat<usize> {
         Box::pin(self.restaurer_par_cle_(cle)).await
     }
@@ -552,8 +538,7 @@ impl CoeurMatrix {
         telecharger_la_sauvegarde(&client).await
     }
 
-    /// Restauration avec les secrets déjà reçus d'un autre appareil
-    /// (`tryAutoRestoreKeyBackup`).
+    /// Restoration with the secrets already received from another device.
     pub async fn restaurer_automatiquement(&self) -> Resultat<usize> {
         Box::pin(self.restaurer_automatiquement_()).await
     }
@@ -563,9 +548,8 @@ impl CoeurMatrix {
         telecharger_la_sauvegarde(&client).await
     }
 
-    /// Le compte doit-il être amorcé (`checkNeedsBootstrap`) ? Jamais s'il a
-    /// déjà un stockage de secrets : c'est alors un nouvel appareil, qui se
-    /// vérifie, il ne se réamorce pas.
+    /// Does the account need a setup? Never when it already has a secret
+    /// storage: this is then a new device, to be verified.
     pub async fn a_besoin_amorcage(&self) -> Resultat<bool> {
         Box::pin(self.a_besoin_amorcage_()).await
     }
@@ -579,9 +563,9 @@ impl CoeurMatrix {
         Ok(!signature_complete || client.encryption().recovery().state() != matrix_sdk::encryption::recovery::RecoveryState::Enabled)
     }
 
-    /// Amorçage d'un compte neuf (`bootstrapAll`) : signature croisée
-    /// (authentifiée par le mot de passe), stockage de secrets et sauvegarde.
-    /// Rend la clé de récupération. REFUSE si un stockage de secrets existe.
+    /// Setup of a new account: cross-signing (authenticated by the password),
+    /// secret storage and backup. Returns the recovery key. REFUSES when a
+    /// secret storage exists.
     pub async fn amorcer(&self, mot_de_passe: Option<&str>) -> Resultat<String> {
         Box::pin(self.amorcer_(mot_de_passe)).await
     }
@@ -605,9 +589,8 @@ impl CoeurMatrix {
         client.encryption().recovery().enable().await.map_err(recuperation)
     }
 
-    /// Nouvelle clé de récupération (`regenerateRecoveryKey`). Le JS
-    /// recréait aussi la sauvegarde ; ici les secrets et la sauvegarde sont
-    /// gardés, seule la clé qui les protège change.
+    /// New recovery key. The secrets and the backup are kept, only the key that
+    /// protects them changes.
     pub async fn nouvelle_cle_recuperation(&self) -> Resultat<String> {
         Box::pin(self.nouvelle_cle_recuperation_()).await
     }
@@ -643,7 +626,7 @@ mod tests {
     fn etat_pret_avec_qr_et_scanner() {
         let e = EtatVerification { etape: "pret", qr: Some("TUFUUklY".into()), scanner: true, ..EtatVerification::default() };
         assert_eq!(serde_json::to_value(&e).unwrap(), json!({ "etape": "pret", "emojis": [], "qr": "TUFUUklY", "scanner": true }));
-        // Sans QR ni caméra, rien de plus que les champs d'origine.
+        // Without a QR code or a camera, nothing more than the original fields.
         assert_eq!(serde_json::to_value(EtatVerification::etape("waiting")).unwrap(), json!({ "etape": "waiting", "emojis": [] }));
     }
 }

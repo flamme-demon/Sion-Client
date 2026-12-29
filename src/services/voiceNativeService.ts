@@ -3,9 +3,9 @@
  * Tauri commands and events with the ParticipantInfo contract used by useLiveKitStore.
  */
 
-import type { ConnectionQuality, ParticipantInfo } from "../types/livekit";
+import type { ParticipantInfo } from "../types/livekit";
 import type { AudioQualityPreset } from "../stores/useSettingsStore";
-import { getMatrixClient, getRoomMemberInfo } from "./matrixService";
+import { getRoomMemberInfo } from "./matrixService";
 import { appareilDeIdentite } from "../utils/identiteVocale";
 
 export type VoiceNativeState = "disconnected" | "connecting" | "connected" | "reconnecting";
@@ -93,19 +93,6 @@ export function voiceNativePublishData(topic: string, payloadB64: string, reliab
 }
 
 /**
- * Send decoded mono 48 kHz i16 PCM once through IPC.
- * The native WebRTC render callback consumes it in 10 ms blocks.
- */
-export function playVoiceNativeSoundboard(
-  pcmB64: string,
-  gain: number,
-  /** Local action feedback plays even while deafened; deafen silences peers. */
-  localFeedback = false,
-): Promise<void> {
-  return tauriInvoke<void>("voice_native_play_soundboard", { pcmB64, gain, localFeedback });
-}
-
-/**
  * Extend a sender's badge using measured duration when playback actually starts.
  * Packet receipt precedes downloading and decoding; emoji restores an expired badge.
  * Never shorten expiry, and call only when the sound is played locally.
@@ -133,32 +120,6 @@ export function getVoiceNativeShareAudioState(sender: string): Promise<{ muted: 
 
 export function setVoiceNativeShareAudioVolume(sender: string, volume: number): Promise<boolean> {
   return tauriInvoke<boolean>("voice_native_set_screenshare_audio_volume", { sender, volume });
-}
-
-/** Toggle native local screen sharing. withAudio=false publishes video only. */
-export interface NativeScreenShareResult { audioPublished: boolean }
-export function setVoiceNativeScreensharing(
-  enabled: boolean,
-  options: {
-    sourceId?: number;
-    withAudio?: boolean;
-    resolution?: "720p" | "1080p" | "1440p";
-    framerate?: 5 | 15 | 30 | 60;
-    /**
-     * Published-track codec. Resolve auto before calling through peer negotiation.
-     * AV1/H264 request available hardware backends; VP9/VP8 use software.
-     */
-    videoCodec?: "av1" | "vp9" | "h264" | "vp8";
-  } = {},
-): Promise<NativeScreenShareResult> {
-  return tauriInvoke<NativeScreenShareResult>("voice_native_set_screensharing", {
-    enabled,
-    sourceId: options.sourceId ?? null,
-    withAudio: options.withAudio ?? true,
-    resolution: options.resolution ?? "1080p",
-    framerate: options.framerate ?? 15,
-    videoCodec: options.videoCodec ?? "h264",
-  });
 }
 
 async function tauriInvoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
@@ -294,22 +255,6 @@ export function setVoiceNativeDeafened(deafened: boolean): Promise<VoiceNativeSt
   return tauriInvoke<VoiceNativeStatus>("voice_native_set_deafened", { deafened });
 }
 
-/**
- * Import a base64-encoded raw MatrixRTC key of 16 or 32 bytes.
- * See Rust validate_e2ee_key.
- */
-export function setVoiceNativeE2EEKey(
-  identity: string,
-  keyIndex: number,
-  keyB64: string,
-): Promise<boolean> {
-  return tauriInvoke<boolean>("voice_native_set_e2ee_key", {
-    identity,
-    keyIndex,
-    keyB64,
-  });
-}
-
 export async function onVoiceNativeStatus(
   cb: (status: VoiceNativeStatus) => void,
 ): Promise<() => void> {
@@ -369,16 +314,7 @@ export async function onVoiceNativeData(
   );
 }
 
-export async function onVoiceNativeLocalShareFailed(
-  cb: (ev: VoiceNativeLocalShareFailed) => void,
-): Promise<() => void> {
-  const { listen } = await import("@tauri-apps/api/event");
-  return listen<VoiceNativeLocalShareFailed>(VOICE_NATIVE_LOCAL_SHARE_FAILED_EVENT, (e) =>
-    cb(e.payload),
-  );
-}
-
-/** `{ sender }` — fin de partage (unsubscribe, leave, fin de piste). */
+/** `{ sender }`: end of a share (unsubscribe, leave, end of the track). */
 export const VOICE_NATIVE_FRAME_STOPPED_EVENT = "voice-native-frame-stopped";
 
 /** Share mute/volume changed in the engine; synchronize the main view and native PIP. */
@@ -400,39 +336,6 @@ export async function onVoiceNativeShareAudio(
 }
 
 /** Native PIP state follows self-closing controls such as Home, right-click or Escape. */
-export const VOICE_NATIVE_PIP_EVENT = "voice-native-pip";
-
-export interface VoiceNativePipState {
-  open: boolean;
-  /** Displayed stream identity: screen-share sender or camera:... key. */
-  sender?: string | null;
-  sources?: string[];
-}
-
-export interface NativePipStream { sender: string; name: string }
-
-export async function pipNativeOpenStreams(streams: NativePipStream[], focus: string | null): Promise<boolean> {
-  try {
-    await tauriInvoke("pip_native_open_streams", { streams: streams.map((s) => ({ ...s, name: [...s.name].slice(0, 256).join("") })), focus });
-    return true;
-  } catch (error) {
-    console.warn("[Sion][PIP] diffusion indisponible", error);
-    return false;
-  }
-}
-
-export async function pipNativeSources(): Promise<string[]> {
-  try { return await tauriInvoke<string[]>("pip_native_sources"); }
-  catch { return []; }
-}
-
-export async function onVoiceNativePip(
-  cb: (ev: VoiceNativePipState) => void,
-): Promise<() => void> {
-  const { listen } = await import("@tauri-apps/api/event");
-  return listen<VoiceNativePipState>(VOICE_NATIVE_PIP_EVENT, (e) => cb(e.payload));
-}
-
 export interface VoiceNativeFrameStopped {
   sender: string;
 }
@@ -443,484 +346,6 @@ export interface VoiceNativeBinaryFrame {
   height: number;
   jpeg: Uint8Array;
   receivedAt: number;
-}
-
-export interface VoiceNativeFrameSize {
-  sender: string;
-  width: number;
-  height: number;
-}
-
-interface NativeVideoSurfaceRegistration {
-  id: string;
-  sender: string;
-  element: HTMLCanvasElement;
-}
-
-interface NativeVideoSurfaceRect {
-  id: string;
-  sender: string;
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-  /** Zones que la page recouvre : Rust y perce la surface. */
-  holes: ZonePage[];
-}
-
-const nativeSurfaceRegistrations = new Map<string, NativeVideoSurfaceRegistration>();
-const nativeSurfaceSizes = new Map<string, { width: number; height: number }>();
-let nativeSurfaceSequence = 0;
-let nativeSurfaceTimer: number | null = null;
-let nativeSurfaceResizeObserver: ResizeObserver | null = null;
-let nativeSurfaceWindowObserversActive = false;
-let nativeSurfaceLastPayload = "";
-let nativeSurfaceAvailablePromise: Promise<boolean> | null = null;
-let nativeSurfaceSizeListenerPromise: Promise<void> | null = null;
-
-/**
- * The embedded renderer is available only after Rust installs its GtkOverlay.
- * Availability stays stable for the page lifetime.
- */
-export function isNativeVideoSurfaceAvailable(): Promise<boolean> {
-  if (!nativeSurfaceAvailablePromise) {
-    nativeSurfaceAvailablePromise = tauriInvoke<boolean>("native_video_surface_available")
-      .catch(() => false);
-  }
-  return nativeSurfaceAvailablePromise;
-}
-
-function applyNativeFrameSize(sender: string, width: number, height: number) {
-  // WebRTC may briefly emit an 8x8 sentinel frame during republishing.
-  // Render it without changing DOM aspect ratio or making grid tiles jump to square.
-  if (width < 64 || height < 64) return;
-  nativeSurfaceSizes.set(sender, { width, height });
-  for (const registration of nativeSurfaceRegistrations.values()) {
-    if (registration.sender !== sender) continue;
-    // Native surfaces own pixels. Keep the canvas backing store at 1x1 to avoid
-    // WebKit compositing video-sized buffers; preserve source dimensions as metadata.
-    registration.element.dataset.nativeVideoWidth = String(width);
-    registration.element.dataset.nativeVideoHeight = String(height);
-    // Grid tiles already have layout aspect ratios. Only an unconstrained single view
-    // uses source dimensions; mark it so later source-size changes can update its ratio.
-    if (!registration.element.style.aspectRatio || registration.element.dataset.nativeAspectManaged === "true") {
-      registration.element.style.aspectRatio = `${width} / ${height}`;
-      registration.element.dataset.nativeAspectManaged = "true";
-      // Keep the element box equal to the visible image. max-height alone can leave
-      // side bands outside the video and produce invalid pointer coordinates.
-      // Also cap width by maximum height times aspect ratio.
-      registration.element.style.maxWidth =
-        `min(100%, calc(var(--sion-share-max-height, 100vh) * ${width / height}))`;
-    }
-    registration.element.width = 1;
-    registration.element.height = 1;
-  }
-}
-
-function ensureNativeSurfaceSizeListener(): Promise<void> {
-  if (!nativeSurfaceSizeListenerPromise) {
-    nativeSurfaceSizeListenerPromise = import("@tauri-apps/api/event")
-      .then(async ({ listen }) => {
-        await listen<VoiceNativeFrameSize>("voice-native-frame-size", (event) => {
-          const frame = event.payload;
-          applyNativeFrameSize(frame.sender, frame.width, frame.height);
-        });
-      })
-      .catch((error) => {
-        nativeSurfaceSizeListenerPromise = null;
-        throw error;
-      });
-  }
-  return nativeSurfaceSizeListenerPromise;
-}
-
-/** Mouse gesture received by the native Windows video window. */
-interface GesteSurface {
-  genre: "down" | "dblclick" | "move" | "up" | "annule";
-  x: number;
-  y: number;
-}
-
-let rejeuSourisPromise: Promise<void> | null = null;
-
-/**
- * Whether this event was replayed from the Windows surface. Rust already
- * publishes cursor positions and clicks there; frontend publishers must skip it
- * to avoid duplicate click ripples.
- */
-export function estRejoue(e: Event): boolean {
-  return (e as Event & { sionRejoue?: boolean }).sionRejoue === true;
-}
-
-/**
- * Replay mouse gestures captured by the Windows video surface into the page.
- * WebView2 lives in another process, so HTTRANSPARENT cannot pass them through.
- * Replay mousedown, mouseup, click on the common ancestor, and dblclick
- * on the second click. Linux's surface already passes mouse input through.
- */
-function ensureRejeuSouris(): Promise<void> {
-  if (!rejeuSourisPromise) {
-    let enfonce: Element | null = null;
-    let double = false;
-    const envoyer = (type: string, x: number, y: number, cible: EventTarget) => {
-      const boutons = type === "mousedown" || type === "mousemove" ? 1 : 0;
-      const evenement = new MouseEvent(type, {
-        bubbles: true,
-        cancelable: true,
-        composed: true,
-        clientX: x,
-        clientY: y,
-        button: 0,
-        buttons: boutons,
-        detail: type === "dblclick" || double ? 2 : 1,
-        view: window,
-      });
-      Object.defineProperty(evenement, "sionRejoue", { value: true });
-      cible.dispatchEvent(evenement);
-    };
-    const ancetreCommun = (a: Element, b: Element): Element => {
-      for (let e: Element | null = a; e; e = e.parentElement) {
-        if (e.contains(b)) return e;
-      }
-      return document.documentElement;
-    };
-    rejeuSourisPromise = import("@tauri-apps/api/event")
-      .then(async ({ listen }) => {
-        await listen<GesteSurface>("surface-native-souris", ({ payload: { genre, x, y } }) => {
-          const sous = document.elementFromPoint(x, y);
-          switch (genre) {
-            case "down":
-            case "dblclick":
-              if (!sous) return;
-              enfonce = sous;
-              double = genre === "dblclick";
-              envoyer("mousedown", x, y, sous);
-              break;
-            case "move":
-              envoyer("mousemove", x, y, sous ?? document);
-              break;
-            // When capture is lost during a press, release to end dragging but emit no click.
-            case "annule":
-              envoyer("mouseup", x, y, sous ?? document);
-              enfonce = null;
-              double = false;
-              break;
-            case "up": {
-              envoyer("mouseup", x, y, sous ?? document);
-              if (enfonce && sous) {
-                const cible = ancetreCommun(enfonce, sous);
-                envoyer("click", x, y, cible);
-                if (double) envoyer("dblclick", x, y, cible);
-              }
-              enfonce = null;
-              double = false;
-              break;
-            }
-          }
-        });
-      })
-      .catch((error) => {
-        rejeuSourisPromise = null;
-        throw error;
-      });
-  }
-  return rejeuSourisPromise;
-}
-
-/**
- * Compute the visible element rectangle by intersecting clipping ancestors.
- * getBoundingClientRect ignores clipping, and native surfaces would otherwise
- * paint over sidebars, rounded cards or hidden panels.
- */
-function rectVisible(element: Element): DOMRect {
-  let visible = element.getBoundingClientRect();
-  // Stop ancestor clipping at the fullscreen element. It leaves normal composition
-  // even though DOM parents remain; clipping against the message list would shrink fullscreen video.
-  const plein = document.fullscreenElement;
-  const sousPlein = plein?.contains(element) ?? false;
-  // Clip only ancestors that contain the box in CSS. Fixed elements escape
-  // ordinary ancestors; absolute elements escape ancestors that are not positioned.
-  let position = getComputedStyle(element).position;
-  for (let ancestor = element.parentElement; ancestor; ancestor = ancestor.parentElement) {
-    if (sousPlein && (ancestor === plein || !plein!.contains(ancestor))) break;
-    const ancestorStyle = getComputedStyle(ancestor);
-    const contient = position === "fixed"
-      ? contientLesFixes(ancestorStyle)
-      : position === "absolute"
-        ? ancestorStyle.position !== "static" || contientLesFixes(ancestorStyle)
-        : true;
-    if (!contient) continue;
-    position = ancestorStyle.position;
-    const clipsX = ancestorStyle.overflowX !== "visible";
-    const clipsY = ancestorStyle.overflowY !== "visible";
-    if (!clipsX && !clipsY) continue;
-    const clip = ancestor.getBoundingClientRect();
-    if (clipsX) {
-      visible = new DOMRect(
-        Math.max(visible.left, clip.left),
-        visible.top,
-        Math.min(visible.right, clip.right) - Math.max(visible.left, clip.left),
-        visible.height,
-      );
-    }
-    if (clipsY) {
-      visible = new DOMRect(
-        visible.left,
-        Math.max(visible.top, clip.top),
-        visible.width,
-        Math.min(visible.bottom, clip.bottom) - Math.max(visible.top, clip.top),
-      );
-    }
-    if (visible.width <= 0 || visible.height <= 0) break;
-  }
-  return visible;
-}
-
-/**
- * Whether this ancestor establishes a fixed-position containing block
- * through transforms, filters or containment.
- */
-function contientLesFixes(style: CSSStyleDeclaration): boolean {
-  return style.transform !== "none"
-    || style.filter !== "none"
-    || /paint|layout|strict|content/.test(style.contain)
-    || /transform|filter/.test(style.willChange);
-}
-
-/** Zone de la page, en pixels CSS de la vue. */
-interface ZonePage {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
-
-/** Layers that may cover video, including CSS-positioned panels in narrow windows. */
-const SELECTEUR_CALQUES =
-  '.sion-panneau, [class*="fixed"], [class*="absolute"], [style*="position: fixed"], [style*="position: absolute"]';
-
-/** Match the Rust hole limit; beyond it, use one bounding rectangle. */
-const TROUS_MAX = 16;
-
-/** Sample the center and four interior points, avoiding rounded-border corners. */
-function echantillons(left: number, top: number, width: number, height: number): Array<[number, number]> {
-  return [
-    [left + width / 2, top + height / 2],
-    [left + width * 0.25, top + height * 0.25],
-    [left + width * 0.75, top + height * 0.25],
-    [left + width * 0.25, top + height * 0.75],
-    [left + width * 0.75, top + height * 0.75],
-  ];
-}
-
-/** An element's layer is its nearest out-of-flow ancestor, or itself. */
-function calqueDe(element: Element, video: Element): Element {
-  for (let e: Element | null = element; e && !e.contains(video); e = e.parentElement) {
-    const position = getComputedStyle(e).position;
-    if (position === "fixed" || position === "absolute") return e;
-  }
-  return element;
-}
-
-/**
- * Find page regions covering video, or return null for full occlusion.
- * Native painting sits above the webview, so Rust cuts holes for menus and dialogs.
- * Allow video-container controls. elementFromPoint honors pointer-events:none
- * so decorative layers do not cut holes.
- */
-function trousSur(element: HTMLCanvasElement, left: number, top: number, width: number, height: number): ZonePage[] | null {
-  const right = left + width;
-  const bottom = top + height;
-  const conteneur = element.parentElement;
-  const plein = document.fullscreenElement;
-  const retenus: Element[] = [];
-  const trous: ZonePage[] = [];
-  const retenir = (calque: Element) => {
-    if (retenus.some((r) => r.contains(calque))) return;
-    const r = rectVisible(calque);
-    const gauche = Math.floor(Math.max(left, r.left));
-    const haut = Math.floor(Math.max(top, r.top));
-    const droite = Math.ceil(Math.min(right, r.right));
-    const bas = Math.ceil(Math.min(bottom, r.bottom));
-    if (droite <= gauche || bas <= haut) return;
-    for (let i = retenus.length - 1; i >= 0; i--) {
-      if (calque.contains(retenus[i])) {
-        retenus.splice(i, 1);
-        trous.splice(i, 1);
-      }
-    }
-    retenus.push(calque);
-    trous.push({ x: gauche, y: haut, width: droite - gauche, height: bas - haut });
-  };
-  const etranger = (e: Element) => e !== element && !(conteneur?.contains(e) ?? false);
-
-  for (const calque of document.querySelectorAll(SELECTEUR_CALQUES)) {
-    if (!etranger(calque) || calque.contains(element)) continue;
-    // Elements outside fullscreen are hidden beneath its top layer.
-    if (plein && !plein.contains(calque)) continue;
-    const r = calque.getBoundingClientRect();
-    const gauche = Math.max(left, r.left);
-    const haut = Math.max(top, r.top);
-    const droite = Math.min(right, r.right);
-    const bas = Math.min(bottom, r.bottom);
-    if (droite <= gauche || bas <= haut) continue;
-    // Only layers in front of video should create holes; a layer beneath it
-    // would reveal the canvas's black background instead of the image.
-    const devant = echantillons(gauche, haut, droite - gauche, bas - haut).some(([x, y]) => {
-      const hit = document.elementFromPoint(x, y);
-      return hit !== null && calque.contains(hit);
-    });
-    if (devant) retenir(calque);
-  }
-  // Catch foreground elements missed by the layer selector.
-  for (const [x, y] of echantillons(left, top, width, height)) {
-    const hit = document.elementFromPoint(x, y);
-    // A point outside the viewport has no element and does not imply occlusion.
-    if (!hit || !etranger(hit) || hit.contains(element)) continue;
-    retenir(calqueDe(hit, element));
-  }
-
-  if (trous.some((t) => t.x <= left && t.y <= top && t.x + t.width >= right && t.y + t.height >= bottom)) {
-    return null;
-  }
-  if (trous.length > TROUS_MAX) {
-    const x = Math.min(...trous.map((t) => t.x));
-    const y = Math.min(...trous.map((t) => t.y));
-    const width = Math.max(...trous.map((t) => t.x + t.width)) - x;
-    const height = Math.max(...trous.map((t) => t.y + t.height)) - y;
-    return [{ x, y, width, height }];
-  }
-  return trous;
-}
-
-function nativeSurfaceLoop() {
-  nativeSurfaceTimer = null;
-  const surfaces: NativeVideoSurfaceRect[] = [];
-  for (const registration of nativeSurfaceRegistrations.values()) {
-    const element = registration.element;
-    const style = getComputedStyle(element);
-    if (!element.isConnected || style.display === "none" || style.visibility === "hidden") continue;
-    const visible = rectVisible(element);
-    const left = Math.max(0, visible.left);
-    const top = Math.max(0, visible.top);
-    const right = Math.min(window.innerWidth, visible.right);
-    const bottom = Math.min(window.innerHeight, visible.bottom);
-    const width = Math.round(right - left);
-    const height = Math.round(bottom - top);
-    if (width < 1 || height < 1) continue;
-    let holes: ZonePage[] | null;
-    try {
-      holes = trousSur(element, left, top, width, height);
-    } catch (error) {
-      // Catch errors so geometry updates continue; otherwise video stays
-      // at its last rectangle over subsequently opened UI.
-      console.warn("[Sion][partage-natif] calcul des trous impossible", error);
-      holes = [];
-    }
-    if (!holes) continue;
-    surfaces.push({
-      id: registration.id,
-      sender: registration.sender,
-      x: Math.round(left),
-      y: Math.round(top),
-      width,
-      height,
-      holes,
-    });
-  }
-  const payload = JSON.stringify(surfaces);
-  if (payload !== nativeSurfaceLastPayload) {
-    nativeSurfaceLastPayload = payload;
-    void tauriInvoke<boolean>("native_video_surfaces_set", { surfaces }).catch(() => false);
-  }
-  if (nativeSurfaceRegistrations.size > 0) {
-    // Check geometry four times per second instead of running a permanent rAF.
-    // This follows resize/scroll/transitions without continuous WebKit/GTK composition.
-    nativeSurfaceTimer = window.setTimeout(nativeSurfaceLoop, 250);
-  }
-}
-
-function startNativeSurfaceLoop() {
-  if (nativeSurfaceRegistrations.size === 0) return;
-  if (nativeSurfaceTimer !== null) window.clearTimeout(nativeSurfaceTimer);
-  nativeSurfaceTimer = window.setTimeout(nativeSurfaceLoop, 0);
-}
-
-/**
- * After clicks or keys, update geometry on the next frame once React mounts
- * the menu; do not wait a quarter-second with native video covering it.
- */
-function apresInteraction(event: Event) {
-  // Typing in an input does not open menus; avoid rescanning the page for every character.
-  if (event.type === "keydown") {
-    const cible = event.target;
-    if (cible instanceof HTMLElement
-      && (cible.isContentEditable || cible.tagName === "INPUT" || cible.tagName === "TEXTAREA")) {
-      return;
-    }
-  }
-  requestAnimationFrame(startNativeSurfaceLoop);
-}
-
-const INTERACTIONS = ["pointerdown", "click", "contextmenu", "keydown"] as const;
-
-function ensureNativeSurfaceGeometryObservers() {
-  if (!nativeSurfaceResizeObserver) {
-    nativeSurfaceResizeObserver = new ResizeObserver(startNativeSurfaceLoop);
-  }
-  if (!nativeSurfaceWindowObserversActive) {
-    window.addEventListener("resize", startNativeSurfaceLoop, { passive: true });
-    window.addEventListener("scroll", startNativeSurfaceLoop, { passive: true, capture: true });
-    for (const type of INTERACTIONS) {
-      window.addEventListener(type, apresInteraction, { passive: true, capture: true });
-    }
-    nativeSurfaceWindowObserversActive = true;
-  }
-}
-
-/**
- * Register the DOM rectangle receiving native pixels. Send geometry only
- * when changed; no pixel data crosses IPC.
- */
-export async function registerNativeVideoSurface(
-  element: HTMLCanvasElement,
-  sender: string,
-): Promise<() => void> {
-  if (!sender || !(await isNativeVideoSurfaceAvailable())) return () => {};
-  // Install the listener before publishing the surface so the initial
-  // and potentially only size event cannot be missed.
-  await ensureNativeSurfaceSizeListener();
-  void ensureRejeuSouris().catch(() => { /* hors Tauri */ });
-  const id = `native-video-${++nativeSurfaceSequence}`;
-  // Mark the native placeholder; letterbox calculations must not use its tiny backing store.
-  element.dataset.nativeSurface = "true";
-  nativeSurfaceRegistrations.set(id, { id, sender, element });
-  ensureNativeSurfaceGeometryObservers();
-  nativeSurfaceResizeObserver?.observe(element);
-  console.info(`[Sion][partage-natif] surface DOM enregistrée ${id} pour ${sender}`);
-  const knownSize = nativeSurfaceSizes.get(sender);
-  if (knownSize) applyNativeFrameSize(sender, knownSize.width, knownSize.height);
-  startNativeSurfaceLoop();
-  return () => {
-    nativeSurfaceResizeObserver?.unobserve(element);
-    delete element.dataset.nativeSurface;
-    nativeSurfaceRegistrations.delete(id);
-    console.info(`[Sion][partage-natif] surface DOM retirée ${id} pour ${sender}`);
-    if (nativeSurfaceRegistrations.size === 0) {
-      if (nativeSurfaceTimer !== null) window.clearTimeout(nativeSurfaceTimer);
-      nativeSurfaceTimer = null;
-      nativeSurfaceResizeObserver?.disconnect();
-      nativeSurfaceResizeObserver = null;
-      if (nativeSurfaceWindowObserversActive) {
-        window.removeEventListener("resize", startNativeSurfaceLoop);
-        window.removeEventListener("scroll", startNativeSurfaceLoop, true);
-        for (const type of INTERACTIONS) window.removeEventListener(type, apresInteraction, true);
-        nativeSurfaceWindowObserversActive = false;
-      }
-      nativeSurfaceLastPayload = "[]";
-      void tauriInvoke<boolean>("native_video_surfaces_set", { surfaces: [] }).catch(() => false);
-    }
-  };
 }
 
 export function parseVoiceNativeVideoPacket(data: ArrayBuffer): VoiceNativeBinaryFrame | null {
@@ -951,15 +376,11 @@ export function parseVoiceNativeVideoPacket(data: ArrayBuffer): VoiceNativeBinar
 }
 
 /**
- * Open binary local JPEG transport without JSON/base64.
- * Reserve Tauri IPC for small control events.
+ * Polls the internal sion-video scheme: Chromium blocks local sockets on
+ * Android. Each response carries the latest sequence number and the frames
+ * received since the previous request, one per sender at most.
  */
-/**
- * On Android, use internal sion-video requests when Chromium blocks
- * the local WebSocket. Each response carries the latest sequence and
- * new frames since the previous request, keeping the latest per sender.
- */
-function lireImagesParRequetes(onFrame: (frame: VoiceNativeBinaryFrame) => void): () => void {
+export function connectVoiceNativeVideoStream(onFrame: (frame: VoiceNativeBinaryFrame) => void): () => void {
   let actif = true;
   let vu = 0;
   let premiere = true;
@@ -983,7 +404,7 @@ function lireImagesParRequetes(onFrame: (frame: VoiceNativeBinaryFrame) => void)
           recues++;
           if (premiere) {
             premiere = false;
-            console.info(`[Sion][partage-natif] première frame reçue (requêtes) ${frame.sender} ${frame.width}x${frame.height}`);
+            console.info(`[Sion][partage-natif] première frame reçue ${frame.sender} ${frame.width}x${frame.height}`);
           }
           onFrame(frame);
         }
@@ -997,51 +418,6 @@ function lireImagesParRequetes(onFrame: (frame: VoiceNativeBinaryFrame) => void)
   return () => { actif = false; };
 }
 
-export async function connectVoiceNativeVideoStream(
-  onFrame: (frame: VoiceNativeBinaryFrame) => void,
-): Promise<() => void> {
-  if (/Android/i.test(navigator.userAgent)) return lireImagesParRequetes(onFrame);
-  const port = await tauriInvoke<number>("voice_native_video_port");
-  if (!port) throw new Error("transport vidéo natif indisponible");
-  const socket = new WebSocket(`ws://127.0.0.1:${port}`);
-  socket.binaryType = "arraybuffer";
-  let loggedFrame = false;
-  let invalidPackets = 0;
-  socket.onmessage = (event) => {
-    // WebKitGTK has shipped versions that return Blob here even after
-    // binaryType="arraybuffer". Accept both forms; otherwise Rust sends valid
-    // frames but the canvas stays black with no visible error.
-    const data = event.data;
-    const consume = (bytes: ArrayBuffer) => {
-      const frame = parseVoiceNativeVideoPacket(bytes);
-      if (frame) {
-        if (!loggedFrame) {
-          loggedFrame = true;
-          console.info(`[Sion][partage-natif] première frame reçue ${frame.sender} ${frame.width}x${frame.height} ${frame.jpeg.byteLength} o`);
-        }
-        onFrame(frame);
-      } else if (invalidPackets++ < 3) {
-        console.warn("[Sion][partage-natif] paquet vidéo invalide", bytes.byteLength);
-      }
-    };
-    if (data instanceof ArrayBuffer) {
-      consume(data);
-    } else if (data && typeof (data as { arrayBuffer?: unknown }).arrayBuffer === "function") {
-      // Cross-realm WebKit objects can fail `instanceof Blob`; feature-test
-      // arrayBuffer instead so the binary payload is still consumed.
-      void (data as Blob).arrayBuffer().then(consume).catch(() => {
-        if (invalidPackets++ < 3) console.warn("[Sion][partage-natif] lecture Blob vidéo impossible");
-      });
-    } else if (invalidPackets++ < 3) {
-      console.warn("[Sion][partage-natif] paquet vidéo non-binaire", typeof data);
-    }
-  };
-  return () => {
-    socket.onmessage = null;
-    socket.close();
-  };
-}
-
 export async function onVoiceNativeFrameStopped(
   cb: (ev: VoiceNativeFrameStopped) => void,
 ): Promise<() => void> {
@@ -1051,41 +427,21 @@ export async function onVoiceNativeFrameStopped(
   );
 }
 
-/** Map native quality strings to the frontend's LiveKit-compatible type. */
-export function toConnectionQuality(q: string): ConnectionQuality {
-  switch (q) {
-    case "excellent":
-    case "good":
-    case "poor":
-    case "lost":
-      return q;
-    default:
-      return "unknown";
-  }
-}
-
 /** Extract a Matrix user ID from @user:server[:device], matching ChannelItem's filter. */
 export function matrixUserIdOf(identity: string): string {
   return identity.match(/^(@[^:]+:[^:]+)/)?.[1] ?? identity;
 }
 
 /**
- * Resolve the participant's room display name, then global name, then localpart.
+ * Resolve the participant's room display name, then localpart.
  * Use map reads so every cursor packet can obtain a short name cheaply.
  */
 export function resolveNativeDisplayName(identity: string, roomId: string | null): string {
   const userId = matrixUserIdOf(identity);
   try {
-    const client = getMatrixClient();
     if (roomId) {
-      const memberName = (client
-        ? client.getRoom(roomId)?.getMember?.(userId)?.name
-        : getRoomMemberInfo(roomId, userId).displayName)?.trim();
+      const memberName = getRoomMemberInfo(roomId, userId).displayName?.trim();
       if (memberName && !/^@[^:]+:[^:]+(?::.+)?$/.test(memberName)) return memberName;
-    }
-    if (client) {
-      const globalName = client.getUser(userId)?.displayName;
-      if (globalName && !/^@[^:]+:[^:]+(?::.+)?$/.test(globalName)) return globalName;
     }
   } catch { /* ignore — repli localpart ci-dessous */ }
   return userId.replace("@", "").split(":")[0] || identity;
@@ -1127,188 +483,4 @@ export function overlayMatrixVoiceState(
     return { ...p, isMuted, isDeafened };
   });
   return touched ? out : participants;
-}
-
-// Native always-on-top PIP, painted from Rust-side BGRA frames without webview transfers.
-
-export async function pipNativeClose(): Promise<void> {
-  try {
-    await tauriInvoke<null>("pip_native_close");
-  } catch {
-    /* Nothing to close outside Tauri. */
-  }
-}
-
-/** Native video-player state reported by Rust. */
-export interface EtatLecteurVideo {
-  actif: boolean;
-  largeur: number;
-  hauteur: number;
-  duree_ms: number;
-  position_ms: number;
-  en_pause: boolean;
-  /** False for silent media or when no usable output device exists. */
-  a_du_son: boolean;
-}
-
-/** Player stream ID; keep identical to Rust SENDER_LECTEUR. */
-export const SENDER_LECTEUR = "sion:lecteur";
-
-/** Player download progress; total is zero when the server omits content length. */
-export interface ProgresVideo {
-  source: string;
-  recus: number;
-  total: number;
-}
-
-/**
- * Download video to disk with progress and caching before playback.
- * The bundled statically linked ffmpeg has unreliable DNS resolution, so Rust
- * fetches URLs asynchronously to keep the UI responsive and avoid repeat downloads.
- */
-export async function precharcherVideo(
-  source: string,
-  onProgres?: (p: ProgresVideo) => void,
-): Promise<string> {
-  if (!onProgres) return tauriInvoke<string>("lecteur_video_precharger", { chemin: source });
-  const { listen } = await import("@tauri-apps/api/event");
-  const stop = await listen<ProgresVideo>("lecteur-video-progres", (e) => {
-    if (e.payload.source === source) onProgres(e.payload);
-  });
-  try {
-    return await tauriInvoke<string>("lecteur_video_precharger", { chemin: source });
-  } finally {
-    stop();
-  }
-}
-
-/**
- * Open local or remote video in the native player. Remote sources are downloaded
- * first; precharcherVideo can warm the cache. Decode outside the webview and paint
- * native surfaces; see docs/lecteur-video-natif.md.
- */
-export async function ouvrirLecteurVideo(source: string): Promise<EtatLecteurVideo> {
-  const { useSettingsStore } = await import("../stores/useSettingsStore");
-  return tauriInvoke<EtatLecteurVideo>("lecteur_video_ouvrir", {
-    chemin: source,
-    ffmpegPath: useSettingsStore.getState().ffmpegPath || undefined,
-  });
-}
-
-/** Stop playback and release the surface; safe to call when already stopped. */
-export function fermerLecteurVideo(): Promise<void> {
-  return tauriInvoke<void>("lecteur_video_fermer");
-}
-
-/** Current position and duration for the progress bar. */
-export function etatLecteurVideo(): Promise<EtatLecteurVideo> {
-  return tauriInvoke<EtatLecteurVideo>("lecteur_video_etat");
-}
-
-/**
- * Pause or resume playback. Resume restarts ffmpeg at the saved position
- * so its -re clock does not catch up the paused interval at full speed
- * and desynchronize video/audio. Restart may take a few tenths of a second.
- */
-export function pauseLecteurVideo(enPause: boolean): Promise<EtatLecteurVideo> {
-  return tauriInvoke<EtatLecteurVideo>("lecteur_video_pause", { enPause });
-}
-
-/**
- * Physical display size. When fullscreen exceeds source resolution, Rust
- * restarts at the current position with a larger canvas to keep video controls sharp.
- * No-op for unchanged size; returns state including the new canvas dimensions.
- */
-export function resolutionLecteurVideo(largeur: number, hauteur: number): Promise<EtatLecteurVideo> {
-  return tauriInvoke<EtatLecteurVideo>("lecteur_video_resolution", {
-    largeur: Math.max(1, Math.round(largeur)),
-    hauteur: Math.max(1, Math.round(hauteur)),
-  });
-}
-
-/** Volume from 0 to 1.5; values above one amplify audio. */
-export function volumeLecteurVideo(valeur: number): Promise<void> {
-  return tauriInvoke<void>("lecteur_video_volume", { valeur });
-}
-
-/** Seek by restarting ffmpeg at the requested position; expect a short startup delay. */
-export function seekLecteurVideo(positionMs: number): Promise<EtatLecteurVideo> {
-  return tauriInvoke<EtatLecteurVideo>("lecteur_video_seek", { positionMs: Math.max(0, Math.round(positionMs)) });
-}
-
-/** Embedded control layout in media pixels; Rust drawing and page hit areas must agree. */
-export interface ZonesLecteur {
-  bandeau_y: number;
-  bandeau_h: number;
-  barre_h: number;
-  /** Track center measured from the control strip's top edge. */
-  barre_y: number;
-  bouton_x: number;
-  bouton_l: number;
-  /** Inset track geometry matching the rest of the row. */
-  barre_x: number;
-  barre_l: number;
-  /** Speaker icon followed by the optional volume gauge. */
-  volume_x: number;
-  volume_l: number;
-  /** Gauge track used to read the volume level. */
-  jauge_x: number;
-  jauge_l: number;
-  compteur_x: number;
-  compteur_l: number;
-  /** "complet" | "court" | "aucun" */
-  compteur: string;
-  /** Square close button in the image's top-right corner. */
-  fermer_x: number;
-  fermer_y: number;
-  fermer_l: number;
-  plein_x: number;
-  plein_l: number;
-  rangee_y: number;
-  taille: number;
-  avec_jauge: boolean;
-}
-
-/**
- * Declare display size and control layout. echelle is screen pixels per media
- * pixel, keeping controls readable after scaling. densite is devicePixelRatio
- * for physical-resolution drawing; pleinEcran selects the fullscreen button icon.
- */
-export function zonesLecteurVideo(
-  largeur: number,
-  hauteur: number,
-  echelle: number,
-  densite: number,
-  pleinEcran: boolean,
-): Promise<ZonesLecteur> {
-  return tauriInvoke<ZonesLecteur>("lecteur_video_zones", {
-    largeur,
-    hauteur,
-    echelle,
-    densite,
-    pleinEcran,
-  });
-}
-
-/**
- * Cached JPEG/base64 video poster extracted by ffmpeg because the server's
- * thumbnail route returns the whole video. Request only for visible cards.
- */
-export async function afficheLecteurVideo(source: string): Promise<string> {
-  const { useSettingsStore } = await import("../stores/useSettingsStore");
-  const b64 = await tauriInvoke<string>("lecteur_video_affiche", {
-    chemin: source,
-    ffmpegPath: useSettingsStore.getState().ffmpegPath || undefined,
-  });
-  return `data:image/jpeg;base64,${b64}`;
-}
-
-/**
- * Seek preview position during dragging, or null when finished.
- * Only move the indicator; actual seeking waits for release.
- */
-export function apercuLecteurVideo(positionMs: number | null): Promise<void> {
-  return tauriInvoke<void>("lecteur_video_apercu", {
-    positionMs: positionMs === null ? null : Math.max(0, Math.round(positionMs)),
-  });
 }

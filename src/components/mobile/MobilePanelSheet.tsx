@@ -7,8 +7,8 @@ import { ContexteBoard } from "../chat/ContexteBoard";
 import { usePanneauxVisibles } from "../../hooks/usePanneauxVisibles";
 
 /**
- * Téléphone : le panneau courant s'ouvre en feuille qui monte du bas.
- * Fermer la feuille ferme le panneau (croix, fond, retour d'Android).
+ * Phone: the current panel opens as a sheet that comes up from the bottom.
+ * Closing the sheet closes the panel (close button, background, Android back).
  */
 export function MobilePanelSheet() {
   const { t } = useTranslation();
@@ -51,7 +51,7 @@ export function MobilePanelSheet() {
             type="button"
             data-fermer-panneau
             onClick={fermer}
-            aria-label={t("chat.close", { defaultValue: "Fermer" })}
+            aria-label={t("common.close")}
             style={{
               width: 44, height: 44, borderRadius: 22, border: "none",
               display: "flex", alignItems: "center", justifyContent: "center",
@@ -61,7 +61,8 @@ export function MobilePanelSheet() {
           </button>
         </div>
         {(courant === "soundboard" || courant === "memeboard") && <ContexteBoard />}
-        <div style={{ flex: 1, minHeight: 0, overflow: "auto" }}>
+        {/* As a column: a module that scrolls by itself takes the whole height. */}
+        <div style={{ flex: 1, minHeight: 0, overflow: "auto", display: "flex", flexDirection: "column" }}>
           <Suspense fallback={null}>
             <Corps />
           </Suspense>

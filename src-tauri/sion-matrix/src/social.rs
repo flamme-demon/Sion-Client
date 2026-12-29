@@ -1,11 +1,12 @@
-//! Entre membres : « en train d'écrire », « vu par », signalement, utilisateurs
-//! ignorés et bannière de profil (MSC4427).
+//! Between members: typing notices, "seen by", reports, ignored accounts and
+//! profile banner (MSC4427).
 use std::future::IntoFuture;
 
 use matrix_sdk::ruma::events::ignored_user_list::IgnoredUserListEventContent;
 use matrix_sdk::ruma::events::room::member::MembershipState;
 use matrix_sdk::ruma::profile::{ProfileFieldName, ProfileFieldValue};
-use matrix_sdk::ruma::{EventId, UserId};
+use matrix_sdk::ruma::{EventId, OwnedUserId, UserId};
+use matrix_sdk::Client;
 use tokio::sync::broadcast;
 
 use crate::coeur::CoeurMatrix;
@@ -13,16 +14,42 @@ use crate::fil::{Frappe, LecturesSalon};
 use crate::messages::SourceMedia;
 use crate::{Erreur, Resultat};
 
-/// Champ de profil de la bannière : préfixe instable de MSC4427, lu aussi
-/// sous son nom stable.
+/// Profile field of the banner: unstable prefix of MSC4427, also read under its
+/// stable name.
 pub(crate) const CHAMP_BANNIERE: &str = "chat.commet.profile_banner";
 const CHAMP_BANNIERE_STABLE: &str = "m.banner_url";
+
+/// Ignores (or no longer ignores), then waits up to 5 s for the sync to bring
+/// back the modified list: `ignores()` reads the local copy, and the menu
+/// opened right after must already show the new state. Without a sync, the
+/// request is still made; only the local copy comes later.
+async fn changer_ignore(client: &Client, cible: &UserId, ignorer: bool) -> Resultat<()> {
+    let mut changements = client.subscribe_to_ignore_user_list_changes();
+    if ignorer {
+        Box::pin(client.account().ignore_user(cible)).await?;
+    } else {
+        Box::pin(client.account().unignore_user(cible)).await?;
+    }
+    let voulu = |liste: &[OwnedUserId]| liste.iter().any(|u| u == cible) == ignorer;
+    let attente = async {
+        if voulu(&changements.get()) {
+            return;
+        }
+        while let Some(liste) = changements.next().await {
+            if voulu(&liste) {
+                return;
+            }
+        }
+    };
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(5), attente).await;
+    Ok(())
+}
 
 fn utilisateur(id: &str) -> Resultat<&UserId> {
     <&UserId>::try_from(id).map_err(|e| Erreur::Autre(format!("identifiant invalide {id} : {e}")))
 }
 
-/// Adresse `mxc://` de la bannière dans un profil (nom instable d'abord).
+/// `mxc://` address of the banner in a profile (unstable name first).
 pub(crate) fn banniere_du_profil(profil: &serde_json::Value) -> Option<&str> {
     [CHAMP_BANNIERE, CHAMP_BANNIERE_STABLE]
         .iter()
@@ -31,12 +58,12 @@ pub(crate) fn banniere_du_profil(profil: &serde_json::Value) -> Option<&str> {
 }
 
 impl CoeurMatrix {
-    /// Qui écrit, salon par salon (moi et les ignorés exceptés).
+    /// Who is typing, room by room (except this account and the ignored ones).
     pub fn frappes(&self) -> broadcast::Receiver<Frappe> {
         self.fils().abonner_frappes()
     }
 
-    /// « Vu par », salon par salon, republié quand il change.
+    /// "Seen by", room by room, published again when it changes.
     pub fn lectures(&self) -> broadcast::Receiver<LecturesSalon> {
         self.fils().abonner_lectures()
     }
@@ -45,12 +72,12 @@ impl CoeurMatrix {
         self.fils().toutes_lectures()
     }
 
-    /// Déclare où le serveur envoie les notifications push de cet appareil :
-    /// un pusher HTTP vers la passerelle Matrix de ntfy (`passerelle`), le
-    /// sujet ntfy servant de clé (`cle`). Format « event_id_only » : ni texte
-    /// ni expéditeur ne quittent le serveur. Remplace un pusher de même clé,
-    /// et retire ceux que ce même appareil (`nom_appareil`) avait déclarés
-    /// sous une autre clé : un ancien sujet ne doit plus rien recevoir.
+    /// Tells the server where to send the push notifications of this device: an
+    /// HTTP pusher to the Matrix gateway of ntfy (`passerelle`), the ntfy topic
+    /// being the key (`cle`). Format `event_id_only`: neither text nor sender
+    /// leaves the server. Replaces a pusher with the same key, and removes
+    /// those this same device (`nom_appareil`) had declared under another key:
+    /// an old topic must no longer receive anything.
     pub async fn enregistrer_pusher(&self, passerelle: &str, cle: &str, app_id: &str, nom_appareil: &str) -> Resultat<()> {
         use matrix_sdk::ruma::api::client::push::{get_pushers, Pusher, PusherIds, PusherInit, PusherKind};
         use matrix_sdk::ruma::push::{HttpPusherData, PushFormat};
@@ -68,8 +95,8 @@ impl CoeurMatrix {
         .into();
         Box::pin(client.pusher().set(pusher, false)).await?;
 
-        // Ménage après coup : le nouveau pusher est en place, un échec ici
-        // ne coûte qu'un sujet abandonné qui reçoit encore.
+        // Cleaning afterwards: the new pusher is in place, a failure here only
+        // costs an abandoned topic that still receives.
         let anciens = match Box::pin(client.send(get_pushers::v3::Request::new()).into_future()).await {
             Ok(r) => r.pushers,
             Err(e) => {
@@ -89,7 +116,7 @@ impl CoeurMatrix {
         Ok(())
     }
 
-    /// Retire le pusher de cet appareil (déconnexion).
+    /// Removes the pusher of this device (signing out).
     pub async fn retirer_pusher(&self, cle: &str, app_id: &str) -> Resultat<()> {
         use matrix_sdk::ruma::api::client::push::PusherIds;
         let client = self.client().await.ok_or(Erreur::PasDeSession)?;
@@ -97,16 +124,16 @@ impl CoeurMatrix {
         Ok(())
     }
 
-    /// Signale que j'écris (ou plus) : matrix-sdk n'envoie au serveur qu'un
-    /// changement ou un rappel toutes les 3 s.
+    /// Tells whether this account is typing: matrix-sdk only sends the server a
+    /// change, or a reminder every 3 s.
     pub async fn ecrire(&self, salon: &str, actif: bool) -> Resultat<()> {
         let salon = self.salon(salon).await?;
         Box::pin(salon.typing_notice(actif)).await?;
         Ok(())
     }
 
-    /// Signale un message aux administrateurs du serveur (Continuwuity les
-    /// relaie dans son salon d'administration).
+    /// Reports a message to the server administrators (Continuwuity relays
+    /// reports to its administration room).
     pub async fn signaler(&self, salon: &str, evenement: &str, raison: Option<String>) -> Resultat<()> {
         let salon = self.salon(salon).await?;
         let evenement = EventId::parse(evenement).map_err(|e| Erreur::Autre(e.to_string()))?;
@@ -115,26 +142,26 @@ impl CoeurMatrix {
         Ok(())
     }
 
-    /// Ignore un utilisateur : ses messages, frappes et invitations ne
-    /// m'arrivent plus. matrix-sdk vide alors les caches de messages, que les
-    /// fils rechargent aussitôt.
+    /// Ignores an account: its messages, typing notices and invitations no
+    /// longer arrive. matrix-sdk then empties the message caches, which the
+    /// threads load again at once.
     pub async fn ignorer(&self, id: &str) -> Resultat<()> {
         let client = self.client().await.ok_or(Erreur::PasDeSession)?;
-        Box::pin(client.account().ignore_user(utilisateur(id)?)).await?;
-        Ok(())
+        changer_ignore(&client, utilisateur(id)?, true).await
     }
 
     pub async fn ne_plus_ignorer(&self, id: &str) -> Resultat<()> {
         let client = self.client().await.ok_or(Erreur::PasDeSession)?;
-        Box::pin(client.account().unignore_user(utilisateur(id)?)).await?;
-        Ok(())
+        changer_ignore(&client, utilisateur(id)?, false).await
     }
 
-    /// Utilisateurs ignorés, lus sur le serveur : la liste locale n'est à jour
-    /// qu'à la synchro suivante.
+    /// Ignored accounts, read from the local copy kept by the sync (the one
+    /// matrix-sdk itself starts from). No request: reading it on the server at
+    /// each menu gave a 404, logged as an ERROR by the SDK, as long as nobody
+    /// had ever been ignored.
     pub async fn ignores(&self) -> Resultat<Vec<String>> {
         let client = self.client().await.ok_or(Erreur::PasDeSession)?;
-        let contenu = Box::pin(client.account().fetch_account_data_static::<IgnoredUserListEventContent>()).await?;
+        let contenu = Box::pin(client.account().account_data::<IgnoredUserListEventContent>()).await?;
         let mut liste: Vec<String> = match contenu {
             Some(brut) => brut.deserialize()?.ignored_users.into_keys().map(|u| u.to_string()).collect(),
             None => Vec::new(),
@@ -143,8 +170,8 @@ impl CoeurMatrix {
         Ok(liste)
     }
 
-    /// Salons rejoints où l'utilisateur est aussi (calcul local : l'état des
-    /// membres est déjà synchronisé, aucune requête).
+    /// Joined rooms where the other account is too (computed locally: the
+    /// member state is already synchronised, no request).
     pub async fn salons_en_commun(&self, id: &str) -> Resultat<Vec<String>> {
         let client = self.client().await.ok_or(Erreur::PasDeSession)?;
         let cible = utilisateur(id)?;
@@ -159,7 +186,7 @@ impl CoeurMatrix {
         Ok(liste)
     }
 
-    /// Bannière d'un utilisateur, en URL `sion-media` (image d'origine).
+    /// Banner of an account, as a `sion-media` URL (original picture).
     pub async fn banniere(&self, id: &str) -> Resultat<Option<String>> {
         let client = self.client().await.ok_or(Erreur::PasDeSession)?;
         let profil = Box::pin(client.account().fetch_user_profile_of(utilisateur(id)?)).await?;
@@ -170,7 +197,8 @@ impl CoeurMatrix {
         Ok(banniere_du_profil(&json).and_then(|mxc| self.medias().url(&SourceMedia::Mxc(mxc.to_owned()), false)))
     }
 
-    /// Ma bannière : téléversée puis posée dans le profil ; `None` l'enlève.
+    /// Banner of this account: uploaded, then set in the profile; `None`
+    /// removes it.
     pub async fn changer_banniere(&self, image: Option<(Vec<u8>, String)>) -> Resultat<Option<String>> {
         let client = self.client().await.ok_or(Erreur::PasDeSession)?;
         let Some((octets, mime)) = image else {
@@ -203,7 +231,7 @@ mod tests {
 
     #[test]
     fn une_banniere_hors_mxc_est_refusee() {
-        // MSC4427 : seulement des `mxc://`, jamais une adresse web arbitraire.
+        // MSC4427: only `mxc://`, never an arbitrary web address.
         assert_eq!(banniere_du_profil(&json!({ CHAMP_BANNIERE: "https://exemple.org/pistage.png" })), None);
         assert_eq!(banniere_du_profil(&json!({ "displayname": "x" })), None);
     }

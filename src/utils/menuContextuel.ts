@@ -1,20 +1,22 @@
 import type { CSSProperties, MouseEvent, TouchEvent } from "react";
 
 /**
- * Menu contextuel au clic droit (PC) et à l'appui long (téléphone).
+ * Context menu on a right click and on a long press (phone).
  *
- * Sur Android, le WebView ne fait rien d'utile d'un appui long sur une
- * ligne : il sélectionne son texte, et le toucher suivant ne sert qu'à
- * effacer la sélection — le menu d'un participant semblait mort (01/10).
- * L'appui long est donc détecté ici (500 ms sans bouger), le texte de la
- * ligne n'est plus sélectionnable, et le doigt relevé ne vaut pas toucher.
+ * On Android, the WebView does nothing useful with a long press on a line: it
+ * selects its text, and the next touch only clears the selection. The long
+ * press is therefore detected here (500 ms without moving), the text of the
+ * line can no longer be selected, and lifting the finger does not count as a
+ * touch.
  */
 const DUREE_APPUI_MS = 500;
 const TOLERANCE_PX = 10;
 
-/** Dernier menu ouvert par appui long : le `contextmenu` que le WebView
- *  émet parfois juste après ne doit pas le rouvrir, ni le doigt relevé
- *  valoir toucher. Hors de toute ligne : un rendu peut tomber entre-temps. */
+/**
+ * Last menu opened by a long press: the `contextmenu` that the WebView
+ * sometimes emits just after must not open it again, nor lifting the finger
+ * count as a touch. Outside any line: a render may happen in between.
+ */
 let dernierAppuiLong = -Infinity;
 const vientDUnAppuiLong = () => {
   const ecoule = performance.now() - dernierAppuiLong;
@@ -22,7 +24,7 @@ const vientDUnAppuiLong = () => {
 };
 
 export const EVENEMENT_FERMER_MENU = "sion-fermer-menu-contextuel";
-/** Un Retour ferme le menu affiché avant de déplacer la navigation mobile. */
+/** Back closes the displayed menu before moving the mobile navigation. */
 export function fermerMenuContextuel(): boolean {
   const event = new Event(EVENEMENT_FERMER_MENU, { cancelable: true });
   window.dispatchEvent(event);
@@ -38,7 +40,7 @@ function annuler(): void {
   depart = null;
 }
 
-/** Ni sélection de texte ni menu natif du WebView sur la ligne. */
+/** Neither text selection nor the native menu of the WebView on the line. */
 export const STYLE_SANS_SELECTION: CSSProperties = {
   userSelect: "none",
   WebkitUserSelect: "none",
@@ -73,16 +75,18 @@ export function gestesMenuContextuel(ouvrir: (x: number, y: number) => void) {
     },
     onTouchEnd: (e: TouchEvent) => {
       annuler();
-      // Le doigt relevé après un appui long n'est pas un toucher : sans ça,
-      // la ligne (un MP, par exemple) s'ouvrait sous le menu.
+      // Lifting the finger after a long press is not a touch: otherwise the
+      // line (a direct message, for instance) would open under the menu.
       if (vientDUnAppuiLong()) e.preventDefault();
     },
     onTouchCancel: annuler,
   };
 }
 
-/** Le menu vient-il d'être ouvert par un appui long ? Le relâcher du doigt
- *  peut produire un `mousedown` hors du menu, qui le refermait aussitôt. */
+/**
+ * Was the menu just opened by a long press? Lifting the finger may produce a
+ * `mousedown` outside the menu, which would close it at once.
+ */
 export function ouvertALInstant(): boolean {
   return vientDUnAppuiLong();
 }

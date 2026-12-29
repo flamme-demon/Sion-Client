@@ -1,9 +1,8 @@
-//! Session sauvegardée : ce qu'il faut pour reprendre sans se reconnecter.
+//! Saved session: what is needed to resume without signing in again.
 //!
-//! Le fichier `session.json` ne contient que l'adresse du serveur, le
-//! compte et l'appareil. Les secrets (jetons, phrase de passe des magasins)
-//! vont au [`Coffre`] ; ils ne restent dans le fichier que si le coffre n'a pas
-//! pu les garder — même règle que la session JS (`session_json_for_disk`).
+//! The file `session.json` only holds the address of the server, the account
+//! and the device. The secrets (tokens, passphrase of the stores) go to the
+//! [`Coffre`]; they only stay in the file when the keyring could not keep them.
 use std::io::Write;
 use std::path::Path;
 
@@ -13,9 +12,9 @@ use crate::{Coffre, Erreur, Resultat};
 
 pub(crate) const FICHIER_SESSION: &str = "session.json";
 pub(crate) const DOSSIER_MAGASIN: &str = "magasin";
-/// Dernière activité par salon (voir `synchro.rs`).
+/// Last activity per room (see `synchro.rs`).
 pub(crate) const FICHIER_ACTIVITE: &str = "activite.json";
-/// Base du magasin de chiffrement de matrix-sdk-sqlite.
+/// Database of the encryption store of matrix-sdk-sqlite.
 const BASE_CHIFFREMENT: &str = "matrix-sdk-crypto.sqlite3";
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -23,8 +22,8 @@ pub(crate) struct Secrets {
     pub jeton_acces: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub jeton_rafraichissement: Option<String>,
-    /// Phrase de passe qui chiffre les magasins SQLite, tirée au hasard à la
-    /// connexion (comme Element X).
+    /// Passphrase that encrypts the SQLite stores, drawn at random when signing
+    /// in.
     pub phrase_magasin: String,
 }
 
@@ -34,15 +33,21 @@ struct Fichier {
     utilisateur: String,
     appareil: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    client_oauth: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     secrets: Option<Secrets>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Session {
-    /// URL du serveur, déjà résolue : la reprise se passe de `.well-known`.
+    /// URL of the server, already resolved: resuming does without
+    /// `.well-known`.
     pub serveur: String,
     pub utilisateur: String,
     pub appareil: String,
+    /// Identifier of Sion on the OAuth server, when the session was opened in
+    /// the browser; `None` for a password.
+    pub client_oauth: Option<String>,
     pub secrets: Secrets,
 }
 
@@ -56,14 +61,15 @@ impl Session {
             serveur: self.serveur.clone(),
             utilisateur: self.utilisateur.clone(),
             appareil: self.appareil.clone(),
+            client_oauth: self.client_oauth.clone(),
             secrets: (!au_coffre).then(|| self.secrets.clone()),
         };
         ecrire_prive(&dossier.join(FICHIER_SESSION), &serde_json::to_vec_pretty(&fichier)?)?;
         Ok(())
     }
 
-    /// La session sauvegardée, ou `None` s'il n'y en a pas — ou si elle ne
-    /// peut pas être reprise sans danger, auquel cas elle est effacée.
+    /// The saved session, or `None` when there is none, or when it cannot be
+    /// resumed safely, in which case it is erased.
     pub fn charger(dossier: &Path, coffre: &dyn Coffre) -> Resultat<Option<Session>> {
         let octets = match std::fs::read(dossier.join(FICHIER_SESSION)) {
             Ok(o) => o,
@@ -71,10 +77,9 @@ impl Session {
             Err(e) => return Err(e.into()),
         };
         let fichier: Fichier = serde_json::from_slice(&octets)?;
-        // Invariant : un magasin de chiffrement disparu n'est JAMAIS remplacé
-        // par un neuf sous le même appareil — c'est ce qui a vidé le
-        // chiffrement d'un utilisateur (purge de cache, 709af50). On repart
-        // d'une connexion, donc d'un nouvel appareil.
+        // Invariant: a vanished encryption store is NEVER replaced by a new one
+        // under the same device, which would lose the encryption of the
+        // account. It starts again from a sign-in, that is from a new device.
         if !magasin_present(dossier) {
             log::warn!(
                 "[Sion][matrix] magasin de chiffrement absent pour l'appareil {} : session abandonnée",
@@ -85,9 +90,9 @@ impl Session {
         }
         let secrets = match fichier.secrets {
             Some(s) => Some(s),
-            // Coffre indisponible : ne RIEN effacer (vu le 28/09 : un
-            // trousseau pas prêt au lancement coûtait la session, puis un
-            // nouvel appareil à chaque démarrage).
+            // Keyring unavailable: erase NOTHING. A keyring not ready at
+            // startup would otherwise cost the session, then a new device at
+            // each start.
             None => coffre.lire_verifie().map_err(Erreur::CoffreIndisponible)?.and_then(|s| serde_json::from_str(&s).ok()),
         };
         let Some(secrets) = secrets else {
@@ -99,17 +104,23 @@ impl Session {
             serveur: fichier.serveur,
             utilisateur: fichier.utilisateur,
             appareil: fichier.appareil,
+            client_oauth: fichier.client_oauth,
             secrets,
         }))
     }
+}
+
+/// Is a session saved? Without reading it.
+pub(crate) fn presente(dossier: &Path) -> bool {
+    dossier.join(FICHIER_SESSION).is_file()
 }
 
 pub(crate) fn magasin_present(dossier: &Path) -> bool {
     dossier.join(DOSSIER_MAGASIN).join(BASE_CHIFFREMENT).is_file()
 }
 
-/// Efface la session, ses secrets et les magasins. Irréversible pour
-/// l'appareil local : le client doit avoir été libéré avant (SQLite ouvert).
+/// Erases the session, its secrets and the stores. Irreversible for the local
+/// device: the client must have been released before (SQLite open).
 pub(crate) fn effacer(dossier: &Path, coffre: &dyn Coffre) -> Resultat<()> {
     coffre.effacer();
     for resultat in [
@@ -126,15 +137,15 @@ pub(crate) fn effacer(dossier: &Path, coffre: &dyn Coffre) -> Resultat<()> {
     Ok(())
 }
 
-/// 32 octets aléatoires en hexadécimal.
+/// 32 random bytes in hexadecimal.
 pub(crate) fn phrase_aleatoire() -> Resultat<String> {
     let mut octets = [0u8; 32];
     getrandom::fill(&mut octets).map_err(|e| Erreur::Autre(format!("aléa indisponible : {e}")))?;
     Ok(octets.iter().map(|o| format!("{o:02x}")).collect())
 }
 
-/// Écrit un fichier lisible par le seul utilisateur, sans jamais exposer une
-/// version partielle : voisin temporaire, flush, puis remplacement atomique.
+/// Writes a file readable by this user only, without ever exposing a partial
+/// version: temporary neighbour, flush, then atomic replacement.
 pub(crate) fn ecrire_prive(chemin: &Path, contenu: &[u8]) -> std::io::Result<()> {
     let dossier = chemin.parent().expect("fichier de session sans dossier");
     std::fs::create_dir_all(dossier)?;
@@ -162,6 +173,7 @@ mod tests {
             serveur: "https://sionchat.fr/".into(),
             utilisateur: "@test:sionchat.fr".into(),
             appareil: "APPAREIL".into(),
+            client_oauth: None,
             secrets: Secrets {
                 jeton_acces: "jeton".into(),
                 jeton_rafraichissement: None,
@@ -195,6 +207,21 @@ mod tests {
         assert_eq!(Session::charger(d.path(), &coffre).unwrap(), Some(session()));
     }
 
+    #[test]
+    fn une_session_du_navigateur_garde_son_client_et_les_anciennes_se_relisent() {
+        let d = tempfile::tempdir().unwrap();
+        let coffre = CoffreMemoire::default();
+        avec_magasin(d.path());
+        let navigateur = Session { client_oauth: Some("01CLIENT".into()), ..session() };
+        navigateur.enregistrer(d.path(), &coffre).unwrap();
+        assert_eq!(Session::charger(d.path(), &coffre).unwrap(), Some(navigateur));
+        // File of a previous version: no field, password session.
+        session().enregistrer(d.path(), &coffre).unwrap();
+        let texte = std::fs::read_to_string(d.path().join(FICHIER_SESSION)).unwrap();
+        assert!(!texte.contains("client_oauth"), "{texte}");
+        assert_eq!(Session::charger(d.path(), &coffre).unwrap(), Some(session()));
+    }
+
     #[cfg(unix)]
     #[test]
     fn le_fichier_de_session_est_prive() {
@@ -207,8 +234,8 @@ mod tests {
 
     #[test]
     fn magasin_disparu_la_session_n_est_pas_reprise_et_tout_est_efface() {
-        // L'invariant qui protège le chiffrement : jamais un magasin neuf
-        // sous un appareil existant.
+        // The invariant that protects the encryption: never a new store under
+        // an existing device.
         let d = tempfile::tempdir().unwrap();
         let coffre = CoffreMemoire::default();
         session().enregistrer(d.path(), &coffre).unwrap();
@@ -234,7 +261,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         avec_magasin(d.path());
         session().enregistrer(d.path(), &CoffreMemoire::default()).unwrap();
-        // Au lancement suivant, le trousseau ne répond pas (verrouillé).
+        // At the next start, the keyring does not answer (locked).
         let verrouille = CoffreMemoire::indisponible();
         assert!(matches!(Session::charger(d.path(), &verrouille), Err(Erreur::CoffreIndisponible(_))));
         assert!(d.path().join(FICHIER_SESSION).exists(), "session effacée alors que le coffre était seulement indisponible");

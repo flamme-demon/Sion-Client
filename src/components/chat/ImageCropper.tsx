@@ -1,44 +1,55 @@
 import { useEffect, useRef, useState, useCallback } from "react";
 import { useTranslation } from "react-i18next";
 
-/** Côté du rendu final, en pixels. 256 suffit pour un médaillon et reste léger. */
-const OUT = 256;
-/** Côté de la zone de recadrage affichée. */
-const VIEW = 260;
+/**
+ * Displayed area and final render, in pixels. 256 is enough for a medallion and
+ * stays light; the banner comes out in 3:1, as on the computer.
+ */
+const FORMATS = {
+  portrait: { vue: [260, 260], sortie: [256, 256], nom: "portrait.jpg" },
+  banniere: { vue: [282, 94], sortie: [1500, 500], nom: "banniere.jpg" },
+} as const;
 const MAX_ZOOM = 5;
 
 interface Props {
   file: File;
-  /** Recadrage circulaire (avatars) plutôt que carré. */
+  /** Round crop (avatars) rather than square. */
   round?: boolean;
+  format?: keyof typeof FORMATS;
   onCancel: () => void;
   onCropped: (file: File) => void;
 }
 
 /**
- * Recadrage d'image avec déplacement et zoom.
+ * Picture crop with moving and zooming.
  *
- * Sert aux portraits de voix comme aux avatars de compte : une photo contient
- * souvent plusieurs visages, et l'uploader telle quelle donne un médaillon
- * illisible. On produit toujours un carré de taille fixe, ce qui évite d'envoyer
- * une image de plusieurs Mo pour un affichage de 44 px.
+ * Serves the portraits of voices as well as the avatars of accounts: a photo
+ * often holds several faces, and uploading it as it is gives an unreadable
+ * medallion. The output is always a square of fixed size, which avoids sending a
+ * picture of several MB for a 44 px display.
  */
-export function ImageCropper({ file, round = true, onCancel, onCropped }: Props) {
+export function ImageCropper({ file, round = true, format = "portrait", onCancel, onCropped }: Props) {
+  const { vue: [VUE_L, VUE_H], sortie: [SORTIE_L, SORTIE_H], nom } = FORMATS[format];
   const { t } = useTranslation();
   const [img, setImg] = useState<HTMLImageElement | null>(null);
   const [zoom, setZoom] = useState(1);
   const [offset, setOffset] = useState({ x: 0, y: 0 });
   const [busy, setBusy] = useState(false);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const dragRef = useRef<{ x: number; y: number } | null>(null);
+  /**
+   * Fingers on the screen, and the framing at the time their number changed.
+   */
+  const doigts = useRef(new Map<number, { x: number; y: number }>());
+  const depart = useRef({ zoom: 1, offset: { x: 0, y: 0 }, x: 0, y: 0, ecart: 0 });
+  const cadrage = useRef({ zoom: 1, offset: { x: 0, y: 0 } });
 
   useEffect(() => {
     const url = URL.createObjectURL(file);
     const image = new Image();
-    // Révoquer dans le nettoyage annulait un chargement encore en vol, et le
-    // navigateur consignait un `net::ERR_FILE_NOT_FOUND` sur l'URL blob. On
-    // libère donc une fois l'image décodée — après quoi l'URL ne sert plus —
-    // et le nettoyage ne s'en charge que si ce moment n'est jamais venu.
+    // Revoking in the cleanup cancelled a load still in flight, and the browser
+    // logged a `net::ERR_FILE_NOT_FOUND` on the blob URL. It is therefore
+    // released once the picture is decoded, when the URL is no longer needed,
+    // and the cleanup only does it if that moment never came.
     let released = false;
     const release = () => {
       if (released) return;
@@ -51,22 +62,24 @@ export function ImageCropper({ file, round = true, onCancel, onCropped }: Props)
     return release;
   }, [file]);
 
-  /** Échelle minimale pour que l'image couvre toute la zone : en-dessous, on
-   *  laisserait des bords vides dans le médaillon. */
-  const baseScale = img ? Math.max(VIEW / img.width, VIEW / img.height) : 1;
+  /**
+   * Smallest scale at which the picture covers the whole area: below it, empty
+   * edges would show in the medallion.
+   */
+  const baseScale = img ? Math.max(VUE_L / img.width, VUE_H / img.height) : 1;
 
-  /** Borne le déplacement pour que l'image couvre toujours la zone. */
+  /** Limits the move so that the picture always covers the area. */
   const clampOffset = useCallback(
     (o: { x: number; y: number }, s: number) => {
       if (!img) return o;
-      const maxX = Math.max(0, (img.width * s - VIEW) / 2);
-      const maxY = Math.max(0, (img.height * s - VIEW) / 2);
+      const maxX = Math.max(0, (img.width * s - VUE_L) / 2);
+      const maxY = Math.max(0, (img.height * s - VUE_H) / 2);
       return {
         x: Math.max(-maxX, Math.min(maxX, o.x)),
         y: Math.max(-maxY, Math.min(maxY, o.y)),
       };
     },
-    [img],
+    [img, VUE_L, VUE_H],
   );
 
   useEffect(() => {
@@ -77,45 +90,79 @@ export function ImageCropper({ file, round = true, onCancel, onCropped }: Props)
     const s = baseScale * zoom;
     const w = img.width * s;
     const h = img.height * s;
-    c.clearRect(0, 0, VIEW, VIEW);
-    c.drawImage(img, (VIEW - w) / 2 + offset.x, (VIEW - h) / 2 + offset.y, w, h);
-  }, [img, zoom, offset, baseScale]);
+    c.clearRect(0, 0, VUE_L, VUE_H);
+    c.drawImage(img, (VUE_L - w) / 2 + offset.x, (VUE_H - h) / 2 + offset.y, w, h);
+  }, [img, zoom, offset, baseScale, VUE_L, VUE_H]);
+
+  /**
+   * Sets a bounded zoom and move. The reference follows at once: several
+   * actions may arrive between two renders.
+   */
+  const cadrer = (z: number, o: { x: number; y: number }) => {
+    const nouveau = Math.max(1, Math.min(MAX_ZOOM, z));
+    const place = clampOffset(o, baseScale * nouveau);
+    cadrage.current = { zoom: nouveau, offset: place };
+    setZoom(nouveau);
+    setOffset(place);
+  };
+
+  /** Middle of the fingers, from the centre of the area, and their distance. */
+  const mesurer = (zone: Element) => {
+    const [a, b = a] = [...doigts.current.values()];
+    const r = zone.getBoundingClientRect();
+    return {
+      x: (a.x + b.x) / 2 - (r.left + r.width / 2),
+      y: (a.y + b.y) / 2 - (r.top + r.height / 2),
+      ecart: Math.hypot(a.x - b.x, a.y - b.y),
+    };
+  };
+  const repartir = (zone: Element) => {
+    if (doigts.current.size) depart.current = { ...cadrage.current, ...mesurer(zone) };
+  };
 
   const onPointerDown = (e: React.PointerEvent) => {
-    dragRef.current = { x: e.clientX - offset.x, y: e.clientY - offset.y };
+    if (doigts.current.size >= 2) return;
+    doigts.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     e.currentTarget.setPointerCapture(e.pointerId);
+    repartir(e.currentTarget);
   };
   const onPointerMove = (e: React.PointerEvent) => {
-    const d = dragRef.current;
-    if (!d) return;
-    setOffset(clampOffset({ x: e.clientX - d.x, y: e.clientY - d.y }, baseScale * zoom));
+    if (!doigts.current.has(e.pointerId)) return;
+    doigts.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const d = depart.current;
+    const m = mesurer(e.currentTarget);
+    const voulu = d.ecart > 0 ? d.zoom * (m.ecart / d.ecart) : d.zoom;
+    const z = Math.max(1, Math.min(MAX_ZOOM, voulu));
+    // The point of the picture held between the fingers stays under them.
+    const k = z / d.zoom;
+    cadrer(z, { x: m.x - (d.x - d.offset.x) * k, y: m.y - (d.y - d.offset.y) * k });
   };
-  const onPointerUp = () => { dragRef.current = null; };
+  const onPointerUp = (e: React.PointerEvent) => {
+    if (doigts.current.delete(e.pointerId)) repartir(e.currentTarget);
+  };
 
   const onWheel = (e: React.WheelEvent) => {
-    const next = Math.max(1, Math.min(MAX_ZOOM, zoom * (e.deltaY < 0 ? 1.1 : 1 / 1.1)));
-    setZoom(next);
-    setOffset((o) => clampOffset(o, baseScale * next));
+    cadrer(cadrage.current.zoom * (e.deltaY < 0 ? 1.1 : 1 / 1.1), cadrage.current.offset);
   };
 
   const confirm = () => {
     if (!img || busy) return;
     setBusy(true);
-    // Rendu final : même cadrage, mais à la résolution de sortie.
+    // Final render: same framing, but at the output resolution.
     const out = document.createElement("canvas");
-    out.width = OUT;
-    out.height = OUT;
+    out.width = SORTIE_L;
+    out.height = SORTIE_H;
     const c = out.getContext("2d");
     if (!c) { setBusy(false); return; }
-    const k = OUT / VIEW;
+    const k = SORTIE_L / VUE_L;
     const s = baseScale * zoom * k;
     const w = img.width * s;
     const h = img.height * s;
-    c.drawImage(img, (OUT - w) / 2 + offset.x * k, (OUT - h) / 2 + offset.y * k, w, h);
+    c.drawImage(img, (SORTIE_L - w) / 2 + offset.x * k, (SORTIE_H - h) / 2 + offset.y * k, w, h);
     out.toBlob(
       (blob) => {
         setBusy(false);
-        if (blob) onCropped(new File([blob], "portrait.jpg", { type: "image/jpeg" }));
+        if (blob) onCropped(new File([blob], nom, { type: "image/jpeg" }));
       },
       "image/jpeg",
       0.9,
@@ -125,17 +172,15 @@ export function ImageCropper({ file, round = true, onCancel, onCropped }: Props)
   return (
     <div
       onClick={onCancel}
-      // Cette boîte est en `fixed` : dans l'arbre React elle est souvent voisine
-      // du panneau qui l'a ouverte, jamais dedans. Les fermetures « au clic en
-      // dehors » doivent pouvoir la reconnaître, sans quoi chaque clic dedans
-      // referme ce qui l'a ouverte.
+      // This box is `fixed`: in the React tree it is often a neighbour of the
+      // panel that opened it, never inside. The "click outside" closings must be
+      // able to recognise it, or each click inside closes what opened it.
       data-overlay="true"
       style={{
         position: "fixed", inset: 0, background: "rgba(0,0,0,0.5)",
-        // Au-dessus de tout le reste : le recadreur s'ouvre DEPUIS une boîte
-        // modale — édition d'une voix, panneau de compte — et se serait
-        // retrouvé derrière elle. Le plan le plus haut employé ailleurs est
-        // 10002, celui du sélecteur d'emoji.
+        // Above everything else: the cropper opens FROM a dialog (editing a
+        // voice, account panel) and would otherwise be behind it. The highest
+        // layer used elsewhere is 10002, that of the emoji picker.
         zIndex: 11000,
         display: "flex", alignItems: "center", justifyContent: "center",
       }}
@@ -158,13 +203,13 @@ export function ImageCropper({ file, round = true, onCancel, onCropped }: Props)
           onPointerCancel={onPointerUp}
           onWheel={onWheel}
           style={{
-            position: "relative", width: VIEW, height: VIEW, overflow: "hidden",
-            borderRadius: round ? "50%" : 12, cursor: "grab", touchAction: "none",
+            position: "relative", width: VUE_L, height: VUE_H, overflow: "hidden",
+            borderRadius: round && format === "portrait" ? "50%" : 12, cursor: "grab", touchAction: "none",
             background: "var(--color-surface-container-high)",
             border: "2px solid var(--color-primary)",
           }}
         >
-          <canvas ref={canvasRef} width={VIEW} height={VIEW} style={{ display: "block", pointerEvents: "none" }} />
+          <canvas ref={canvasRef} width={VUE_L} height={VUE_H} style={{ display: "block", pointerEvents: "none" }} />
         </div>
 
         <input
@@ -173,14 +218,10 @@ export function ImageCropper({ file, round = true, onCancel, onCropped }: Props)
           max={MAX_ZOOM}
           step={0.01}
           value={zoom}
-          onChange={(e) => {
-            const z = Number(e.target.value);
-            setZoom(z);
-            setOffset((o) => clampOffset(o, baseScale * z));
-          }}
-          style={{ width: VIEW }}
+          onChange={(e) => cadrer(Number(e.target.value), cadrage.current.offset)}
+          style={{ width: VUE_L }}
         />
-        <div style={{ fontSize: 11, color: "var(--color-on-surface-variant)" }}>{t("cropper.hint")}</div>
+        <div style={{ fontSize: 11, color: "var(--color-on-surface-variant)" }}>{t("cropper.hintTouch")}</div>
 
         <div style={{ display: "flex", gap: 8, alignSelf: "flex-end" }}>
           <button
@@ -190,7 +231,7 @@ export function ImageCropper({ file, round = true, onCancel, onCropped }: Props)
               padding: "8px 16px", borderRadius: 10, border: "none", cursor: "pointer", fontSize: 13,
               fontFamily: "inherit", background: "var(--color-surface-container-highest)", color: "var(--color-on-surface)",
             }}
-          >{t("auth.cancel")}</button>
+          >{t("common.cancel")}</button>
           <button
             type="button"
             onClick={confirm}

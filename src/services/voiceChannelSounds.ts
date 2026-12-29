@@ -1,9 +1,7 @@
 // Room cues and action feedback use cached decoding and native output
 // both in and outside calls. No fallback plays through the webview.
-import { useSettingsStore, type VoiceSoundCfg } from "../stores/useSettingsStore";
+import { useSettingsStore } from "../stores/useSettingsStore";
 import { useAppStore } from "../stores/useAppStore";
-import { getSharedAudioContext } from "./audioContext";
-import { audioBufferToNativePcm } from "./nativeAudioPcm";
 import { playNativePcm, tonePcm, type NativePlayback } from "./nativeAudioPlayback";
 
 type Cue = "join" | "leave" | "timeout" | "poke" | "kick" | "memberKicked" | "mute" | "unmute" | "deafen" | "undeafen";
@@ -21,51 +19,6 @@ const FILE_VOLUME = 0.7;
 const SYNTH_PEAK = 0.16;
 const GATED = new Set<Cue>(["join", "leave", "timeout"]);
 const ACTION_FEEDBACK = new Set<Cue>(["mute", "unmute", "deafen", "undeafen"]);
-function overrideFor(cue: Cue): VoiceSoundCfg | null {
-  const cfg = useSettingsStore.getState().voiceSounds[cue];
-  return cfg?.path ? cfg : null;
-}
-const bufferCache = new Map<string, Promise<AudioBuffer | null>>();
-function bufferForPath(path: string): Promise<AudioBuffer | null> {
-  const cached = bufferCache.get(path);
-  if (cached) return cached;
-  const loading: Promise<AudioBuffer | null> = (async () => {
-    const { invoke } = await import("@tauri-apps/api/core");
-    const b64 = await invoke<string>("read_file_b64", { path });
-    const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
-    return await getSharedAudioContext().decodeAudioData(bytes.buffer);
-  })().catch(() => {
-    if (bufferCache.get(path) === loading) bufferCache.delete(path);
-    return null;
-  });
-  bufferCache.set(path, loading);
-  return loading;
-}
-const customPcmCache = new Map<string, { start: number; end: number; pcm: string }>();
-function pruneCustomCueCaches() {
-  const paths = new Set(CUES.map((cue) => overrideFor(cue)?.path).filter((path) => path != null));
-  for (const path of bufferCache.keys()) if (!paths.has(path)) bufferCache.delete(path);
-  for (const path of customPcmCache.keys()) if (!paths.has(path)) customPcmCache.delete(path);
-}
-async function customPcmFor(cfg: VoiceSoundCfg): Promise<string | null> {
-  pruneCustomCueCaches();
-  const cached = customPcmCache.get(cfg.path);
-  if (cached?.start === cfg.start && cached.end === cfg.end) return cached.pcm;
-  const loading = bufferForPath(cfg.path);
-  const buffer = await loading;
-  if (!buffer) return null;
-  const start = Math.max(0, Math.min(cfg.start, buffer.duration));
-  const end = cfg.end > start ? Math.min(cfg.end, buffer.duration) : buffer.duration;
-  const { bytesToB64 } = await import("./voiceNativeService");
-  const pcm = bytesToB64(audioBufferToNativePcm(buffer, start, end));
-  // Keep one trim per configured file. A removed in-flight decode cannot
-  // repopulate the cache after a later settings change.
-  if (bufferCache.get(cfg.path) === loading && CUES.some((cue) => {
-    const current = overrideFor(cue);
-    return current?.path === cfg.path && current.start === cfg.start && current.end === cfg.end;
-  })) customPcmCache.set(cfg.path, { start: cfg.start, end: cfg.end, pcm });
-  return pcm;
-}
 const nativePcmCache = new Map<Cue, Promise<string | null>>();
 function nativePcmFor(cue: Cue): Promise<string | null> {
   const cached = nativePcmCache.get(cue);
@@ -148,7 +101,6 @@ async function playDefault(cue: Cue, request: CueRequest) {
   startPlayback(cue, pcm || SYNTH[cue](), pcm ? FILE_VOLUME : 1, request);
 }
 function play(cue: Cue, participant?: ParticipantCue) {
-  pruneCustomCueCaches();
   const settings = useSettingsStore.getState();
   if (GATED.has(cue) && !settings.voiceChannelSounds) return;
   const action = ACTION_FEEDBACK.has(cue);
@@ -163,13 +115,7 @@ function play(cue: Cue, participant?: ParticipantCue) {
     participant,
   };
   void logCue(`${cue} #${request.id}: demandé${participant ? ` pour ${participant.identity} dans ${request.room}` : " manuellement"}`);
-  const custom = overrideFor(cue);
-  if (custom) {
-    void customPcmFor(custom).then((pcm) => {
-      if (pcm) startPlayback(cue, pcm, Math.max(0, custom.gain), request);
-      else void playDefault(cue, request);
-    });
-  } else void playDefault(cue, request);
+  void playDefault(cue, request);
 }
 
 const SYNTH: Record<Cue, () => string> = {
@@ -212,12 +158,13 @@ export function noteConnectionLost(identity: string, lost: boolean) {
   else lostPeers.delete(identity);
 }
 
-/** Raison d'un départ donnée par le serveur (moteur natif), qui prime sur la
- *  dernière qualité de connexion connue : le retrait de la piste d'un pair
- *  qui raccroche fait passer sa qualité à « perdue » juste avant son départ,
- *  et sonnait « connexion perdue » (téléphone de flamme, 01/10). `null` :
- *  la raison ne tranche pas, la qualité reste le repli. Consommée par le
- *  départ qui suit. */
+/**
+ * Reason of a departure given by the server (native engine), which wins over
+ * the last known connection quality: removing the track of a peer who hangs up
+ * turns their quality to "lost" just before they leave, which played the
+ * "connection lost" sound. `null`: the reason does not decide, the quality
+ * stays the fallback. Consumed by the departure that follows.
+ */
 const raisonsDepart = new Map<string, boolean>();
 export function noteRaisonDepart(identity: string, perdu: boolean | null) {
   if (perdu == null) raisonsDepart.delete(identity);
@@ -276,19 +223,12 @@ export function resetVoiceCues() {
   bouncedBack.clear();
 }
 
-/** Preload every cue, including custom files. */
+/** Preload every cue. */
 export async function primeActionCues(): Promise<void> {
-  pruneCustomCueCaches();
   await Promise.all(CUES.map(async (cue) => {
-    const custom = overrideFor(cue);
-    if (custom) await customPcmFor(custom);
-    else await nativePcmFor(cue);
+    await nativePcmFor(cue);
     SYNTH[cue]();
   }));
-}
-
-export function playJoinCue() {
-  play("join");
 }
 
 /** You received a poke. Always plays (customizable), independent of the
@@ -328,47 +268,54 @@ export function previewCue(cue: Cue) {
   play(cue);
 }
 
-// ── Anti-clignotement des reconnexions ─────────────────────────────────────
-// Une reconnexion d'un pair se présente comme : piste dépubliée → « parti »
-// (raison UnknownReason) → « rejoint » → piste republiée, le tout dans la même
-// seconde (constaté en log le 12/09). Annoncer un départ ET un retour pour ça,
-// c'est sonoriser un événement qui n'a pas eu lieu. Le départ est donc RETARDÉ
-// de `LEAVE_GRACE_MS` : si le pair revient pendant la fenêtre, les deux cues
-// sont annulés — il n'a jamais semblé absent.
+// --- Reconnections must not flicker ---
+//
+// A peer who reconnects shows up as: track unpublished → "left" (UnknownReason)
+// → "joined" → track published again, all within the same second. Announcing a
+// departure AND a return would play an event that did not happen. The departure
+// is therefore DELAYED by `LEAVE_GRACE_MS`: when the peer comes back within the
+// window, both cues are cancelled, as if they had never been away.
 const LEAVE_GRACE_MS = 1800;
 const pendingLeaves = new Map<string, ReturnType<typeof setTimeout>>();
-/** Pairs revenus pendant leur fenêtre de grâce, et quand. Une annonce de
- *  retour en double, juste après, ne sonne pas ; passé `BOUNCE_DUP_MS`, la
- *  marque est périmée. Sans limite, elle taisait la VRAIE arrivée suivante,
- *  même des minutes plus tard (téléphone de flamme, 01/10). */
+/**
+ * Peers who came back within their grace window, and when. A duplicate return
+ * announcement, just after, plays nothing; after `BOUNCE_DUP_MS`, the mark is
+ * stale. Without a limit, it silenced the next REAL arrival, even minutes
+ * later.
+ */
 const bouncedBack = new Map<string, number>();
 const BOUNCE_DUP_MS = 3000;
 
-/** Lecture d'un son ; remplaçable par les tests (décisions sans audio). */
+/** Playback of a sound; the tests can replace it (decisions without audio). */
 let jouer: (cue: Cue, participant?: ParticipantCue) => void = play;
 export function remplacerLecturePourTests(f: ((cue: Cue) => void) | null): void {
   jouer = f ?? play;
 }
 
-/** Un pair vient d'apparaître dans la liste des participants. */
+/** Tests: forgets the embedded sounds already decoded. */
+export function viderSonsDecodesPourTests(): void {
+  nativePcmCache.clear();
+}
+
+/** A peer has just appeared in the list of the participants. */
 export function onParticipantJoined(identity: string) {
   const version = (participantVersions.get(identity) ?? 0) + 1;
   participantVersions.set(identity, version);
   const now = Date.now();
-  // Revenu : son prochain départ est un nouveau départ, pas le doublon du
-  // précédent. Sans cela, un vrai départ moins de 2,5 s après une
-  // reconnexion était avalé.
+  // Back: their next departure is a new one, not the duplicate of the previous
+  // one. Otherwise, a real departure less than 2.5 s after a reconnection would
+  // be swallowed.
   recentLeaves.delete(identity);
   const pending = pendingLeaves.get(identity);
   if (pending != null) {
-    // Clignotement : on annule le départ en attente ET on tait le retour.
+    // Flicker: the pending departure is cancelled AND the return silenced.
     clearTimeout(pending);
     pendingLeaves.delete(identity);
     bouncedBack.set(identity, now);
     return;
   }
-  // Une annonce de retour en double, juste après un clignotement, ne sonne
-  // pas ; une marque plus ancienne ne compte plus.
+  // A duplicate return announcement, just after a flicker, plays nothing; an
+  // older mark no longer counts.
   const rebond = bouncedBack.get(identity);
   bouncedBack.delete(identity);
   if (rebond != null && now - rebond < BOUNCE_DUP_MS) return;

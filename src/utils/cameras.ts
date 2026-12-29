@@ -1,12 +1,11 @@
 /**
- * Ordre d'essai des caméras pour scanner un QR code : les caméras arrière
- * d'abord, la principale en tête.
+ * Order in which the cameras are tried to scan a QR code: the rear ones first,
+ * the main one at the top.
  *
- * Avec la seule consigne « caméra arrière », Chromium a ouvert sur un Xiaomi
- * 12 la caméra n° 5, auxiliaire, qui ne délivre aucune image : aperçu figé
- * sur le bouton lecture, rien à scanner (30/09). Sous Android, Chromium
- * nomme les caméras « camera2 <numéro>, facing back|front » ; la principale
- * est d'ordinaire celle au plus petit numéro.
+ * With "rear camera" alone, Chromium may open an auxiliary one that delivers no
+ * picture: frozen preview, nothing to scan. On Android, Chromium names the
+ * cameras "camera2 <number>, facing back|front"; the main one is usually the
+ * smallest number.
  */
 export function ordreCameras(cameras: readonly { deviceId: string; label: string }[]): string[] {
   const numero = (libelle: string) => {

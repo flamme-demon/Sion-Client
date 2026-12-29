@@ -1,86 +1,52 @@
 /** @vitest-environment jsdom */
-import { describe, it, expect, beforeEach, vi } from "vitest";
-import {
-  buildCallMemberContent,
-  sendCallMemberEvent,
-  removeCallMemberEvent,
-  getLocalVoiceState,
-  publishLocalVoiceState,
-  republishCallMember,
-  __setMatrixClientForTest,
-} from "./matrixService";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+
+const core = vi.hoisted(() => ({ etatVoix: vi.fn(), republierVoix: vi.fn() }));
+vi.mock("./matrixCore", () => core);
+import { publishLocalVoiceState, removeCallMemberEvent, republishCallMember, sendCallMemberEvent } from "./matrixService";
 
 const ROOM = "!voice:hs";
-
-// sendCallMemberEvent guards against use before login — a minimal fake
-// client satisfies that check. Every write it triggers (writeCallMember)
-// targets sendStateEvent, which we don't assert on here (that's covered by
-// buildCallMemberContent's content-shape tests below).
-const fakeClient = {
-  getUserId: () => "@greg:hs",
-  getDeviceId: () => "dev1",
-  sendStateEvent: vi.fn().mockResolvedValue({ event_id: "$x" }),
-} as unknown as Parameters<typeof __setMatrixClientForTest>[0];
-
 beforeEach(() => {
-  __setMatrixClientForTest(fakeClient);
+  vi.useFakeTimers();
   removeCallMemberEvent(ROOM);
-  vi.useRealTimers();
+  core.etatVoix.mockReset().mockResolvedValue(undefined);
+  core.republierVoix.mockReset().mockResolvedValue(true);
+});
+afterEach(() => vi.useRealTimers());
+
+it("regroupe les bascules rapides et ne réécrit l'appartenance que pendant un appel", async () => {
+  publishLocalVoiceState({ muted: true });
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(core.etatVoix).not.toHaveBeenCalled();
+
+  sendCallMemberEvent(ROOM);
+  publishLocalVoiceState({ muted: false });
+  publishLocalVoiceState({ deafened: true });
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(core.etatVoix).toHaveBeenCalledExactlyOnceWith(false, true);
 });
 
-describe("buildCallMemberContent", () => {
-  it("uses a membershipID matching the SDK's own format (userId:deviceId)", () => {
-    // Regression for the v1.3.4 one-way-audio bug: our fast-path write and
-    // the SDK's scheduled MembershipManager renewals must produce the SAME
-    // membershipID, or peers see the membership churn (a "new" member each
-    // time) and MatrixRTC key distribution breaks.
-    const content = buildCallMemberContent("wss://lk.test", "alias1", "DEVICE1", "@greg:hs");
-    expect(content.membershipID).toBe("@greg:hs:DEVICE1");
-  });
-
-  it("carries the Sion cross-channel mute/deafen fields from local state", () => {
-    publishLocalVoiceState({ muted: true, deafened: false });
-    const content = buildCallMemberContent("wss://lk.test", "alias1", "dev1", "@greg:hs");
-    expect(content.sion_muted).toBe(true);
-    expect(content.sion_deafened).toBe(false);
-  });
-
-  it("has a fixed 1h expiry horizon matching the SDK default", () => {
-    const content = buildCallMemberContent("wss://lk.test", "alias1", "dev1", "@greg:hs");
-    expect(content.expires).toBe(3_600_000);
-  });
+it("n'écrit rien quand l'état annoncé n'a pas changé", async () => {
+  sendCallMemberEvent(ROOM);
+  publishLocalVoiceState({ muted: false, deafened: false });
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(core.etatVoix).not.toHaveBeenCalled();
 });
 
-describe("call.member room cache", () => {
-  it("sendCallMemberEvent registers the room — republishCallMember counts it", async () => {
-    sendCallMemberEvent(ROOM, "wss://lk.test", "alias1");
-    expect(await republishCallMember()).toBe(1);
-  });
-
-  it("removeCallMemberEvent clears the room from the cache", async () => {
-    sendCallMemberEvent(ROOM, "wss://lk.test", "alias1");
-    removeCallMemberEvent(ROOM);
-    expect(await republishCallMember()).toBe(0);
-  });
-
-  it("removeCallMemberEvent resets the local mute/deafen snapshot", () => {
-    publishLocalVoiceState({ muted: true, deafened: true });
-    removeCallMemberEvent(ROOM);
-    expect(getLocalVoiceState()).toEqual({ muted: false, deafened: false });
-  });
+it("quitter l'appel oublie le salon et remet micro et sourdine à zéro", async () => {
+  sendCallMemberEvent(ROOM);
+  publishLocalVoiceState({ muted: true, deafened: true });
+  removeCallMemberEvent(ROOM);
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(core.etatVoix).not.toHaveBeenCalled();
+  sendCallMemberEvent(ROOM);
+  publishLocalVoiceState({ muted: true });
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(core.etatVoix).toHaveBeenCalledExactlyOnceWith(true, false);
 });
 
-describe("publishLocalVoiceState", () => {
-  it("updates the local snapshot only for changed fields", () => {
-    publishLocalVoiceState({ muted: true });
-    expect(getLocalVoiceState()).toEqual({ muted: true, deafened: false });
-    publishLocalVoiceState({ deafened: true });
-    expect(getLocalVoiceState()).toEqual({ muted: true, deafened: true });
-  });
-
-  it("is idempotent — republishing the same state doesn't throw or change it", () => {
-    publishLocalVoiceState({ muted: true });
-    expect(() => publishLocalVoiceState({ muted: true })).not.toThrow();
-    expect(getLocalVoiceState()).toEqual({ muted: true, deafened: false });
-  });
+it("compte un salon republié seulement si le cœur est en appel", async () => {
+  expect(await republishCallMember()).toBe(1);
+  core.republierVoix.mockResolvedValue(false);
+  expect(await republishCallMember()).toBe(0);
 });

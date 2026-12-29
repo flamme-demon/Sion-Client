@@ -2,6 +2,7 @@ import type { MobileView } from "../stores/useAppStore";
 import { useAppStore } from "../stores/useAppStore";
 import { useEspacesStore } from "../stores/useEspacesStore";
 import { useLayoutStore } from "../stores/useLayoutStore";
+import { usePartageRecuStore } from "./partageRecu";
 import { estPanneauVisible } from "../utils/panneauxVisibles";
 
 const LARGEUR_ESPACES_MOBILE = 68;
@@ -44,6 +45,7 @@ export function superpositionMobileOuverte() {
   const feuilleVisible = courant && estPanneauVisible(courant, !!s.connectedVoiceChannel);
   return !!(document.fullscreenElement || s.showAccountPanel || s.showSettings || s.showAdmin
     || s.userContextMenu || feuilleVisible || useEspacesStore.getState().fenetre
+    || usePartageRecuStore.getState().partage
     || document.querySelector("[data-menu-contextuel]"));
 }
 

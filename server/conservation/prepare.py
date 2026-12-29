@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Ajoute l'extension à une copie vérifiée des sources Continuwuity 26.9.1.
+"""Adds the extension to a verified copy of the Continuwuity 26.9.1 sources.
 
-Ne modifie ni le serveur en cours, ni sa configuration, ni sa base de données.
+Changes neither the running server, nor its configuration, nor its database.
 """
 import argparse
 import hashlib

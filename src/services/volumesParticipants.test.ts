@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const invokeMock = vi.fn(async (..._args: unknown[]) => 0);
 vi.mock("@tauri-apps/api/core", () => ({ invoke: (...args: unknown[]) => invokeMock(...args) }));
 
-// localStorage simulé (l'environnement de test n'en fournit pas ici).
+// Simulated localStorage (the test environment provides none here).
 const stockage: Record<string, string> = {};
 Object.defineProperty(globalThis, "localStorage", {
   configurable: true,

@@ -6,7 +6,6 @@ import type { VueConservation } from "../../services/conservationService";
 import { ErreurApiAdmin } from "../../services/matrixCore";
 
 const appels = vi.hoisted(() => ({ lire: vi.fn(), apercu: vi.fn(), enregistrer: vi.fn() }));
-vi.mock("../../i18n", () => ({ default: { t: (c: string) => c } }));
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (c: string, p?: Record<string, unknown>) => p?.count !== undefined ? `${c} ${p.count}` : c,
   i18n: { language: "fr", exists: () => true } }) }));
 vi.mock("../../services/conservationService", async (original) => ({ ...await original<typeof import("../../services/conservationService")>(),
@@ -32,36 +31,36 @@ it("affiche le mode aperçu et exclut la bibliothèque des sélecteurs", async (
   expect(vue.container.textContent).toContain("conservation.previewMode");
   expect(vue.container.querySelectorAll("select")).toHaveLength(2);
   expect(vue.container.textContent).toContain("conservation.permanent");
-  expect(bouton("spaces.save").disabled).toBe(true);
+  expect(bouton("common.save").disabled).toBe(true);
 });
 it("exige un aperçu puis invalide cet aperçu à chaque modification", async () => {
   await vue.render(<ConservationPanel scopeId="!space:hs" />);
   await changer(vue.container.querySelector("select")!, "90");
   expect(vue.container.textContent).toContain("conservation.effectiveDays 90");
-  expect(bouton("spaces.save").disabled).toBe(true);
+  expect(bouton("common.save").disabled).toBe(true);
   await act(async () => bouton("conservation.preview").click());
   expect(appels.apercu).toHaveBeenCalledExactlyOnceWith("!space:hs", [{ roomId: "!space:hs", policy: { mode: "days", days: 90 } }]);
-  expect(bouton("spaces.save").disabled).toBe(false);
+  expect(bouton("common.save").disabled).toBe(false);
   expect(vue.container.textContent).toContain("conservation.uncertainCount 3");
   await changer(vue.container.querySelectorAll("select")[1], "unlimited");
-  expect(bouton("spaces.save").disabled).toBe(true);
+  expect(bouton("common.save").disabled).toBe(true);
   expect(appels.enregistrer).not.toHaveBeenCalled();
 });
 it("enregistre les règles avec la révision sans lancer de suppression depuis le client", async () => {
   await vue.render(<ConservationPanel scopeId="!space:hs" />);
   await changer(vue.container.querySelector("select")!, "30");
   await act(async () => bouton("conservation.preview").click());
-  await act(async () => bouton("spaces.save").click());
+  await act(async () => bouton("common.save").click());
   expect(appels.enregistrer).toHaveBeenCalledExactlyOnceWith("!space:hs", [{ roomId: "!space:hs", policy: { mode: "days", days: 30 } }], "aperçu");
   expect(vue.container.textContent).toContain("conservation.saved");
-  expect(bouton("spaces.save").disabled).toBe(true);
+  expect(bouton("common.save").disabled).toBe(true);
 });
 it("un serveur absent reste consultable sans commandes actives", async () => {
   donnees.available = false;
   await vue.render(<ConservationPanel scopeId="!space:hs" />);
   expect(vue.container.textContent).toContain("conservation.unavailable");
   expect(Array.from(vue.container.querySelectorAll("select")).every((s) => s.disabled)).toBe(true);
-  expect(bouton("spaces.save")).toBeUndefined();
+  expect(bouton("common.save")).toBeUndefined();
   expect(appels.apercu).not.toHaveBeenCalled();
 });
 it("un membre voit les durées sans pouvoir les modifier", async () => {
@@ -75,7 +74,7 @@ it("un aperçu périmé n'est jamais envoyé à l'enregistrement", async () => {
   await vue.render(<ConservationPanel scopeId="!space:hs" />);
   await changer(vue.container.querySelector("select")!, "90");
   await act(async () => bouton("conservation.preview").click());
-  await act(async () => bouton("spaces.save").click());
+  await act(async () => bouton("common.save").click());
   expect(appels.enregistrer).not.toHaveBeenCalled();
   expect(vue.container.querySelector('[role="alert"]')?.textContent).toContain("conservation.previewExpired");
 });
@@ -84,10 +83,10 @@ it("un conflit serveur demande un nouvel aperçu et conserve le brouillon", asyn
   await vue.render(<ConservationPanel scopeId="!space:hs" />);
   await changer(vue.container.querySelector("select")!, "90");
   await act(async () => bouton("conservation.preview").click());
-  await act(async () => bouton("spaces.save").click());
+  await act(async () => bouton("common.save").click());
   expect(vue.container.querySelector('[role="alert"]')?.textContent).toContain("conservation.previewExpired");
   expect(vue.container.querySelector<HTMLSelectElement>("select")!.value).toBe("90");
-  expect(bouton("spaces.save").disabled).toBe(true);
+  expect(bouton("common.save").disabled).toBe(true);
 });
 it("ignore un chargement arrivé après avoir changé de salon", async () => {
   let finir!: (v: VueConservation) => void;
@@ -106,7 +105,7 @@ it("une actualisation reste prioritaire sur le chargement initial tardif", async
   await vue.render(<ConservationPanel scopeId="!space:hs" />);
   const actuelle = structuredClone(donnees); actuelle.scope.name = "Equipe actualisée";
   appels.lire.mockResolvedValue(actuelle);
-  await act(async () => bouton("spaces.refresh").click());
+  await act(async () => bouton("common.refresh").click());
   await act(async () => finir(donnees));
   expect(vue.container.querySelector('label')?.textContent).toBe("Equipe actualisée");
 });

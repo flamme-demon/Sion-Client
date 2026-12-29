@@ -49,7 +49,7 @@
   --color-orange: #f0a869;
   --color-accent: #a8c7fa;
 
-  /* États étendus — tokenisés pour le système de thèmes (phase 1). */
+  /* Extended states, as tokens for the theme system. */
   --color-warning: #ffb74d;
   --color-pending: #ff9800;
   --color-amber: #fbbf24;
@@ -57,18 +57,10 @@
   --color-success-hover: #66bb6a;
   --color-glow-strong: rgba(125, 220, 135, 0.3);
   --color-glow: rgba(125, 220, 135, 0.12);
-  /* Séparateurs fins — surchargé par le thème actif au boot. */
+  /* Thin separators, overridden by the active theme at startup. */
   --color-border: rgba(255, 255, 255, 0.08);
 
   /* Legacy aliases for compatibility */
-  --color-bg-dark: #111318;
-  --color-bg-panel: #1d2024;
-  --color-bg-sidebar: #191c20;
-  --color-bg-hover: #272a2f;
-  --color-bg-active: #32353a;
-  --color-bg-elevated: #272a2f;
-  --color-text-primary: #e2e2e6;
-  --color-text-secondary: #c3c6cf;
   --color-text-muted: #8d9199;
 
   /* Typography */
@@ -218,9 +210,8 @@ body {
   animation: spin 0.7s linear infinite;
 }
 
-/* Scrollbar — M3 subtle. `height` règle les barres HORIZONTALES (blocs de
-   code, tableaux) : sans elle, WebKitGTK leur donnait son épaisseur par
-   défaut, une barre énorme sous chaque bloc de code. */
+/* Scrollbar: M3 subtle. `height` sets the HORIZONTAL bars (code blocks,
+   tables), which would otherwise take a thick default size. */
 ::-webkit-scrollbar {
   width: 4px;
   height: 6px;
@@ -239,9 +230,8 @@ body {
   background: var(--color-outline);
 }
 
-/* Poignée de redimensionnement des panneaux (socle layout modulable).
-   6px de zone de préhension, trait visuel de 2px centré qui s'allume au
-   survol et pendant le drag. */
+/* Resize handle of the panels. 6 px grip area, centred 2 px visible line that
+   lights up on hover and during the drag. */
 .panel-resize-handle {
   flex-shrink: 0;
   width: 6px;
@@ -249,7 +239,7 @@ body {
   touch-action: none;
   background: transparent;
   position: relative;
-  z-index: 5; /* au-dessus des contenus adjacents, canvas de partage inclus */
+  z-index: 5; /* above the neighbouring contents, share canvas included */
 }
 .panel-resize-handle::after {
   content: "";
@@ -271,8 +261,8 @@ body.layout-resizing .panel-resize-handle::after {
   background: var(--color-primary);
 }
 
-/* Variante horizontale (hauteurs : zone de partage d'écran, futurs docks
-   bas). Même épaisseur, hitbox pleine largeur. */
+/* Horizontal variant (heights: screen share area). Same thickness, full width
+   hitbox. */
 .panel-resize-handle--horizontal {
   width: 100%;
   height: 6px;
@@ -285,10 +275,10 @@ body.layout-resizing .panel-resize-handle::after {
   right: 0;
 }
 
-/* Pendant un drag de panneau : curseur global cohérent, pas de sélection de
-   texte, et les canvas/vidéos (partage d'écran) ne captent plus le pointeur.
-   Sans ça, WebKitGTK avale les pointermove au-dessus d'eux et le drag
-   décroche au moment de survoler le partage. */
+/* During a panel drag: consistent global cursor, no text selection, and the
+   canvas/video elements (screen share) no longer capture the pointer, or they
+   would swallow the pointermove events and the drag would drop when passing
+   over the share. */
 body.layout-resizing {
   cursor: col-resize;
   user-select: none;
@@ -333,7 +323,7 @@ body.layout-resizing video {
   to { transform: rotate(360deg); }
 }
 
-/* « X écrit… » : trois points, animés seulement tant que quelqu'un écrit. */
+/* "X is typing…": three dots, animated only while someone is typing. */
 @keyframes point-frappe {
   0%, 60%, 100% { opacity: 0.25; }
   30% { opacity: 1; }
@@ -508,10 +498,10 @@ body.layout-resizing video {
   cursor: not-allowed;
 }
 
-/* Les <select> natifs de WebKitGTK suivent le thème GTK (fond clair) et
-   ignorent `background`/`color` tant que `appearance` n'est pas désactivé.
-   On force le rendu Sion + chevron pour tous les selects de l'app, et un
-   schéma sombre pour les popups natifs (options, scrollbars). */
+/* The native <select> elements may follow the theme of the system and ignore
+   `background`/`color` as long as `appearance` is not disabled. Sion rendering
+   + chevron for all the selects of the app, and a dark scheme for the native
+   popups (options, scrollbars). */
 :root {
   color-scheme: dark;
 }
@@ -565,6 +555,9 @@ select option {
 .sion-onglets-panneaux button, .sion-chat-actions button { display: flex; align-items: center; justify-content: center; gap: 6px; border: none; border-radius: 10px; padding: 7px 10px; background: transparent; color: var(--color-on-surface-variant); cursor: pointer; font-family: inherit; font-size: 11px; white-space: nowrap; }
 .sion-onglets-panneaux button[aria-pressed="true"] { background: var(--color-surface-container-high); color: var(--color-primary); }
 .sion-chat-actions { display: flex; align-items: center; gap: 2px; margin-left: auto; }
+.sion-chat-mobile-panneaux { display: flex; flex-shrink: 0; margin-left: 4px; }
+.sion-chat-mobile-panneaux > button { display: flex; align-items: center; justify-content: center; width: 40px; height: 44px; border: none; border-radius: 12px; background: transparent; color: var(--color-on-surface-variant); cursor: pointer; }
+.sion-chat-mobile-panneaux > button[aria-pressed="true"] { color: var(--color-primary); }
 .sion-chat-actions > button { padding: 8px; }
 .sion-chat-actions button[aria-pressed="true"] { color: var(--color-primary); background: var(--color-primary-container); }
 .sion-chat-actions button:hover, .sion-onglets-panneaux button:hover { background: var(--color-surface-container-high); }
@@ -574,8 +567,9 @@ select option {
 .sion-chat-plus button { justify-content: flex-start; padding: 10px; }
 
 .sion-conversation-et-panneaux { display: flex; gap: var(--sion-bulle-ecart); flex: 1; min-width: 0; min-height: 0; position: relative; }
-/* La taille du viewport est donnée par le flex, pas par les messages.
-   Isoler son contenu évite de recalculer tout le fil quand un champ change. */
+/* The size of the viewport comes from the flex, not from the messages.
+   Isolating its content avoids computing the whole thread again when a field
+   changes. */
 .sion-messages { contain: strict; }
 .sion-panneau { position: relative; flex-shrink: 0; min-width: 0; min-height: 0; }
 .sion-panneau > .panel-resize-handle { position: absolute; left: -10px; top: 0; height: 100%; width: 8px; z-index: 1; }
@@ -583,8 +577,8 @@ select option {
 .sion-panneau--top, .sion-panneau--bottom { max-height: 45vh; }
 .sion-panneau--bottom > .panel-resize-handle { left: 0; right: 0; top: -10px; height: 8px; width: 100%; }
 .sion-panneau--top > .panel-resize-handle { left: 0; right: 0; top: auto; bottom: -10px; height: 8px; width: 100%; }
-/* Garder une conversation visible quand les deux rangées sont occupées.
-   Le miroir de placement applique exactement la même limite. */
+/* Keep a conversation visible when both rows are taken. The placement mirror
+   applies exactly the same limit. */
 :is(.sion-main-area, .sion-apercu-implantation, .sion-apercu-contenu):has(> .sion-panneau--top):has(> .sion-panneau--bottom) > :is(.sion-panneau--top, .sion-panneau--bottom) { max-height: 35%; }
 .sion-zone-panneaux { display: grid; grid-auto-rows: minmax(180px, 1fr); gap: var(--sion-bulle-ecart); height: 100%; overflow-y: auto; min-height: 0; scrollbar-width: thin; }
 .sion-panneau--top .sion-zone-panneaux, .sion-panneau--bottom .sion-zone-panneaux { grid-auto-flow: column; grid-auto-columns: minmax(300px, 1fr); grid-template-rows: minmax(0, 1fr); overflow-x: auto; overflow-y: hidden; }
@@ -592,6 +586,8 @@ select option {
 .sion-panneau-entete { display: flex; align-items: center; gap: 6px; padding: 10px 12px 8px; flex-shrink: 0; }
 .sion-contexte-board { display: block; min-width: 0; flex-shrink: 0; padding: 0 12px 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10px; color: var(--color-on-surface-variant); }
 .sion-mobile-panel-sheet > .sion-contexte-board { padding-inline: 16px; }
+/* Avatar of a message: a button, without the look of one. */
+.sion-message-auteur { flex: none; padding: 0; border: 0; border-radius: 50%; background: transparent; font: inherit; line-height: 0; cursor: pointer; }
 .sion-panneau-titre { display: flex; align-items: center; gap: 5px; flex: 0 1 auto; min-width: 0; font-size: 13px; font-weight: 700; cursor: grab; }
 .sion-panneau-titre:active { cursor: grabbing; }
 .sion-panneau-titre { touch-action: none; user-select: none; -webkit-user-select: none; }
@@ -631,8 +627,8 @@ button[data-fermer-panneau]:hover { background: var(--color-surface-container-hi
 }
 
 .sion-saisie-ligne > .sion-saisie-champ { order: 1; }
-/* Le miroir hors du flux conserve les métriques du textarea. ResizeObserver
-   ajuste sa hauteur seulement quand le nombre de lignes change. */
+/* The mirror out of the flow keeps the metrics of the textarea. ResizeObserver
+   only adjusts its height when the number of lines changes. */
 .sion-saisie-champ { position: relative; flex: 1; min-width: 0; height: var(--sion-saisie-hauteur, 37px); max-height: 120px; contain: layout style inline-size; }
 .sion-saisie-champ > textarea, .sion-saisie-mesure { position: absolute; top: 0; left: 0; width: 100%; min-width: 0; min-height: 0; max-height: 120px; box-sizing: border-box; font-family: inherit; font-size: 14px; line-height: 1.5; letter-spacing: 0.01em; padding: 8px 4px; }
 .sion-saisie-champ > textarea { width: 100%; height: 100%; contain: strict; }
@@ -682,23 +678,3 @@ button[data-fermer-panneau]:hover { background: var(--color-surface-container-hi
 .sion-confirmation-suppression-actions > button:disabled { opacity: 0.5; cursor: wait; }
 .sion-confirmation-suppression-actions > button:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
 
-.sion-reglage-fond { min-width: 0; padding: 5px 0; }
-.sion-reglage-fond--actif { margin: 4px 0 8px; padding: 10px; border: 1px solid var(--color-border); border-radius: 12px; background: var(--color-surface-container-high); }
-.sion-reglage-fond-entete { display: flex; align-items: center; gap: 4px; min-width: 0; }
-.sion-reglage-fond-entete > span { flex: 1; min-width: 0; font-size: 12px; overflow-wrap: anywhere; }
-.sion-reglage-fond--actif .sion-reglage-fond-entete > span { font-weight: 600; }
-.sion-reglage-fond-action { display: flex; align-items: center; justify-content: center; flex-shrink: 0; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--color-on-surface-variant); cursor: pointer; }
-.sion-reglage-fond-action:hover { background: var(--color-surface-container-highest); color: var(--color-primary); }
-.sion-reglage-fond-action:disabled { opacity: 0.5; cursor: wait; }
-.sion-reglage-fond-options { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; }
-.sion-reglage-fond-ligne { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.sion-reglage-fond-mode { flex-shrink: 0; padding: 6px 10px; border: 1px solid var(--color-border); border-radius: 8px; background: var(--color-surface-container); color: var(--color-on-surface); cursor: pointer; font: inherit; font-size: 11px; }
-.sion-reglage-fond-opacite { display: flex; flex-direction: column; gap: 4px; flex: 1; min-width: 0; }
-.sion-reglage-fond-opacite > span { display: flex; justify-content: space-between; gap: 4px; color: var(--color-on-surface-variant); font-size: 10px; }
-.sion-reglage-fond-opacite output { flex-shrink: 0; }
-.sion-reglage-fond-opacite > input { width: 100%; min-width: 0; margin: 0; accent-color: var(--color-primary); }
-.sion-reglage-fond-position { display: flex; align-items: center; justify-content: space-between; gap: 10px; color: var(--color-on-surface-variant); font-size: 11px; }
-.sion-reglage-fond-ancrage { display: grid; grid-template-columns: repeat(3, 18px); gap: 3px; flex-shrink: 0; }
-.sion-reglage-fond-ancrage > button { width: 18px; height: 18px; padding: 0; border: 1px solid var(--color-outline-variant); border-radius: 4px; background: transparent; cursor: pointer; }
-.sion-reglage-fond-ancrage > button[aria-pressed="true"] { border-color: var(--color-primary); background: var(--color-primary); }
-.sion-reglage-fond button:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }

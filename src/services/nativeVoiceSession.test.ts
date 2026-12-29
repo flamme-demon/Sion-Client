@@ -4,19 +4,19 @@ import { useLiveKitStore } from "../stores/useLiveKitStore";
 import type { VoiceNativeStatus } from "./voiceNativeService";
 
 const mocks = vi.hoisted(() => ({
-  connect: vi.fn(), disconnect: vi.fn(), status: vi.fn(), participants: vi.fn(), data: vi.fn(), e2ee: vi.fn(), shareFailed: vi.fn(),
+  connect: vi.fn(), disconnect: vi.fn(), status: vi.fn(), participants: vi.fn(), data: vi.fn(), e2ee: vi.fn(),
   participantLeft: vi.fn(), sessionPerdue: vi.fn(),
   app: { connectedVoiceChannel: "room" as string | null, isMuted: false, isDeafened: false }, appUpdate: vi.fn(), publish: vi.fn(),
 }));
 vi.mock("../stores/useAppStore", () => ({ useAppStore: { getState: () => mocks.app, setState: mocks.appUpdate } }));
 vi.mock("./matrixService", () => ({ publishLocalVoiceState: mocks.publish }));
-// La logique des sons (et le magasin qu'elle charge) n'est pas l'objet ici.
+// The logic of the sounds (and the store it loads) is not the subject here.
 vi.mock("./voiceChannelSounds", () => ({ noteRaisonDepart: vi.fn() }));
 vi.mock("./voiceNativeService", () => ({
   voiceNativeConnect: mocks.connect, voiceNativeDisconnect: mocks.disconnect,
   onVoiceNativeStatus: mocks.status, onVoiceNativeParticipants: mocks.participants,
   onVoiceNativeData: mocks.data, onVoiceNativeE2eeState: mocks.e2ee,
-  onVoiceNativeLocalShareFailed: mocks.shareFailed, onVoiceNativeParticipantLeft: mocks.participantLeft,
+  onVoiceNativeParticipantLeft: mocks.participantLeft,
   onVoiceNativeSessionPerdue: mocks.sessionPerdue,
 }));
 
@@ -36,7 +36,7 @@ function options() {
     devices: { inputDevice: "mic", outputDevice: "speaker" },
     processing: { echoCancellation: true, autoGainControl: false, noiseSuppression: true, mix: 0.5 },
     audioQuality: "voiceHD" as const,
-    onParticipants: vi.fn(), onData: vi.fn(), onE2ee: vi.fn(), onLocalScreenShareFailed: vi.fn(), onClosed: vi.fn(),
+    onParticipants: vi.fn(), onData: vi.fn(), onE2ee: vi.fn(), onClosed: vi.fn(),
     onDisconnected: vi.fn().mockResolvedValue(undefined),
   };
 }
@@ -47,7 +47,7 @@ beforeEach(() => {
   mocks.appUpdate.mockImplementation((value) => Object.assign(mocks.app, value));
   useLiveKitStore.getState().disconnect();
   unlisten = [];
-  for (const listener of [mocks.status, mocks.participants, mocks.data, mocks.e2ee, mocks.shareFailed, mocks.participantLeft, mocks.sessionPerdue]) {
+  for (const listener of [mocks.status, mocks.participants, mocks.data, mocks.e2ee, mocks.participantLeft, mocks.sessionPerdue]) {
     listener.mockImplementation(async () => {
       const stop = vi.fn(); unlisten.push(stop); return stop;
     });
@@ -80,7 +80,7 @@ describe("native session lifecycle", () => {
     const opts = options();
     const participants = [{ identity: "already-present" }];
     mocks.connect.mockImplementation(async () => {
-      expect(unlisten).toHaveLength(7);
+      expect(unlisten).toHaveLength(6);
       mocks.participants.mock.calls[0][0](participants);
       return status;
     });
@@ -112,23 +112,12 @@ describe("native session lifecycle", () => {
   it("asks to resume a session lost to the network or a server restart", async () => {
     const opts = options();
     await connectNativeSession(opts);
-    // Le moteur annonce la perte (à reprendre) juste avant l'état final.
+    // The engine announces the loss (to be resumed) just before the final
+    // state.
     mocks.sessionPerdue.mock.calls[0][0]({ raison: "UnknownReason", reprendre: true });
     mocks.status.mock.calls[0][0]({ ...status, state: "disconnected" });
     await disconnectNativeSession();
     expect(opts.onDisconnected).toHaveBeenCalledExactlyOnceWith(true);
-  });
-
-  it("relays a local screen capture failure only to the active session", async () => {
-    const first = options();
-    await connectNativeSession(first);
-    const oldFailure = mocks.shareFailed.mock.calls[0][0];
-    oldFailure({ reason: "portail fermé" });
-    expect(first.onLocalScreenShareFailed).toHaveBeenCalledWith("portail fermé");
-
-    await connectNativeSession(options());
-    oldFailure({ reason: "ancienne session" });
-    expect(first.onLocalScreenShareFailed).toHaveBeenCalledOnce();
   });
 
   it("removes subscriptions and closes a partially opened room on connect failure", async () => {

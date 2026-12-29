@@ -1,19 +1,7 @@
-//! Pont Tauri du cœur Matrix en Rust (`sion-matrix`).
+//! Tauri bridge of the Matrix core (`sion-matrix`).
 //!
-//! Compilé avec la feature `moteur-matrix-rust` (par défaut sur ordinateur) :
-//! le cœur Rust est le moteur Matrix depuis la 2.0.0-beta.2, l'ancien moteur
-//! JS ne revient qu'avec `SION_MATRIX_MOTEUR=js` (voir
-//! `docs/plan-matrix-rust-sdk.md`). Sans la feature (Android), les commandes
-//! existent mais répondent « moteur JS », pour que l'interface n'ait qu'un
-//! seul code.
+//! See `docs/plan-matrix-rust-sdk.md`.
 
-/// Moteur Matrix de ce lancement : « rust » ou « js ».
-#[tauri::command]
-pub fn matrix_moteur() -> &'static str {
-    actif::moteur()
-}
-
-#[cfg(feature = "moteur-matrix-rust")]
 mod actif {
     use std::sync::{Arc, OnceLock};
 
@@ -24,64 +12,9 @@ mod actif {
 
     static COEUR: OnceLock<Arc<CoeurMatrix>> = OnceLock::new();
 
-    /// Le cœur Rust par défaut (2.0.0-beta.2) ; `SION_MATRIX_MOTEUR=js`
-    /// relance l'ancien moteur, en secours ; `=rust-apercu` l'écran de
-    /// diagnostic du cœur.
-    pub fn moteur() -> &'static str {
-        match std::env::var("SION_MATRIX_MOTEUR").as_deref() {
-            Ok("js") => "js",
-            Ok("rust-apercu") => "rust-apercu",
-            _ => "rust",
-        }
-    }
-
-    /// Coffre du système, sur une entrée DISTINCTE de la session JS : les deux
-    /// moteurs sont deux appareils différents et ne partagent rien.
+    /// Android: no system keyring, the secrets stay in the session file.
     struct CoffreSysteme;
 
-    #[cfg(not(target_os = "android"))]
-    impl CoffreSysteme {
-        fn entree() -> Option<keyring::Entry> {
-            keyring::Entry::new("com.sion.client", "session-matrix-rust").ok()
-        }
-    }
-
-    #[cfg(not(target_os = "android"))]
-    impl Coffre for CoffreSysteme {
-        fn lire(&self) -> Option<String> {
-            Self::entree()?.get_password().ok()
-        }
-
-        /// Seule l'absence d'entrée (`NoEntry`) veut dire « pas de secret » ;
-        /// tout le reste (portefeuille verrouillé, service absent ou lent)
-        /// est une indisponibilité, qui ne doit pas coûter la session.
-        fn lire_verifie(&self) -> Result<Option<String>, String> {
-            let entree = keyring::Entry::new("com.sion.client", "session-matrix-rust").map_err(|e| e.to_string())?;
-            match entree.get_password() {
-                Ok(s) => Ok(Some(s)),
-                Err(keyring::Error::NoEntry) => Ok(None),
-                Err(e) => Err(e.to_string()),
-            }
-        }
-
-        /// Écrit puis relit : sans feature de trousseau, `keyring` compile un
-        /// faux coffre qui « réussit » sans rien garder (voir
-        /// `secure_session_set_verified`).
-        fn ecrire(&self, secret: &str) -> bool {
-            let Some(entree) = Self::entree() else { return false };
-            entree.set_password(secret).is_ok() && self.lire().as_deref() == Some(secret)
-        }
-
-        fn effacer(&self) {
-            if let Some(entree) = Self::entree() {
-                let _ = entree.delete_credential();
-            }
-        }
-    }
-
-    /// Android : pas de coffre système, les secrets restent dans le fichier
-    /// de session — comme la session JS.
-    #[cfg(target_os = "android")]
     impl Coffre for CoffreSysteme {
         fn lire(&self) -> Option<String> {
             None
@@ -93,13 +26,9 @@ mod actif {
     }
 
     pub fn initialiser<R: Runtime>(app: &AppHandle<R>) {
-        if moteur() == "js" {
-            return;
-        }
-        // `SION_MATRIX_DOSSIER` : un cœur isolé pour les essais (autre compte,
-        // migration) sans toucher à la session de l'utilisateur — secrets
-        // gardés dans le fichier de session (coffre qui refuse), pas dans le
-        // trousseau partagé.
+        // `SION_MATRIX_DOSSIER`: an isolated core for tests (another account,
+        // migration) that leaves the user's session alone. Its secrets stay in
+        // the session file (keyring that refuses), not in the shared keyring.
         let (dossier, coffre): (std::path::PathBuf, Arc<dyn Coffre>) = match std::env::var_os("SION_MATRIX_DOSSIER") {
             Some(d) => (d.into(), Arc::new(sion_matrix::CoffreMemoire::refusant())),
             None => match app.path().app_data_dir() {
@@ -118,9 +47,11 @@ mod actif {
         let kind = if matches!(os, "Android" | "iOS") { "Mobile" } else { "Desktop" };
         let nom = format!("Sion Client {} — {kind} ({os})", env!("CARGO_PKG_VERSION"));
         let coeur = Arc::new(CoeurMatrix::nouveau(dossier, &nom, coffre).avec_prefixe_medias(PREFIXE_MEDIAS));
-        // Le téléphone a une caméra : il sait scanner le QR de vérification.
+        // The phone has a camera: it can scan the verification QR code.
         coeur.definir_camera(cfg!(target_os = "android"));
         let mut etat = coeur.etat();
+        let mut entree = coeur.suivi_entree();
+        let mut autorisation = coeur.suivi_autorisation();
         let mut salons = coeur.salons();
         let mut messages = coeur.messages();
         let mut verification = coeur.verification();
@@ -131,8 +62,8 @@ mod actif {
         let _ = COEUR.set(coeur);
         log::info!("[Sion][matrix] moteur Rust actif");
 
-        // Relais de l'état de connexion et de la liste des salons vers la
-        // webview. Le cœur ne republie la liste que si elle a changé.
+        // Relays the connection state and the room list to the webview. The
+        // core only publishes the list again when it changed.
         let app_etat = app.clone();
         tauri::async_runtime::spawn(async move {
             loop {
@@ -143,6 +74,22 @@ mod actif {
                 }
             }
         });
+        // Page to open or e-mail to confirm while signing in.
+        let app_entree = app.clone();
+        tauri::async_runtime::spawn(async move {
+            while entree.changed().await.is_ok() {
+                let suivi = entree.borrow_and_update().clone();
+                let _ = app_entree.emit("matrix-entree", &suivi);
+            }
+        });
+        // Computer being signed in by scanning its QR code.
+        let app_autorisation = app.clone();
+        tauri::async_runtime::spawn(async move {
+            while autorisation.changed().await.is_ok() {
+                let suivi = autorisation.borrow_and_update().clone();
+                let _ = app_autorisation.emit("matrix-autorisation", &suivi);
+            }
+        });
         let app_salons = app.clone();
         tauri::async_runtime::spawn(async move {
             while salons.changed().await.is_ok() {
@@ -150,7 +97,7 @@ mod actif {
                 let _ = app_salons.emit("matrix-salons", &liste);
             }
         });
-        // Événements `com.sion.*` (transcriptions, éjection vocale) (T6).
+        // `com.sion.*` events (transcripts, voice kick).
         let app_sion = app.clone();
         tauri::async_runtime::spawn(async move {
             loop {
@@ -163,8 +110,8 @@ mod actif {
                 }
             }
         });
-        // Clés des médias de l'appel (étape 3) : du cœur au moteur vocal
-        // natif, directement — elles ne passent plus par la webview.
+        // Media keys of the call: from the core to the native voice engine
+        // directly, not through the webview.
         tauri::async_runtime::spawn(async move {
             loop {
                 match cles_voix.recv().await {
@@ -180,9 +127,9 @@ mod actif {
                 }
             }
         });
-        // « En train d'écrire » et « vu par » : perdre une frappe en route
-        // est sans gravité (la suivante arrive dans les 3 s) ; en retard sur
-        // les lectures, on les renvoie toutes.
+        // Typing notices and "seen by": losing a typing notice on the way is
+        // harmless (the next one comes within 3 s); behind on the receipts, all
+        // are sent again.
         let app_frappes = app.clone();
         tauri::async_runtime::spawn(async move {
             loop {
@@ -213,7 +160,7 @@ mod actif {
                 }
             }
         });
-        // Étapes de la vérification par emojis (T5).
+        // Steps of the emoji verification.
         let app_verification = app.clone();
         tauri::async_runtime::spawn(async move {
             while verification.changed().await.is_ok() {
@@ -221,8 +168,8 @@ mod actif {
                 let _ = app_verification.emit("matrix-verification", &etat);
             }
         });
-        // Fil d'un salon, à chaque changement. En retard sur le cœur : on
-        // renvoie tous les fils plutôt que d'en perdre un.
+        // Thread of a room, at each change. Behind on the core: all the threads
+        // are sent again rather than losing one.
         let app_messages = app.clone();
         tauri::async_runtime::spawn(async move {
             loop {
@@ -243,57 +190,45 @@ mod actif {
         });
     }
 
-    /// Préfixe sous lequel la webview voit le protocole `sion-media` : Tauri
-    /// le sert en `http://<protocole>.localhost/` sous Windows et Android.
-    #[cfg(any(windows, target_os = "android"))]
+    /// Prefix under which the webview sees the `sion-media` protocol: Tauri
+    /// serves it as `http://<protocole>.localhost/` on Android.
     const PREFIXE_MEDIAS: &str = "http://sion-media.localhost/";
-    #[cfg(not(any(windows, target_os = "android")))]
-    const PREFIXE_MEDIAS: &str = sion_matrix::PREFIXE_PAR_DEFAUT;
 
-    /// `sion-media://localhost/<clé>[?vignette=1]` : un média de message,
-    /// téléchargé — et déchiffré — par le cœur. La clé désigne une source
-    /// fixe : la réponse ne change jamais, le navigateur peut la garder.
+    /// `sion-media://localhost/<clé>[?vignette=1]`: a message media, downloaded
+    /// and decrypted by the core. The key names a fixed source: the answer
+    /// never changes, the browser can keep it.
     pub fn servir_media(requete: Request<Vec<u8>>, repondeur: UriSchemeResponder) {
         let cle = requete.uri().path().trim_start_matches('/').to_owned();
-        // Original, vignette du fil (`?vignette=1`) ou avatar (`?avatar=1`).
+        // Original, thumbnail of the thread (`?vignette=1`) or avatar
+        // (`?avatar=1`).
         let format = sion_matrix::FormatMedia::depuis_requete(requete.uri().query());
         let original = format == sion_matrix::FormatMedia::Original;
-        // Requête par plage (lecteur vidéo : avancer, reculer, aperçu, index
-        // en fin de MP4). Servie depuis le fichier déchiffré une fois : sans
-        // elle, chaque demande renvoyait la vidéo entière et le lecteur ne
-        // savait pas se déplacer (29/09, téléphone).
+        // Range request (video player: seeking, preview, index at the end of an
+        // MP4). Served from the file decrypted once: otherwise each request
+        // returned the whole video and the player could not seek.
         let plage = requete
             .headers()
             .get(header::RANGE)
             .and_then(|v| v.to_str().ok())
             .map(str::to_owned);
-        // Android : le WebView applique LUI-MÊME la plage à la réponse
-        // interceptée — il saute dans le flux jusqu'au début demandé, puis
-        // lit jusqu'à la fin, en gardant notre statut. On lui donne donc le
-        // fichier ENTIER avec un 206 « du début demandé à la fin » (un morceau
-        // déjà découpé l'était deux fois ; un 200 faisait planter les sauts).
-        #[cfg(target_os = "android")]
-        let (plage, plage_android) = (None::<String>, plage.filter(|_| original));
-        if let (true, Some(plage)) = (original, plage) {
-            tauri::async_runtime::spawn_blocking(move || match servir_plage(&cle, &plage) {
-                Ok(r) => repondeur.respond(r),
-                Err(e) => log::error!("[Sion][matrix] réponse média invalide : {e}"),
-            });
-            return;
-        }
+        // Android: the WebView ITSELF applies the range to the intercepted
+        // answer. It skips to the requested start in the stream, then reads to
+        // the end, and keeps our status. It is therefore given the WHOLE file
+        // with a 206 "from the requested start to the end" (a piece already cut
+        // was cut twice; a 200 broke seeking).
+        let plage = plage.filter(|_| original);
         tauri::async_runtime::spawn(async move {
             let contenu = match coeur() {
                 Ok(coeur) => coeur.media_format(&cle, format).await.map_err(|e| e.to_string()),
                 Err(e) => Err(e),
             };
             let reponse = Response::builder().header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*");
-            // L'original accepte les plages (voir plus haut).
+            // The original accepts ranges (see above).
             let reponse = if original { reponse.header(header::ACCEPT_RANGES, "bytes") } else { reponse };
             let reponse = match contenu {
-                #[cfg(target_os = "android")]
-                Ok(octets) if plage_android.is_some() => {
+                Ok(octets) if plage.is_some() => {
                     let total = octets.len() as u64;
-                    let plage = plage_android.as_deref().unwrap_or_default();
+                    let plage = plage.as_deref().unwrap_or_default();
                     match sion_matrix::plage_http(plage, total, u64::MAX) {
                         Some((debut, _)) => reponse
                             .status(206)
@@ -312,8 +247,8 @@ mod actif {
                     .header(header::CACHE_CONTROL, "max-age=31536000, immutable")
                     .body(octets),
                 Err(e) => {
-                    // Le cœur journalise le premier échec et le garde 30 s ;
-                    // les autres images du même avatar n'ajoutent aucun appel.
+                    // The core logs the first failure and keeps it for 30 s;
+                    // the other pictures of the same avatar add no call.
                     log::debug!("[Sion][matrix] média {cle} indisponible : {e}");
                     reponse.status(404).header(header::CACHE_CONTROL, "max-age=30").body(Vec::new())
                 }
@@ -325,59 +260,13 @@ mod actif {
         });
     }
 
-    /// Au plus par réponse à une plage : le lecteur redemande la suite.
-    #[cfg_attr(target_os = "android", allow(dead_code))]
-    const MORCEAU_MAX: u64 = 4 * 1024 * 1024;
-
-    /// Réponse 206 à une requête par plage, lue dans le fichier déchiffré
-    /// (`deposer_media`) ; 416 si la plage est hors du fichier.
-    #[cfg_attr(target_os = "android", allow(dead_code))]
-    fn servir_plage(cle: &str, plage: &str) -> Result<Response<Vec<u8>>, tauri::http::Error> {
-        use std::io::{Read, Seek, SeekFrom};
-        let base = Response::builder()
-            .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
-            .header(header::ACCEPT_RANGES, "bytes");
-        let Some((nom, mime)) = deposer_media(cle) else {
-            return base.status(404).body(Vec::new());
-        };
-        let chemin = crate::sion_media_dir().join(&nom);
-        let _reader = crate::media_cache::retain_path(&chemin);
-        let lire = || -> std::io::Result<(u64, Option<(u64, u64, Vec<u8>)>)> {
-            let mut fichier = std::fs::File::open(&chemin)?;
-            let total = fichier.metadata()?.len();
-            let Some((debut, fin)) = sion_matrix::plage_http(plage, total, MORCEAU_MAX) else {
-                return Ok((total, None));
-            };
-            fichier.seek(SeekFrom::Start(debut))?;
-            let mut octets = vec![0u8; (fin - debut + 1) as usize];
-            fichier.read_exact(&mut octets)?;
-            Ok((total, Some((debut, fin, octets))))
-        };
-        match lire() {
-            Ok((total, Some((debut, fin, octets)))) => base
-                .status(206)
-                .header(header::CONTENT_TYPE, mime)
-                .header(header::CONTENT_RANGE, format!("bytes {debut}-{fin}/{total}"))
-                .header(header::CACHE_CONTROL, "max-age=31536000, immutable")
-                .body(octets),
-            Ok((total, None)) => base
-                .status(416)
-                .header(header::CONTENT_RANGE, format!("bytes */{total}"))
-                .body(Vec::new()),
-            Err(e) => {
-                log::warn!("[Sion][matrix] média {cle} illisible : {e}");
-                base.status(404).body(Vec::new())
-            }
-        }
-    }
-
-    /// Dépose un média du cœur dans le dossier du serveur média local
-    /// (`/matrix/<clé>`), une fois : nom du fichier et type MIME. Appelé depuis
-    /// un fil du serveur, hors de tout runtime async.
+    /// Puts a media of the core into the folder of the local media server
+    /// (`/matrix/<clé>`), once: file name and MIME type. Called from a thread
+    /// of the server, outside any async runtime.
     pub fn deposer_media(cle: &str) -> Option<(String, &'static str)> {
-        // Clé produite par le cœur : 16 chiffres hexadécimaux (média chiffré)
-        // ou `m` + base64url (média en clair). Ni `/` ni `.` : elle devient un
-        // nom de fichier et ne doit pas sortir du dossier.
+        // Key produced by the core: 16 hexadecimal digits (encrypted media) or
+        // `m` + base64url (unencrypted media). Neither `/` nor `.`: it becomes
+        // a file name and must not leave the folder.
         let hexa = cle.len() == 16 && cle.bytes().all(|b| b.is_ascii_hexdigit());
         let en_clair = cle.len() <= 512
             && cle.starts_with('m')
@@ -397,13 +286,12 @@ mod actif {
         let octets = tauri::async_runtime::block_on(coeur().ok()?.media(cle, false))
             .map_err(|e| log::debug!("[Sion][matrix] média {cle} indisponible : {e}"))
             .ok()?;
-        // Déchiffré : lisible par ce seul utilisateur. Écrit à côté puis
-        // renommé, pour qu'une requête concurrente ne lise jamais un fichier
-        // à moitié écrit.
+        // Decrypted: readable by this user only. Written next to it, then
+        // renamed, so that a concurrent request never reads a half-written
+        // file.
         let provisoire = crate::sion_media_dir().join(format!(".{nom}.{}", std::process::id()));
         let mut options = std::fs::OpenOptions::new();
         options.write(true).create(true).truncate(true);
-        #[cfg(unix)]
         std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
         let ecrit = options.open(&provisoire).and_then(|mut f| std::io::Write::write_all(&mut f, &octets));
         if let Err(e) = ecrit.and_then(|_| std::fs::rename(&provisoire, &chemin)) {
@@ -414,11 +302,11 @@ mod actif {
         Some((nom, sion_matrix::type_mime(&octets)))
     }
 
-    /// Fichier local d'un média du cœur, désigné par une URL `sion-media` ou
-    /// un `mxc://` : ce que le lecteur vidéo natif et la memeboard donnent à
-    /// ffmpeg (jamais une URL). `None` si la source n'est ni l'un ni l'autre.
-    /// Le dépôt se fait sur un fil à part : l'appelant peut être n'importe où,
-    /// y compris dans un runtime async (où `block_on` paniquerait).
+    /// Local file of a media of the core, named by a `sion-media` URL or an
+    /// `mxc://`: what the native video player and the meme board give to ffmpeg
+    /// (never a URL). `None` when the source is neither. The file is written on
+    /// a separate thread: the caller may be anywhere, including in an async
+    /// runtime (where `block_on` would panic).
     pub fn fichier_media_matrix(source: &str) -> Option<Result<String, String>> {
         let cle_de = |url: &str| url.rsplit('/').next().unwrap_or("").split('?').next().unwrap_or("").to_owned();
         let cle = if source.starts_with(sion_matrix::PREFIXE_PAR_DEFAUT) || source.starts_with("http://sion-media.localhost/") {
@@ -436,19 +324,8 @@ mod actif {
         )
     }
 
-    /// Fermeture de la fenêtre : départ de l'appel publié par le cœur, sans
-    /// compter sur une webview qui s'en va.
-    #[cfg_attr(target_os = "android", allow(dead_code))]
-    pub fn quitter_voix_a_la_fermeture() {
-        if let Ok(coeur) = coeur() {
-            let coeur = coeur.clone();
-            tauri::async_runtime::spawn(async move { coeur.quitter_voix().await });
-        }
-    }
-
-    /// Appli tuée (Android) : départ de l'appel publié AVANT de rendre la
-    /// main — le processus peut disparaître juste après. Borné à `delai`.
-    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    /// Application killed (Android): departure from the call published BEFORE
+    /// returning, since the process may vanish right after. Bounded to `delai`.
     pub fn quitter_voix_bloquant(delai: std::time::Duration) {
         if let Ok(coeur) = coeur() {
             let coeur = coeur.clone();
@@ -458,9 +335,9 @@ mod actif {
         }
     }
 
-    /// Remet des clés au moteur vocal natif ; renvoie combien il en a
-    /// acceptées (aucune hors appel). L'import attend un moteur prêté
-    /// ailleurs : hors du runtime async.
+    /// Gives keys to the native voice engine; returns how many it accepted
+    /// (none outside a call). The import waits for an engine lent elsewhere:
+    /// outside the async runtime.
     pub async fn remettre_cles(cles: Vec<sion_matrix::CleMedia>) -> usize {
         tauri::async_runtime::spawn_blocking(move || {
             cles.into_iter().filter(|c| crate::voice_native::importer_cle_e2ee(&c.identite, i32::from(c.index), c.cle.clone())).count()
@@ -474,64 +351,25 @@ mod actif {
     }
 }
 
-#[cfg(not(feature = "moteur-matrix-rust"))]
-mod actif {
-    pub fn moteur() -> &'static str {
-        "js"
-    }
-
-    pub fn deposer_media(_cle: &str) -> Option<(String, &'static str)> {
-        None
-    }
-
-    pub fn fichier_media_matrix(_source: &str) -> Option<Result<String, String>> {
-        None
-    }
-
-    pub fn initialiser<R: tauri::Runtime>(_app: &tauri::AppHandle<R>) {
-        if std::env::var("SION_MATRIX_MOTEUR").is_ok_and(|m| m.starts_with("rust")) {
-            log::warn!("[Sion][matrix] SION_MATRIX_MOTEUR=rust ignoré : Sion compilé sans la feature moteur-matrix-rust");
-        }
-    }
-
-    pub fn quitter_voix_a_la_fermeture() {}
-
-    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
-    pub fn quitter_voix_bloquant(_delai: std::time::Duration) {}
-}
-
-#[cfg_attr(target_os = "android", allow(unused_imports))]
-pub use actif::{deposer_media, fichier_media_matrix, initialiser, quitter_voix_a_la_fermeture};
+pub use actif::{deposer_media, fichier_media_matrix, initialiser};
 
 pub async fn vider_cache_medias() -> Result<(), String> {
-    #[cfg(feature = "moteur-matrix-rust")]
-    if actif::moteur() == "rust" {
-        actif::coeur()?.vider_cache_medias().await.map_err(|e| e.to_string())?;
-    }
-    Ok(())
+    actif::coeur()?.vider_cache_medias().await.map_err(|e| e.to_string())
 }
 
 pub async fn entretenir_cache_medias() -> Result<(), String> {
-    #[cfg(feature = "moteur-matrix-rust")]
-    if actif::moteur() == "rust" {
-        actif::coeur()?.entretenir_cache_medias().await.map_err(|e| e.to_string())?;
-    }
-    Ok(())
+    actif::coeur()?.entretenir_cache_medias().await.map_err(|e| e.to_string())
 }
-#[cfg(target_os = "android")]
 pub use actif::quitter_voix_bloquant;
 
-/// Protocole `sion-media` (médias des messages du moteur Rust). Sans la
-/// feature, il n'existe pas : le moteur JS n'en produit aucune URL.
+/// `sion-media` protocol: the media of the messages.
 pub fn enregistrer_protocole<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
-    #[cfg(feature = "moteur-matrix-rust")]
-    let builder = builder.register_asynchronous_uri_scheme_protocol("sion-media", |_ctx, requete, repondeur| {
+
+    builder.register_asynchronous_uri_scheme_protocol("sion-media", |_ctx, requete, repondeur| {
         actif::servir_media(requete, repondeur)
-    });
-    builder
+    })
 }
 
-#[cfg(feature = "moteur-matrix-rust")]
 pub mod commandes {
     use super::actif::coeur;
 
@@ -545,18 +383,10 @@ pub mod commandes {
         coeur()?.connecter(&serveur, &identifiant, &mot_de_passe).await.map_err(|e| e.to_string())
     }
 
-    /// Connexion par le jeton lu dans le QR code d'un autre appareil.
+    /// Sign-in with the token read from the QR code of another device.
     #[tauri::command]
     pub async fn matrix_connecter_jeton(serveur: String, jeton: String) -> Result<(), String> {
         coeur()?.connecter_par_jeton(&serveur, &jeton).await.map_err(|e| e.to_string())
-    }
-
-    /// Jeton de connexion pour un autre appareil (QR code), après
-    /// confirmation du mot de passe.
-    #[tauri::command]
-    pub async fn matrix_jeton_connexion(mot_de_passe: String) -> Result<serde_json::Value, String> {
-        let (jeton, expire_ms) = coeur()?.jeton_connexion(&mot_de_passe).await.map_err(erreur)?;
-        Ok(serde_json::json!({ "jeton": jeton, "expireMs": expire_ms }))
     }
 
     #[tauri::command]
@@ -574,31 +404,26 @@ pub mod commandes {
         serde_json::to_value(coeur()?.salons_actuels()).map_err(|e| e.to_string())
     }
 
-    /// Écart de l'horloge locale avec le serveur, en minutes (0 sous 5 min).
+    /// Difference between the local clock and the server, in minutes (0 under 5
+    /// min).
     #[tauri::command]
     pub fn matrix_ecart_horloge() -> Result<i64, String> {
         Ok(coeur()?.ecart_horloge_minutes())
     }
 
-    /// Dernière version de tous les fils (chargement initial de l'écran).
+    /// Last version of all the threads (initial loading of the screen).
     #[tauri::command]
     pub fn matrix_fils() -> Result<serde_json::Value, String> {
         serde_json::to_value(coeur()?.fils_actuels()).map_err(|e| e.to_string())
     }
 
-    /// Remonte l'historique d'un salon ; renvoie « il en reste ».
+    /// Loads older messages of a room; returns whether some remain.
     #[tauri::command]
     pub async fn matrix_charger_historique(salon: String) -> Result<bool, String> {
         coeur()?.charger_historique(&salon).await.map_err(|e| e.to_string())
     }
 
-    #[tauri::command]
-    pub async fn matrix_marquer_lu(salon: String) -> Result<(), String> {
-        coeur()?.marquer_lu(&salon).await.map_err(|e| e.to_string())
-    }
-
-    /// Résumés des épinglés d'un salon (`getPinnedSummaries`).
-    /// Un message précis, même hors du fil chargé (aperçu d'un épinglé).
+    /// One message, even outside the loaded thread (preview of a pinned one).
     #[tauri::command]
     pub async fn matrix_message(salon: String, evenement: String) -> Result<serde_json::Value, String> {
         let m = coeur()?.message(&salon, &evenement).await.map_err(|e| e.to_string())?;
@@ -611,7 +436,7 @@ pub mod commandes {
         serde_json::to_value(resumes).map_err(|e| e.to_string())
     }
 
-    // ── Envoi (T3) : chaque commande rend l'identifiant serveur de l'événement.
+    // --- Sending: each command returns the server identifier of the event ---
 
     fn erreur(e: sion_matrix::Erreur) -> String {
         e.to_string()
@@ -674,7 +499,7 @@ pub mod commandes {
         coeur()?.epingler(&salon, &cible).await.map_err(erreur)
     }
 
-    /// Fichier déposé par `stage_media` (voir `lire_depot`).
+    /// File left by `stage_media` (see `lire_depot`).
     #[tauri::command]
     #[allow(clippy::too_many_arguments)]
     pub async fn matrix_envoyer_fichier(
@@ -689,14 +514,6 @@ pub mod commandes {
         miniature_chemin: Option<String>,
     ) -> Result<String, String> {
         let octets = lire_depot(&chemin)?;
-        #[cfg(not(target_os = "android"))]
-        let miniature = miniature_chemin.and_then(|p| {
-            let octets = lire_depot(&p).ok()?;
-            if octets.len() > 512 * 1024 { return None; }
-            let (largeur, hauteur) = image::ImageReader::with_format(std::io::Cursor::new(&octets), image::ImageFormat::Jpeg).into_dimensions().ok()?;
-            Some(sion_matrix::MiniatureMedia { octets, largeur, hauteur })
-        });
-        #[cfg(target_os = "android")]
         let miniature = { let _ = miniature_chemin; None };
         let infos = sion_matrix::InfosMedia { largeur, hauteur, duree_ms, legende, miniature };
         coeur()?.envoyer_fichier(&salon, octets, &nom, &mime, infos).await.map_err(erreur)
@@ -717,9 +534,9 @@ pub mod commandes {
         serde_json::to_value(r.map_err(erreur)?).map_err(|e| e.to_string())
     }
 
-    /// Octets d'un fichier déposé par `stage_media`, effacé une fois lu. Il
-    /// doit être DANS le dossier média : sinon la commande lirait n'importe
-    /// quel fichier du disque.
+    /// Bytes of a file left by `stage_media`, deleted once read. It must be
+    /// INSIDE the media folder: otherwise the command would read any file of
+    /// the disk.
     fn lire_depot(chemin: &str) -> Result<Vec<u8>, String> {
         let dossier = crate::sion_media_dir().canonicalize().map_err(|e| format!("dossier média : {e}"))?;
         let fichier = std::path::PathBuf::from(chemin).canonicalize().map_err(|e| format!("fichier introuvable : {e}"))?;
@@ -872,7 +689,40 @@ pub mod commandes {
         coeur()?.est_suspendu().await.map_err(erreur)
     }
 
-    // ── Entre membres : frappe, « vu par », signalement, ignorés, bannière ──
+    /// Adds an account to a room through the bot: invitation first when the room
+    /// is not public, membership checked (`CoeurMatrix::forcer_entree`).
+    #[tauri::command]
+    pub async fn matrix_forcer_entree(cible: String, salon: String) -> Result<(), String> {
+        coeur()?.forcer_entree(&cible, &salon).await.map_err(erreur)
+    }
+
+    /// Tells an approved account in its private conversation.
+    #[tauri::command]
+    pub async fn matrix_annoncer_validation(cible: String, texte: String) -> Result<(), String> {
+        coeur()?.annoncer_validation(&cible, &texte).await.map_err(erreur)
+    }
+
+    /// Public directory of a server (this one without `serveur`).
+    #[tauri::command]
+    pub async fn matrix_annuaire_public(serveur: Option<String>, terme: Option<String>) -> Result<serde_json::Value, String> {
+        coeur()?.annuaire_public(serveur.as_deref(), terme.as_deref()).await.map_err(erreur)
+    }
+
+    /// Join rule of a room or space, without joining it.
+    #[tauri::command]
+    pub async fn matrix_apercu_acces(adresse: String, via: Vec<String>) -> Result<serde_json::Value, String> {
+        let apercu = coeur()?.apercu_acces(&adresse, via).await.map_err(erreur)?;
+        serde_json::to_value(apercu).map_err(|e| e.to_string())
+    }
+
+    /// Asks to join (`knock`).
+    #[tauri::command]
+    pub async fn matrix_demander_acces(adresse: String, via: Vec<String>) -> Result<String, String> {
+        coeur()?.demander_acces(&adresse, via, None).await.map_err(erreur)
+    }
+
+    // --- Between members: typing, "seen by", reports, ignored accounts, banner
+    // ---
 
     #[tauri::command]
     pub async fn matrix_ecrire(salon: String, actif: bool) -> Result<(), String> {
@@ -924,7 +774,7 @@ pub mod commandes {
         coeur()?.salons_en_commun(&utilisateur).await.map_err(erreur)
     }
 
-    /// Sans `chemin` : la bannière est retirée.
+    /// Without `chemin`: the banner is removed.
     #[tauri::command]
     pub async fn matrix_changer_banniere(chemin: Option<String>, mime: Option<String>) -> Result<Option<String>, String> {
         let image = match chemin {
@@ -939,14 +789,163 @@ pub mod commandes {
         coeur()?.supprimer_compte(&mot_de_passe, effacer).await.map_err(erreur)
     }
 
+    /// Sign-in screen: what the server offers to sign in and to create an
+    /// account (same reading as on the computer, `entree.rs`).
     #[tauri::command]
-    pub async fn matrix_etapes_inscription(serveur: String) -> Result<serde_json::Value, String> {
-        serde_json::to_value(sion_matrix::CoeurMatrix::etapes_inscription(&serveur).await).map_err(|e| e.to_string())
+    pub async fn matrix_sonder_entrees(serveur: String) -> Result<serde_json::Value, String> {
+        serde_json::to_value(sion_matrix::CoeurMatrix::sonder_entrees(&serveur).await).map_err(|e| e.to_string())
+    }
+
+    /// Is the identifier still free? Asked while typing.
+    #[tauri::command]
+    pub async fn matrix_verifier_nom(serveur: String, nom: String) -> Result<serde_json::Value, String> {
+        serde_json::to_value(sion_matrix::CoeurMatrix::verifier_nom(&serveur, &nom).await).map_err(|e| e.to_string())
+    }
+
+    /// Password rules of the server of the session.
+    #[tauri::command]
+    pub async fn matrix_politique_mot_de_passe() -> Result<serde_json::Value, String> {
+        serde_json::to_value(coeur()?.politique_mot_de_passe().await).map_err(|e| e.to_string())
+    }
+
+    /// Comes in through the page of the server (no `fournisseur`, and `oauth`)
+    /// or of a provider. The address to open arrives through `matrix-entree`.
+    #[tauri::command]
+    pub async fn matrix_entrer_par_navigateur(serveur: String, oauth: bool, fournisseur: Option<String>, creer: bool) -> Result<(), String> {
+        let entree = if oauth {
+            sion_matrix::EntreeNavigateur::Serveur { creer }
+        } else {
+            sion_matrix::EntreeNavigateur::Fournisseur { id: fournisseur, creer }
+        };
+        coeur()?.entrer_par_navigateur(&serveur, entree, sion_matrix::Retour::Application).await.map_err(erreur)
+    }
+
+    /// Link `fr.sionchat.join.sion:/retour?…` returned by the browser.
+    #[tauri::command]
+    pub fn matrix_retour_navigateur(lien: String) -> Result<bool, String> {
+        Ok(coeur()?.recevoir_retour(&lien))
     }
 
     #[tauri::command]
-    pub async fn matrix_inscrire(serveur: String, identifiant: String, mot_de_passe: String, jeton: Option<String>, captcha: Option<String>) -> Result<(), String> {
-        coeur()?.inscrire(&serveur, &identifiant, &mot_de_passe, jeton.as_deref(), captcha.as_deref()).await.map_err(erreur)
+    pub fn matrix_annuler_entree() -> Result<(), String> {
+        coeur()?.annuler_entree();
+        Ok(())
+    }
+
+    /// Signs in the computer whose QR code has just been scanned. The steps
+    /// (code to copy, page to accept) arrive through `matrix-autorisation`.
+    #[tauri::command]
+    pub async fn matrix_autoriser_par_qr(octets: Vec<u8>) -> Result<(), String> {
+        coeur()?.autoriser_par_qr(&octets).await.map_err(erreur)
+    }
+
+    #[tauri::command]
+    pub fn matrix_annuler_autorisation() -> Result<(), String> {
+        coeur()?.annuler_autorisation();
+        Ok(())
+    }
+
+    #[tauri::command]
+    pub fn matrix_renvoyer_courriel() -> Result<(), String> {
+        coeur()?.renvoyer_courriel();
+        Ok(())
+    }
+
+    /// Page of the server where this account is managed; `None` when it has a
+    /// password in Sion.
+    #[tauri::command]
+    pub async fn matrix_page_compte(action: String, appareil: Option<String>) -> Result<Option<String>, String> {
+        let action = match (action.as_str(), appareil) {
+            ("supprimerAppareil", Some(id)) => sion_matrix::ActionCompte::SupprimerAppareil(id),
+            ("supprimerCompte", _) => sion_matrix::ActionCompte::SupprimerCompte,
+            _ => sion_matrix::ActionCompte::Profil,
+        };
+        coeur()?.page_compte(action).await.map_err(erreur)
+    }
+
+    /// Is the token still valid? `None`: cannot be checked here, the
+    /// registration will decide.
+    #[tauri::command]
+    pub async fn matrix_jeton_inscription_valide(serveur: String, jeton: String) -> Result<Option<bool>, String> {
+        Ok(sion_matrix::CoeurMatrix::jeton_inscription_valide(&serveur, &jeton).await.ok())
+    }
+
+    /// Invitation to create an account, read from a link (Sion page, `sion:`,
+    /// QR code).
+    #[tauri::command]
+    pub fn matrix_lire_invitation(texte: String) -> Option<sion_matrix::Invitation> {
+        sion_matrix::lire_invitation(&texte)
+    }
+
+    /// Link of the Sion page for an invitation created by an administrator.
+    #[tauri::command]
+    pub fn matrix_lien_invitation(invitation: sion_matrix::Invitation) -> Result<String, String> {
+        if !sion_matrix::jeton_valide(&invitation.jeton) {
+            return Err("token d'inscription invalide".into());
+        }
+        Ok(invitation.lien())
+    }
+
+    /// Invitation requests of the joined request rooms, and administrator
+    /// contacts published by the server (empty when unreadable).
+    #[tauri::command]
+    pub async fn matrix_demandes_invitation() -> Result<serde_json::Value, String> {
+        let coeur = coeur()?;
+        let (demandes, contacts) = tokio::join!(coeur.demandes_invitation(), coeur.contacts_admin_serveur());
+        let contacts = contacts.unwrap_or_else(|e| {
+            log::warn!("[Sion][invitation] contacts du serveur illisibles : {e}");
+            Vec::new()
+        });
+        Ok(serde_json::json!({ "requests": demandes.map_err(erreur)?, "contacts": contacts }))
+    }
+
+    /// Invitation request from a member to the administrators of their server.
+    #[tauri::command]
+    pub async fn matrix_demander_invitation(
+        corps: String,
+        nom_salon: String,
+        espace: Option<String>,
+        espace_nom: Option<String>,
+        note: Option<String>,
+    ) -> Result<serde_json::Value, String> {
+        let (salon, evenement) = coeur()?
+            .demander_invitation(&corps, &nom_salon, espace.as_deref(), espace_nom.as_deref(), note.as_deref())
+            .await
+            .map_err(erreur)?;
+        log::info!("[Sion][invitation] demande envoyée aux admins du serveur");
+        Ok(serde_json::json!({ "room": salon, "event": evenement }))
+    }
+
+    /// Answer of an administrator: the created link, or a refusal (no `lien`).
+    #[tauri::command]
+    pub async fn matrix_repondre_demande(
+        salon: String,
+        demande: String,
+        corps: String,
+        lien: Option<String>,
+        expire: Option<i64>,
+        note: Option<String>,
+    ) -> Result<String, String> {
+        let refus = lien.is_none();
+        let evenement = coeur()?
+            .repondre_demande(&salon, &demande, &corps, lien.as_deref(), expire, note.as_deref())
+            .await
+            .map_err(erreur)?;
+        log::info!("[Sion][invitation] demande {} : {salon}", if refus { "refusée" } else { "lien envoyé" });
+        Ok(evenement)
+    }
+
+    #[tauri::command]
+    pub async fn matrix_inscrire(
+        serveur: String,
+        identifiant: String,
+        mot_de_passe: String,
+        jeton: Option<String>,
+        courriel: Option<String>,
+        conditions: bool,
+    ) -> Result<(), String> {
+        let demande = sion_matrix::DemandeInscription { identifiant, mot_de_passe, jeton, courriel, conditions_acceptees: conditions };
+        coeur()?.inscrire(&serveur, demande).await.map_err(erreur)
     }
 
     #[tauri::command]
@@ -963,7 +962,7 @@ pub mod commandes {
     pub async fn matrix_commande_admin(commande: String) -> Result<String, String> {
         coeur()?.commande_admin(&commande).await.map_err(erreur)
     }
-    // ── Chiffrement et confiance (T5) ─────────────────────────────────────────
+    // --- Encryption and trust ---
 
     #[tauri::command]
     pub fn matrix_verification() -> Result<serde_json::Value, String> {
@@ -1011,11 +1010,6 @@ pub mod commandes {
     }
 
     #[tauri::command]
-    pub fn matrix_messages_indechiffrables() -> Result<bool, String> {
-        Ok(coeur()?.messages_indechiffrables())
-    }
-
-    #[tauri::command]
     pub async fn matrix_restaurer_par_cle(cle: String) -> Result<usize, String> {
         coeur()?.restaurer_par_cle(&cle).await.map_err(erreur)
     }
@@ -1039,9 +1033,9 @@ pub mod commandes {
     pub async fn matrix_nouvelle_cle_recuperation() -> Result<String, String> {
         coeur()?.nouvelle_cle_recuperation().await.map_err(erreur)
     }
-    // ── Fonctions propres à Sion (T6) ─────────────────────────────────────────
+    // --- Functions specific to Sion ---
 
-    /// Métadonnées d'une voix de référence à l'ajout d'un son.
+    /// Metadata of a reference voice when adding a sound.
     #[derive(serde::Deserialize)]
     #[serde(rename_all = "camelCase")]
     pub struct VoixJs {
@@ -1049,7 +1043,7 @@ pub mod commandes {
         avatar: Option<String>,
     }
 
-    /// Champs de voix à l'édition : absents = inchangés, `null` = effacés.
+    /// Voice fields in an edit: absent = unchanged, `null` = cleared.
     #[derive(serde::Deserialize, Default)]
     #[serde(rename_all = "camelCase")]
     pub struct ChangementsVoix {
@@ -1068,30 +1062,14 @@ pub mod commandes {
         }
     }
 
-    /// Une clé présente (même à `null`) donne `Some(..)`.
+    /// A key that is present (even `null`) gives `Some(..)`.
     fn present<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Option<String>>, D::Error> {
         Ok(Some(serde::Deserialize::deserialize(d)?))
-    }
-
-    /// Octets d'un fichier du dossier média, SANS l'effacer (un meme préparé
-    /// reste testable après l'envoi).
-    fn lire_fichier_media(chemin: &str) -> Result<Vec<u8>, String> {
-        let dossier = crate::sion_media_dir().canonicalize().map_err(|e| format!("dossier média : {e}"))?;
-        let fichier = std::path::PathBuf::from(chemin).canonicalize().map_err(|e| format!("fichier introuvable : {e}"))?;
-        if !fichier.starts_with(&dossier) {
-            return Err("chemin hors du dossier média".into());
-        }
-        std::fs::read(&fichier).map_err(|e| e.to_string())
     }
 
     #[tauri::command]
     pub async fn matrix_salon_soundboard() -> Result<Option<String>, String> {
         coeur()?.salon_soundboard().await.map_err(erreur)
-    }
-
-    #[tauri::command]
-    pub async fn matrix_creer_ou_synchroniser_soundboard() -> Result<serde_json::Value, String> {
-        json(coeur()?.creer_ou_synchroniser_soundboard().await)
     }
 
     #[tauri::command]
@@ -1124,17 +1102,6 @@ pub mod commandes {
     #[tauri::command]
     pub async fn matrix_supprimer_du_soundboard(salon: Option<String>, event_id: String) -> Result<(), String> {
         coeur()?.supprimer_du_soundboard_dans(salon.as_deref(), &event_id).await.map_err(erreur)
-    }
-
-    #[tauri::command]
-    #[allow(clippy::too_many_arguments)]
-    pub async fn matrix_envoyer_meme(salon: Option<String>, chemin: String, mime: String, largeur: i64, hauteur: i64, duree_ms: i64, apercu: Option<String>, apercu_mime: Option<String>, label: String, emoji: Option<String>, categorie: Option<String>) -> Result<String, String> {
-        let video = lire_fichier_media(&chemin)?;
-        let apercu = match (apercu, apercu_mime) {
-            (Some(c), Some(m)) => Some((lire_fichier_media(&c)?, m)),
-            _ => None,
-        };
-        coeur()?.envoyer_meme_dans(salon.as_deref(), video, &mime, largeur, hauteur, duree_ms, apercu, &label, emoji.as_deref(), categorie.as_deref()).await.map_err(erreur)
     }
 
     #[tauri::command]
@@ -1183,24 +1150,14 @@ pub mod commandes {
     }
 
     #[tauri::command]
-    pub async fn matrix_definir_pousseur(pousseur: serde_json::Value) -> Result<(), String> {
-        coeur()?.definir_pousseur(pousseur).await.map_err(erreur)
-    }
-
-    #[tauri::command]
-    pub async fn matrix_supprimer_regle_push(portee: String, genre: String, regle: String) -> Result<(), String> {
-        coeur()?.supprimer_regle_push(&portee, &genre, &regle).await.map_err(erreur)
-    }
-
-    #[tauri::command]
     pub async fn matrix_definir_regle_push(portee: String, genre: String, regle: String, corps: serde_json::Value) -> Result<(), String> {
         coeur()?.definir_regle_push(&portee, &genre, &regle, corps).await.map_err(erreur)
     }
 
-    // ── Voix (étape 3) ───────────────────────────────────────────────────
+    // --- Voice ---
 
-    /// Rejoint l'appel d'un salon : adresse et jeton du serveur média, salon
-    /// chiffré ou non, notre identité. Les clés suivent par le relais.
+    /// Joins the call of a room: address and token of the media server,
+    /// encrypted room or not, our identity. The keys follow through the relay.
     #[tauri::command]
     pub async fn matrix_rejoindre_voix(salon: String) -> Result<serde_json::Value, String> {
         json(coeur()?.rejoindre_voix(&salon).await)
@@ -1222,588 +1179,11 @@ pub mod commandes {
         Ok(coeur()?.republier_voix().await)
     }
 
-    /// Toutes les clés connues de l'appel, au moteur vocal qui vient de se
-    /// connecter (celles arrivées avant lui ont été refusées).
+    /// All the known keys of the call, for the voice engine that has just
+    /// connected (those that arrived before it were refused).
     #[tauri::command]
     pub async fn matrix_rejouer_cles_voix() -> Result<usize, String> {
         let cles = coeur()?.cles_voix_connues().await;
         Ok(super::actif::remettre_cles(cles).await)
-    }
-}
-
-#[cfg(not(feature = "moteur-matrix-rust"))]
-pub mod commandes {
-    const INACTIF: &str = "moteur Matrix Rust non compilé (feature moteur-matrix-rust)";
-
-    #[tauri::command]
-    pub fn matrix_etat() -> Result<serde_json::Value, String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_connecter(_serveur: String, _identifiant: String, _mot_de_passe: String) -> Result<(), String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_connecter_jeton(_serveur: String, _jeton: String) -> Result<(), String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_jeton_connexion(_mot_de_passe: String) -> Result<serde_json::Value, String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_reprendre() -> Result<bool, String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_deconnecter() -> Result<(), String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub fn matrix_salons() -> Result<serde_json::Value, String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub fn matrix_ecart_horloge() -> Result<i64, String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub fn matrix_fils() -> Result<serde_json::Value, String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_charger_historique(_salon: String) -> Result<bool, String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_marquer_lu(_salon: String) -> Result<(), String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_message(_salon: String, _evenement: String) -> Result<serde_json::Value, String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_epingles(_salon: String) -> Result<serde_json::Value, String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_envoyer_texte(_salon: String, _corps: String, _transaction: Option<String>) -> Result<String, String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_repondre(_salon: String, _cible: String, _corps: String, _transaction: Option<String>) -> Result<String, String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_editer(_salon: String, _cible: String, _texte: String) -> Result<String, String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_supprimer(_salon: String, _cible: String) -> Result<(), String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_reagir(_salon: String, _cible: String, _cle: String) -> Result<String, String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_poker(_salon: String) -> Result<String, String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_creer_sondage(
-        _salon: String,
-        _question: String,
-        _options: Vec<String>,
-        _secret: bool,
-        _max: u32,
-        _fin: Option<i64>,
-    ) -> Result<String, String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_voter(_salon: String, _sondage: String, _reponses: Vec<String>) -> Result<String, String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_clore_sondage(_salon: String, _sondage: String) -> Result<String, String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_epingler(_salon: String, _cible: String) -> Result<(), String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    #[allow(clippy::too_many_arguments)]
-    pub async fn matrix_envoyer_fichier(
-        _salon: String,
-        _chemin: String,
-        _nom: String,
-        _mime: String,
-        _largeur: Option<u32>,
-        _hauteur: Option<u32>,
-        _duree_ms: Option<u64>,
-        _legende: Option<String>,
-        _miniature_chemin: Option<String>,
-    ) -> Result<String, String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_envoyer_image_url(_salon: String, _url: String) -> Result<String, String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_taille_max_envoi() -> Result<u64, String> {
-        Err(INACTIF.into())
-    }
-    #[tauri::command]
-    pub async fn matrix_details_salon(_salon: String, _membres_complets: Option<bool>) -> Result<serde_json::Value, String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_rechercher_utilisateurs(_terme: String) -> Result<serde_json::Value, String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_admins_serveur() -> Result<Vec<String>, String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_nom_utilisateur(_utilisateur: String) -> Result<Option<String>, String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_avatar_utilisateur(_utilisateur: String) -> Result<Option<String>, String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_appareils() -> Result<serde_json::Value, String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_inviter(_salon: String, _utilisateur: String) -> Result<(), String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_expulser(_salon: String, _utilisateur: String, _raison: Option<String>) -> Result<(), String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_bannir(_salon: String, _utilisateur: String, _raison: Option<String>) -> Result<(), String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_debannir(_salon: String, _utilisateur: String) -> Result<(), String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_changer_niveau(_salon: String, _utilisateur: String, _niveau: i64) -> Result<(), String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_rejoindre(_salon: String) -> Result<(), String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_quitter(_salon: String) -> Result<(), String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_renommer_salon(_salon: String, _nom: String) -> Result<(), String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_changer_sujet(_salon: String, _sujet: String) -> Result<(), String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_changer_avatar_salon(_salon: String, _chemin: String, _mime: String) -> Result<(), String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_changer_regle_acces(_salon: String, _publique: bool) -> Result<(), String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_creer_espace(_nom: String, _sujet: String, _publique: bool) -> Result<String, String> { Err(INACTIF.into()) }
-    #[tauri::command]
-    pub async fn matrix_rejoindre_espace(_adresse: String, _via: Vec<String>) -> Result<String, String> { Err(INACTIF.into()) }
-    #[tauri::command]
-    pub async fn matrix_rejoindre_avec_via(_adresse: String, _via: Vec<String>) -> Result<String, String> { Err(INACTIF.into()) }
-    #[tauri::command]
-    pub async fn matrix_hierarchie_espace(_espace: String, _suivant: Option<String>) -> Result<serde_json::Value, String> { Err(INACTIF.into()) }
-
-    #[tauri::command]
-    pub async fn matrix_creer_salon(_nom: String, _vocal: bool, _publique: bool, _chiffre: bool, _espace: Option<String>, _bibliotheque: Option<bool>) -> Result<String, String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_mp_avec(_utilisateur: String) -> Result<String, String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_changer_nom(_nom: String) -> Result<(), String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_changer_avatar(_chemin: String, _mime: String) -> Result<Option<String>, String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_ecrire(_salon: String, _actif: bool) -> Result<(), String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_enregistrer_pusher(_passerelle: String, _cle: String, _app_id: String, _appareil: String) -> Result<(), String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_retirer_pusher(_cle: String, _app_id: String) -> Result<(), String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub fn matrix_lectures() -> Result<serde_json::Value, String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_signaler(_salon: String, _evenement: String, _raison: Option<String>) -> Result<(), String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_ignorer(_utilisateur: String) -> Result<(), String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_ne_plus_ignorer(_utilisateur: String) -> Result<(), String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_ignores() -> Result<Vec<String>, String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_banniere(_utilisateur: String) -> Result<Option<String>, String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_salons_en_commun(_utilisateur: String) -> Result<Vec<String>, String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_changer_banniere(_chemin: Option<String>, _mime: Option<String>) -> Result<Option<String>, String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_supprimer_compte(_mot_de_passe: String, _effacer: bool) -> Result<(), String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_changer_mot_de_passe(_ancien: String, _nouveau: String) -> Result<(), String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_supprimer_appareil(_appareil: String, _mot_de_passe: String) -> Result<(), String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_est_suspendu() -> Result<bool, String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_etapes_inscription(_serveur: String) -> Result<serde_json::Value, String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_inscrire(_serveur: String, _identifiant: String, _mot_de_passe: String, _jeton: Option<String>, _captcha: Option<String>) -> Result<(), String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_requete_admin(_methode: String, _chemin: String, _corps: Option<serde_json::Value>, _authentifiee: bool) -> Result<serde_json::Value, String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_salon_admin() -> Result<Option<String>, String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_commande_admin(_commande: String) -> Result<String, String> {
-        Err(INACTIF.into())
-    }
-    #[tauri::command]
-    pub fn matrix_verification() -> Result<serde_json::Value, String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_demarrer_verification() -> Result<(), String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_confirmer_emojis() -> Result<(), String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_verification_emojis() -> Result<(), String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_verification_scanner(_octets: Vec<u8>) -> Result<(), String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_verification_confirmer_qr() -> Result<(), String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_refuser_emojis() -> Result<(), String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_annuler_verification() -> Result<(), String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_appareil_verifie() -> Result<bool, String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub fn matrix_messages_indechiffrables() -> Result<bool, String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_restaurer_par_cle(_cle: String) -> Result<usize, String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_restaurer_automatiquement() -> Result<usize, String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_a_besoin_amorcage() -> Result<bool, String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_amorcer(_mot_de_passe: Option<String>) -> Result<String, String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_nouvelle_cle_recuperation() -> Result<String, String> {
-        Err(INACTIF.into())
-    }
-    #[derive(serde::Deserialize)]
-    pub struct VoixJs {}
-
-    #[derive(serde::Deserialize)]
-    pub struct ChangementsVoix {}
-
-    #[tauri::command]
-    pub async fn matrix_salon_soundboard() -> Result<Option<String>, String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_creer_ou_synchroniser_soundboard() -> Result<serde_json::Value, String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_sons(_salon: Option<String>) -> Result<serde_json::Value, String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_memes(_salon: Option<String>) -> Result<serde_json::Value, String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    #[allow(clippy::too_many_arguments)]
-    pub async fn matrix_ajouter_son(_salon: Option<String>, _chemin: String, _nom_fichier: String, _mime: String, _duree: Option<i64>, _label: String, _categorie: String, _emoji: Option<String>, _gain: f64, _voix: Option<VoixJs>, _modele: Option<String>) -> Result<serde_json::Value, String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_modifier_son(_salon: Option<String>, _event_id: String, _label: String, _categorie: String, _emoji: Option<String>, _gain: f64, _changements: ChangementsVoix) -> Result<(), String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_modifier_meme(_salon: Option<String>, _event_id: String, _label: String, _emoji: Option<String>, _categorie: Option<String>) -> Result<(), String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_supprimer_du_soundboard(_salon: Option<String>, _event_id: String) -> Result<(), String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    #[allow(clippy::too_many_arguments)]
-    pub async fn matrix_envoyer_meme(_salon: Option<String>, _chemin: String, _mime: String, _largeur: i64, _hauteur: i64, _duree_ms: i64, _apercu: Option<String>, _apercu_mime: Option<String>, _label: String, _emoji: Option<String>, _categorie: Option<String>) -> Result<String, String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_envoyer_evenement(_salon: String, _type_evenement: String, _contenu: serde_json::Value) -> Result<String, String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_envoyer_etat(_salon: String, _type_evenement: String, _cle: String, _contenu: serde_json::Value) -> Result<(), String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_etats(_salon: String, _type_evenement: String) -> Result<serde_json::Value, String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_versions_salon(_salon: String) -> Result<serde_json::Value, String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_publier_version(_version: String, _os: String, _ts: i64) -> Result<usize, String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_ouvrir_droit_version() -> Result<usize, String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_rafraichir_nom_appareil(_nom: String) -> Result<bool, String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_historique_filtre(_salon: String, _types: Vec<String>) -> Result<serde_json::Value, String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub fn matrix_url_media(_mxc: String) -> Result<Option<String>, String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_definir_pousseur(_pousseur: serde_json::Value) -> Result<(), String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_supprimer_regle_push(_portee: String, _genre: String, _regle: String) -> Result<(), String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_definir_regle_push(_portee: String, _genre: String, _regle: String, _corps: serde_json::Value) -> Result<(), String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_rejoindre_voix(_salon: String) -> Result<serde_json::Value, String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_quitter_voix() -> Result<(), String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_etat_voix(_muet: bool, _sourd: bool) -> Result<bool, String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_republier_voix() -> Result<bool, String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    pub async fn matrix_rejouer_cles_voix() -> Result<usize, String> {
-        Err(INACTIF.into())
     }
 }

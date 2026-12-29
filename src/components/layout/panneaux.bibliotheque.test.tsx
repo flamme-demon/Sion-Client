@@ -9,13 +9,11 @@ import { ContexteBoard } from "../chat/ContexteBoard";
 import { useBibliothequeActive } from "../../hooks/useBibliothequeActive";
 import type { Channel } from "../../types/matrix";
 
-vi.mock("../../i18n", () => ({ default: { t: (key: string) => key, changeLanguage: vi.fn() } }));
 vi.mock("react-i18next", () => ({ useTranslation: () => ({
-  t: (key: string, options?: Record<string, string>) => (options?.defaultValue ?? key)
-    .replace(/{{(\w+)}}/g, (_, cle: string) => options?.[cle] ?? ""),
+  t: (key: string, options?: { space?: string }) => options?.space ? `${key} ${options.space}` : key,
 }) }));
-// Remplacer uniquement le contenu lourd. Le choix et le cycle de vie des
-// bibliothèques, les stores et le libellé sont ceux de l'application.
+// Replaces only the heavy content. The choice and life cycle of the libraries,
+// the stores and the label are those of the application.
 vi.mock("../chat/SoundboardPanel", async () => {
   const { useState } = await import("react");
   return { SoundboardPanel: function Sons() {
@@ -49,12 +47,12 @@ it.each(["soundboard", "memeboard"] as const)(
     const Corps = PANNEAU_CORPS[id];
     await vue.render(<><ContexteBoard /><Corps /></>);
     await vue.click("[data-selection]");
-    expect(vue.container.querySelector("[data-contexte-board]")?.textContent).toBe("Vocal · Sion");
+    expect(vue.container.querySelector("[data-contexte-board]")?.textContent).toBe("boards.voiceContext Sion");
     await act(async () => useEspacesStore.getState().choisir("!manjaro"));
     expect(vue.container.querySelector("[data-selection]")?.textContent).toBe("1");
-    expect(vue.container.querySelector("[data-contexte-board]")?.textContent).toBe("Vocal · Sion");
+    expect(vue.container.querySelector("[data-contexte-board]")?.textContent).toBe("boards.voiceContext Sion");
     expect(vue.container.querySelector("[data-contexte-board]")?.getAttribute("title"))
-      .toContain("vocal Général");
+      .toBe("boards.voiceContextHint Sion");
     await act(async () => useAppStore.setState({ connectedVoiceChannel: null }));
     expect(vue.container.querySelector("[data-selection]")?.textContent).toBe("0");
     expect(vue.container.querySelector("[data-contexte-board]")?.textContent).toBe("Manjaro");

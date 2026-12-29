@@ -1,6 +1,8 @@
-/* Aperçu hors réseau de la page (artefact de relecture, harnais) : jamais
- * publié sur join.sionchat.fr. Données d'exemple, version réelle des
- * paquets à la date de l'aperçu. */
+/*
+ * Offline preview of the page (reviews, test harness), never published on
+ * join.sionchat.fr. Sample data, with the real package version at the date of
+ * the preview.
+ */
 window.SION_JOIN_SAMPLE = {
   link: '#/%23accueil%3Asionchat.fr',
   summary: {
@@ -44,7 +46,7 @@ addEventListener('DOMContentLoaded', () => {
     const button = document.createElement('button');
     button.type = 'button';
     button.textContent = label;
-    // L'invitation à créer un compte a sa propre page (/inscription).
+    // The invitation to create an account has its own page (/inscription).
     const page = /^inscription\.html#/.test(hash);
     const here = /\/inscription(?:\.html)?$/.test(location.pathname);
     button.addEventListener('click', () => {

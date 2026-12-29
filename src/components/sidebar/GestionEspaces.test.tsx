@@ -15,7 +15,6 @@ vi.mock("../../services/bibliothequeEspaceService", () => ({
 }));
 vi.mock("../../hooks/useVoiceChannel", () => ({ useVoiceChannel: () => ({ leaveVoiceChannel: appels.vocal }) }));
 vi.mock("./ParcourirSalonsEspace", () => ({ ParcourirSalonsEspace: ({ espaceId }: { espaceId: string }) => <div data-choix-salons={espaceId} /> }));
-vi.mock("../../i18n", () => ({ default: { t: (cle: string) => cle, changeLanguage: vi.fn() } }));
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (cle: string) => cle, i18n: { exists: () => true } }) }));
 vi.mock("../../services/adminCommandService", () => ({ findAdminRoom: () => null }));
 vi.mock("../../services/matrixService", () => ({ findSoundboardRoom: async () => null, inviteUser: appels.inviter, rechercherUtilisateurs: appels.rechercher, leaveRoom: appels.leave }));

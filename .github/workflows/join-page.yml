@@ -1,8 +1,8 @@
 name: Page d'invitation
 
-# join.sionchat.fr : la page qui ouvre les liens d'invitation (web/join).
-# Domaine et HTTPS sont réglés dans Settings › Pages ; l'environnement
-# github-pages n'accepte que main.
+# join.sionchat.fr: the page that opens invitation links (web/join). Domain and
+# HTTPS are set in Settings › Pages; the github-pages environment only accepts
+# main.
 
 on:
   push:
@@ -32,8 +32,8 @@ jobs:
       - uses: actions/upload-pages-artifact@v5
         with:
           path: _site
-          # .well-known/assetlinks.json (App Links Android) : les fichiers
-          # cachés sont exclus par défaut depuis la v4.
+          # .well-known/assetlinks.json (Android App Links): hidden files are
+          # excluded by default since v4.
           include-hidden-files: true
 
   deploy:

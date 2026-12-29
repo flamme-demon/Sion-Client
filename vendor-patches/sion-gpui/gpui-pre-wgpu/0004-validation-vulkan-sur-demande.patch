@@ -1,0 +1,21 @@
+diff --git a/src/wgpu_context.rs b/src/wgpu_context.rs
+index 2b02e72..6ce410a 100644
+--- a/src/wgpu_context.rs
++++ b/src/wgpu_context.rs
+@@ -492,9 +492,15 @@ impl WgpuContext {
+         display: Option<Box<dyn wgpu::wgt::WgpuHasDisplayHandle>>,
+         backends: wgpu::Backends,
+     ) -> wgpu::Instance {
++        // Sion: in debug, wgpu loads the Khronos validation
++        // layer. It keeps a history that grows at each frame (≈
++        // 2 MB per minute of video, 600 MB after a 36 h call):
++        // it is only loaded on request, `WGPU_VALIDATION=1`.
++        let mut flags = wgpu::InstanceFlags::default();
++        flags.remove(wgpu::InstanceFlags::VALIDATION);
+         wgpu::Instance::new(wgpu::InstanceDescriptor {
+             backends,
+-            flags: wgpu::InstanceFlags::default(),
++            flags: flags.with_env(),
+             backend_options: wgpu::BackendOptions::default(),
+             memory_budget_thresholds: wgpu::MemoryBudgetThresholds::default(),
+             display,

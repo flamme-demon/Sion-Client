@@ -5,9 +5,10 @@ import { DEFAULT_CAMERA_EFFECTS, type CameraEffects } from "../types/cameraEffec
 export type ChannelSortMode = "created" | "name" | "activity";
 export type SidebarView = "channels" | "dm";
 export type AudioQualityPreset = "voice" | "voiceHD" | "musicStereo";
-/** Codec de la piste de partage d'écran (`screenshare_publish_options`).
- *  `auto` = meilleur codec décodable par tous, matériel d'abord. */
-export type ShareVideoCodec = "auto" | "av1" | "vp9" | "h264" | "vp8";
+/**
+ * Codec of the screen share track (`screenshare_publish_options`). `auto` =
+ * best codec everyone can decode, hardware first.
+ */
 export type NotificationMode = "all" | "mentions" | "minimal";
 
 // join/leave/timeout are gated by the `voiceChannelSounds` toggle; poke/kick/
@@ -41,14 +42,16 @@ const EMPTY_VOICE_SOUNDS: Record<VoiceCue, VoiceSoundCfg | null> = {
   undeafen: null,
 };
 
-/** Migration des snapshots Zustand historiques (versions 0 et 1).
+/**
+ * Migration of the historical Zustand snapshots (versions 0 and 1).
  *
- * `persist` fusionne l'état seulement au premier niveau : lorsqu'un nouveau
- * son est ajouté, un ancien objet `voiceSounds` écraserait donc entièrement
- * les valeurs par défaut. La migration conserve toutes les préférences
- * connues et complète les cues absents, sans toucher aux chemins personnalisés
- * encore valides sur disque. La version 2 retire les favoris de la soundboard
- * et ramène leur ancienne vue sur TOP, en conservant les compteurs. */
+ * `persist` only merges the first level of the state: when a new sound is
+ * added, an old `voiceSounds` object would therefore entirely overwrite the
+ * default values. The migration keeps all the known preferences and completes
+ * the missing cues, without touching the custom paths still valid on disk.
+ * Version 2 removes the favourites of the soundboard and moves their former
+ * view to TOP, keeping the counters.
+ */
 export function migrateSettingsState(persistedState: unknown): Partial<SettingsState> {
   if (!persistedState || typeof persistedState !== "object" || Array.isArray(persistedState)) {
     return {};
@@ -67,32 +70,27 @@ export function migrateSettingsState(persistedState: unknown): Partial<SettingsS
   };
 }
 
-/** Écoute d'une personne en vocal, réglée pour soi seul. */
+/** Listening of a person in a voice room, set for the user only. */
 export interface ReglageEcoute {
-  /** 0 à 2 (200 %). */
+  /** 0 to 2 (200 %). */
   volume: number;
-  /** Son coupé, volume gardé pour le rétablissement. */
+  /** Sound off, volume kept to restore it. */
   coupe: boolean;
 }
 
 interface SettingsState {
-  /** Écoute réglée par personne (identifiant Matrix), absente = 100 %. */
+  /** Listening set per person (Matrix identifier), missing = 100 %. */
   volumesParticipants: Record<string, ReglageEcoute>;
   setVolumeParticipant: (utilisateur: string, reglage: ReglageEcoute) => void;
   mutedSpeakAlert: boolean;
   joinMuted: boolean;
   micThreshold: number;
-  muteShortcut: string;
-  deafenShortcut: string;
-  notifyDM: boolean;
   notificationMode: NotificationMode;
   channelSort: ChannelSortMode;
   sidebarView: SidebarView;
   echoCancellation: boolean;
   autoGainControl: boolean;
-  /** RNNoise Rust (port `nnnoiseless`) dans l'APM de capture WebRTC natif.
-   *  Remplace le filtre de bruit de Chromium, qui n'est plus utilisé pour la
-   *  voix. */
+  /** Rust RNNoise (`nnnoiseless` port) in the native WebRTC capture APM. */
   aiNoiseSuppression: boolean;
   /** Dry/wet mix for RNNoise (0.0 = full passthrough, 1.0 = full denoise).
    *  RNNoise is causal (0 lookahead) so any mix value is artifact-free — the
@@ -104,53 +102,38 @@ interface SettingsState {
   nativeAudioOutputDevice: string;
   setNativeAudioInputDevice: (id: string) => void;
   setNativeAudioOutputDevice: (id: string) => void;
-  audioInputDevice: string;
-  audioOutputDevice: string;
-  /** Propose aussi les alpha, bêta et versions candidates (désactivé par
-   *  défaut). Le couper ne rétrograde jamais Sion. */
+  /**
+   * Also offers the alphas, betas and release candidates (off by default).
+   * Turning it off never downgrades Sion.
+   */
   experimentalUpdates: boolean;
   setExperimentalUpdates: (value: boolean) => void;
-  /** Optional path to an ffmpeg executable, used to transcode videos whose
-   *  codec n'est pas décodé par la webview (dépend des codecs système,
-   *  notamment sous Linux/WebKitGTK). Empty = use `ffmpeg` from PATH. */
-  ffmpegPath: string;
   cameraDeviceId: string;
   setCameraDeviceId: (id: string) => void;
   cameraEffects: CameraEffects;
   setCameraEffects: (effects: CameraEffects) => void;
-  /** Volume du lecteur vidéo, de 0 à 1,5 (au-delà de 1 le son est amplifié).
-   *  Gardé d'une vidéo à l'autre et d'une session à l'autre, comme le fait
-   *  n'importe quel lecteur : le réglage suivait jusqu'ici chaque ouverture
-   *  et repartait à 100 %. */
-  videoVolume: number;
-  setVideoVolume: (v: number) => void;
-  /** Absolute path to a yt-dlp binary for importing audio from external-media
-   *  URLs (soundboard + voice cues). Empty = app-managed download / PATH. */
-  ytdlpPath: string;
-  /** Absolute path to an `audiocpp_cli` binary for generated voices. Upstream
-   *  only ships Windows releases, so Linux/macOS users point at their own
-   *  build. Empty = app-managed download (Windows only). */
-  ttsEnginePath: string;
-  /** Selected TTS model id (see the Rust catalogue in tts.rs). */
-  ttsModel: string;
   defaultChannel: string;
   autoJoinVoice: boolean;
   enableGifs: boolean;
   language: string;
   soundboardEnabled: boolean;
   soundboardVolume: number;
-  /** Memeboard activée : coupée, les memes reçus ne s'affichent plus et ceux
-   *  à l'écran se retirent. Indépendante de la soundboard. */
+  /**
+   * Memeboard on: once off, the received memes no longer show and those on the
+   * screen leave. Independent of the soundboard.
+   */
   memeboardEnabled: boolean;
-  /** Volume de la bande-son des memes, de 0 à 1. */
+  /** Volume of the soundtrack of the memes, from 0 to 1. */
   memeboardVolume: number;
-  /** Nombre de lancements par mème pour le classement personnel TOP. */
+  /** Number of plays per meme for the personal TOP ranking. */
   memeboardPlayCounts: Record<string, number>;
-  /** Filtre mémorisé à la fermeture du panneau. */
+  /** Filter remembered when the panel closes. */
   memeboardView: "all" | "top";
   memeboardCategory: string | null;
-  /** Téléphone en données mobiles : afficher la vidéo des partages d'écran
-   *  reçus. Faux par défaut — masquée (le son continue), un bouton l'affiche. */
+  /**
+   * Phone on mobile data: show the video of the received screen shares. False by
+   * default: hidden (the sound goes on), a button shows it.
+   */
   partagesVideoReseauMobile: boolean;
   /** Play short join/leave/timeout cues when a member enters or leaves the
    *  voice channel the local user is currently in (TeamSpeak-style). */
@@ -177,59 +160,14 @@ interface SettingsState {
   soundboardPlayCounts: Record<string, number>;
   /** Last active soundboard view (filter + category), restored on reopen. */
   soundboardView: { mode: "all" | "top"; category: string | null };
-  screenShareAudio: boolean;
-  /** Transparent click-through overlay on the sharer's real screen that
-   *  shows viewers' cursors. Off by default — it creates an extra Tauri
-   *  window and gets captured back in the stream. Can be toggled mid-share. */
-  screenShareCursorOverlay: boolean;
-  /** Auto garde la définition native jusqu'à 1440p/30 et laisse WebRTC
-   *  adapter le débit. Custom applique les deux plafonds choisis dessous. */
-  screenShareQualityMode: "auto" | "custom";
-  screenShareResolution: "720p" | "1080p" | "1440p";
-  screenShareFramerate: 5 | 15 | 30 | 60;
-  /** Codec de la piste de partage publiée. `auto` (défaut) prend le meilleur
-   *  codec décodable par tous les participants présents, **le matériel
-   *  d'abord** ; sinon `av1`/`h264` = encodage matériel VAAPI (CPU quasi nul),
-   *  `vp9`/`vp8` = logiciel (plus de CPU, compatibilité maximale pour vp8). */
-  screenShareCodec: ShareVideoCodec;
-  /** Windows only: which desktop source to capture (e.g. "screen:0:0").
-   *  Le sélecteur natif Windows est utilisé directement,
-   *  so we pick a single monitor ourselves via the legacy getUserMedia desktop
-   *  constraint. null = primary screen (screen:0:0). Unused on Linux (xdg
-   *  portal), macOS (native picker) and web (getDisplayMedia). */
-  screenShareSourceId: string | null;
-  /** ASR model for the local meeting transcription (GGUF via transcribe.cpp,
-   *  downloaded on first use): whisper-base ≈64 MB (weak CPUs), whisper-small
-   *  ≈194 MB, whisper-medium ≈583 MB (best whisper quality),
-   *  parakeet-v3 ≈549 MB (default — 25 EU languages, much faster, excellent French). Legacy
-   *  values "base"/"small"/"medium" may persist from the whisper-rs era —
-   *  the Rust catalog still accepts them. */
-  transcribeModel: "whisper-base" | "whisper-small" | "whisper-medium" | "parakeet-v3";
-  /** Spoken language hint ("auto" = detect). Only whisper uses it — parakeet
-   *  is inherently multilingual. Pinning the right language avoids whisper
-   *  misdetections on short utterances. */
-  transcribeLang: "auto" | "fr" | "en";
 
   setMutedSpeakAlert: (v: boolean) => void;
   setJoinMuted: (v: boolean) => void;
   setMicThreshold: (v: number) => void;
-  setMuteShortcut: (key: string) => void;
-  setDeafenShortcut: (key: string) => void;
-  setNotifyDM: (v: boolean) => void;
   setChannelSort: (sort: ChannelSortMode) => void;
   setSidebarView: (view: SidebarView) => void;
-  setEchoCancellation: (v: boolean) => void;
-  setAutoGainControl: (v: boolean) => void;
-  setAiNoiseSuppression: (v: boolean) => void;
-  setAiNoiseSuppressionMix: (v: number) => void;
   setAudioQuality: (v: AudioQualityPreset) => void;
   setLinkPreviews: (v: boolean) => void;
-  setAudioInputDevice: (v: string) => void;
-  setFfmpegPath: (v: string) => void;
-  setYtdlpPath: (v: string) => void;
-  setTtsEnginePath: (v: string) => void;
-  setTtsModel: (v: string) => void;
-  setAudioOutputDevice: (v: string) => void;
   setDefaultChannel: (v: string) => void;
   setAutoJoinVoice: (v: boolean) => void;
   setEnableGifs: (v: boolean) => void;
@@ -240,26 +178,36 @@ interface SettingsState {
   setPartagesVideoReseauMobile: (v: boolean) => void;
   setVoiceChannelSounds: (v: boolean) => void;
   setMuteSoundsWhenDeafened: (v: boolean) => void;
-  setVoiceSound: (cue: VoiceCue, cfg: VoiceSoundCfg | null) => void;
   setSoundboardOpenAtLaunch: (v: boolean) => void;
   toggleCategoryHidden: (categoryPath: string) => void;
-  clearHiddenCategories: () => void;
   incrementSoundboardPlay: (eventId: string) => void;
   setSoundboardView: (v: { mode: "all" | "top"; category: string | null }) => void;
   incrementMemeboardPlay: (eventId: string) => void;
   setMemeboardView: (v: "all" | "top") => void;
   setMemeboardCategory: (v: string | null) => void;
-  setScreenShareAudio: (v: boolean) => void;
-  setScreenShareCursorOverlay: (v: boolean) => void;
-  setScreenShareQualityMode: (v: "auto" | "custom") => void;
-  setScreenShareResolution: (v: "720p" | "1080p" | "1440p") => void;
-  setScreenShareFramerate: (v: 5 | 15 | 30 | 60) => void;
-  setScreenShareCodec: (v: ShareVideoCodec) => void;
-  setScreenShareSourceId: (v: string | null) => void;
-  setTranscribeModel: (v: "whisper-base" | "whisper-small" | "whisper-medium" | "parakeet-v3") => void;
-  setTranscribeLang: (v: "auto" | "fr" | "en") => void;
   setNotificationMode: (v: NotificationMode) => void;
   setLanguage: (v: string) => void;
+}
+
+/** Settings that name a room, a person or a message of the account. */
+const REGLAGES_DU_COMPTE = {
+  volumesParticipants: {},
+  defaultChannel: "",
+  autoJoinVoice: false,
+  memeboardPlayCounts: {},
+  memeboardView: "all",
+  memeboardCategory: null,
+  hiddenCategories: [],
+  soundboardPlayCounts: {},
+  soundboardView: { mode: "all", category: null },
+} satisfies Partial<SettingsState>;
+
+/**
+ * Account left: its settings do not go to the next one, those of the phone
+ * stay.
+ */
+export function oublierReglagesDuCompte() {
+  useSettingsStore.setState(REGLAGES_DU_COMPTE);
 }
 
 export const useSettingsStore = create<SettingsState>()(
@@ -268,9 +216,6 @@ export const useSettingsStore = create<SettingsState>()(
       mutedSpeakAlert: true,
       joinMuted: false,
       micThreshold: 0.015,
-      muteShortcut: "",
-      deafenShortcut: "",
-      notifyDM: true,
       channelSort: "created",
       sidebarView: "channels",
       echoCancellation: true,
@@ -283,19 +228,12 @@ export const useSettingsStore = create<SettingsState>()(
       nativeAudioOutputDevice: "",
       setNativeAudioInputDevice: (id) => set({ nativeAudioInputDevice: id }),
       setNativeAudioOutputDevice: (id) => set({ nativeAudioOutputDevice: id }),
-      audioInputDevice: "",
       experimentalUpdates: false,
       setExperimentalUpdates: (value) => set({ experimentalUpdates: value }),
-      ffmpegPath: "",
       cameraDeviceId: "",
       setCameraDeviceId: (id) => set({ cameraDeviceId: id }),
       cameraEffects: DEFAULT_CAMERA_EFFECTS,
       setCameraEffects: (effects) => set({ cameraEffects: effects }),
-      videoVolume: 1,
-      ytdlpPath: "",
-      ttsEnginePath: "",
-      ttsModel: "chatterbox",
-      audioOutputDevice: "",
       defaultChannel: "",
       autoJoinVoice: false,
       enableGifs: false,
@@ -315,55 +253,26 @@ export const useSettingsStore = create<SettingsState>()(
       hiddenCategories: [],
       soundboardPlayCounts: {},
       soundboardView: { mode: "all", category: null },
-      screenShareAudio: true,
-      screenShareCursorOverlay: false,
-      screenShareQualityMode: "auto" as const,
-      screenShareResolution: "1080p" as const,
-      screenShareFramerate: 15 as const,
-      screenShareCodec: "auto" as const,
-      screenShareSourceId: null,
-      transcribeModel: "parakeet-v3",
-      transcribeLang: "auto",
       notificationMode: "mentions" as NotificationMode,
       volumesParticipants: {},
 
       setMutedSpeakAlert: (v) => set({ mutedSpeakAlert: v }),
       setJoinMuted: (v) => set({ joinMuted: v }),
       setMicThreshold: (v) => set({ micThreshold: v }),
-      setMuteShortcut: (key) => set({ muteShortcut: key }),
-      setDeafenShortcut: (key) => set({ deafenShortcut: key }),
-      setNotifyDM: (v) => set({ notifyDM: v }),
       setChannelSort: (sort) => set({ channelSort: sort }),
       setSidebarView: (view) => set({ sidebarView: view }),
-      setEchoCancellation: (v) => set({ echoCancellation: v }),
-      setAutoGainControl: (v) => set({ autoGainControl: v }),
-      setAiNoiseSuppression: (v) => {
-        set({ aiNoiseSuppression: v });
-      },
-      setAiNoiseSuppressionMix: (v) => {
-        // Live wet/dry update : la valeur est poussée au moteur natif par
-        // NativeAudioSettings (`setVoiceNativeAudioProcessing`).
-        set({ aiNoiseSuppressionMix: Math.max(0, Math.min(1, v)) });
-      },
       setAudioQuality: (v) => set({ audioQuality: v }),
       setLinkPreviews: (v) => set({ linkPreviews: v }),
-      setAudioInputDevice: (v) => set({ audioInputDevice: v }),
-      setFfmpegPath: (v) => set({ ffmpegPath: v.trim() }),
-      setVideoVolume: (v) => set({ videoVolume: Number.isFinite(v) ? Math.max(0, Math.min(1.5, v)) : 1 }),
-      setYtdlpPath: (v) => set({ ytdlpPath: v.trim() }),
-      setTtsEnginePath: (v) => set({ ttsEnginePath: v.trim() }),
-      setTtsModel: (v) => set({ ttsModel: v }),
-      setAudioOutputDevice: (v) => set({ audioOutputDevice: v }),
       setDefaultChannel: (v) => set({ defaultChannel: v }),
       setAutoJoinVoice: (v) => set({ autoJoinVoice: v }),
       setEnableGifs: (v) => set({ enableGifs: v }),
       setVoiceChannelSounds: (v) => set({ voiceChannelSounds: v }),
       setMuteSoundsWhenDeafened: (v) => set({ muteSoundsWhenDeafened: v }),
-      setVoiceSound: (cue, cfg) => set((s) => ({ voiceSounds: { ...s.voiceSounds, [cue]: cfg } })),
       setSoundboardEnabled: (v) => set({ soundboardEnabled: v }),
       setMemeboardEnabled: (v) => {
         set({ memeboardEnabled: v });
-        // Coupée en plein meme : ceux à l'écran doivent partir aussi.
+        // Turned off in the middle of a meme: those on the screen must leave
+        // too.
         if (!v) import("../services/memeboardService").then(({ arreterMemes }) => arreterMemes()).catch(() => {});
       },
       setPartagesVideoReseauMobile: (v) => set({ partagesVideoReseauMobile: v }),
@@ -379,7 +288,6 @@ export const useSettingsStore = create<SettingsState>()(
           : [...s.hiddenCategories, path];
         return { hiddenCategories: next };
       }),
-      clearHiddenCategories: () => set({ hiddenCategories: [] }),
       incrementSoundboardPlay: (eventId) => set((s) => ({
         soundboardPlayCounts: { ...s.soundboardPlayCounts, [eventId]: (s.soundboardPlayCounts[eventId] || 0) + 1 },
       })),
@@ -389,48 +297,24 @@ export const useSettingsStore = create<SettingsState>()(
       })),
       setMemeboardView: (v) => set({ memeboardView: v }),
       setMemeboardCategory: (v) => set({ memeboardCategory: v }),
-      setScreenShareAudio: (v) => set({ screenShareAudio: v }),
-      setScreenShareCursorOverlay: (v) => {
-        set({ screenShareCursorOverlay: v });
-        // Toggle live if a share is already in progress so the user doesn't
-        // have to stop/restart the share to see the change.
-        import("./useAppStore").then(({ useAppStore }) => {
-          if (!useAppStore.getState().isScreenSharing) return;
-          import("../services/cursorOverlayService").then((svc) => {
-            if (v) svc.openCursorOverlay().catch(() => {});
-            else svc.closeCursorOverlay().catch(() => {});
-          }).catch(() => {});
-        }).catch(() => {});
-      },
-      setScreenShareQualityMode: (v) => set({ screenShareQualityMode: v }),
-      setScreenShareResolution: (v) => set({ screenShareResolution: v }),
-      setScreenShareFramerate: (v) => set({ screenShareFramerate: v }),
-      setScreenShareCodec: (v) => set({ screenShareCodec: v }),
-      setScreenShareSourceId: (v) => set({ screenShareSourceId: v }),
-      setTranscribeModel: (v) => set({ transcribeModel: v }),
-      setTranscribeLang: (v) => set({ transcribeLang: v }),
       setLanguage: (v) => {
         set({ language: v });
-        // v vide = « Système » : on redétecte via le navigateur (le défaut de
-        // l'app reste le français si la locale n'est pas reconnue).
+        // Empty v = "System": detect again from the browser (the default of the
+        // app stays French when the locale is not recognised).
         const target = v || navigator.language?.slice(0, 2) || "fr";
         import("i18next").then((i18n) => i18n.default.changeLanguage(target));
       },
       setVolumeParticipant: (utilisateur, reglage) => {
         set((st) => {
           const volumes = { ...st.volumesParticipants };
-          // Revenu à la normale : rien à garder.
+          // Back to normal: nothing to keep.
           if (!reglage.coupe && reglage.volume === 1) delete volumes[utilisateur];
           else volumes[utilisateur] = reglage;
           return { volumesParticipants: volumes };
         });
         void import("../services/volumesParticipants").then((m) => m.appliquerVolume(utilisateur, reglage));
       },
-      setNotificationMode: (v) => {
-        set({ notificationMode: v });
-        import("../services/androidVoiceService").then(({ setNotificationMode: syncMode }) => syncMode(v)).catch(() => {});
-        import("../services/pushService").then(({ syncPushRules }) => syncPushRules(v)).catch(() => {});
-      },
+      setNotificationMode: (v) => set({ notificationMode: v }),
     }),
     {
       name: "sion-settings",

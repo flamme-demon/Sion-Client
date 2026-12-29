@@ -7,7 +7,6 @@
 //! memeboard and cursor updates. validate_e2ee_key accepts MatrixRTC AES keys.
 //!
 //! Tauri commands control the engine and relay participant/status events.
-//! Without native-voice, connect returns an explicit error.
 
 use serde::{Deserialize, Serialize};
 use std::sync::{Mutex, OnceLock};
@@ -21,7 +20,9 @@ use crate::TauriRuntime;
 /// covering Room::connect initialization.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[derive(Default)]
 pub enum VoiceConnectionState {
+    #[default]
     Disconnected,
     Connecting,
     Connected,
@@ -38,11 +39,6 @@ pub struct VoiceNativeStatus {
     /// Actual engine microphone state, used for deafen safeguards
     /// when frontend mute state is out of sync.
     pub mic_published: bool,
-    /// Whether the engine has a published screen share. Restore this state after
-    /// webview reload so cursor overlays reopen for a share that is still running.
-    pub screenshare_published: bool,
-    /// Whether the local share publishes audio; restore the no-audio indicator after reload.
-    pub screenshare_audio_published: bool,
     pub camera_published: bool,
     /// Local LiveKit identity (@user:server:deviceID), when known.
     pub identity: Option<String>,
@@ -57,11 +53,6 @@ struct VoiceNativeInner {
     identity: Option<String>,
 }
 
-impl Default for VoiceConnectionState {
-    fn default() -> Self {
-        VoiceConnectionState::Disconnected
-    }
-}
 
 static MANAGER: OnceLock<Mutex<VoiceNativeInner>> = OnceLock::new();
 
@@ -76,39 +67,22 @@ fn snapshot(inner: &VoiceNativeInner) -> VoiceNativeStatus {
         muted: inner.muted,
         deafened: inner.deafened,
         mic_published: holder_mic_published(),
-        screenshare_published: holder_screenshare_published(),
-        screenshare_audio_published: holder_screenshare_audio_published(),
         camera_published: holder_camera_published(),
         identity: inner.identity.clone(),
     }
 }
 
 /// Whether the holder contains an engine, even without a session.
-/// Always false when native-voice is disabled.
 fn holder_has_engine() -> bool {
-    #[cfg(feature = "native-voice")]
-    {
-        engine_holder().lock().map(|g| g.is_some()).unwrap_or(false)
-    }
-    #[cfg(not(feature = "native-voice"))]
-    {
-        false
-    }
+    engine_holder().lock().map(|g| g.is_some()).unwrap_or(false)
 }
 
 /// Whether the holder contains a connected SFU engine.
 fn holder_is_connected() -> bool {
-    #[cfg(feature = "native-voice")]
-    {
-        engine_holder()
-            .lock()
-            .map(|g| g.as_ref().is_some_and(|e| e.is_connected()))
-            .unwrap_or(false)
-    }
-    #[cfg(not(feature = "native-voice"))]
-    {
-        false
-    }
+    engine_holder()
+        .lock()
+        .map(|g| g.as_ref().is_some_and(|e| e.is_connected()))
+        .unwrap_or(false)
 }
 
 /// Wait at most one second for an engine temporarily borrowed by with_engine.
@@ -127,69 +101,21 @@ fn wait_for_engine(ready: impl Fn() -> bool) -> bool {
     false
 }
 
-/// Whether the engine has a microphone publication; false without an engine or native-voice.
+/// Whether the engine has a microphone publication; false without an engine.
 fn holder_mic_published() -> bool {
-    #[cfg(feature = "native-voice")]
-    {
-        engine_holder()
-            .lock()
-            .map(|g| g.as_ref().is_some_and(|e| e.is_microphone_published()))
-            .unwrap_or(false)
-    }
-    #[cfg(not(feature = "native-voice"))]
-    {
-        false
-    }
-}
-
-/// Whether the engine has a screen-share publication.
-fn holder_screenshare_published() -> bool {
-    #[cfg(feature = "native-voice")]
-    {
-        engine_holder()
-            .lock()
-            .map(|g| g.as_ref().is_some_and(|e| e.is_screensharing()))
-            .unwrap_or(false)
-    }
-    #[cfg(not(feature = "native-voice"))]
-    {
-        false
-    }
-}
-
-/// Whether the local share also publishes system audio.
-fn holder_screenshare_audio_published() -> bool {
-    #[cfg(feature = "native-voice")]
-    {
-        engine_holder()
-            .lock()
-            .map(|g| {
-                g.as_ref()
-                    .is_some_and(|e| e.is_screenshare_audio_published())
-            })
-            .unwrap_or(false)
-    }
-    #[cfg(not(feature = "native-voice"))]
-    {
-        false
-    }
+    engine_holder()
+        .lock()
+        .map(|g| g.as_ref().is_some_and(|e| e.is_microphone_published()))
+        .unwrap_or(false)
 }
 
 fn holder_camera_published() -> bool {
-    #[cfg(feature = "native-voice")]
-    {
-        engine_holder()
-            .lock()
-            .map(|g| g.as_ref().is_some_and(|e| e.camera_state().published))
-            .unwrap_or(false)
-    }
-    #[cfg(not(feature = "native-voice"))]
-    {
-        false
-    }
+    engine_holder()
+        .lock()
+        .map(|g| g.as_ref().is_some_and(|e| e.camera_state().published))
+        .unwrap_or(false)
 }
 
-#[cfg(feature = "native-voice")]
 pub(crate) fn camera_failed(token: u64) {
     let guard = engine_holder().lock().unwrap_or_else(|e| e.into_inner());
     if let Some(engine) = guard.as_ref() {
@@ -201,35 +127,26 @@ fn emit_status(app: &tauri::AppHandle<TauriRuntime>, status: &VoiceNativeStatus)
     let _ = app.emit("voice-native-status", status);
 }
 
-#[cfg(target_os = "android")]
 static ANDROID_VOICE_APP: OnceLock<tauri::AppHandle<TauriRuntime>> = OnceLock::new();
-#[cfg(target_os = "android")]
 static ANDROID_VOICE_TOKEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-#[cfg(target_os = "android")]
 static ANDROID_NEXT_VOICE_TOKEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-#[cfg(target_os = "android")]
 static ANDROID_CALL_LIFECYCLE: Mutex<()> = Mutex::new(());
-#[cfg(target_os = "android")]
 struct AndroidControlWork {
     token: u64,
     revision: std::sync::atomic::AtomicU64,
     worker: std::sync::atomic::AtomicBool,
 }
-#[cfg(target_os = "android")]
 static ANDROID_CONTROL_WORK: Mutex<Option<std::sync::Arc<AndroidControlWork>>> = Mutex::new(None);
 
-#[cfg(target_os = "android")]
 pub(crate) fn android_voice_token() -> u64 {
     ANDROID_VOICE_TOKEN.load(std::sync::atomic::Ordering::Acquire)
 }
 
-#[cfg(target_os = "android")]
 pub(crate) fn android_voice_muted(token: u64) -> bool {
     let inner = manager().lock().unwrap_or_else(|e| e.into_inner());
     token == 0 || token != android_voice_token() || inner.muted
 }
 
-#[cfg(target_os = "android")]
 pub(crate) fn android_set_interrupted(token: u64, interrupted: bool) {
     let _guard = manager().lock().unwrap_or_else(|e| e.into_inner());
     if token != 0 && token == android_voice_token() {
@@ -238,7 +155,6 @@ pub(crate) fn android_set_interrupted(token: u64, interrupted: bool) {
 }
 
 /// Apply hardware actions without requiring a running WebView or creating a second voice engine.
-#[cfg(target_os = "android")]
 pub(crate) fn android_headset_action(token: u64, action: i32) {
     if token == 0 || token != android_voice_token() { return; }
     let Some(app) = ANDROID_VOICE_APP.get().cloned() else { return };
@@ -276,12 +192,10 @@ pub(crate) fn android_headset_action(token: u64, action: i32) {
       let _lifecycle = ANDROID_CALL_LIFECYCLE.lock().unwrap_or_else(|e| e.into_inner());
       while token == android_voice_token() {
         let revision = work.revision.load(std::sync::atomic::Ordering::Acquire);
-        #[cfg(feature = "native-voice")]
         let result = with_engine_shared(&app, "bouton du casque", |engine| {
             if token != android_voice_token() { return Ok(()) }
             engine.set_microphone_enabled(sion_native_audio::device_capture_allowed())
         });
-        #[cfg(feature = "native-voice")]
         if let Err(error) = result {
             log::warn!("[Sion][android] bouton du casque : {error}");
             let mut inner = manager().lock().unwrap_or_else(|e| e.into_inner());
@@ -292,7 +206,6 @@ pub(crate) fn android_headset_action(token: u64, action: i32) {
         }
         if token != android_voice_token() { return; }
         let status = snapshot(&manager().lock().unwrap_or_else(|e| e.into_inner()));
-        #[cfg(feature = "moteur-matrix-rust")]
         let _ = tauri::async_runtime::block_on(async {
             // Cosmetic membership state must not hold up call teardown behind a busy queue.
             tokio::time::timeout(std::time::Duration::from_millis(250),
@@ -316,59 +229,7 @@ pub(crate) fn android_headset_action(token: u64, action: i32) {
 
 /// Speech onset threshold: typical RMS is 0.005-0.01 with AGC,
 /// 0.002-0.005 without AGC, and around 0.001 for whispers.
-pub const RMS_START: f32 = 0.0018;
-/// Silence threshold; hysteresis prevents ambient noise around 0.0005 from latching.
-pub const RMS_SILENCE: f32 = 0.0008;
-/// Consecutive ticks required before a state transition.
-pub const STATE_FLIP_TICKS: u32 = 1;
-
-/// RMS speech detector. Return Some(new_state) only on transitions;
-/// confirmed state and empty input produce None.
-#[derive(Debug, Default)]
-pub struct RmsSpeakingDetector {
-    speaking: bool,
-    flip_counter: u32,
-}
-
-impl RmsSpeakingDetector {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    #[cfg(test)]
-    pub fn is_speaking(&self) -> bool {
-        self.speaking
-    }
-
-    #[cfg(test)]
-    pub fn push(&mut self, samples: &[f32]) -> Option<bool> {
-        if samples.is_empty() {
-            return None;
-        }
-        let sum: f32 = samples.iter().map(|v| v * v).sum();
-        self.push_rms((sum / samples.len() as f32).sqrt())
-    }
-
-    /// Accept precomputed RMS to avoid allocating f32 samples for native i16 frames.
-    pub fn push_rms(&mut self, rms: f32) -> Option<bool> {
-        let threshold = if self.speaking {
-            RMS_SILENCE
-        } else {
-            RMS_START
-        };
-        if (rms > threshold) != self.speaking {
-            self.flip_counter += 1;
-            if self.flip_counter >= STATE_FLIP_TICKS {
-                self.speaking = !self.speaking;
-                self.flip_counter = 0;
-                return Some(self.speaking);
-            }
-        } else {
-            self.flip_counter = 0;
-        }
-        None
-    }
-}
+pub use crate::speaking::RmsSpeakingDetector;
 
 // ---------------------------------------------------------------------------
 // Participants
@@ -542,56 +403,42 @@ pub trait VoiceEngine {
     fn disconnect(&mut self);
 }
 
-// Participant registry and engine-event relay. Without native-voice,
-// commands expose state only and connect returns an explicit error.
+// Participant registry and engine-event relay.
 
-#[cfg(feature = "native-voice")]
 use crate::voice_engine::{LiveKitEngine, VoiceEngineEvent};
-#[cfg(feature = "native-voice")]
 use base64::Engine as _;
-#[cfg(feature = "native-voice")]
 use livekit::PlatformAudio;
-#[cfg(feature = "native-voice")]
 use std::collections::HashMap;
 
 // Serialize event forwarding with session invalidation. An old SDK room may
 // still deliver its final events while the next room is already connecting.
-#[cfg(feature = "native-voice")]
 static EVENT_GENERATION: Mutex<u64> = Mutex::new(0);
 
-#[cfg(feature = "native-voice")]
 fn invalidate_native_events() -> u64 {
     let mut generation = EVENT_GENERATION.lock().unwrap_or_else(|e| e.into_inner());
     *generation = generation.wrapping_add(1);
     *generation
 }
 
-/// Moteur SFU natif (feature `native-voice` uniquement).
-#[cfg(feature = "native-voice")]
+/// Moteur SFU natif.
 static ENGINE: OnceLock<Mutex<Option<LiveKitEngine>>> = OnceLock::new();
 
 /// Temporary ADM for settings tests outside a voice room. During calls,
 /// the meter and melody reuse the engine ADM to avoid opening a second microphone.
-#[cfg(feature = "native-voice")]
 static AUDIO_TEST: OnceLock<Mutex<Option<PlatformAudio>>> = OnceLock::new();
 
-#[cfg(feature = "native-voice")]
 static AUDIO_TEST_OWNERS: OnceLock<Mutex<std::collections::HashSet<String>>> = OnceLock::new();
 
-#[cfg(feature = "native-voice")]
 type TestPeerConnectionFactory = webrtc_sys::peer_connection_factory::SharedPtr<
     webrtc_sys::peer_connection_factory::ffi::PeerConnectionFactory,
 >;
 
-#[cfg(feature = "native-voice")]
 static SPEAKER_TEST_FACTORY: OnceLock<Mutex<Option<TestPeerConnectionFactory>>> = OnceLock::new();
 
-#[cfg(feature = "native-voice")]
 fn audio_test_holder() -> &'static Mutex<Option<PlatformAudio>> {
     AUDIO_TEST.get_or_init(|| Mutex::new(None))
 }
 
-#[cfg(feature = "native-voice")]
 fn audio_test_owners() -> &'static Mutex<std::collections::HashSet<String>> {
     AUDIO_TEST_OWNERS.get_or_init(|| Mutex::new(std::collections::HashSet::new()))
 }
@@ -608,14 +455,12 @@ pub(crate) fn capture_maintenue() -> bool {
 pub fn voice_native_capture_maintenue(active: bool) {
     CAPTURE_MAINTENUE.store(active, std::sync::atomic::Ordering::Relaxed);
     // Outside push-to-talk, keep the processing gate open; track mute controls transmission.
-    #[cfg(feature = "native-voice")]
     if !active {
         sion_native_audio::set_capture_gate(true);
     }
     log::info!("[Sion][voix-native] capture maintenue micro coupé (push-to-talk) : {active}");
 }
 
-#[cfg(feature = "native-voice")]
 pub(crate) fn microphone_monitor_requested() -> bool {
     audio_test_owners()
         .lock()
@@ -623,12 +468,10 @@ pub(crate) fn microphone_monitor_requested() -> bool {
         .unwrap_or(false)
 }
 
-#[cfg(feature = "native-voice")]
 fn speaker_test_holder() -> &'static Mutex<Option<TestPeerConnectionFactory>> {
     SPEAKER_TEST_FACTORY.get_or_init(|| Mutex::new(None))
 }
 
-#[cfg(feature = "native-voice")]
 fn stop_speaker_test_force() {
     if let Some(factory) = speaker_test_holder()
         .lock()
@@ -641,7 +484,6 @@ fn stop_speaker_test_force() {
     }
 }
 
-#[cfg(feature = "native-voice")]
 fn stop_microphone_test_device() {
     if let Some(audio) = audio_test_holder()
         .lock()
@@ -652,7 +494,6 @@ fn stop_microphone_test_device() {
     }
 }
 
-#[cfg(feature = "native-voice")]
 fn stop_audio_test_force() {
     stop_microphone_test_device();
     stop_speaker_test_force();
@@ -662,14 +503,12 @@ fn stop_audio_test_force() {
         .clear();
 }
 
-#[cfg(feature = "native-voice")]
 fn engine_holder() -> &'static Mutex<Option<LiveKitEngine>> {
     ENGINE.get_or_init(|| Mutex::new(None))
 }
 
 /// Take the engine even if a previous panic poisoned the holder mutex.
 /// A failed SFU session must not prevent later commands.
-#[cfg(feature = "native-voice")]
 fn take_engine() -> Option<LiveKitEngine> {
     engine_holder()
         .lock()
@@ -680,7 +519,6 @@ fn take_engine() -> Option<LiveKitEngine> {
 /// Briefly wait for an engine borrowed by a concurrent command. Immediate None
 /// can mean a collision, especially with 60 Hz cursor publication, not a dead session.
 /// Only a sustained absence of about 100 ms warrants clearing participant state.
-#[cfg(feature = "native-voice")]
 fn take_engine_wait() -> Option<LiveKitEngine> {
     for attempt in 0..10 {
         if let Some(engine) = take_engine() {
@@ -698,7 +536,6 @@ fn take_engine_wait() -> Option<LiveKitEngine> {
 }
 
 /// Return an optional engine to the holder.
-#[cfg(feature = "native-voice")]
 fn store_engine(engine: Option<LiveKitEngine>) {
     *engine_holder().lock().unwrap_or_else(|e| e.into_inner()) = engine;
 }
@@ -706,9 +543,7 @@ fn store_engine(engine: Option<LiveKitEngine>) {
 /// Reset the manager on explicit disconnect or dead-session cleanup.
 /// Match frontend mute/deafen resets so leaving muted does not silently mute the next join.
 fn reset_manager_to_disconnected() {
-    #[cfg(target_os = "android")]
     ANDROID_VOICE_TOKEN.store(0, std::sync::atomic::Ordering::Release);
-    #[cfg(target_os = "android")]
     { *ANDROID_CONTROL_WORK.lock().unwrap_or_else(|e| e.into_inner()) = None; }
     sion_native_audio::set_device_interrupted(false);
     sion_native_audio::set_device_capture_allowed(true);
@@ -722,7 +557,6 @@ fn reset_manager_to_disconnected() {
 
 /// Reset stale session state only after take_engine_wait confirms a durable
 /// engine absence; never clear participants on a transient command collision.
-#[cfg(feature = "native-voice")]
 fn drop_dead_session(app: &tauri::AppHandle<TauriRuntime>) {
     store_engine(None);
     participants_map()
@@ -733,7 +567,7 @@ fn drop_dead_session(app: &tauri::AppHandle<TauriRuntime>) {
     let _ = app.emit("voice-native-participants", &empty);
     reset_manager_to_disconnected();
     emit_status(
-        &app,
+        app,
         &snapshot(&manager().lock().unwrap_or_else(|e| e.into_inner())),
     );
 }
@@ -741,7 +575,6 @@ fn drop_dead_session(app: &tauri::AppHandle<TauriRuntime>) {
 /// Borrow the engine outside the holder lock, execute op, then return it.
 /// Catch SDK panics, restore the engine and report an error so an incidental
 /// operation failure does not poison the holder or discard an ongoing call.
-#[cfg(feature = "native-voice")]
 fn with_engine<R>(
     app: &tauri::AppHandle<TauriRuntime>,
     label: &str,
@@ -781,7 +614,6 @@ fn with_engine<R>(
 /// Run a long shared operation while keeping the engine in its holder.
 /// Wayland portal delays must not expose None and make concurrent commands
 /// clear a live session; they wait for the lock and then find the same engine.
-#[cfg(feature = "native-voice")]
 fn with_engine_shared<R>(
     app: &tauri::AppHandle<TauriRuntime>,
     label: &str,
@@ -817,15 +649,12 @@ fn with_engine_shared<R>(
 }
 
 /// Native participant registry; the frontend consumes complete snapshots rather than deltas.
-#[cfg(feature = "native-voice")]
 static PARTICIPANTS: OnceLock<Mutex<HashMap<String, NativeParticipant>>> = OnceLock::new();
 
-#[cfg(feature = "native-voice")]
 fn participants_map() -> &'static Mutex<HashMap<String, NativeParticipant>> {
     PARTICIPANTS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-#[cfg(feature = "native-voice")]
 fn emit_participants(app: &tauri::AppHandle<TauriRuntime>) {
     let mut list: Vec<NativeParticipant> = participants_map()
         .lock()
@@ -835,7 +664,6 @@ fn emit_participants(app: &tauri::AppHandle<TauriRuntime>) {
     let _ = app.emit("voice-native-participants", &list);
 }
 
-#[cfg(feature = "native-voice")]
 fn upsert_participant<'a>(
     map: &'a mut HashMap<String, NativeParticipant>,
     identity: &str,
@@ -848,7 +676,6 @@ fn upsert_participant<'a>(
 
 /// Apply an engine event; return true when the participant list needs re-emitting.
 /// Pure logic, testable without Tauri.
-#[cfg(feature = "native-voice")]
 fn apply_engine_event(map: &mut HashMap<String, NativeParticipant>, ev: &VoiceEngineEvent) -> bool {
     match ev {
         VoiceEngineEvent::ParticipantJoined { identity, name } => {
@@ -896,7 +723,6 @@ fn apply_engine_event(map: &mut HashMap<String, NativeParticipant>, ev: &VoiceEn
 
 /// Decode base64 sion-afk and update the sender's deafen state.
 /// Return true when the list needs re-emitting; pure logic matching JS.
-#[cfg(feature = "native-voice")]
 fn apply_afk_state(
     map: &mut HashMap<String, NativeParticipant>,
     sender: &str,
@@ -926,303 +752,9 @@ fn apply_afk_state(
     true
 }
 
-#[cfg(all(feature = "native-voice", not(target_os = "android")))]
-#[derive(Deserialize)]
-struct NativeCursorPayload {
-    x: Option<f32>,
-    y: Option<f32>,
-    click: Option<bool>,
-    expire: Option<bool>,
-    t: Option<String>,
-    /// Matrix display name resolved by the sender. Older clients omit it;
-    /// fall back to the registry and then the Matrix localpart.
-    n: Option<String>,
-}
-
-#[cfg(all(feature = "native-voice", not(target_os = "android")))]
-/// Whether the target is the local sion:lecteur video surface. Its identifier
-/// is shared across machines, so publishing cursor packets to it would display
-/// a private player's cursor on everyone else's player. Ignore such targets.
-fn cible_locale(cible: &str) -> bool {
-    cible.starts_with("sion:")
-}
-
-/// Publish local cursor position directly from the native Windows video surface.
-/// It covers WebView2 and receives mouse events; bypassing two Tauri IPC trips
-/// keeps cursor updates responsive. Also echo locally because LiveKit
-/// does not return our own data-channel packets.
-#[cfg(all(feature = "native-voice", target_os = "windows"))]
-pub fn publier_curseur_local(app: &tauri::AppHandle<TauriRuntime>, cible: &str, x: f32, y: f32) {
-    if cible_locale(cible) {
-        return;
-    }
-    let identity = manager()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .identity
-        .clone();
-    let Some(identity) = identity else { return };
-    let nom = participants_map()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .get(&identity)
-        .map(|p| p.name.clone());
-    let charge = serde_json::json!({
-        "x": x,
-        "y": y,
-        "t": cible,
-        "n": nom,
-        "ts": std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_millis() as u64)
-            .unwrap_or(0),
-    });
-    let Ok(octets) = serde_json::to_vec(&charge) else {
-        return;
-    };
-    let _ = with_engine_shared(app, "curseur natif", |e| {
-        e.publish_data(TOPIC_CURSOR, octets.clone(), false)
-    });
-    // Draw our own cursor locally; the data channel does not echo it back.
-    let nom_affiche = cursor_display_name(charge["n"].as_str(), None, &identity);
-    crate::native_video_surface::on_viewer_cursor_packet(
-        cible,
-        &identity,
-        &nom_affiche,
-        false,
-        x,
-        y,
-        false,
-    );
-}
-
-/// Publish native cursor clicks directly. The Windows surface covers the DOM
-/// canvas, so its click handler cannot supply the sharer's click ripple.
-#[cfg(all(feature = "native-voice", target_os = "windows"))]
-pub fn publier_clic_local(app: &tauri::AppHandle<TauriRuntime>, cible: &str, x: f32, y: f32) {
-    if cible_locale(cible) {
-        return;
-    }
-    let identity = manager()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .identity
-        .clone();
-    let Some(identity) = identity else { return };
-    let nom = participants_map()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .get(&identity)
-        .map(|p| p.name.clone());
-    let charge = serde_json::json!({
-        "x": x,
-        "y": y,
-        "t": cible,
-        "n": nom,
-        "click": true,
-        "ts": std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_millis() as u64)
-            .unwrap_or(0),
-    });
-    let Ok(octets) = serde_json::to_vec(&charge) else {
-        return;
-    };
-    let _ = with_engine_shared(app, "clic natif", |e| {
-        e.publish_data(TOPIC_CURSOR_CLICK, octets.clone(), true)
-    });
-    let nom_affiche = cursor_display_name(charge["n"].as_str(), None, &identity);
-    crate::native_video_surface::on_viewer_cursor_packet(
-        cible,
-        &identity,
-        &nom_affiche,
-        true,
-        x,
-        y,
-        false,
-    );
-}
-
-#[cfg(all(feature = "native-voice", not(target_os = "android")))]
-fn cursor_display_name(
-    payload_name: Option<&str>,
-    participant_name: Option<&str>,
-    sender: &str,
-) -> String {
-    for candidate in [payload_name, participant_name].into_iter().flatten() {
-        let clean = candidate.trim();
-        if !clean.is_empty() && !(clean.starts_with('@') && clean.contains(':')) {
-            return clean.chars().take(64).collect();
-        }
-    }
-    sender
-        .strip_prefix('@')
-        .unwrap_or(sender)
-        .split(':')
-        .next()
-        .filter(|name| !name.is_empty())
-        .unwrap_or(sender)
-        .chars()
-        .take(64)
-        .collect()
-}
-
-/// Forward other viewers' cursors to the embedded native video surface.
-/// Native painting covers the DOM overlay; the JPEG fallback still lets the DOM draw them.
-#[cfg(all(feature = "native-voice", not(target_os = "android")))]
-fn forward_cursor_to_viewer_surface(topic: Option<&str>, payload_b64: &str, sender: Option<&str>) {
-    use base64::Engine as _;
-    let Some(sender) = sender else { return };
-    let Some(target) = crate::native_video_surface::viewer_targets() else {
-        return;
-    };
-    let self_identity = manager()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .identity
-        .clone();
-    // Include our own cursor via the local echo in voice_native_publish_data.
-    // The native surface covers the DOM layer, and LiveKit does not echo our packets.
-    let _ = &self_identity;
-    let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(payload_b64) else {
-        return;
-    };
-    let Ok(payload) = serde_json::from_slice::<NativeCursorPayload>(&bytes) else {
-        return;
-    };
-    let Some(target_identity) = payload.t.as_deref() else {
-        return;
-    };
-    // Ignore older clients targeting sion:lecteur: it is a private player, not a shared stream.
-    if cible_locale(target_identity) {
-        return;
-    }
-    // Silently drop targets not displayed here. If no bounds exist during React
-    // mounting, keep the packet for the surface that will appear shortly.
-    if !target.is_empty() && !target.contains(target_identity) {
-        return;
-    }
-    let participant_name = participants_map()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .get(sender)
-        .map(|p| p.name.clone());
-    let name = cursor_display_name(payload.n.as_deref(), participant_name.as_deref(), sender);
-    if topic == Some(TOPIC_CURSOR_CLICK) && payload.click == Some(true) {
-        crate::native_video_surface::on_viewer_cursor_packet(
-            target_identity,
-            sender,
-            &name,
-            true,
-            payload.x.unwrap_or(0.0),
-            payload.y.unwrap_or(0.0),
-            false,
-        );
-    } else if topic == Some(TOPIC_CURSOR) {
-        crate::native_video_surface::on_viewer_cursor_packet(
-            target_identity,
-            sender,
-            &name,
-            false,
-            payload.x.unwrap_or(0.0),
-            payload.y.unwrap_or(0.0),
-            payload.expire == Some(true),
-        );
-    }
-}
-
-/// Forward data-channel cursors directly to the native sharer overlay.
-/// Keep the generic frontend event for other viewers' own interfaces.
-#[cfg(all(feature = "native-voice", not(target_os = "android")))]
-fn forward_cursor_to_overlay(topic: Option<&str>, payload_b64: &str, sender: &str) {
-    if !crate::cursor_overlay::cursor_overlay_is_open()
-        || !matches!(topic, Some(TOPIC_CURSOR) | Some(TOPIC_CURSOR_CLICK))
-    {
-        return;
-    }
-    use base64::Engine as _;
-    let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(payload_b64) else {
-        return;
-    };
-    let Ok(payload) = serde_json::from_slice::<NativeCursorPayload>(&bytes) else {
-        return;
-    };
-    let self_identity = manager()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .identity
-        .clone();
-    // Hide without a target means stop pointing at every share, so clear the overlay.
-    // Position updates without a target remain ambiguous and are ignored.
-    let untargeted_expire =
-        topic == Some(TOPIC_CURSOR) && payload.expire == Some(true) && payload.t.is_none();
-    if payload.t.as_deref() != self_identity.as_deref() && !untargeted_expire {
-        // Log only the first three occurrences; otherwise this could emit 60 logs per second.
-        static MISMATCH_LOGS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        if MISMATCH_LOGS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 3 {
-            log::info!(
-                "[Sion][Cursor] rx {} ignoré : cible {:?} != soi {:?}",
-                sender,
-                payload.t,
-                self_identity
-            );
-        }
-        return;
-    }
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|duration| duration.as_millis() as u64)
-        .unwrap_or(0);
-    // Log the first accepted cursor update to distinguish target filtering from painting failures.
-    static FORWARD_LOGGED: std::sync::atomic::AtomicBool =
-        std::sync::atomic::AtomicBool::new(false);
-    if !FORWARD_LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
-        log::info!(
-            "[Sion][Cursor] rx → overlay : sender={} x={:?} y={:?} t={:?} (soi={:?})",
-            sender,
-            payload.x,
-            payload.y,
-            payload.t,
-            self_identity
-        );
-    }
-    if topic == Some(TOPIC_CURSOR_CLICK) && payload.click == Some(true) {
-        crate::cursor_overlay::cursor_overlay_push_click(
-            // Derive both pointer and click-ripple colors from the same LiveKit identity.
-            // A different display name would otherwise yield a different color.
-            sender.to_string(),
-            payload.x.unwrap_or(0.0),
-            payload.y.unwrap_or(0.0),
-            now + 800,
-        );
-    } else if topic == Some(TOPIC_CURSOR) {
-        if payload.expire == Some(true) {
-            crate::cursor_overlay::cursor_overlay_clear(sender.to_string());
-        } else if let (Some(x), Some(y)) = (payload.x, payload.y) {
-            let participant_name = participants_map()
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .get(sender)
-                .map(|p| p.name.clone());
-            let name =
-                cursor_display_name(payload.n.as_deref(), participant_name.as_deref(), sender);
-            crate::cursor_overlay::cursor_overlay_push(
-                sender.to_string(),
-                name,
-                x,
-                y,
-                // Expire idle cursors after five seconds. Live traffic refreshes the deadline;
-                // WaitUntil schedules cleanup when a viewer switches windows without sending leave.
-                now + 5_000,
-            );
-        }
-    }
-}
-
 /// Decode base64 sion-soundboard and set the sender badge. Extend its deadline
 /// to now plus normalized duration without shortening a longer sound still playing.
 /// Return the chosen duration in milliseconds; pure logic.
-#[cfg(feature = "native-voice")]
 fn apply_soundboard_badge(
     map: &mut HashMap<String, NativeParticipant>,
     sender: &str,
@@ -1243,7 +775,6 @@ fn apply_soundboard_badge(
 
 /// Extend badge expiry without shortening it. An emoji can restore a badge
 /// that expired before receiver playback began. Return whether the deadline changed.
-#[cfg(feature = "native-voice")]
 fn extend_badge_deadline(
     map: &mut HashMap<String, NativeParticipant>,
     sender: &str,
@@ -1270,7 +801,6 @@ fn extend_badge_deadline(
 
 /// One expiry thread per sender badge. Recheck the current deadline on each wake
 /// so an older timer cannot hide a newer or overlapping sound. Exit when no badge remains.
-#[cfg(feature = "native-voice")]
 fn spawn_badge_expiry(app: &tauri::AppHandle<TauriRuntime>, sender: &str) {
     let app2 = app.clone();
     let sender2 = sender.to_string();
@@ -1316,7 +846,6 @@ fn spawn_badge_expiry(app: &tauri::AppHandle<TauriRuntime>, sender: &str) {
 
 /// Set a badge and arm expiry for remote reception and local sending.
 /// LiveKit does not echo packets, so the sender must apply its own badge.
-#[cfg(feature = "native-voice")]
 fn show_soundboard_badge(app: &tauri::AppHandle<TauriRuntime>, sender: &str, payload_b64: &str) {
     let armed = {
         let mut map = participants_map().lock().unwrap_or_else(|e| e.into_inner());
@@ -1329,7 +858,6 @@ fn show_soundboard_badge(app: &tauri::AppHandle<TauriRuntime>, sender: &str, pay
 }
 /// Relay engine events on a dedicated blocking_recv thread.
 /// Dropping the engine closes the channel and ends the thread between sessions.
-#[cfg(feature = "native-voice")]
 fn spawn_forward_task(
     app: tauri::AppHandle<TauriRuntime>,
     rx: tokio::sync::broadcast::Receiver<VoiceEngineEvent>,
@@ -1380,23 +908,6 @@ fn spawn_forward_task(
                                 if let Some(sender) = sender {
                                     show_soundboard_badge(&app, sender, payload_b64);
                                 }
-                            }
-                            #[cfg(not(target_os = "android"))]
-                            if let Some(sender) = sender {
-                                forward_cursor_to_overlay(topic.as_deref(), payload_b64, sender);
-                            }
-                            // Paint other viewers' cursors in our displayed native surface; it covers the DOM overlay.
-                            // Rust filters packets by the displayed share target.
-                            #[cfg(all(feature = "native-voice", not(target_os = "android")))]
-                            if matches!(
-                                topic.as_deref(),
-                                Some(TOPIC_CURSOR) | Some(TOPIC_CURSOR_CLICK)
-                            ) {
-                                forward_cursor_to_viewer_surface(
-                                    topic.as_deref(),
-                                    payload_b64,
-                                    sender.as_deref(),
-                                );
                             }
                             // Relay generic data events to frontend dispatchers.
                             let _ = app.emit("voice-native-data", &ev);
@@ -1463,7 +974,6 @@ fn spawn_forward_task(
 
 /// Subscribe to events before connecting and publishing the microphone.
 /// Cleanly close any previous engine so competing joins leave no orphan SFU session or capture.
-#[cfg(feature = "native-voice")]
 fn connect_engine(
     app: &tauri::AppHandle<TauriRuntime>,
     url: &str,
@@ -1507,17 +1017,15 @@ fn connect_engine(
     if let Err(e) = engine.start_local_meter(identity.clone()) {
         log::warn!("[Sion][voix-native] meter micro local indisponible: {}", e);
     }
-    {
-        // Close a previous engine outside the holder lock so a panic cannot poison it.
-        let previous = take_engine();
-        if let Some(mut previous) = previous {
-            log::warn!("[Sion][voix-native] moteur précédent encore présent — fermeture");
-            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                previous.disconnect();
-            }));
-        }
-        store_engine(Some(engine));
+    // Close a previous engine outside the holder lock so a panic cannot poison it.
+    let previous = take_engine();
+    if let Some(mut previous) = previous {
+        log::warn!("[Sion][voix-native] moteur précédent encore présent — fermeture");
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            previous.disconnect();
+        }));
     }
+    store_engine(Some(engine));
     // Best-effort initial AFK broadcast to existing peers; join resets deafened to false.
     // A data channel not yet ready must not make connection fail.
     if let Err(e) = with_engine(app, "afk initial natif", |e| {
@@ -1567,7 +1075,7 @@ pub fn voice_native_status() -> VoiceNativeStatus {
 
 #[tauri::command]
 pub fn voice_native_available() -> bool {
-    cfg!(feature = "native-voice")
+    true
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1578,13 +1086,8 @@ pub struct NativeAudioDevices {
 
 #[tauri::command]
 pub fn voice_native_audio_devices() -> Result<NativeAudioDevices, String> {
-    #[cfg(feature = "native-voice")]
-    {
-        let (recording, playout) = crate::voice_engine::platform_audio_snapshot()?;
-        Ok(NativeAudioDevices { recording, playout })
-    }
-    #[cfg(not(feature = "native-voice"))]
-    Err("Voix native non compilée".into())
+    let (recording, playout) = crate::voice_engine::platform_audio_snapshot()?;
+    Ok(NativeAudioDevices { recording, playout })
 }
 
 #[tauri::command]
@@ -1593,21 +1096,13 @@ pub async fn voice_native_switch_audio_device(
     kind: String,
     device_id: String,
 ) -> Result<(), String> {
-    #[cfg(feature = "native-voice")]
-    {
-        tauri::async_runtime::spawn_blocking(move || {
-            with_engine_shared(&app, "périphérique audio", |e| {
-                e.switch_audio_device(&kind, &device_id)
-            })
+    tauri::async_runtime::spawn_blocking(move || {
+        with_engine_shared(&app, "périphérique audio", |e| {
+            e.switch_audio_device(&kind, &device_id)
         })
-        .await
-        .map_err(|e| format!("changement de périphérique audio : {e}"))?
-    }
-    #[cfg(not(feature = "native-voice"))]
-    {
-        let _ = (app, kind, device_id);
-        Err("Voix native non compilée".into())
-    }
+    })
+    .await
+    .map_err(|e| format!("changement de périphérique audio : {e}"))?
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
@@ -1620,20 +1115,17 @@ pub struct NativeAudioProcessing {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Default)]
 pub enum NativeAudioQuality {
     #[serde(rename = "voice")]
     Voice,
     #[serde(rename = "voiceHD")]
+    #[default]
     VoiceHd,
     #[serde(rename = "musicStereo")]
     MusicStereo,
 }
 
-impl Default for NativeAudioQuality {
-    fn default() -> Self {
-        Self::VoiceHd
-    }
-}
 
 impl NativeAudioQuality {
     fn max_bitrate(self) -> u64 {
@@ -1661,167 +1153,132 @@ pub fn voice_native_start_microphone_test(
 ) -> Result<(), String> {
     #[cfg(target_os = "android")]
     crate::android_natif::verifier_permission_micro()?;
-    #[cfg(not(feature = "native-voice"))]
-    {
-        let _ = (app, device_id, owner);
-        return Err("Voix native non compilée".into());
+    if owner.trim().is_empty() || owner.len() > 64 {
+        return Err("propriétaire du test microphone invalide".into());
     }
-    #[cfg(feature = "native-voice")]
+    audio_test_owners()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(owner.clone());
+    let result = if manager().lock().unwrap_or_else(|e| e.into_inner()).state
+        != VoiceConnectionState::Disconnected
     {
-        if owner.trim().is_empty() || owner.len() > 64 {
-            return Err("propriétaire du test microphone invalide".into());
-        }
+        with_engine(&app, "test microphone", |engine| {
+            engine.set_microphone_test_enabled(true)
+        })
+    } else {
+        (|| {
+            stop_microphone_test_device();
+            let audio = PlatformAudio::new().map_err(|e| format!("test micro natif: {e}"))?;
+            let device = crate::voice_engine::list_recording_devices(&audio)
+                .into_iter()
+                .find(|d| {
+                    if device_id.is_empty() {
+                        d.index == 0
+                    } else {
+                        d.id.as_str() == device_id
+                    }
+                })
+                .ok_or("microphone indisponible")?;
+            audio
+                .switch_recording_device(&device.id)
+                .map_err(|e| format!("sélection du micro de test: {e}"))?;
+            audio
+                .start_recording()
+                .map_err(|e| format!("démarrage du test micro: {e}"))?;
+            *audio_test_holder()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()) = Some(audio);
+            Ok(())
+        })()
+    };
+    if result.is_err() {
         audio_test_owners()
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .insert(owner.clone());
-        let result = if manager().lock().unwrap_or_else(|e| e.into_inner()).state
-            != VoiceConnectionState::Disconnected
-        {
-            with_engine(&app, "test microphone", |engine| {
-                engine.set_microphone_test_enabled(true)
-            })
-        } else {
-            (|| {
-                stop_microphone_test_device();
-                let audio = PlatformAudio::new().map_err(|e| format!("test micro natif: {e}"))?;
-                let device = crate::voice_engine::list_recording_devices(&audio)
-                    .into_iter()
-                    .find(|d| {
-                        if device_id.is_empty() {
-                            d.index == 0
-                        } else {
-                            d.id.as_str() == device_id
-                        }
-                    })
-                    .ok_or("microphone indisponible")?;
-                audio
-                    .switch_recording_device(&device.id)
-                    .map_err(|e| format!("sélection du micro de test: {e}"))?;
-                audio
-                    .start_recording()
-                    .map_err(|e| format!("démarrage du test micro: {e}"))?;
-                #[cfg(target_os = "linux")]
-                crate::route_native_microphone(if device_id.is_empty() {
-                    None
-                } else {
-                    Some(device.name.as_str())
-                })?;
-                *audio_test_holder()
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner()) = Some(audio);
-                Ok(())
-            })()
-        };
-        if result.is_err() {
-            audio_test_owners()
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .remove(&owner);
-        }
-        result
+            .remove(&owner);
     }
+    result
 }
 
 #[tauri::command]
 pub fn voice_native_stop_audio_test(app: tauri::AppHandle<TauriRuntime>, owner: String) {
-    #[cfg(feature = "native-voice")]
-    {
-        let remaining = {
-            let mut owners = audio_test_owners()
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
-            owners.remove(&owner);
-            !owners.is_empty()
-        };
-        if remaining {
-            return;
-        }
-        if manager().lock().unwrap_or_else(|e| e.into_inner()).state
-            == VoiceConnectionState::Disconnected
-        {
-            stop_audio_test_force();
-        } else {
-            let _ = with_engine(&app, "arrêt test microphone", |engine| {
-                engine.set_microphone_test_enabled(false)
-            });
-        }
+    let remaining = {
+        let mut owners = audio_test_owners()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        owners.remove(&owner);
+        !owners.is_empty()
+    };
+    if remaining {
+        return;
     }
-    #[cfg(not(feature = "native-voice"))]
-    let _ = (app, owner);
+    if manager().lock().unwrap_or_else(|e| e.into_inner()).state
+        == VoiceConnectionState::Disconnected
+    {
+        stop_audio_test_force();
+    } else {
+        let _ = with_engine(&app, "arrêt test microphone", |engine| {
+            engine.set_microphone_test_enabled(false)
+        });
+    }
 }
 
 #[tauri::command]
 pub fn voice_native_audio_level() -> NativeAudioLevel {
-    #[cfg(feature = "native-voice")]
-    {
-        let (sequence, rms) = sion_native_audio::capture_level();
-        return NativeAudioLevel { sequence, rms };
-    }
-    #[allow(unreachable_code)]
-    NativeAudioLevel {
-        sequence: 0,
-        rms: 0.0,
-    }
+    let (sequence, rms) = sion_native_audio::capture_level();
+    NativeAudioLevel { sequence, rms }
 }
 
 /// Play three notes through real WebRTC output. Use a temporary ADM outside calls
 /// and preserve the selected engine output during calls.
 #[tauri::command]
 pub fn voice_native_test_speaker(output_device: String) -> Result<(), String> {
-    #[cfg(not(feature = "native-voice"))]
-    {
-        let _ = output_device;
-        return Err("Voix native non compilée".into());
-    }
-    #[cfg(feature = "native-voice")]
-    {
-        let hors_appel = manager().lock().unwrap_or_else(|e| e.into_inner()).state
-            == VoiceConnectionState::Disconnected;
-        if hors_appel {
-            stop_speaker_test_force();
-            let factory =
-                webrtc_sys::peer_connection_factory::ffi::create_peer_connection_factory();
-            let audio = factory.audio_device();
-            if !audio.acquire_platform_adm() {
-                return Err("initialisation de la sortie de test impossible".into());
-            }
-            audio.set_adm_playout_enabled(true);
-            let selected = if output_device.is_empty() {
-                audio.set_playout_device(0)
-            } else {
-                audio.set_playout_device_by_guid(output_device.clone())
-            };
-            if !selected || !audio.init_playout() || !audio.start_playout() {
-                audio.release_platform_adm();
-                return Err("démarrage du test haut-parleur impossible".into());
-            }
-            *speaker_test_holder()
-                .lock()
-                .unwrap_or_else(|e| e.into_inner()) = Some(factory);
+    let hors_appel = manager().lock().unwrap_or_else(|e| e.into_inner()).state
+        == VoiceConnectionState::Disconnected;
+    if hors_appel {
+        stop_speaker_test_force();
+        let factory =
+            webrtc_sys::peer_connection_factory::ffi::create_peer_connection_factory();
+        let audio = factory.audio_device();
+        if !audio.acquire_platform_adm() {
+            return Err("initialisation de la sortie de test impossible".into());
         }
-
-        let sample_rate = 48_000_f32;
-        let note_samples = 12_000_usize;
-        let frequencies = [440.0_f32, 554.0, 659.0];
-        let mut samples = Vec::with_capacity(note_samples * frequencies.len());
-        for frequency in frequencies {
-            for index in 0..note_samples {
-                let phase = std::f32::consts::TAU * frequency * index as f32 / sample_rate;
-                let fade = ((note_samples - index) as f32 / note_samples as f32).max(0.01);
-                samples.push((phase.sin() * fade * 9_000.0) as i16);
-            }
-        }
-        // When alone in a call, WebRTC rendering is inactive; use local output for the melody.
-        if !hors_appel && !sion_native_audio::rendu_actif() {
-            crate::cue_playback::jouer_clip_local(samples, 1.0);
-            return Ok(());
-        }
-        if webrtc_sys::sion_audio::ffi::queue_soundboard_audio(&samples, 1.0) {
-            Ok(())
+        audio.set_adm_playout_enabled(true);
+        let selected = if output_device.is_empty() {
+            audio.set_playout_device(0)
         } else {
-            Err("mélodie de test refusée".into())
+            audio.set_playout_device_by_guid(output_device.clone())
+        };
+        if !selected || !audio.init_playout() || !audio.start_playout() {
+            audio.release_platform_adm();
+            return Err("démarrage du test haut-parleur impossible".into());
         }
+        *speaker_test_holder()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(factory);
+    }
+
+    let sample_rate = 48_000_f32;
+    let note_samples = 12_000_usize;
+    let frequencies = [440.0_f32, 554.0, 659.0];
+    let mut samples = Vec::with_capacity(note_samples * frequencies.len());
+    for frequency in frequencies {
+        for index in 0..note_samples {
+            let phase = std::f32::consts::TAU * frequency * index as f32 / sample_rate;
+            let fade = ((note_samples - index) as f32 / note_samples as f32).max(0.01);
+            samples.push((phase.sin() * fade * 9_000.0) as i16);
+        }
+    }
+    // Alone in a call, WebRTC rendering is inactive, and Android has no
+    // local output besides it: the melody is skipped.
+    if !hors_appel && !sion_native_audio::rendu_actif() {
+        return Ok(());
+    }
+    if webrtc_sys::sion_audio::ffi::queue_soundboard_audio(&samples, 1.0) {
+        Ok(())
+    } else {
+        Err("mélodie de test refusée".into())
     }
 }
 
@@ -1830,17 +1287,9 @@ pub fn voice_native_set_audio_quality(
     app: tauri::AppHandle<TauriRuntime>,
     quality: NativeAudioQuality,
 ) -> Result<(), String> {
-    #[cfg(feature = "native-voice")]
-    {
-        return with_engine(&app, "qualité audio", |engine| {
-            engine.switch_audio_quality(quality.max_bitrate())
-        });
-    }
-    #[allow(unreachable_code)]
-    {
-        let _ = (app, quality);
-        Err("Voix native non compilée".into())
-    }
+    with_engine(&app, "qualité audio", |engine| {
+        engine.switch_audio_quality(quality.max_bitrate())
+    })
 }
 impl Default for NativeAudioProcessing {
     fn default() -> Self {
@@ -1859,7 +1308,6 @@ impl NativeAudioProcessing {
         }
         Ok(())
     }
-    #[cfg(feature = "native-voice")]
     pub fn apply(&self) -> Result<(), String> {
         self.validate()?;
         sion_native_audio::configure(sion_native_audio::Settings {
@@ -1879,15 +1327,7 @@ pub fn voice_native_set_audio_processing(
     processing: NativeAudioProcessing,
 ) -> Result<(), String> {
     processing.validate()?;
-    #[cfg(feature = "native-voice")]
-    {
-        with_engine(&app, "traitement audio", |_| processing.apply())
-    }
-    #[cfg(not(feature = "native-voice"))]
-    {
-        let _ = app;
-        Err("Voix native non compilée".into())
-    }
+    with_engine(&app, "traitement audio", |_| processing.apply())
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1943,36 +1383,33 @@ pub fn voice_native_debug() -> VoiceNativeDebug {
         participants: 0,
         processing: None,
     };
-    #[cfg(feature = "native-voice")]
-    {
-        if let Some(holder) = ENGINE.get() {
-            if let Ok(guard) = holder.lock() {
-                if let Some(engine) = guard.as_ref() {
-                    dbg.has_engine = true;
-                    dbg.engine_connected = engine.is_connected();
-                    dbg.attached_tracks = engine.attached_count();
-                    let apm = webrtc_sys::sion_audio::ffi::capture_processing_status();
-                    let options = sion_native_audio::settings();
-                    dbg.processing = Some(NativeProcessingDebug {
-                        instances: apm.instances,
-                        echo_cancellation: apm.echo_cancellation,
-                        auto_gain_control: apm.auto_gain_control,
-                        webrtc_noise_suppression: apm.webrtc_noise_suppression,
-                        rnnoise: options.noise_suppression,
-                        mix: options.mix,
-                    });
-                    if let Ok(audio) = crate::voice_engine::platform_audio_snapshot() {
-                        dbg.recording_devices = audio.0;
-                        dbg.playout_devices = audio.1;
-                    }
+    if let Some(holder) = ENGINE.get() {
+        if let Ok(guard) = holder.lock() {
+            if let Some(engine) = guard.as_ref() {
+                dbg.has_engine = true;
+                dbg.engine_connected = engine.is_connected();
+                dbg.attached_tracks = engine.attached_count();
+                let apm = webrtc_sys::sion_audio::ffi::capture_processing_status();
+                let options = sion_native_audio::settings();
+                dbg.processing = Some(NativeProcessingDebug {
+                    instances: apm.instances,
+                    echo_cancellation: apm.echo_cancellation,
+                    auto_gain_control: apm.auto_gain_control,
+                    webrtc_noise_suppression: apm.webrtc_noise_suppression,
+                    rnnoise: options.noise_suppression,
+                    mix: options.mix,
+                });
+                if let Ok(audio) = crate::voice_engine::platform_audio_snapshot() {
+                    dbg.recording_devices = audio.0;
+                    dbg.playout_devices = audio.1;
                 }
             }
         }
-        dbg.participants = participants_map()
-            .lock()
-            .map(|m| m.len())
-            .unwrap_or_default();
     }
+    dbg.participants = participants_map()
+        .lock()
+        .map(|m| m.len())
+        .unwrap_or_default();
     dbg
 }
 
@@ -2024,12 +1461,9 @@ fn connect_impl(
 ) -> Result<VoiceNativeStatus, String> {
     #[cfg(target_os = "android")]
     crate::android_natif::verifier_permission_micro()?;
-    #[cfg(target_os = "android")]
     let _android_lifecycle = ANDROID_CALL_LIFECYCLE.lock().unwrap_or_else(|e| e.into_inner());
     // Android routes the paired input/output through AudioManager, using the default ADM.
-    #[cfg(target_os = "android")]
     let input_device = { let _ = input_device; None::<String> };
-    #[cfg(target_os = "android")]
     let output_device = { let _ = output_device; None::<String> };
     let processing = processing.unwrap_or_default();
     let audio_quality = audio_quality.unwrap_or_default();
@@ -2063,24 +1497,9 @@ fn connect_impl(
         room_name
     );
 
-    #[cfg(not(feature = "native-voice"))]
-    {
-        let _ = (input_device, output_device, audio_quality);
-        let mut inner = manager().lock().unwrap_or_else(|e| e.into_inner());
-        inner.state = VoiceConnectionState::Disconnected;
-        inner.room_name = None;
-        let status = snapshot(&inner);
-        emit_status(&app, &status);
-        return Err("Voix native non compilée : relancer avec --features native-voice (cf. build-scripts/run-native.sh)".into());
-    }
-
-    #[cfg(feature = "native-voice")]
-    {
-        // Close settings capture before creating the real track. Both share LiveKit's
-        // global ADM, so the joined engine must own capture and rendering lifecycle.
-        stop_audio_test_force();
-    }
-    #[cfg(feature = "native-voice")]
+    // Close settings capture before creating the real track. Both share LiveKit's
+    // global ADM, so the joined engine must own capture and rendering lifecycle.
+    stop_audio_test_force();
     match processing.apply().and_then(|_| {
         connect_engine(
             &app,
@@ -2110,7 +1529,6 @@ fn connect_impl(
             }
             emit_participants(&app);
             let mut inner = manager().lock().unwrap_or_else(|e| e.into_inner());
-            #[cfg(target_os = "android")]
             {
                 let _ = ANDROID_VOICE_APP.set(app.clone());
                 let token = ANDROID_NEXT_VOICE_TOKEN.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
@@ -2141,32 +1559,27 @@ fn connect_impl(
 
 #[tauri::command]
 pub fn voice_native_disconnect(app: tauri::AppHandle<TauriRuntime>) -> VoiceNativeStatus {
-    #[cfg(target_os = "android")]
     let _android_lifecycle = ANDROID_CALL_LIFECYCLE.lock().unwrap_or_else(|e| e.into_inner());
     disconnect_impl(app)
 }
 
 fn disconnect_impl(app: tauri::AppHandle<TauriRuntime>) -> VoiceNativeStatus {
-    #[cfg(target_os = "android")]
     ANDROID_VOICE_TOKEN.store(0, std::sync::atomic::Ordering::Release);
-    #[cfg(feature = "native-voice")]
-    {
-        webrtc_sys::sion_audio::ffi::clear_soundboard_audio();
-        invalidate_native_events();
-        // Take the engine out of the holder before close; do not hold the lock during SDK calls.
-        let previous = take_engine();
-        if let Some(mut engine) = previous {
-            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                engine.disconnect();
-            }));
-        }
-        participants_map()
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clear();
-        let empty: Vec<NativeParticipant> = Vec::new();
-        let _ = app.emit("voice-native-participants", &empty);
+    webrtc_sys::sion_audio::ffi::clear_soundboard_audio();
+    invalidate_native_events();
+    // Take the engine out of the holder before close; do not hold the lock during SDK calls.
+    let previous = take_engine();
+    if let Some(mut engine) = previous {
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            engine.disconnect();
+        }));
     }
+    participants_map()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clear();
+    let empty: Vec<NativeParticipant> = Vec::new();
+    let _ = app.emit("voice-native-participants", &empty);
     reset_manager_to_disconnected();
     sion_native_audio::set_device_interrupted(false);
     sion_native_audio::set_device_capture_allowed(true);
@@ -2177,26 +1590,20 @@ fn disconnect_impl(app: tauri::AppHandle<TauriRuntime>) -> VoiceNativeStatus {
 
 /// On Android app termination, close voice without windows or events
 /// so the SFU receives a clean departure before process exit.
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub(crate) fn couper_voix_native() {
-    #[cfg(target_os = "android")]
     let _android_lifecycle = ANDROID_CALL_LIFECYCLE.lock().unwrap_or_else(|e| e.into_inner());
-    #[cfg(target_os = "android")]
     ANDROID_VOICE_TOKEN.store(0, std::sync::atomic::Ordering::Release);
-    #[cfg(feature = "native-voice")]
-    {
-        webrtc_sys::sion_audio::ffi::clear_soundboard_audio();
-        invalidate_native_events();
-        if let Some(mut engine) = take_engine() {
-            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                engine.disconnect();
-            }));
-        }
-        participants_map()
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clear();
+    webrtc_sys::sion_audio::ffi::clear_soundboard_audio();
+    invalidate_native_events();
+    if let Some(mut engine) = take_engine() {
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            engine.disconnect();
+        }));
     }
+    participants_map()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clear();
     reset_manager_to_disconnected();
     sion_native_audio::set_device_interrupted(false);
     sion_native_audio::set_device_capture_allowed(true);
@@ -2207,103 +1614,9 @@ pub(crate) fn en_sourdine() -> bool {
     manager().lock().unwrap_or_else(|e| e.into_inner()).deafened
 }
 
-#[cfg(feature = "native-voice")]
 pub(crate) fn rendu_local_dans_vocal() -> bool {
     let inner = manager().lock().unwrap_or_else(|e| e.into_inner());
     inner.state != VoiceConnectionState::Disconnected && !inner.deafened && sion_native_audio::rendu_actif()
-}
-
-/// Play peer soundboard or meme audio: discard while deafened and mix into WebRTC
-/// rendering during calls so AEC sees it. Outside calls, use local preview output.
-pub(crate) fn jouer_clip_de_pair(
-    app: &tauri::AppHandle<TauriRuntime>,
-    samples: Vec<i16>,
-    gain: f32,
-) {
-    if samples.is_empty() || en_sourdine() {
-        return;
-    }
-    #[cfg(feature = "native-voice")]
-    {
-        // Clip queuing needs no engine checkout. Briefly removing it would make concurrent
-        // cursor commands mistake the session for dead. Wait for an existing borrow off the UI thread.
-        if wait_for_engine(holder_is_connected) && sion_native_audio::rendu_actif() {
-            if !webrtc_sys::sion_audio::ffi::queue_soundboard_audio(&samples, gain) {
-                log::warn!("[Sion][voix-native] clip de pair refusé");
-            }
-            return;
-        }
-    }
-    let _ = app;
-    crate::cue_playback::jouer_clip_local(samples, gain);
-}
-
-/// Mix mono 48 kHz soundboard clips before WebRTC APM reverse analysis
-/// so selected output and AEC see the same signal. Transfer bytes through Tauri once per clip.
-#[tauri::command]
-pub fn voice_native_play_soundboard(
-    app: tauri::AppHandle<TauriRuntime>,
-    pcm_b64: String,
-    gain: f32,
-    // local_feedback identifies the user's own action sound rather than peer audio.
-    local_feedback: Option<bool>,
-) -> Result<(), String> {
-    #[cfg(not(feature = "native-voice"))]
-    {
-        let _ = (app, pcm_b64, gain, local_feedback);
-        return Err("Voix native non compilée".into());
-    }
-    #[cfg(feature = "native-voice")]
-    {
-        const MAX_SAMPLES: usize = 48_000 * 20;
-        const MAX_B64_LEN: usize = ((MAX_SAMPLES * 2 + 2) / 3) * 4;
-        if !gain.is_finite() || !(0.0..=3.0).contains(&gain) {
-            return Err("gain soundboard invalide".into());
-        }
-        if pcm_b64.len() > MAX_B64_LEN {
-            return Err("clip soundboard trop long".into());
-        }
-        // Deafen discards peer sounds but keeps local action feedback, including the sound
-        // confirming deafen itself. DOM audio can be delayed while ADM owns the device.
-        let feedback_local = local_feedback.unwrap_or(false);
-        let sourdine = manager().lock().unwrap_or_else(|e| e.into_inner()).deafened;
-        if sourdine && !feedback_local {
-            return Ok(());
-        }
-        let bytes = base64::engine::general_purpose::STANDARD
-            .decode(pcm_b64)
-            .map_err(|e| format!("PCM soundboard base64 invalide: {e}"))?;
-        if bytes.is_empty() || bytes.len() % 2 != 0 || bytes.len() / 2 > MAX_SAMPLES {
-            return Err("PCM soundboard invalide".into());
-        }
-        let samples: Vec<i16> = bytes
-            .chunks_exact(2)
-            .map(|pair| i16::from_le_bytes([pair[0], pair[1]]))
-            .collect();
-        // Deafen stops subscribed audio and therefore WebRTC rendering. Play local
-        // feedback through separate output; with the microphone muted, no AEC reference is needed.
-        if sourdine {
-            crate::cue_playback::jouer_clip_local(samples, gain);
-            return Ok(());
-        }
-        // Queue clips without checking out the engine; concurrent commands must not see
-        // a temporary absence as a dead session.
-        let _ = &app;
-        if !wait_for_engine(holder_has_engine) {
-            return Err("pas de moteur natif".into());
-        }
-        // When alone, WebRTC rendering is inactive. Use local output as while deafened;
-        // there is no remote peer to receive an echo.
-        if !sion_native_audio::rendu_actif() {
-            crate::cue_playback::jouer_clip_local(samples, gain);
-            return Ok(());
-        }
-        if webrtc_sys::sion_audio::ffi::queue_soundboard_audio(&samples, gain) {
-            Ok(())
-        } else {
-            Err("clip soundboard refusé".into())
-        }
-    }
 }
 
 #[tauri::command]
@@ -2311,9 +1624,7 @@ pub fn voice_native_set_muted(
     app: tauri::AppHandle<TauriRuntime>,
     muted: bool,
 ) -> VoiceNativeStatus {
-    #[cfg(target_os = "android")]
     let _android_lifecycle = ANDROID_CALL_LIFECYCLE.lock().unwrap_or_else(|e| e.into_inner());
-    #[cfg(target_os = "android")]
     let android_intent = {
         let mut inner = manager().lock().unwrap_or_else(|e| e.into_inner());
         let previous = inner.muted;
@@ -2327,30 +1638,19 @@ pub fn voice_native_set_muted(
     let mut applied = true;
     // Apply mute even between sessions so the engine records intent for the next publish.
     // Wait for concurrent engine borrows; an instantaneous absence must not skip mute.
-    #[cfg(feature = "native-voice")]
     let has_engine = wait_for_engine(holder_has_engine);
-    #[cfg(not(feature = "native-voice"))]
-    let has_engine = false;
-    #[cfg(feature = "native-voice")]
-    {
-        if has_engine {
-            if let Err(e) = with_engine(&app, "mute natif", |e| e.set_microphone_enabled(!muted)) {
-                log::warn!("[Sion][voix-native] {}", e);
-                applied = false;
-            }
-        } else {
-            log::info!(
-                "[Sion][voix-native] mute demandé={} sans moteur (hors appel) — désir conservé",
-                muted
-            );
+    if has_engine {
+        if let Err(e) = with_engine(&app, "mute natif", |e| e.set_microphone_enabled(!muted)) {
+            log::warn!("[Sion][voix-native] {}", e);
+            applied = false;
         }
+    } else {
+        log::info!(
+            "[Sion][voix-native] mute demandé={} sans moteur (hors appel) — désir conservé",
+            muted
+        );
     }
     let mut inner = manager().lock().unwrap_or_else(|e| e.into_inner());
-    #[cfg(not(target_os = "android"))]
-    if applied {
-        inner.muted = muted;
-    }
-    #[cfg(target_os = "android")]
     if !applied && android_intent.0.as_ref().is_none_or(|w|
         w.token == android_voice_token() && Some(w.revision.load(std::sync::atomic::Ordering::Acquire)) == android_intent.1
     ) {
@@ -2379,39 +1679,31 @@ pub fn voice_native_set_deafened(
     let mut applied = true;
     // Wait for concurrent borrows before deafen; skipping it would leave audio playing
     // while the frontend reports the headset deafened.
-    #[cfg(feature = "native-voice")]
-    let _connected = wait_for_engine(holder_is_connected);
-    #[cfg(not(feature = "native-voice"))]
-    let _connected = false;
+    let connected = wait_for_engine(holder_is_connected);
     // Clear soundboard clips on both deafen transitions. Rendering pauses while deafened,
     // so queued clips would otherwise resume much later. Clear before rendering restarts
     // to catch clips queued during the transition. Action feedback is played afterward.
-    #[cfg(feature = "native-voice")]
     if !deafened {
         webrtc_sys::sion_audio::ffi::clear_soundboard_audio();
     }
-    #[cfg(feature = "native-voice")]
-    {
-        if _connected {
-            if let Err(e) = with_engine(&app, "deafen natif", |e| {
-                e.set_deafened(deafened).map(|_| ())?;
-                // Broadcast AFK state so peers observe our deafen status.
-                let payload =
-                    serde_json::to_vec(&AfkPayload { deafened }).map_err(|e| e.to_string())?;
-                e.publish_data(TOPIC_AFK, payload, true)?;
-                log::info!("[Sion][voix-native] AFK tx deafened={}", deafened);
-                Ok(())
-            }) {
-                log::warn!("[Sion][voix-native] {}", e);
-                applied = false;
-            }
+    if connected {
+        if let Err(e) = with_engine(&app, "deafen natif", |e| {
+            e.set_deafened(deafened).map(|_| ())?;
+            // Broadcast AFK state so peers observe our deafen status.
+            let payload =
+                serde_json::to_vec(&AfkPayload { deafened }).map_err(|e| e.to_string())?;
+            e.publish_data(TOPIC_AFK, payload, true)?;
+            log::info!("[Sion][voix-native] AFK tx deafened={}", deafened);
+            Ok(())
+        }) {
+            log::warn!("[Sion][voix-native] {}", e);
+            applied = false;
         }
     }
     let mut inner = manager().lock().unwrap_or_else(|e| e.into_inner());
     if applied {
         inner.deafened = deafened;
         // Set the flag before clearing; peer clip queuing checks it and can no longer add sounds.
-        #[cfg(feature = "native-voice")]
         if deafened {
             webrtc_sys::sion_audio::ffi::clear_soundboard_audio();
         }
@@ -2421,72 +1713,31 @@ pub fn voice_native_set_deafened(
     status
 }
 
-/// Import raw peer and local MatrixRTC keys via identity, key_index and key_b64.
-/// Return false without an engine or for invalid base64; an orphan key must not reset
-/// a session. The frontend reflushed key history after connection prevents lasting loss.
-#[tauri::command]
-pub fn voice_native_set_e2ee_key(
-    _app: tauri::AppHandle<TauriRuntime>,
-    identity: String,
-    key_index: i32,
-    key_b64: String,
-) -> bool {
-    #[cfg(feature = "native-voice")]
-    {
-        use base64::Engine as _;
-        let bytes = match base64::engine::general_purpose::STANDARD.decode(key_b64.trim()) {
-            Ok(b) => b,
-            Err(e) => {
-                log::warn!(
-                    "[Sion][voix-native][E2EE] clé {} index={} illisible: {}",
-                    identity,
-                    key_index,
-                    e
-                );
-                return false;
-            }
-        };
-        return importer_cle_e2ee(&identity, key_index, bytes);
-    }
-    #[allow(unreachable_code)]
-    {
-        let _ = (&identity, &key_index, &key_b64);
-        false
-    }
-}
-
 /// Import into the current engine, also called directly by the Rust Matrix bridge
 /// without webview transfer. Wait if another command has borrowed the engine.
 pub(crate) fn importer_cle_e2ee(identity: &str, key_index: i32, bytes: Vec<u8>) -> bool {
-    #[cfg(feature = "native-voice")]
-    {
-        if !validate_e2ee_key(&bytes) {
-            log::warn!(
-                "[Sion][voix-native][E2EE] clé {} index={} rejetée : {} octets (attendu 16 ou 32)",
-                identity,
-                key_index,
-                bytes.len()
-            );
-            return false;
-        }
-        // Wait for concurrent borrows, then restore the engine ourselves.
-        // An absent engine here does not trigger drop_dead_session.
-        if let Some(engine) = take_engine_wait() {
-            let ok = engine.set_e2ee_key(identity, key_index, bytes);
-            store_engine(Some(engine));
-            return ok;
-        }
-        log::debug!(
-            "[Sion][voix-native][E2EE] clé {} index={} sans moteur — ignorée",
+    if !validate_e2ee_key(&bytes) {
+        log::warn!(
+            "[Sion][voix-native][E2EE] clé {} index={} rejetée : {} octets (attendu 16 ou 32)",
             identity,
-            key_index
+            key_index,
+            bytes.len()
         );
+        return false;
     }
-    #[allow(unreachable_code)]
-    {
-        let _ = (identity, key_index, bytes);
-        false
+    // Wait for concurrent borrows, then restore the engine ourselves.
+    // An absent engine here does not trigger drop_dead_session.
+    if let Some(engine) = take_engine_wait() {
+        let ok = engine.set_e2ee_key(identity, key_index, bytes);
+        store_engine(Some(engine));
+        return ok;
     }
+    log::debug!(
+        "[Sion][voix-native][E2EE] clé {} index={} sans moteur — ignorée",
+        identity,
+        key_index
+    );
+    false
 }
 
 /// Toggle a sender's screen-share audio. Return true if ScreenshareAudio exists.
@@ -2496,21 +1747,13 @@ pub fn voice_native_set_screenshare_audio_muted(
     sender: String,
     muted: bool,
 ) -> Result<bool, String> {
-    #[cfg(feature = "native-voice")]
-    {
-        let res = with_engine(&app, "son du partage natif", |e| {
-            e.set_screenshare_audio_subscribed(&sender, !muted)
-        });
-        if res.is_ok() {
-            emit_share_audio_state(&app, &sender);
-        }
-        return res;
+    let res = with_engine(&app, "son du partage natif", |e| {
+        e.set_screenshare_audio_subscribed(&sender, !muted)
+    });
+    if res.is_ok() {
+        emit_share_audio_state(&app, &sender);
     }
-    #[allow(unreachable_code)]
-    {
-        let _ = (&app, &sender, &muted);
-        Err("voix native indisponible".to_string())
-    }
+    res
 }
 
 /// Hide or restore a sender's share video; see set_screenshare_video_visible.
@@ -2520,17 +1763,9 @@ pub fn voice_native_set_screenshare_video_visible(
     sender: String,
     visible: bool,
 ) -> Result<bool, String> {
-    #[cfg(feature = "native-voice")]
-    {
-        return with_engine(&app, "vidéo du partage natif", |e| {
-            e.set_screenshare_video_visible(&sender, visible)
-        });
-    }
-    #[allow(unreachable_code)]
-    {
-        let _ = (&app, &sender, &visible);
-        Err("voix native indisponible".to_string())
-    }
+    with_engine(&app, "vidéo du partage natif", |e| {
+        e.set_screenshare_video_visible(&sender, visible)
+    })
 }
 
 /// Set per-user local microphone volume across devices: 0 mute, 1 normal, 2 double.
@@ -2541,48 +1776,35 @@ pub fn voice_native_set_participant_volume(
     utilisateur: String,
     volume: f32,
 ) -> Result<usize, String> {
-    #[cfg(feature = "native-voice")]
-    {
-        crate::voice_engine::regler_volume_participant(&utilisateur, volume)?;
-        let guard = engine_holder().lock().unwrap_or_else(|e| e.into_inner());
-        let reglees = match guard.as_ref() {
-            Some(engine) => engine.appliquer_volume_participant(&utilisateur, volume)?,
-            None => 0,
-        };
-        log::info!(
-            "[Sion][voix-native] volume de {} : {:.0}% ({} piste(s))",
-            utilisateur,
-            volume * 100.0,
-            reglees
-        );
-        return Ok(reglees);
-    }
-    #[allow(unreachable_code)]
-    {
-        let _ = (&utilisateur, &volume);
-        Err("voix native indisponible".to_string())
-    }
+    crate::voice_engine::regler_volume_participant(&utilisateur, volume)?;
+    let guard = engine_holder().lock().unwrap_or_else(|e| e.into_inner());
+    let reglees = match guard.as_ref() {
+        Some(engine) => engine.appliquer_volume_participant(&utilisateur, volume)?,
+        None => 0,
+    };
+    log::info!(
+        "[Sion][voix-native] volume de {} : {:.0}% ({} piste(s))",
+        utilisateur,
+        volume * 100.0,
+        reglees
+    );
+    Ok(reglees)
 }
 
 /// Voice-server latency in milliseconds, or None before measurement/outside calls.
 /// Avoid with_engine_shared so polling cannot reset an absent or connecting engine.
 #[tauri::command]
 pub async fn voice_native_latence() -> Result<Option<u32>, String> {
-    #[cfg(feature = "native-voice")]
-    {
-        let piste = {
-            let guard = engine_holder().lock().unwrap_or_else(|e| e.into_inner());
-            guard
-                .as_ref()
-                .and_then(|engine| engine.piste_pour_latence())
-        };
-        return Ok(match piste {
-            Some(p) => p.latence_ms().await,
-            None => None,
-        });
-    }
-    #[allow(unreachable_code)]
-    Ok(None)
+    let piste = {
+        let guard = engine_holder().lock().unwrap_or_else(|e| e.into_inner());
+        guard
+            .as_ref()
+            .and_then(|engine| engine.piste_pour_latence())
+    };
+    Ok(match piste {
+        Some(p) => p.latence_ms().await,
+        None => None,
+    })
 }
 
 /// Set local screen-share gain and remember it for republished remote sources.
@@ -2592,21 +1814,13 @@ pub fn voice_native_set_screenshare_audio_volume(
     sender: String,
     volume: f32,
 ) -> Result<bool, String> {
-    #[cfg(feature = "native-voice")]
-    {
-        let res = with_engine(&app, "volume du partage natif", |engine| {
-            engine.set_screenshare_audio_volume(&sender, volume)
-        });
-        if res.is_ok() {
-            emit_share_audio_state(&app, &sender);
-        }
-        return res;
+    let res = with_engine(&app, "volume du partage natif", |engine| {
+        engine.set_screenshare_audio_volume(&sender, volume)
+    });
+    if res.is_ok() {
+        emit_share_audio_state(&app, &sender);
     }
-    #[allow(unreachable_code)]
-    {
-        let _ = (&app, &sender, &volume);
-        Err("voix native indisponible".to_string())
-    }
+    res
 }
 
 #[derive(Debug, Clone, Copy, Serialize)]
@@ -2628,25 +1842,18 @@ pub struct NativeShareAudioEvent {
 
 /// Emit share-audio state; stay silent when no engine exists.
 fn emit_share_audio_state(app: &tauri::AppHandle<TauriRuntime>, sender: &str) {
-    #[cfg(feature = "native-voice")]
-    {
-        if let Ok(st) = with_engine(app, "état du son du partage", |e| {
-            let (muted, volume) = e.screenshare_audio_state(sender);
-            Ok(NativeShareAudioState { muted, volume })
-        }) {
-            let _ = app.emit(
-                "voice-native-share-audio",
-                NativeShareAudioEvent {
-                    sender: sender.to_string(),
-                    muted: st.muted,
-                    volume: st.volume,
-                },
-            );
-        }
-    }
-    #[cfg(not(feature = "native-voice"))]
-    {
-        let _ = (app, sender);
+    if let Ok(st) = with_engine(app, "état du son du partage", |e| {
+        let (muted, volume) = e.screenshare_audio_state(sender);
+        Ok(NativeShareAudioState { muted, volume })
+    }) {
+        let _ = app.emit(
+            "voice-native-share-audio",
+            NativeShareAudioEvent {
+                sender: sender.to_string(),
+                muted: st.muted,
+                volume: st.volume,
+            },
+        );
     }
 }
 
@@ -2657,201 +1864,42 @@ pub fn voice_native_get_screenshare_audio_state(
     app: tauri::AppHandle<TauriRuntime>,
     sender: String,
 ) -> Result<NativeShareAudioState, String> {
-    #[cfg(feature = "native-voice")]
-    {
-        return with_engine(&app, "état du son du partage natif", |e| {
-            let (muted, volume) = e.screenshare_audio_state(&sender);
-            Ok(NativeShareAudioState { muted, volume })
-        });
-    }
-    #[allow(unreachable_code)]
-    {
-        let _ = (&app, &sender);
-        Err("voix native indisponible".to_string())
-    }
-}
-
-#[derive(Debug, Clone, Copy, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct NativeScreenShareResult {
-    audio_published: bool,
-}
-
-/// Local binary transport port for received video frames, avoiding JSON/base64 IPC overhead.
-#[tauri::command]
-pub fn voice_native_video_port() -> u16 {
-    #[cfg(feature = "native-voice")]
-    {
-        return crate::native_video_transport::port();
-    }
-    #[allow(unreachable_code)]
-    0
-}
-
-/// Probe actual compiled and available webrtc-sys codec backends
-/// (NVENC/VAAPI/VideoToolbox) for sion-media-caps negotiation. Prefer hardware
-/// when every participant can decode it. Advertise AV1 only through the codec path
-/// libwebrtc actually exposes, rather than inferring encoding support from vainfo.
-#[tauri::command]
-pub fn voice_media_caps() -> serde_json::Value {
-    use std::collections::BTreeMap;
-
-    let mut enc: BTreeMap<String, &'static str> = BTreeMap::new();
-    let mut dec: BTreeMap<String, &'static str> = BTreeMap::new();
-    for codec in ["vp8", "vp9", "h264"] {
-        enc.insert(codec.into(), "sw");
-        dec.insert(codec.into(), "sw");
-    }
-
-    #[cfg(feature = "native-voice")]
-    {
-        use livekit::options::VideoEncoderBackend;
-        let backends: Vec<_> = VideoEncoderBackend::list_available().into_iter().collect();
-        if backends.iter().any(|b| {
-            matches!(
-                b,
-                VideoEncoderBackend::Hardware
-                    | VideoEncoderBackend::Nvenc
-                    | VideoEncoderBackend::Vaapi
-                    | VideoEncoderBackend::VideoToolbox
-            )
-        }) {
-            // All hardware factories currently exposed by webrtc-sys support
-            // H.264. Keep AV1 conservative until a per-codec query is bound.
-            enc.insert("h264".into(), "hw");
-        }
-    }
-
-    serde_json::json!({ "v": 1, "enc": enc, "dec": dec })
-}
-
-/// Toggle local screen sharing. source_id selects a screen/window (None uses the first).
-/// with_audio defaults to true; without it, no ScreenshareAudio is published.
-/// Menu choices set resolution and frame rate; the result confirms actual audio publication.
-#[tauri::command]
-pub async fn voice_native_set_screensharing(
-    app: tauri::AppHandle<TauriRuntime>,
-    enabled: bool,
-    source_id: Option<u64>,
-    with_audio: Option<bool>,
-    resolution: Option<String>,
-    framerate: Option<u32>,
-    video_codec: Option<String>,
-) -> Result<NativeScreenShareResult, String> {
-    #[cfg(feature = "native-voice")]
-    {
-        // Start sharing off the main thread because portal initialization may take seconds.
-        let app_task = app.clone();
-        // Clone video_codec for the blocking thread and retain it for the no-feature fallback.
-        let codec = video_codec.clone().unwrap_or_else(|| "h264".to_string());
-        return tauri::async_runtime::spawn_blocking(move || {
-            if enabled {
-                let config = crate::voice_engine::screenshare_config(
-                    resolution.as_deref().unwrap_or("1080p"),
-                    framerate.unwrap_or(15),
-                )?;
-                with_engine_shared(&app_task, "partage d'écran natif", |e| {
-                    e.start_screensharing(source_id, with_audio.unwrap_or(true), config, &codec)
-                        .map(|audio_published| NativeScreenShareResult { audio_published })
-                })
-            } else {
-                with_engine_shared(&app_task, "arrêt partage natif", |e| {
-                    e.stop_screensharing()?;
-                    Ok(NativeScreenShareResult {
-                        audio_published: false,
-                    })
-                })
-            }
-        })
-        .await
-        .map_err(|e| format!("tâche partage d'écran: {e}"))?;
-    }
-    #[allow(unreachable_code)]
-    {
-        let _ = (
-            &app,
-            &enabled,
-            &source_id,
-            &with_audio,
-            &resolution,
-            &framerate,
-            &video_codec,
-        );
-        Err("voix native indisponible".to_string())
-    }
+    with_engine(&app, "état du son du partage natif", |e| {
+        let (muted, volume) = e.screenshare_audio_state(&sender);
+        Ok(NativeShareAudioState { muted, volume })
+    })
 }
 
 #[tauri::command]
 pub fn voice_native_camera_available() -> bool {
-    cfg!(feature = "native-voice")
+    true
 }
 
 #[tauri::command]
-pub async fn voice_native_camera_devices(
-    app: tauri::AppHandle<TauriRuntime>,
-    ffmpeg_path: Option<String>,
-) -> Result<serde_json::Value, String> {
-    #[cfg(feature = "native-voice")]
-    {
-        return tauri::async_runtime::spawn_blocking(move || {
-            #[cfg(not(target_os = "android"))]
-            let ffmpeg = crate::resolve_ffmpeg(
-                ffmpeg_path.as_deref(),
-                crate::managed_ffmpeg_path(&app)
-                    .as_ref()
-                    .and_then(|p| p.to_str()),
-            );
-            #[cfg(target_os = "android")]
-            let ffmpeg = String::new();
-            let _ = (&app, &ffmpeg_path);
-            serde_json::to_value(crate::camera_capture::devices(&ffmpeg)?)
-                .map_err(|e| e.to_string())
-        })
-        .await
-        .map_err(|e| e.to_string())?;
-    }
-    #[allow(unreachable_code)]
-    {
-        let _ = (app, ffmpeg_path);
-        Err("Caméra native indisponible.".into())
-    }
+pub async fn voice_native_camera_devices() -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        serde_json::to_value(crate::camera_capture::devices()?).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
 pub async fn voice_native_camera_preview(
     app: tauri::AppHandle<TauriRuntime>,
     device_id: String,
-    ffmpeg_path: Option<String>,
 ) -> Result<serde_json::Value, String> {
-    #[cfg(feature = "native-voice")]
-    {
-        return tauri::async_runtime::spawn_blocking(move || {
-            #[cfg(not(target_os = "android"))]
-            let ffmpeg = crate::resolve_ffmpeg(
-                ffmpeg_path.as_deref(),
-                crate::managed_ffmpeg_path(&app)
-                    .as_ref()
-                    .and_then(|p| p.to_str()),
-            );
-            #[cfg(target_os = "android")]
-            let ffmpeg = String::new();
-            let _ = &ffmpeg_path;
-            let device = crate::camera_capture::devices(&ffmpeg)?
-                .into_iter()
-                .find(|d| d.id == device_id)
-                .ok_or("Cette caméra n'est plus disponible.")?;
-            with_engine_shared(&app, "aperçu caméra", |e| {
-                serde_json::to_value(e.preview_camera(device, &ffmpeg)?).map_err(|e| e.to_string())
-            })
+    tauri::async_runtime::spawn_blocking(move || {
+        let device = crate::camera_capture::devices()?
+            .into_iter()
+            .find(|d| d.id == device_id)
+            .ok_or("Cette caméra n'est plus disponible.")?;
+        with_engine_shared(&app, "aperçu caméra", |e| {
+            serde_json::to_value(e.preview_camera(device)?).map_err(|e| e.to_string())
         })
-        .await
-        .map_err(|e| e.to_string())?;
-    }
-    #[allow(unreachable_code)]
-    {
-        let _ = (app, device_id, ffmpeg_path);
-        Err("Caméra native indisponible.".into())
-    }
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -2859,48 +1907,33 @@ pub async fn voice_native_camera_set_enabled(
     app: tauri::AppHandle<TauriRuntime>,
     enabled: bool,
 ) -> Result<serde_json::Value, String> {
-    #[cfg(feature = "native-voice")]
-    {
-        return tauri::async_runtime::spawn_blocking(move || {
-            with_engine_shared(&app, "caméra", |e| {
-                if enabled {
-                    e.publish_camera()?;
-                } else {
-                    e.stop_camera()?;
-                }
-                serde_json::to_value(e.camera_state()).map_err(|e| e.to_string())
-            })
+    tauri::async_runtime::spawn_blocking(move || {
+        with_engine_shared(&app, "caméra", |e| {
+            if enabled {
+                e.publish_camera()?;
+            } else {
+                e.stop_camera()?;
+            }
+            serde_json::to_value(e.camera_state()).map_err(|e| e.to_string())
         })
-        .await
-        .map_err(|e| e.to_string())?;
-    }
-    #[allow(unreachable_code)]
-    {
-        let _ = (app, enabled);
-        Err("Caméra native indisponible.".into())
-    }
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
 pub fn voice_native_camera_state() -> serde_json::Value {
-    #[cfg(feature = "native-voice")]
-    {
-        return engine_holder()
-            .lock()
-            .ok()
-            .and_then(|g| {
-                g.as_ref()
-                    .map(|e| serde_json::to_value(e.camera_state()).unwrap_or_default())
-            })
-            .unwrap_or_else(|| {
-                serde_json::to_value(crate::voice_engine::CameraState::default())
-                    .unwrap_or_default()
-            });
-    }
-    #[allow(unreachable_code)]
-    {
-        serde_json::json!({ "previewing": false, "published": false, "ready": false, "deviceId": null, "error": null })
-    }
+    engine_holder()
+        .lock()
+        .ok()
+        .and_then(|g| {
+            g.as_ref()
+                .map(|e| serde_json::to_value(e.camera_state()).unwrap_or_default())
+        })
+        .unwrap_or_else(|| {
+            serde_json::to_value(crate::voice_engine::CameraState::default())
+                .unwrap_or_default()
+        })
 }
 
 /// Publish arbitrary base64 data on the native session. Use lossy delivery
@@ -2912,50 +1945,28 @@ pub fn voice_native_publish_data(
     payload_b64: String,
     reliable: Option<bool>,
 ) -> Result<(), String> {
-    #[cfg(feature = "native-voice")]
-    {
-        use base64::Engine as _;
-        let payload = base64::engine::general_purpose::STANDARD
-            .decode(&payload_b64)
-            .map_err(|e| format!("payload base64: {}", e))?;
-        let reliable = reliable.unwrap_or(true);
-        // Keep the engine in its holder with with_engine_shared to avoid checkout overhead
-        // and transient absence on every 60 Hz cursor packet.
-        let res = with_engine_shared(&app, "publish data natif", |e| {
-            e.publish_data(&topic, payload, reliable)
-        });
-        // Echo our own badge and cursor locally because LiveKit does not return sender packets.
-        // The native video surface covers the DOM cursor layer. The forwarding helper
-        // does nothing without a native surface, leaving the JPEG fallback to the DOM.
-        #[cfg(not(target_os = "android"))]
-        if res.is_ok() && (topic == TOPIC_CURSOR || topic == TOPIC_CURSOR_CLICK) {
-            let identity = manager()
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .identity
-                .clone();
-            if let Some(identity) = identity {
-                forward_cursor_to_viewer_surface(Some(&topic), &payload_b64, Some(&identity));
-            }
+    use base64::Engine as _;
+    let payload = base64::engine::general_purpose::STANDARD
+        .decode(&payload_b64)
+        .map_err(|e| format!("payload base64: {}", e))?;
+    let reliable = reliable.unwrap_or(true);
+    // Keep the engine in its holder with with_engine_shared to avoid checkout overhead
+    // and transient absence on every 60 Hz cursor packet.
+    let res = with_engine_shared(&app, "publish data natif", |e| {
+        e.publish_data(&topic, payload, reliable)
+    });
+    // Apply our badge locally; only peers receive the transmitted packet.
+    if res.is_ok() && (topic == TOPIC_SOUNDBOARD || topic == TOPIC_MEMEBOARD) {
+        let identity = manager()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .identity
+            .clone();
+        if let Some(identity) = identity {
+            show_soundboard_badge(&app, &identity, &payload_b64);
         }
-        // Apply our badge locally; only peers receive the transmitted packet.
-        if res.is_ok() && (topic == TOPIC_SOUNDBOARD || topic == TOPIC_MEMEBOARD) {
-            let identity = manager()
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .identity
-                .clone();
-            if let Some(identity) = identity {
-                show_soundboard_badge(&app, &identity, &payload_b64);
-            }
-        }
-        return res;
     }
-    #[allow(unreachable_code)]
-    {
-        let _ = (&app, &topic, &payload_b64, &reliable);
-        Err("voix native indisponible".to_string())
-    }
+    res
 }
 
 /// Extend badge expiry using the duration measured when local playback starts.
@@ -2968,27 +1979,19 @@ pub fn voice_native_extend_soundboard_badge(
     duration_ms: u64,
     emoji: Option<String>,
 ) -> Result<(), String> {
-    #[cfg(feature = "native-voice")]
-    {
-        if sender.trim().is_empty() {
-            return Err("expéditeur soundboard manquant".to_string());
-        }
-        let moved = {
-            let mut map = participants_map().lock().unwrap_or_else(|e| e.into_inner());
-            extend_badge_deadline(&mut map, &sender, duration_ms, emoji.as_deref(), mono_ms())
-        };
-        if moved {
-            emit_participants(&app);
-            // Rearm expiry if the original thread already exited; it stops when no badge remains.
-            spawn_badge_expiry(&app, &sender);
-        }
-        return Ok(());
+    if sender.trim().is_empty() {
+        return Err("expéditeur soundboard manquant".to_string());
     }
-    #[allow(unreachable_code)]
-    {
-        let _ = (app, sender, duration_ms, emoji);
-        Err("voix native indisponible".to_string())
+    let moved = {
+        let mut map = participants_map().lock().unwrap_or_else(|e| e.into_inner());
+        extend_badge_deadline(&mut map, &sender, duration_ms, emoji.as_deref(), mono_ms())
+    };
+    if moved {
+        emit_participants(&app);
+        // Rearm expiry if the original thread already exited; it stops when no badge remains.
+        spawn_badge_expiry(&app, &sender);
     }
+    Ok(())
 }
 
 /// Reset global state for tests only.
@@ -2999,8 +2002,10 @@ pub fn test_reset() {
 }
 
 /// Serialize tests that use the global manager to prevent parallel-test interference.
+/// Resetting the manager also resets the capture flags of `sion_native_audio`,
+/// so the DSP tests (`native_audio_tests`) take this lock too.
 #[cfg(test)]
-static TEST_MANAGER_SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+pub(crate) static TEST_MANAGER_SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 #[cfg(test)]
 mod tests {
@@ -3099,7 +2104,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg(feature = "native-voice")]
     fn take_engine_wait_sans_moteur_rend_none() {
         let _serial = TEST_MANAGER_SERIAL
             .lock()
@@ -3112,7 +2116,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg(feature = "native-voice")]
     fn wait_for_engine_survives_concurrent_checkout() {
         // Simulate a concurrent engine checkout restored after 100 ms.
         // A deafen-triggered mute must wait rather than leave the microphone live.
@@ -3149,7 +2152,7 @@ mod tests {
         // Voix nette ~0.01 > RMS_START.
         assert_eq!(d.push(&[0.01; 512]), Some(true));
         assert!(d.is_speaking());
-        // Toujours de la voix : pas de re-bascule.
+        // Still voice: no switch back.
         assert_eq!(d.push(&[0.02; 512]), None);
         assert!(d.is_speaking());
         // Silence franc < RMS_SILENCE → retombe.
@@ -3245,8 +2248,7 @@ mod tests {
         assert_eq!(back.name, "flamme");
     }
 
-    /// Registry integration with engine events under native-voice.
-    #[cfg(feature = "native-voice")]
+    /// Registry integration with engine events.
     mod engine_wiring {
         use super::super::*;
         use crate::voice_engine::VoiceEngineEvent as E;
@@ -3440,7 +2442,7 @@ mod tests {
             assert_eq!(map["@dj:h"].playing_sound_emoji.as_deref(), Some("🥁"));
             // The stored absolute deadline governs expiry; a blind duration sleep must not hide a newer sound.
             assert_eq!(map["@dj:h"].badge_deadline_ms, 3_500);
-            // Payload corrompu : pas de badge, pas de panique.
+            // Corrupted payload: no badge, no panic.
             assert_eq!(
                 apply_soundboard_badge(&mut map, "@dj:h", "!!!", 1_000),
                 None
@@ -3588,27 +2590,6 @@ mod tests {
             assert_eq!(TOPIC_CURSOR_CLICK, "sion-cursor-click");
         }
 
-        #[cfg(not(target_os = "android"))]
-        #[test]
-        fn cursor_name_prefere_pseudo_et_replie_sur_localpart() {
-            assert_eq!(
-                super::cursor_display_name(
-                    Some("Picsou"),
-                    Some("@picsou:example.org:device"),
-                    "@picsou:example.org:device",
-                ),
-                "Picsou"
-            );
-            assert_eq!(
-                super::cursor_display_name(
-                    None,
-                    Some("@picsou:example.org:device"),
-                    "@picsou:example.org:device",
-                ),
-                "picsou"
-            );
-        }
-
         #[test]
         fn afk_state_mirrors_js_broadcast() {
             use base64::Engine as _;
@@ -3628,14 +2609,14 @@ mod tests {
                 &enc(r#"{"deafened":false}"#)
             ));
             assert!(!map["@p:h"].is_deafened);
-            // Payload JS exact (champ unique, pas d'extra).
+            // Exact payload of the front (single field, nothing extra).
             assert!(apply_afk_state(
                 &mut map,
                 "@q:h",
                 &enc(r#"{"deafened":true}"#)
             ));
             assert!(map["@q:h"].is_deafened);
-            // Corrompus : pas de changement, pas de panique.
+            // Corrupted: no change, no panic.
             assert!(!apply_afk_state(&mut map, "@p:h", "!!!"));
             assert!(!apply_afk_state(&mut map, "@p:h", &enc("pas du json")));
             assert!(!apply_afk_state(

@@ -27,7 +27,7 @@ export function ConservationSalon({ salonId, onFermer }: { salonId: string; onFe
         else if (!e.shiftKey && document.activeElement === dernier) { e.preventDefault(); premier?.focus(); }
       }}>
       <header><span className="sion-espaces-entete-icone"><HistoryIcon /></span><h2 id={titre}>{t("conservation.title")}</h2>
-        <button type="button" className="sion-espaces-fermer" ref={fermeture} disabled={occupe} onClick={onFermer} aria-label={t("chat.close")}><CloseIcon /></button>
+        <button type="button" className="sion-espaces-fermer" ref={fermeture} disabled={occupe} onClick={onFermer} aria-label={t("common.close")}><CloseIcon /></button>
       </header><section><ConservationPanel scopeId={salonId} onBusyChange={setOccupe} /></section>
     </div>
   </div>, document.body);

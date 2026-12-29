@@ -26,14 +26,14 @@ object SionUpdates {
     @Synchronized
     fun install(activity: Activity, path: String, version: String): String {
         if (state == "installing" || state == "permission") return state
-        if (VoiceCallService.isRunning) return "error:Termine l'appel avant d'installer la mise à jour."
+        if (VoiceCallService.isRunning) return "error:" + activity.getString(R.string.maj_en_appel)
         if (confirmationIntent != null) {
             launchConfirmation(activity)
             return state
         }
         val apk = File(path)
         val expected = File(activity.cacheDir, "updates/package.apk")
-        if (apk.canonicalFile != expected.canonicalFile || !apk.isFile) return "error:APK introuvable dans le cache de Sion."
+        if (apk.canonicalFile != expected.canonicalFile || !apk.isFile) return "error:" + activity.getString(R.string.maj_introuvable)
         try {
             verify(activity, apk, version)
             if (!activity.packageManager.canRequestPackageInstalls()) {
@@ -98,19 +98,19 @@ object SionUpdates {
     private fun verify(context: Context, file: File, version: String) {
         val pm = context.packageManager
         val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
-        val candidate = pm.getPackageArchiveInfo(file.path, flags) ?: error("APK illisible ou incomplet.")
+        val candidate = pm.getPackageArchiveInfo(file.path, flags) ?: error(context.getString(R.string.maj_illisible))
         val current = pm.getPackageInfo(context.packageName, flags)
-        require(candidate.packageName == context.packageName) { "Cet APK n'est pas une mise à jour de cette application." }
-        require(candidate.versionName == version) { "La version de l'APK ne correspond pas à la release annoncée." }
+        require(candidate.packageName == context.packageName) { context.getString(R.string.maj_autre_application) }
+        require(candidate.versionName == version) { context.getString(R.string.maj_autre_version) }
         val candidateCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) candidate.longVersionCode else candidate.versionCode.toLong()
         val currentCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) current.longVersionCode else current.versionCode.toLong()
-        require(candidateCode > currentCode) { "L'APK doit être plus récent que la version installée." }
+        require(candidateCode > currentCode) { context.getString(R.string.maj_ancienne) }
         val incoming = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) candidate.signingInfo?.apkContentsSigners else candidate.signatures
         val installed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) current.signingInfo?.apkContentsSigners else current.signatures
         fun certificates(signatures: Array<android.content.pm.Signature>?): Set<String> =
             signatures?.map { android.util.Base64.encodeToString(it.toByteArray(), android.util.Base64.NO_WRAP) }?.toSet() ?: emptySet()
         val trusted = certificates(installed)
-        require(trusted.isNotEmpty() && certificates(incoming) == trusted) { "La signature de l'APK ne correspond pas à celle de Sion." }
+        require(trusted.isNotEmpty() && certificates(incoming) == trusted) { context.getString(R.string.maj_signature) }
     }
 
     private fun launchConfirmation(context: Context) {
@@ -128,7 +128,7 @@ object SionUpdates {
                 @Suppress("DEPRECATION")
                 val confirmation = intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)
                 if (confirmation == null) {
-                    state = "error:Confirmation Android introuvable."
+                    state = "error:" + context.getString(R.string.maj_confirmation)
                 } else {
                     // If Sion went to the background, keep the system confirmation
                     // for the next explicit Install click instead of launching an activity.
@@ -143,7 +143,7 @@ object SionUpdates {
                 File(context.cacheDir, "updates/package.apk").delete()
             }
             PackageInstaller.STATUS_FAILURE_ABORTED -> { confirmationIntent = null; state = "ready" }
-            else -> state = "error:" + (intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: "Installation refusée par Android.")
+            else -> state = "error:" + (intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: context.getString(R.string.maj_refusee))
         }
     }
 }

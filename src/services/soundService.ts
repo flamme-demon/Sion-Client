@@ -1,6 +1,6 @@
 /**
  * UI sound service: offline PCM synthesis and native playback.
- * Pas de fichiers audio externes nécessaires.
+ * No external audio files needed.
  */
 
 import { useAppStore } from "../stores/useAppStore";
@@ -20,7 +20,7 @@ function isDeafened(): boolean {
 // system (voiceChannelSounds.ts: playMuteCue/playUnmuteCue/playDeafenCue/
 // playUndeafenCue) so users can swap the beeps for their own MP3s.
 
-/** Son de message reçu — "blop" court et doux */
+/** Sound of a received message: a short, soft "blop" */
 export function playMessageReceived() {
   if (isDeafened()) return;
   playNativeTone([{ freq: 800, start: 0, dur: 0.08 }, { freq: 1000, start: 0.05, dur: 0.06 }], "sine", 0.08);

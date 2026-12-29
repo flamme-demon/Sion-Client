@@ -11,7 +11,7 @@ interface Props {
   onFermer: () => void;
 }
 
-/** Confirmation commune aux boards, rendue au-dessus de toutes les bulles. */
+/** Confirmation shared by the boards, rendered above all the bubbles. */
 export function ConfirmationSuppressionBoard({ titre, description, messageErreur, onConfirmer, onFermer }: Props) {
   const { t } = useTranslation();
   const id = useId();
@@ -49,8 +49,8 @@ export function ConfirmationSuppressionBoard({ titre, description, messageErreur
     <div className="sion-confirmation-suppression-fond"
       onClick={(e) => { e.stopPropagation(); if (!enCours.current) onFermer(); }}
       onKeyDown={(e) => {
-        // Les événements d'un portail remontent aussi au panneau React :
-        // Échap doit fermer la confirmation seule, et jamais la board.
+        // The events of a portal also bubble up to the React panel: Escape must
+        // close the confirmation only, never the board.
         e.stopPropagation();
         if (e.key === "Escape") { e.preventDefault(); if (!enCours.current) onFermer(); }
         if (e.key !== "Tab") return;
@@ -72,10 +72,10 @@ export function ConfirmationSuppressionBoard({ titre, description, messageErreur
         {erreur && <p className="sion-confirmation-suppression-erreur" role="alert">{messageErreur}</p>}
         <div className="sion-confirmation-suppression-actions">
           <button ref={annuler} type="button" data-action="annuler-suppression" disabled={occupe} onClick={onFermer}>
-            {t("auth.cancel", { defaultValue: "Annuler" })}
+            {t("common.cancel")}
           </button>
           <button type="button" data-action="confirmer-suppression" disabled={occupe} onClick={() => void confirmer()}>
-            {occupe ? t("boardDelete.pending", { defaultValue: "Suppression…" }) : t("boardDelete.confirm", { defaultValue: "Supprimer" })}
+            {occupe ? t("common.deleting") : t("common.delete")}
           </button>
         </div>
       </div>

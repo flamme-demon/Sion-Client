@@ -1,27 +1,28 @@
 /**
- * Moteur Matrix Rust : ce que `initSync` fait pour matrix-js-sdk, alimenté
- * par le cœur `sion-matrix` (façade `matrixCore`). L'état du store garde la
- * même forme — salons, messages par salon, pagination, vérification — pour
- * que l'interface n'ait rien à changer.
+ * Feeds the store from the `sion-matrix` core (facade `matrixCore`): rooms,
+ * messages per room, pagination, verification.
  *
- * Les fils arrivent ENTIERS à chaque changement (le cœur les republie) : les
- * nouveaux messages se déduisent en comparant avec le fil précédent.
+ * The threads arrive WHOLE at each change (the core publishes them again): the
+ * new messages are found by comparing with the previous thread.
  */
 import type { MatrixState } from "./useMatrixStore";
 import type { Channel } from "../types/matrix";
 import type { EtatConnexion, EtatVerification, FilSalon } from "../services/matrixCore";
 import { fusionnerEchos } from "./echosMessages";
 import { filtrerSuppressions, reinitialiserSuppressions } from "./suppressionsMessages";
+import { useTranscriptStore } from "./useTranscriptStore";
 
 type Set = (partiel: Partial<MatrixState> | ((s: MatrixState) => Partial<MatrixState>)) => void;
 type Get = () => MatrixState;
 
 let demarre = false;
 
-/** Diagnostic (dev) : mises à jour poussées par le cœur et temps passé à les
- *  appliquer au store, relevés par memoryDiagnostics toutes les 30 s. */
+/**
+ * Diagnostics (dev): updates pushed by the core and time spent applying them to
+ * the store, read by memoryDiagnostics every 30 s.
+ */
 export const mesuresRust = { fils: 0, messagesFils: 0, filsMs: 0, salons: 0, salonsMs: 0 };
-/** Utilisateur de la session dont les tâches de démarrage ont été faites. */
+/** User of the session whose startup tasks are done. */
 let sessionPreparee: string | null = null;
 
 function statut(etat: EtatConnexion): MatrixState["connectionStatus"] {
@@ -37,7 +38,7 @@ function statut(etat: EtatConnexion): MatrixState["connectionStatus"] {
   }
 }
 
-/** Abonne le store au cœur Rust ; sans effet s'il l'est déjà. */
+/** Subscribes the store to the Rust core; does nothing when it already is. */
 export async function demarrerMoteurRust(set: Set, get: Get): Promise<void> {
   if (demarre) return;
   demarre = true;
@@ -48,7 +49,7 @@ export async function demarrerMoteurRust(set: Set, get: Get): Promise<void> {
   const { useEntreMembresStore } = await import("./useEntreMembresStore");
   const entreMembres = useEntreMembresStore.getState();
 
-  // Une réponse arrivée dans le cache synchrone fait redessiner.
+  // An answer that arrived in the synchronous cache triggers a redraw.
   cache.surChangement(() => set((s) => ({ pinnedVersion: s.pinnedVersion + 1 })));
 
   const appliquerEtat = (etat: EtatConnexion) => {
@@ -65,12 +66,20 @@ export async function demarrerMoteurRust(set: Set, get: Get): Promise<void> {
       sessionPreparee = null;
       cache.vider();
       entreMembres.vider();
+      useTranscriptStore.getState().vider();
       set({ channels: [], messages: {}, roomHasMore: {}, roomLoadingHistory: {} });
     }
   };
 
-  const appliquerSalons = (liste: Channel[], premier: boolean) => {
+  const appliquerSalons = (tous: Channel[], premier: boolean) => {
     const t0 = performance.now();
+    // The private room of a transcribed meeting is read in "Transcription",
+    // never among the rooms.
+    const liste = tous.filter((c) => !c.isTranscript);
+    useTranscriptStore.getState().definirReunions(tous
+      .flatMap((c) => c.isTranscript && c.transcriptParent && c.membership !== "invite"
+        ? [{ salon: c.id, parent: c.transcriptParent, creeLe: c.createdAt }] : [])
+      .sort((a, b) => b.creeLe - a.creeLe));
     cache.definirSalons(liste);
     set({ channels: liste });
     if (premier || liste.length > 0) selectionnerSalonParDefaut(liste);
@@ -126,9 +135,8 @@ export async function demarrerMoteurRust(set: Set, get: Get): Promise<void> {
   await core.surSalons((l) => appliquerSalons(l, false));
   await core.surMessages((f) => appliquerFil(f, false));
   await core.surVerification(appliquerVerification);
-  // Événements propres à Sion (éjection du vocal, transcription de réunion) :
-  // le cœur les relaie, mais personne ne les écoutait — en 2.0 une éjection
-  // du vocal restait sans effet (01/10). Même traitement que le moteur JS.
+  // Events specific to Sion (removal from a voice room, meeting transcription),
+  // relayed by the core.
   await core.surEvenementsSion((ev) => {
     void import("../services/evenementsSion").then(({ traiterEvenementSion }) =>
       traiterEvenementSion(
@@ -140,7 +148,7 @@ export async function demarrerMoteurRust(set: Set, get: Get): Promise<void> {
   await core.surFrappes(entreMembres.definirFrappe);
   await core.surLectures(entreMembres.definirLectures);
 
-  // État présent au moment de l'abonnement.
+  // State at the time of the subscription.
   appliquerEtat(await core.etatConnexion());
   appliquerSalons(await core.salons().catch(() => []), true);
   for (const fil of await core.fils().catch(() => [])) appliquerFil(fil, true);
@@ -148,11 +156,13 @@ export async function demarrerMoteurRust(set: Set, get: Get): Promise<void> {
   for (const l of await core.lectures().catch(() => [])) entreMembres.definirLectures(l);
 }
 
-/** Le cœur republie le fil ENTIER à chaque changement, en objets neufs :
- *  chaque message aurait été redessiné (`Message` est mémoïsé par identité),
- *  soit 400 à 600 ms de gel à l'arrivée d'un seul message (mesuré le 27/09).
- *  Un message identique au précédent garde donc son objet, et un fil
- *  identique garde son tableau. */
+/**
+ * The core publishes the WHOLE thread again at each change, as new objects:
+ * each message would be redrawn (`Message` is memoised by identity), a freeze
+ * of 400 to 600 ms when a single message arrives. A message identical to the
+ * previous one therefore keeps its object, and an identical thread keeps its
+ * array.
+ */
 export function conserverInchanges<T extends { id: number | string }>(avant: T[], apres: T[]): T[] {
   if (avant.length === 0) return apres;
   const parId = new Map(avant.map((m) => [m.id, m]));
@@ -166,7 +176,7 @@ export function conserverInchanges<T extends { id: number | string }>(avant: T[]
   return identique ? avant : fusion;
 }
 
-/** Choisit le salon d'ouverture, une fois (même règle que le moteur JS). */
+/** Chooses the opening room, once. */
 export async function selectionnerSalonParDefaut(channels: Channel[]): Promise<void> {
   if (channels.length === 0) return;
   const [{ useAppStore }, { useSettingsStore }, { salonsDansEspace }, { useEspacesStore }] = await Promise.all([
@@ -180,8 +190,8 @@ export async function selectionnerSalonParDefaut(channels: Channel[]): Promise<v
   const defaut = channels.find((c) => c.id === defaultChannel && !c.isSpace && !c.isSoundboard && c.membership !== "invite");
   const choisi = defaut || visibles.find((c) => !c.hasVoice) || visibles[0];
   if (!choisi) return;
-  // Le réglage de démarrage est global : un espace externe consulté avant
-  // la fermeture ne doit pas cacher le vocal choisi dans une autre équipe.
+  // The startup setting is global: an external space viewed before closing must
+  // not hide the voice room chosen in another team.
   if (defaut && !visibles.some((c) => c.id === defaut.id)) {
     const parent = channels.find((c) => c.isSpace && c.membership !== "invite"
       && salonsDansEspace(channels, c.id, espaces.hierarchies).some((s) => s.id === defaut.id));
@@ -190,19 +200,21 @@ export async function selectionnerSalonParDefaut(channels: Channel[]): Promise<v
   const vue = app.mobileView;
   app.setActiveChannel(choisi.id, choisi.hasVoice);
   app.setMobileView(vue);
-  // Entrée automatique en vocal : même marqueur que le moteur JS, le join
-  // réel reste à App.tsx.
+  // Automatic voice entry: only marks the intent, App.tsx does the real join.
   if (autoJoinVoice && choisi.hasVoice && !app.connectedVoiceChannel) app.setPendingAutoJoinVoice(choisi.id);
 }
 
-/** Au-delà, une rafale (retour de connexion) ne notifie que ses derniers
- *  messages : pas trente bulles d'un coup. */
+/**
+ * Beyond this, a burst (return of the connection) only notifies its last
+ * messages: not thirty bubbles at once.
+ */
 const NOTIFICATIONS_PAR_FIL = 3;
 
-/** Notifications système des nouveaux messages d'autrui, selon le réglage
- *  (MP, mentions, réponses…) et seulement si Sion n'est pas au premier plan.
- *  Le moteur JS le faisait dans `useMatrixStore` ; le cœur Rust n'en
- *  envoyait aucune (28/09). */
+/**
+ * System notifications of the new messages from others, following the setting
+ * (direct messages, mentions, replies…) and only when Sion is not in the
+ * foreground.
+ */
 function notifierNouveaux(fil: FilSalon, avant: { id: number | string }[], get: Get, debutSession: number): void {
   const connus = new Set(avant.map((m) => m.id));
   const moi = get().currentUserId;
@@ -217,8 +229,8 @@ function notifierNouveaux(fil: FilSalon, avant: { id: number | string }[], get: 
     import("./useSettingsStore"),
     import("./useAuthStore"),
   ]).then(([notif, { findAdminRoom }, { useAppStore }, { useSettingsStore }, { useAuthStore }]) => {
-    // Salon d'administration et robot : des réponses de commandes, jamais
-    // des messages à notifier.
+    // Administration room and bot: answers to commands, never messages to
+    // notify.
     if (fil.salon === findAdminRoom()) return;
     const robot = moi ? `@conduit:${moi.split(":")[1] ?? ""}` : "";
     const salon = get().channels.find((c) => c.id === fil.salon);
@@ -236,12 +248,12 @@ function notifierNouveaux(fil: FilSalon, avant: { id: number | string }[], get: 
         salonVocal,
       };
       if (!notif.doitNotifier(nature, mode)) continue;
-      // Quelqu'un devant Sion : il le voit déjà. Journalisé dans les deux
-      // cas, pour savoir pourquoi une notification est partie ou non.
+      // Someone in front of Sion already sees it. Logged in both cases, to know
+      // why a notification was sent or not.
       const presence = notif.etatPresence();
       void import("@tauri-apps/plugin-log")
         .then(({ info }) => info(
-          `[Sion][notif] ${presence.present ? "non envoyée (utilisateur présent)" : "envoyée"} : ${m.eventId} de ${m.senderId} (mp=${nature.mp}, mention=${nature.mention}, réponse=${nature.reponseAMoi}, poke=${poke}) ; fenêtre quittée=${presence.quittee}, inactif ${presence.inactifS} s`,
+          `[Sion][notif] ${presence.present ? "non envoyée (utilisateur présent)" : "envoyée"} : ${m.eventId} de ${m.senderId} (mp=${nature.mp}, mention=${nature.mention}, réponse=${nature.reponseAMoi}, poke=${poke}) ; fenêtre quittée=${presence.quittee}`,
         ))
         .catch(() => {});
       if (presence.present) continue;
@@ -255,8 +267,10 @@ function notifierNouveaux(fil: FilSalon, avant: { id: number | string }[], get: 
   });
 }
 
-/** Son de réception pour les nouveaux messages d'autrui (poke : fanfare),
- *  dans le salon ouvert, le salon vocal ou un MP — règle du moteur JS. */
+/**
+ * Reception sound for the new messages from others (poke: fanfare), in the open
+ * room, the voice room or a direct message.
+ */
 function sonnerNouveaux(fil: FilSalon, avant: { id: number | string }[], get: Get, debutSession: number): void {
   const connus = new Set(avant.map((m) => m.id));
   const moi = get().currentUserId;
@@ -275,10 +289,12 @@ function sonnerNouveaux(fil: FilSalon, avant: { id: number | string }[], get: Ge
   );
 }
 
-/** Ce que le moteur Rust sait de la session et des membres, pour
- *  `evenementsSion.ts`. Le niveau d'un expéditeur vient des détails du salon,
- *  rechargés s'ils ne sont pas en cache : une éjection n'est acceptée que
- *  d'un modérateur, il faut une réponse sûre. */
+/**
+ * What is known of the session and of the members, for `evenementsSion.ts`. The
+ * level of a sender comes from the details of the room, loaded again when they
+ * are not cached: a removal is only accepted from a moderator, so a reliable
+ * answer is needed.
+ */
 export function contexteSionRust(
   get: Get,
   core: typeof import("../services/matrixCore"),
@@ -298,36 +314,59 @@ export function contexteSionRust(
   };
 }
 
-/** Tâches de début de session (le « PREPARED » du moteur JS). */
+const RELEVE_HORLOGE_MS = 10 * 60_000;
+let suiviHorloge: ReturnType<typeof setInterval> | null = null;
+
+/** The core probes the server clock while syncing: read the result shortly
+ *  after sign-in, then as often as it measures again. */
+async function suivreHorloge(get: Get): Promise<void> {
+  const [{ ecartHorloge }, { useAppStore }] = await Promise.all([import("../services/matrixCore"), import("./useAppStore")]);
+  const relever = () => {
+    if (get().connectionStatus === "disconnected") return;
+    void ecartHorloge().then((minutes) => {
+      if (useAppStore.getState().clockSkewMin !== minutes) useAppStore.getState().setClockSkewMin(minutes);
+    }).catch(() => {});
+  };
+  setTimeout(relever, 15_000);
+  if (suiviHorloge) clearInterval(suiviHorloge);
+  suiviHorloge = setInterval(relever, RELEVE_HORLOGE_MS);
+}
+
+/** Tasks at the start of a session. */
 async function preparerSession(set: Set, get: Get): Promise<void> {
   const service = await import("../services/matrixService");
-  // Version de ce client, nom d'appareil (annoncés aux administrateurs).
+  // Version of this client, device name (announced to the administrators).
   void service.refreshDeviceVersionLabel();
   void import("./useEntreMembresStore").then((m) => m.rafraichirIgnores()).catch(() => {});
   void service.ouvrirDroitAnnonceVersion().finally(() => void service.publishClientVersion());
 
-  // Le nom local (emojis compris) fait foi sur celui du serveur.
+  // Clock difference measured by the core, shown on the profile card.
+  void suivreHorloge(get);
+
+  // The local name (emojis included) wins over that of the server.
   const { useAuthStore, getCachedLoginPassword, clearCachedLoginPassword, consommerVerificationApresConnexion } = await import("./useAuthStore");
   const creds = useAuthStore.getState().credentials;
-  // Seulement pour le compte connecté : jamais le nom d'une autre session.
+  // Only for the connected account: never the name of another session.
   if (creds?.displayName && creds.displayName !== creds.userId && creds.userId === get().currentUserId) {
     const surServeur = await service.fetchDisplayName(creds.userId).catch(() => null);
     if (surServeur !== creds.displayName) service.setDisplayName(creds.displayName).catch(() => {});
   }
 
-  // Chiffrement : un compte NEUF est amorcé (le cœur refuse d'office si le
-  // compte a déjà une identité) ; sinon, cet appareil doit être vérifié.
+  // Encryption: a NEW account is bootstrapped (the core refuses when the
+  // account already has an identity); otherwise, this device must be verified.
   if (await service.checkNeedsBootstrap()) {
     const motDePasse = getCachedLoginPassword() || undefined;
     clearCachedLoginPassword();
     await get().bootstrapE2EE(motDePasse);
+    set({ chiffrementLu: true });
     return;
   }
   clearCachedLoginPassword();
   if (!(await service.checkDeviceVerified())) {
-    set({ needsVerification: true });
+    set({ needsVerification: true, chiffrementLu: true });
     if (consommerVerificationApresConnexion()) void get().startCrossDeviceVerification();
   } else {
+    set({ chiffrementLu: true });
     await service.tryAutoRestoreKeyBackup().catch(() => 0);
   }
 }

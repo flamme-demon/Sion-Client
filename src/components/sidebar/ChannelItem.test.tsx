@@ -7,10 +7,9 @@ import { useLiveKitStore } from "../../stores/useLiveKitStore";
 import { useMatrixStore } from "../../stores/useMatrixStore";
 import type { Channel } from "../../types/matrix";
 
-vi.mock("../../i18n", () => ({ default: { t: (key: string) => key, changeLanguage: vi.fn() } }));
 const depart = vi.hoisted(() => ({ quitter: vi.fn(), vocal: vi.fn() }));
 vi.mock("../../services/quitterSalon", () => ({ quitterSalon: depart.quitter }));
-vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (cle: string, options?: { defaultValue?: string }) => options?.defaultValue ?? cle,
+vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (cle: string) => cle,
   i18n: { exists: () => true, language: "fr" } }) }));
 vi.mock("../../services/conservationService", async (original) => ({ ...await original<typeof import("../../services/conservationService")>(),
   lireConservation: async (id: string) => ({ available: false, applying: false, lastRun: null, rooms: [],
@@ -18,7 +17,6 @@ vi.mock("../../services/conservationService", async (original) => ({ ...await or
 vi.mock("../../hooks/useVoiceChannel", () => ({ useVoiceChannel: () => ({ joinVoiceChannel: vi.fn(), leaveVoiceChannel: depart.vocal, hasLiveKitConfig: false }) }));
 vi.mock("../../hooks/useIsMobile", () => ({ useIsMobile: () => false }));
 vi.mock("../../services/adminCommandService", () => ({ findAdminRoom: () => null }));
-vi.mock("../../services/matrixService", () => ({ getMatrixClient: () => null }));
 vi.mock("./ChannelIcon", () => ({ ChannelIcon: () => <span>#</span> }));
 vi.mock("./UserAvatar", () => ({ UserAvatar: () => <span>Avatar</span> }));
 
@@ -64,10 +62,10 @@ it("le clic droit d'un occupant ouvre toujours son menu depuis la carte", async 
   await survol(vue.container.querySelector("button")!, "mouseover");
   await attendre(140);
   const nom = Array.from(document.querySelectorAll(".sion-survol-salon span")).find((span) => span.textContent === "Alice")!;
-  // Dépasser la garde de 800 ms contre le clic synthétique d'un appui long.
+  // Go past the 800 ms guard against the synthetic click of a long press.
   await attendre(1000);
   await act(async () => { nom.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: 180, clientY: 120 })); });
-  expect(useAppStore.getState().userContextMenu).toEqual({ userId: "@alice:sion.test", userName: "Alice", x: 180, y: 120 });
+  expect(useAppStore.getState().userContextMenu).toEqual({ userId: "@alice:sion.test", userName: "Alice", salon: salon.id });
 });
 
 it("déplie automatiquement les participants quand on rejoint le vocal sur ordinateur, y compris après l'ouverture du salon", async () => {
@@ -78,7 +76,7 @@ it("déplie automatiquement les participants quand on rejoint le vocal sur ordin
   expect(bouton.getAttribute("aria-expanded")).toBe("true");
   const liste = document.getElementById(bouton.getAttribute("aria-controls")!);
   expect(liste?.textContent).toContain("Alice");
-  // Lire le chat d'un autre salon ne replie pas le vocal rejoint.
+  // Reading the chat of another room does not fold the joined voice room.
   await act(async () => useAppStore.setState({ activeChannel: "!texte" }));
   expect(liste?.textContent).toContain("Alice");
   await act(async () => useAppStore.setState({ connectedVoiceChannel: null }));
@@ -149,7 +147,7 @@ it.each([
 ])("un membre peut quitter $name (vocal : $hasVoice, MP : $isDM) depuis un menu au-dessus des bulles", async (channel) => {
   await vue.render(<nav style={{ isolation: "isolate", overflow: "hidden" }}><ChannelItem channel={channel} compact /></nav>);
   const menu = await menuSalon();
-  expect(menu.textContent).toContain(channel.isDM ? "Quitter cette conversation" : "Quitter le salon");
+  expect(menu.textContent).toContain(channel.isDM ? "channels.leaveConversation" : "channels.leave");
   expect(vue.container.contains(menu)).toBe(false);
   expect(document.activeElement).toBe(menu.querySelector("button"));
   await act(async () => menu.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
@@ -175,7 +173,7 @@ it("quitte d'abord l'appel de ce salon et empêche les doubles départs", async 
   useAppStore.setState({ connectedVoiceChannel: salon.id });
   await vue.render(<ChannelItem channel={salon} />);
   const dialogue = await ouvrirConfirmation();
-  expect(dialogue.textContent).toContain("déconnecté de son appel vocal");
+  expect(dialogue.textContent).toContain("channels.leaveVoiceHelp");
   const confirmer = dialogue.querySelector<HTMLButtonElement>('[data-action="confirmer-depart"]')!;
   await act(async () => { confirmer.click(); confirmer.click(); });
   expect(depart.vocal).toHaveBeenCalledExactlyOnceWith(salon.id);
@@ -197,7 +195,7 @@ it("laisse l'appel d'un autre salon ouvert et affiche une erreur avec possibilit
   const confirmer = dialogue.querySelector<HTMLButtonElement>('[data-action="confirmer-depart"]')!;
   await act(async () => confirmer.click());
   expect(depart.vocal).not.toHaveBeenCalled();
-  expect(dialogue.querySelector('[role="alert"]')?.textContent).toContain("Impossible de quitter");
+  expect(dialogue.querySelector('[role="alert"]')?.textContent).toContain("channels.leaveError");
   expect(confirmer.disabled).toBe(false);
   await act(async () => confirmer.click());
   expect(depart.quitter).toHaveBeenCalledTimes(2);

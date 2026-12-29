@@ -1,7 +1,6 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
-import wasm from "vite-plugin-wasm";
 
 const host = process.env.TAURI_DEV_HOST;
 
@@ -9,7 +8,7 @@ export default defineConfig({
   define: {
     __APP_VERSION__: JSON.stringify(process.env.npm_package_version || "0.0.0"),
   },
-  plugins: [react(), tailwindcss(), wasm()],
+  plugins: [react(), tailwindcss()],
   clearScreen: false,
   server: {
     port: 5173,
@@ -31,8 +30,8 @@ export default defineConfig({
         "**/build-scripts/**",
         "**/*.txt",
         "**/*.md",
-        // Un test n'est pas un module de l'interface : sa création déclenchait
-        // un rechargement complet, avec reprise du vocal, à chaque vérification.
+        // A test is not a module of the interface: creating one triggered a full
+        // reload, voice included.
         "**/*.test.{ts,tsx}",
         "**/*.spec.{ts,tsx}",
         "**/src/test/**",
@@ -40,19 +39,10 @@ export default defineConfig({
         "**/*.tsbuildinfo",
       ],
     },
-    headers: process.env.TAURI_ENV_PLATFORM === "android"
-      ? {}
-      : {
-          "Cross-Origin-Opener-Policy": "same-origin",
-          "Cross-Origin-Embedder-Policy": "require-corp",
-        },
   },
   envPrefix: ["VITE_", "TAURI_"],
-  optimizeDeps: {
-    exclude: ["@matrix-org/matrix-sdk-crypto-wasm"],
-  },
   build: {
-    target: process.env.TAURI_ENV_PLATFORM === "windows" ? "chrome105" : "safari14",
+    target: "safari14",
     minify: !process.env.TAURI_ENV_DEBUG,
     sourcemap: !!process.env.TAURI_ENV_DEBUG,
   },

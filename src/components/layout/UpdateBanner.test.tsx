@@ -58,7 +58,7 @@ async function ouvrirNotes() {
     update: {
       tag: "v2.0.0-beta.8", version: "2.0.0-beta.8", channel: "beta",
       downloadUrl: "https://example.test/a", releaseUrl: "https://example.test/r",
-      notes: NOTES, integrated: true,
+      notes: NOTES,
     },
   }));
   const bouton = [...container.querySelectorAll("button")].find((b) => b.textContent === "update.notes")!;
@@ -83,16 +83,16 @@ it("affiche les notes de version en Markdown, pas en texte brut", async () => {
 it("place le bouton Fermer en haut à gauche, et il ferme la fenêtre", async () => {
   const dialog = await ouvrirNotes();
   const premier = dialog.querySelector("button")!;
-  expect(premier.getAttribute("aria-label")).toBe("update.close");
+  expect(premier.getAttribute("aria-label")).toBe("common.close");
   await act(async () => premier.click());
   expect(container.querySelector('[role="dialog"]')).toBeNull();
 });
 
-it("permet d’installer et relancer pendant un appel vocal", async () => {
+it("permet d’installer pendant un appel vocal", async () => {
   appState.connectedVoiceChannel = "!call:example.test";
   await ouvrirNotes();
   await act(async () => useUpdateStore.setState({ stagedPath: "/cache/package.bin", status: "ready" }));
-  const bouton = [...container.querySelectorAll("button")].find((b) => b.textContent === "update.installRelaunch")!;
+  const bouton = [...container.querySelectorAll("button")].find((b) => b.textContent === "update.install")!;
   expect(bouton.disabled).toBe(false);
   expect(container.textContent).not.toContain("update.finishCall");
   const installer = vi.spyOn(useUpdateStore.getState(), "install").mockResolvedValue();

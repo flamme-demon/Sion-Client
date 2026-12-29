@@ -1,0 +1,277 @@
+[package]
+name = "sion-gpui"
+version = "3.0.0"
+edition = "2024"
+publish = false
+description = "Client Sion natif GPUI, sans WebView"
+license = "MIT OR Apache-2.0"
+
+[workspace]
+
+[dependencies]
+anyhow = "1"
+# Password kept during the welcome assistant, erased afterwards (already pulled
+# in by the encryption dependencies).
+zeroize = "1"
+ab_glyph = "0.2"
+# Picture clipboard ("Copy the picture" button, context menu): GPUI only publishes
+# text on Linux, arboard is the X11 fallback after wl-clipboard-rs.
+arboard = { version = "3", features = ["wayland-data-control"] }
+async-channel = "2"
+base64 = "0.23"
+chrono = "0.4"
+cpal = "=0.18.2"
+directories = "6"
+ego-tree = "0.11"
+env_logger = "0.11"
+futures-util = "0.3"
+# In-place update (updater.rs): minisign signature of the packages, SemVer versions.
+minisign-verify = "0.3"
+semver = "1"
+gpui = { package = "gpui-pre", version = "=0.3.15" }
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.15", features = ["wayland", "x11", "font-kit"] }
+gpui-component = { version = "=0.12.0", default-features = false, features = ["gpui-pre"] }
+gpui-base = { version = "=0.12.0", default-features = false, features = ["gpui-pre"] }
+gpui-component-assets = { package = "gpui-kit-assets", version = "=0.12.0" }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "tiff"] }
+keyring = { version = "3", features = ["linux-native-sync-persistent", "windows-native", "apple-native"] }
+log = "0.4"
+libloading = "=0.9.1"
+# Colouring of the code blocks (ui/code_colors.rs): bat grammars, regular
+# expressions in pure Rust. Without the `syntect` feature of gpui-component,
+# which keeps them in memory until the application closes.
+syntect = { version = "5.3", default-features = false, features = ["parsing", "default-syntaxes", "regex-fancy"] }
+two-face = { version = "0.4.5", default-features = false, features = ["syntect-fancy"] }
+# Tauri profile import: reads the WebKitGTK localStorage (SQLite) from a copy.
+# Same version as the one already pulled in by matrix-sdk-sqlite (Cargo.lock).
+rusqlite = { version = "=0.41.1", default-features = false, features = ["bundled"] }
+# Tauri profile import: reads the WebView2 LevelDB in pure Rust from a copy (no
+# C++ link, no LOCK in the original folder).
+rusty-leveldb = "=4.0.2"
+# Offline check of the moved session: opens the encryption store with its
+# passphrase, without any network call. Same version as sion-matrix.
+matrix-sdk-sqlite = { version = "=0.20.0", default-features = false, features = ["crypto-store"] }
+# Explicitly closes the connections of the store before its folder is
+# renamed/deleted (`CryptoStore::close` trait, matrix-sdk-sqlite API).
+matrix-sdk-crypto = { version = "=0.20.0", default-features = false }
+material-colors = "=0.5.0"
+mime_guess = "2"
+open = "5"
+qrcode = { version = "0.14", default-features = false }
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "json", "cookies"] }
+scraper = "0.29"
+urlencoding = "2"
+rfd = "0.18"
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+markdown = "=1.0.0"
+rustybuzz = "=0.20.1"
+svgtypes = "=0.16.2"
+sys-locale = "0.3.2"
+sion-matrix = { path = "../src-tauri/sion-matrix" }
+sion-native-audio = { path = "../src-tauri/native-audio" }
+sion-asr = { path = "../crates/sion-asr" }
+sion-inference = { path = "../crates/sion-inference" }
+sion-camera-effects = { path = "../src-tauri/camera-effects" }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "process", "fs", "io-util", "net"] }
+tempfile = "3"
+tiny-skia = "0.12"
+uuid = { version = "1", features = ["v4"] }
+zip = { version = "9.8.2", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+[dependencies.livekit]
+version = "0.13.0"
+default-features = false
+features = ["tokio", "rustls-tls-webpki-roots", "glib-main-loop"]
+
+[dependencies.webrtc-sys]
+version = "=0.4.0"
+features = ["sion-audio"]
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# Global allocator on Linux (see main.rs): gives back to the system the arenas
+# of the video decoding threads that the glibc malloc keeps reserved.
+tikv-jemallocator = "0.8"
+# Statistics of the `[resources]` lines and heap profile on demand (see
+# src/jemalloc_heap.rs). Profiling stays off without
+# `_RJEM_MALLOC_CONF=prof:true`.
+tikv-jemalloc-sys = { version = "0.8.0", features = ["stats", "profiling"] }
+# xdg ScreenCast portal: libwebrtc attaches the second half of its D-Bus calls
+# to the global GLib context (no thread default during the signal callbacks).
+# GPUI has no GTK loop, so this context is iterated on a dedicated thread (see
+# src/portal_glib.rs). Same version as that of libwebrtc.
+glib = "0.21"
+ashpd = { version = "0.13", default-features = false, features = ["async-io", "global_shortcuts"] }
+# async-io, like ashpd (imposed by GPUI Kit): with `tokio`, the unification of
+# the features made every zbus require a Tokio runtime, and gpui-pre-linux
+# panicked at startup when reading the settings of the portal.
+zbus = { version = "5", default-features = false, features = ["async-io"] }
+wayland-client = { version = "0.31", features = ["system"] }
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+# Picture copy on Wayland (wlr-data-control).
+wl-clipboard-rs = "0.9"
+x11rb = { version = "0.14", features = ["shm", "shape", "randr"] }
+rustix = { version = "1", features = ["shm", "mm", "fs"] }
+
+[target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dev-dependencies]
+# Exercise the exact wgpu used by GPUI in the opt-in staging regression test.
+gpui_wgpu = { package = "gpui-pre-wgpu", version = "=0.3.15" }
+# Same cosmic-text as GPUI (patched): test of the font fallback.
+cosmic-text = "=0.19.0"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging", "Win32_Media_Audio", "Win32_Media_KernelStreaming", "Win32_Media_Multimedia", "Win32_Security", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Threading", "Win32_System_Variant", "Win32_System_SystemInformation", "Win32_System_LibraryLoader", "Win32_System_ProcessStatus", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Power", "Win32_System_RemoteDesktop"] }
+# Sion window hidden on another virtual desktop (screen_state.rs).
+raw-window-handle = "0.6"
+windows-core = "0.62"
+
+[patch.crates-io]
+# Local copy of livekit 0.13.0: unpublish_track must stop the transceiver (leak of encoders/VRAM
+# when sharing the screen).
+livekit = { path = "vendor/livekit" }
+# Local copies 0.4.0 / 0.5.0: Sion fixes still missing upstream (sion-audio,
+# ADM, NVDEC, VAAPI SPS, SDP, statistics, GLib of the portal).
+webrtc-sys = { path = "vendor/webrtc-sys" }
+libwebrtc = { path = "vendor/libwebrtc" }
+# gpui-pre 0.3.15 + gpui-pre-wgpu 0.3.15 from crates.io, patched by
+# vendor-patches/: atlas tiles reused for video and bounded GPU submissions when
+# the window no longer draws.
+gpui-pre = { path = "vendor/gpui-pre" }
+gpui-pre-wgpu = { path = "vendor/gpui-pre-wgpu" }
+# The old Vulkan validation layers keep the names of the staging buffers.
+wgpu-core = { path = "vendor/wgpu-core" }
+# gpui-pre-linux: pasting files copied from a file manager (Wayland and X11 read
+# the list of URIs before the thumbnail or the text).
+gpui-pre-linux = { path = "vendor/gpui-pre-linux" }
+# cosmic-text: a character missing from all the fonts no longer loads, then
+# keeps, every font of the system at each layout.
+cosmic-text = { path = "vendor/cosmic-text" }
+
+[profile.dev]
+debug = 0
+# Keep the native interface usable during functional testing, while retaining
+# incremental compilation and skipping release LTO for frequent Sion edits.
+opt-level = 1
+incremental = true
+lto = "off"
+
+# Dependencies change less often than the UI. Pay this optimization cost once
+# so rendering, image decoding and Matrix don't run entirely unoptimized.
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.dev.package.sion-native-audio]
+opt-level = 3
+
+# Matrix and D-Bus: optimised for size. Their code is large (the serde
+# deserialisation is instantiated for each event type) and does not run
+# continuously: the synchronisation waits for the network, the heavy encryption
+# is in vodozemac and its primitives, which stay optimised for speed. Measured:
+# .text from 151.5 to 126.8 MB, as much code not loaded into memory at startup.
+# Generic code is compiled in the crate that instantiates it: the list therefore
+# also covers sion-matrix.
+[profile.dev.package.matrix-sdk]
+opt-level = "s"
+
+[profile.dev.package.matrix-sdk-base]
+opt-level = "s"
+
+[profile.dev.package.matrix-sdk-common]
+opt-level = "s"
+
+[profile.dev.package.matrix-sdk-crypto]
+opt-level = "s"
+
+[profile.dev.package.matrix-sdk-sqlite]
+opt-level = "s"
+
+[profile.dev.package.matrix-sdk-qrcode]
+opt-level = "s"
+
+[profile.dev.package.ruma]
+opt-level = "s"
+
+[profile.dev.package.ruma-common]
+opt-level = "s"
+
+[profile.dev.package.ruma-events]
+opt-level = "s"
+
+[profile.dev.package.ruma-client-api]
+opt-level = "s"
+
+[profile.dev.package.ruma-federation-api]
+opt-level = "s"
+
+[profile.dev.package.ruma-html]
+opt-level = "s"
+
+[profile.dev.package.sion-matrix]
+opt-level = "s"
+
+[profile.dev.package.zbus]
+opt-level = "s"
+
+[profile.dev.package.zvariant]
+opt-level = "s"
+
+[profile.dev.package.rmp-serde]
+opt-level = "s"
+
+
+[profile.release]
+debug = 0
+lto = "thin"
+codegen-units = 8
+strip = "debuginfo"
+
+# Same list as for the dev profile, same reason.
+[profile.release.package.matrix-sdk]
+opt-level = "s"
+
+[profile.release.package.matrix-sdk-base]
+opt-level = "s"
+
+[profile.release.package.matrix-sdk-common]
+opt-level = "s"
+
+[profile.release.package.matrix-sdk-crypto]
+opt-level = "s"
+
+[profile.release.package.matrix-sdk-sqlite]
+opt-level = "s"
+
+[profile.release.package.matrix-sdk-qrcode]
+opt-level = "s"
+
+[profile.release.package.ruma]
+opt-level = "s"
+
+[profile.release.package.ruma-common]
+opt-level = "s"
+
+[profile.release.package.ruma-events]
+opt-level = "s"
+
+[profile.release.package.ruma-client-api]
+opt-level = "s"
+
+[profile.release.package.ruma-federation-api]
+opt-level = "s"
+
+[profile.release.package.ruma-html]
+opt-level = "s"
+
+[profile.release.package.sion-matrix]
+opt-level = "s"
+
+[profile.release.package.zbus]
+opt-level = "s"
+
+[profile.release.package.zvariant]
+opt-level = "s"
+
+[profile.release.package.rmp-serde]
+opt-level = "s"

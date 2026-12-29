@@ -9,7 +9,7 @@ export interface CameraEffects {
 export const DEFAULT_CAMERA_EFFECTS: CameraEffects = {
   background: "none", backgroundPath: "", backgroundName: "", blur: 12,
   filter: "none", light: false, autoFrame: false, outline: false,
-  accent: "#78c8b0", // theme-exempt — repli du contour vidéo ; le panneau transmet la couleur du thème.
+  accent: "#78c8b0", // theme-exempt: fallback of the video outline; the panel passes the colour of the theme.
   accessory: "none",
 };
 export interface CameraEffectsStatus { ready: boolean; error: string | null; renderMs: number; analysisMs: number }

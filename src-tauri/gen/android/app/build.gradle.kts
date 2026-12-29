@@ -14,17 +14,17 @@ val tauriProperties = Properties().apply {
     }
 }
 
-// Le composant Kotlin de `rustls-platform-verifier` doit avoir EXACTEMENT la
-// version de la crate `rustls-platform-verifier-android` du Cargo.lock.
+// The Kotlin component of `rustls-platform-verifier` must have EXACTLY the
+// version of the `rustls-platform-verifier-android` crate in Cargo.lock.
 val rustlsPlatformVerifierVersion: String = rootProject.file("../../Cargo.lock").readLines().let { lignes ->
     val i = lignes.indexOfFirst { it.trim() == "name = \"rustls-platform-verifier-android\"" }
     require(i >= 0) { "rustls-platform-verifier-android absent du Cargo.lock" }
     lignes[i + 1].substringAfter('"').substringBefore('"')
 }
 
-// Le manifeste du vérificateur TLS impose sa configuration réseau même en
-// debug. On la complète depuis son AAR exact : ses exceptions de révocation
-// restent intactes, et le lecteur peut accéder à Rust sur la boucle locale.
+// The manifest of the TLS verifier imposes its network configuration even in
+// debug. It is completed from its exact AAR: its revocation exceptions stay as
+// they are, and the player can reach Rust on the loopback.
 val verifierNetworkArchive = configurations.detachedConfiguration(
     dependencies.create("org.rustls:rustls-platform-verifier:$rustlsPlatformVerifierVersion@aar")
 ).apply { isTransitive = false }
@@ -33,9 +33,9 @@ val generateSionNetworkSecurityConfig = tasks.register<NetworkSecurityConfigTask
     outputDirectory.set(layout.buildDirectory.dir("generated/sionNetworkSecurity/res"))
 }
 
-// Clé de signature des APK publiés (celle des 1.x, sinon Android refuse la
-// mise à jour) : variables d'environnement en CI (secrets GitHub, voir
-// release.yml), sinon `keystore.properties` sur la machine de Grégory.
+// Signing key of the published APKs (the one of the 1.x versions, or Android
+// refuses the update): environment variables in CI (GitHub secrets, see
+// release.yml), otherwise a local `keystore.properties`.
 val cleSignature: Map<String, String>? = System.getenv("SION_KEYSTORE_FILE")?.let { fichier ->
     mapOf(
         "storeFile" to fichier,
@@ -50,9 +50,9 @@ val cleSignature: Map<String, String>? = System.getenv("SION_KEYSTORE_FILE")?.le
 
 android {
     compileSdk = 37
-    // NDK de build-android.sh et de la CI (release.yml) : sans lui, AGP ne
-    // savait pas stripper la bibliothèque native (« Unable to strip ») et
-    // la publiait avec ses 51 Mo de symboles.
+    // NDK of build-android.sh and of the CI (release.yml): without it, AGP
+    // cannot strip the native library ("Unable to strip") and ships its 51 MB
+    // of symbols.
     ndkVersion = "30.0.16248370"
     namespace = "com.sion.client"
 
@@ -72,17 +72,19 @@ android {
         applicationId = "com.sion.client"
         minSdk = 26
         targetSdk = 36
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
         versionName = tauriProperties.getProperty("tauri.android.versionName", "1.0")
     }
     buildTypes {
         getByName("debug") {
             applicationIdSuffix = ".dev"
-            // Installable à côté de la version publiée : l'identifiant prend
-            // le suffixe `.dev` (bundle.android.debugApplicationIdSuffix dans
-            // tauri.conf.json — Tauri efface un applicationIdSuffix écrit ici).
+            // Can be installed next to the published version: the identifier
+            // gets the `.dev` suffix (bundle.android.debugApplicationIdSuffix
+            // in tauri.conf.json; Tauri erases an applicationIdSuffix written
+            // here).
             versionNameSuffix = "-dev"
-            // Deux icônes « Sion » sur le téléphone sinon.
+            // Otherwise the phone would show two "Sion" icons.
             resValue("string", "app_name", "Sion Dev")
             resValue("string", "main_activity_title", "Sion Dev")
             manifestPlaceholders["usesCleartextTraffic"] = "true"
@@ -97,8 +99,8 @@ android {
         }
         getByName("release") {
             if (System.getenv("SION_ESSAI_RELEASE") == "1") {
-                // Essai local de la version de publication (R8 compris),
-                // installable à côté de la version publiée et de Sion Dev :
+                // Local test of the release build (R8 included), installable
+                // next to the published version and Sion Dev:
                 // `SION_ESSAI_RELEASE=1 build-android.sh build`.
                 applicationIdSuffix = ".essai"
                 versionNameSuffix = "-essai"
@@ -134,14 +136,13 @@ rust {
     rootDirRel = "../../../"
 }
 
-// Version de publication seulement : la bibliothèque native part SANS ses
-// symboles et COMPRESSÉE dans l'APK (30/09 : 156 Mo, dont 51 Mo de noms de
-// fonctions ; ~43 Mo ainsi). Le gabarit de Tauri garde les symboles via
-// `packaging` dans le bloc « debug », ce qui vaut en fait pour toutes les
-// variantes : on le défait ici pour la release. Compressée, la bibliothèque
-// est décompressée à l'installation (un peu plus de place sur le téléphone,
-// bien moins à télécharger). La version complète, pour lire un plantage
-// natif, est gardée par la CI (artefact `android-symboles`).
+// Release only: the native library ships WITHOUT its symbols and COMPRESSED in
+// the APK (156 MB, 51 of them function names; ~43 MB this way). The Tauri
+// template keeps the symbols through `packaging` in the "debug" block, which
+// actually applies to every variant: undone here for the release. A compressed
+// library is unpacked at installation (a little more room on the phone, much
+// less to download). The CI keeps the full version, to read a native crash
+// (`android-symboles` artifact).
 androidComponents {
     onVariants { variante ->
         variante.sources.res?.addGeneratedSourceDirectory(
@@ -155,14 +156,14 @@ androidComponents {
 }
 
 dependencies {
-    implementation("androidx.webkit:webkit:1.17.1")
+    implementation("androidx.webkit:webkit:1.18.0")
     implementation("androidx.appcompat:appcompat:1.8.0")
     implementation("androidx.activity:activity-ktx:1.13.0")
     implementation("com.google.android.material:material:1.14.0")
     implementation("androidx.media:media:1.8.0")
     implementation("androidx.work:work-runtime-ktx:2.12.0")
-    // Classes Java de WebRTC (micro, haut-parleur) : tirées de l'archive
-    // libwebrtc précompilée par build-scripts/build-android.sh.
+    // Java classes of WebRTC (microphone, speaker), taken from the prebuilt
+    // libwebrtc archive by build-scripts/build-android.sh.
     implementation(files("libs/libwebrtc.jar"))
     implementation("org.rustls:rustls-platform-verifier:$rustlsPlatformVerifierVersion")
     testImplementation("junit:junit:4.13.2")

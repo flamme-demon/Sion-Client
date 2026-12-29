@@ -1,7 +1,7 @@
-//! Banc sur le serveur Continuwuity JETABLE (voir `banc_local.rs` pour le
-//! lancer) : « en train d'écrire », « vu par », salons en commun,
-//! signalement, bannière, utilisateurs ignorés et suppression de compte,
-//! entre comptes neufs. Ignoré par défaut, jamais en CI.
+//! Test on the DISPOSABLE Continuwuity server (see `banc_local.rs` to start
+//! it): typing notices, "seen by", rooms in common, reports, banner, ignored
+//! accounts and account deletion, between new accounts. Ignored by default,
+//! never in CI.
 //!
 //! ```sh
 //! SION_BANC_SERVEUR=http://127.0.0.1:6167 SION_BANC_JETON=<jeton> \
@@ -59,7 +59,7 @@ fn textes(coeur: &CoeurMatrix, salon: &str) -> Vec<String> {
 
 async fn inscrire(serveur: &str, jeton: &str, nom: &str, mdp: &str) -> (Appareil, String) {
     let a = appareil(&format!("Sion — {nom}"));
-    a.coeur.inscrire(serveur, nom, mdp, Some(jeton), None).await.unwrap_or_else(|e| panic!("inscription de {nom} : {e}"));
+    a.coeur.inscrire(serveur, sion_matrix::DemandeInscription::par_jeton(nom, mdp, jeton)).await.unwrap_or_else(|e| panic!("inscription de {nom} : {e}"));
     let id = a.coeur.client().await.unwrap().user_id().unwrap().to_string();
     (a, id)
 }
@@ -75,7 +75,7 @@ async fn entre_membres() {
     let (alice, id_alice) = inscrire(&serveur, &jeton, &format!("alice{nonce}"), &mdp).await;
     let (bob, id_bob) = inscrire(&serveur, &jeton, &format!("bob{nonce}"), &mdp).await;
 
-    // Un salon privé d'Alice où Bob est invité (il accepte d'office).
+    // A private room of Alice to which Bob is invited (accepted by default).
     let salon = alice.coeur.creer_salon("Banc entre membres", false, false, false).await.expect("salon");
     alice.coeur.inviter(&salon, &id_bob).await.expect("invitation");
     attendre("Bob dans le salon", || bob.coeur.salons_actuels().into_iter().find(|s| s.id == salon)).await;
@@ -83,7 +83,7 @@ async fn entre_membres() {
     attendre("message chez Bob", || textes(&bob.coeur, &salon).contains(&"bonjour Bob".to_string()).then_some(())).await;
     println!("1. {id_alice} et {id_bob} dans le même salon");
 
-    // ── « En train d'écrire »
+    // --- Typing notices ---
     let mut frappes = bob.coeur.frappes();
     alice.coeur.ecrire(&salon, true).await.expect("j'écris");
     let frappe = tokio::time::timeout(ATTENTE, async {
@@ -111,7 +111,7 @@ async fn entre_membres() {
     .expect("fin de frappe jamais reçue");
     println!("2. frappe d'Alice vue par Bob ({}), puis terminée", frappe.personnes[0].nom);
 
-    // ── « Vu par » : Bob lit, Alice le voit sur son message.
+    // --- "Seen by": Bob reads, Alice sees it on the message ---
     let message = fil(&alice.coeur, &salon).unwrap().messages.iter().find(|m| m.text == "bonjour Bob").unwrap().event_id.clone();
     bob.coeur.marquer_lu(&salon).await.expect("accusé de Bob");
     attendre("Bob dans « vu par » chez Alice", || {
@@ -126,7 +126,7 @@ async fn entre_membres() {
     .await;
     println!("3. « vu par » : Bob sur « bonjour Bob »");
 
-    // ── Un message précis, par son identifiant (aperçu d'un épinglé)
+    // --- One message, by its identifier (preview of a pinned one) ---
     let lu = bob.coeur.message(&salon, &message).await.expect("lecture du message").expect("message trouvé");
     assert_eq!(lu.text, "bonjour Bob");
     assert_eq!(lu.sender_id, id_alice);
@@ -143,7 +143,7 @@ async fn entre_membres() {
     bob.coeur.signaler(&salon, &message, Some("essai du banc".into())).await.expect("signalement");
     println!("5. message signalé");
 
-    // ── Bannière
+    // --- Banner ---
     let url = alice.coeur.changer_banniere(Some((PNG.to_vec(), "image/png".into()))).await.expect("bannière posée");
     assert!(url.is_some());
     assert!(bob.coeur.banniere(&id_alice).await.expect("bannière lue").is_some(), "Bob ne voit pas la bannière");
@@ -151,8 +151,8 @@ async fn entre_membres() {
     assert!(bob.coeur.banniere(&id_alice).await.expect("bannière relue").is_none(), "bannière toujours là");
     println!("6. bannière posée, vue, retirée");
 
-    // ── Ignorer : les messages d'Alice disparaissent chez Bob, sans vider
-    // le fil ; ne plus ignorer les fait revenir.
+    // --- Ignoring: Alice's messages disappear for Bob, without emptying the
+    // thread; no longer ignoring brings them back ---
     bob.coeur.envoyer_texte(&salon, "réponse de Bob").await.expect("message de Bob");
     attendre("réponse chez Bob", || textes(&bob.coeur, &salon).contains(&"réponse de Bob".to_string()).then_some(())).await;
     bob.coeur.ignorer(&id_alice).await.expect("ignorer");
@@ -170,7 +170,7 @@ async fn entre_membres() {
     attendre("messages d'Alice revenus chez Bob", || textes(&bob.coeur, &salon).contains(&"bonjour Bob".to_string()).then_some(())).await;
     println!("7. ignorée : messages masqués, fil conservé ; plus ignorée : messages revenus");
 
-    // ── Suppression de compte
+    // --- Account deletion ---
     let nom_carol = format!("carol{nonce}");
     let (carol, _) = inscrire(&serveur, &jeton, &nom_carol, &mdp).await;
     assert!(carol.coeur.supprimer_compte("mauvais", false).await.is_err(), "mot de passe faux accepté");

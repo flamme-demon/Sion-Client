@@ -1,29 +1,26 @@
 /**
- * Réduit un corps de message Markdown à une ligne lisible.
+ * Reduces a Markdown message body to one readable line.
  *
- * Les aperçus — barre des épinglés, liste des épinglés — affichaient le corps
- * brut : un message de documentation y apparaissait comme
- * « ``` ## Download mods at: … ## ## Disable a mod: ## - Add a single `#` … ».
- * On ne cherche pas à rendre le Markdown, seulement à en retirer la ponctuation
- * de balisage pour que l'aperçu se lise.
+ * The previews (pinned bar, pinned list) do not try to render the Markdown,
+ * only to remove its markup so that the preview can be read.
  */
 export function plainPreview(raw: string): string {
   return raw
-    // Blocs de code : on garde le contenu, on jette les clôtures et le langage.
+    // Code blocks: keep the content, drop the fences and the language.
     .replace(/```[a-zA-Z0-9-]*\n?/g, " ")
     .replace(/`([^`]*)`/g, "$1")
-    // Images avant liens : `![alt](url)` ne doit pas laisser un `!` orphelin.
+    // Pictures before links: `![alt](url)` must not leave an orphan `!`.
     .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
-    // Titres, citations et puces en début de ligne.
+    // Headings, quotes and bullets at the start of a line.
     .replace(/^\s{0,3}#{1,6}\s+/gm, "")
     .replace(/^\s{0,3}>\s?/gm, "")
     .replace(/^\s{0,3}[-*+]\s+/gm, "")
-    // Emphase : on retire les marqueurs, pas le texte.
+    // Emphasis: remove the markers, not the text.
     .replace(/(\*\*|__)(.*?)\1/g, "$2")
     .replace(/(\*|_)(.*?)\1/g, "$2")
     .replace(/~~(.*?)~~/g, "$1")
-    // Tout aperçu tient sur une ligne.
+    // Every preview fits on one line.
     .replace(/\s+/g, " ")
     .trim();
 }

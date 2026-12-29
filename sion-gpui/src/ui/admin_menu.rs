@@ -1,0 +1,3330 @@
+//! Sion administration: requests, tokens and room classification. The
+//! window itself (navigation and sections) lives in `window`.
+use super::*;
+
+mod admission;
+mod asks;
+mod invite;
+mod window;
+pub(super) use invite::{own_server, space_address, InviteDuration, InviteSlot};
+pub(super) use window::{AccountFilter, AdminSection};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum AdminRead {
+    Accounts,
+    Stats,
+    Health,
+    Rooms,
+}
+impl AdminRead {
+    fn key(self) -> &'static str {
+        match self {
+            Self::Accounts => "accounts",
+            Self::Stats => "stats",
+            Self::Health => "health",
+            Self::Rooms => "rooms",
+        }
+    }
+    fn query(self) -> Query {
+        match self {
+            Self::Accounts => Query::AdminAccounts,
+            Self::Stats => Query::AdminStats,
+            Self::Health => Query::AdminHealth,
+            Self::Rooms => Query::AdminRooms,
+        }
+    }
+}
+pub(super) enum AdminRequest {
+    Read(AdminRead),
+    Delete(String),
+    /// Global discovery outside the panel (badge of the server button).
+    Live {
+        scope: String,
+        ids: Vec<String>,
+    },
+    /// New suspension state of a member, opened from their menu.
+    Suspension(String),
+    /// Hierarchy of a space, to name the rooms that are not joined.
+    Hierarchy(String),
+    /// `!admin token list`, analysed by the token card.
+    Tokens,
+    /// `!admin token issue …`: the answer carries the generated token.
+    TokenCreate,
+    /// `!admin token revoke <token>`.
+    TokenRevoke(String),
+    /// `!admin token issue --once` for "Invite someone", with the chosen expiry
+    /// (unix s) that Sion will enforce, and where the link goes.
+    InviteCreate { expire: i64, target: invite::InviteTarget },
+    /// Reading of the invitation requests.
+    Asks,
+    /// Invitation request of a member.
+    AskSend,
+    /// Answer of an admin to a request (its event).
+    AskReply(String),
+    /// Spaces and rooms offered by the approval form.
+    Admission,
+    /// Revocation of an expired invitation, without a message in the card.
+    InviteExpire(String),
+}
+/// Picture of the room being created: original name, bytes (to upload after the
+/// creation) and preview already decoded by the platform.
+#[derive(Clone)]
+pub(super) struct FormAvatar {
+    pub(super) name: String,
+    pub(super) bytes: Vec<u8>,
+    pub(super) mime: String,
+    pub(super) preview: gpui::Image,
+}
+/// Expiry mode of a registration token. Continuwuity only accepts one per
+/// command (`TokenExpires`: clap group `required`, `multiple = false`); this
+/// choice is therefore explicit, never deduced.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum TokenMode {
+    #[default]
+    Uses,
+    SingleUse,
+    Duration,
+    Immortal,
+}
+impl TokenMode {
+    /// Suffix of the layout identifiers read by the harness.
+    fn key(self) -> &'static str {
+        match self {
+            Self::Uses => "uses",
+            Self::SingleUse => "once",
+            Self::Duration => "duration",
+            Self::Immortal => "immortal",
+        }
+    }
+}
+/// Two fields of the token form; only that of the chosen mode is rendered.
+pub(super) struct TokenForm {
+    uses: Entity<InputState>,
+    expiry: Entity<InputState>,
+}
+#[derive(Default)]
+pub(super) struct AdminState {
+    pub open: bool,
+    scope: String,
+    owner: String,
+    generation: u64,
+    requests: BTreeMap<u64, AdminRequest>,
+    retired: std::collections::BTreeSet<u64>,
+    accounts: Vec<Value>,
+    rooms: Vec<Value>,
+    stats: Value,
+    health: Value,
+    errors: BTreeMap<&'static str, String>,
+    /// Section open in the Administration window.
+    pub section: AdminSection,
+    pub account_filter: AccountFilter,
+    search: Option<Entity<InputState>>,
+    search_subscription: Option<Subscription>,
+    room_filter: String,
+    confirm_room: Option<String>,
+    deleting: bool,
+    room_rows: Vec<RoomRow>,
+    room_list: Option<ListState>,
+    account_scroll: UniformListScrollHandle,
+    /// Global counter of the waiting registrations, painted on the server
+    /// button even with the panel closed.
+    live_pending: usize,
+    live_request: Option<u64>,
+    live_generation: u64,
+    live_ticks: u64,
+    live_accounts: Vec<Value>,
+    /// Suspension state read when the menu of a member opens.
+    suspensions: BTreeMap<String, bool>,
+    /// Names of the rooms that are not joined, by identifier
+    /// (`Query::SpaceHierarchy`).
+    hierarchy: BTreeMap<String, HierarchyRoom>,
+    hierarchy_requested: std::collections::BTreeSet<String>,
+    tokens: Vec<TokenInfo>,
+    /// Answer that cannot be interpreted: never shown as "open registration".
+    tokens_unknown: bool,
+    /// Raw answer unfolded in the unknown state.
+    tokens_raw: bool,
+    tokens_reply: Option<String>,
+    tokens_error: Option<String>,
+    tokens_loading: bool,
+    /// Inline form that creates a registration token.
+    token_form: Option<TokenForm>,
+    token_mode: TokenMode,
+    /// Localised summary of the chosen mode, computed at each render and
+    /// published to the harness.
+    token_summary: String,
+    token_form_error: Option<String>,
+    token_busy: bool,
+    /// Token whose deletion waits for a confirmation.
+    token_confirm: Option<String>,
+    /// Last copied value and last message of the card.
+    token_copied: Option<String>,
+    token_notice: Option<String>,
+    /// "Invite someone" card.
+    pub(super) invite: invite::InviteState,
+    /// Invitation requests of the members.
+    pub(super) asks: asks::AskState,
+    /// Approval form: ticked spaces and rooms.
+    pub(super) admission: admission::AdmissionState,
+    /// Picture chosen for the room being created.
+    pub(super) form_avatar: Option<FormAvatar>,
+    /// Registration notices already counted, and starting date of the
+    /// follow-up.
+    notices_seen: std::collections::BTreeSet<String>,
+    notices_since: i64,
+    notice_refresh: bool,
+    #[cfg(debug_assertions)]
+    pub preview_count: usize,
+    #[cfg(debug_assertions)]
+    preview_hold: bool,
+    #[cfg(debug_assertions)]
+    preview_navigation: bool,
+}
+fn pending(a: &Value) -> bool {
+    a["inactive"] != true && (a["suspended"] == true || a["isolated"] == true)
+}
+fn local_name(id: &str) -> &str {
+    id.strip_prefix('@')
+        .unwrap_or(id)
+        .split(':')
+        .next()
+        .unwrap_or(id)
+}
+#[derive(Clone, PartialEq, Eq, Default)]
+pub(super) struct HierarchyRoom {
+    name: Option<String>,
+    spaces: Vec<String>,
+    room_type: Option<String>,
+    /// Logo already converted into a displayable URL (`mxc` → `sion-media`).
+    avatar: Option<String>,
+}
+/// Server on which a room was created. The identifier of a version 12 room no
+/// longer carries a domain: only the creator counts, and without a proof
+/// "federated" is never guessed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum RoomOrigin {
+    Local,
+    Federated(String),
+    Unknown,
+}
+/// Domain of a Matrix identifier (`!room:domain`, `@account:domain`).
+fn id_domain(id: &str) -> Option<&str> {
+    let (_, domain) = id.split_once(':')?;
+    let domain = domain.split('/').next().unwrap_or_default().trim();
+    (!domain.is_empty()).then_some(domain)
+}
+fn same_server(domain: &str, server: &str) -> bool {
+    !server.is_empty() && domain.eq_ignore_ascii_case(server)
+}
+/// Origin of a room: creator (`m.room.create`) first, then the domain of the
+/// identifier, otherwise unknown, classified as local without a proof.
+fn room_origin(id: &str, creator: Option<&str>, server: &str) -> RoomOrigin {
+    if let Some(domain) = creator.and_then(id_domain) {
+        return if same_server(domain, server) {
+            RoomOrigin::Local
+        } else {
+            RoomOrigin::Federated(domain.to_owned())
+        };
+    }
+    match id_domain(id) {
+        Some(domain) if same_server(domain, server) => RoomOrigin::Local,
+        Some(domain) => RoomOrigin::Federated(domain.to_owned()),
+        None => RoomOrigin::Unknown,
+    }
+}
+#[derive(Clone, PartialEq, Eq)]
+struct RoomView {
+    id: String,
+    name: String,
+    /// Displayed group: "federated" leaves the local group.
+    kind: &'static str,
+    /// Nature of the room (space, room, direct message…), even when it is
+    /// federated.
+    shape: &'static str,
+    parents: String,
+    voice: bool,
+    manageable: bool,
+    avatar: Option<String>,
+    origin: RoomOrigin,
+}
+#[derive(Clone, PartialEq, Eq)]
+enum RoomRow {
+    Header(&'static str, usize),
+    Room(usize, RoomView),
+    /// Deletion confirmation, under the line concerned.
+    Confirm(RoomView),
+}
+fn kind_order(kind: &str) -> usize {
+    match kind {
+        "spaces" => 0,
+        "channels" => 1,
+        "dm" => 2,
+        "libraries" => 3,
+        // "Other servers" comes last, under "All".
+        "federated" => 5,
+        _ => 4,
+    }
+}
+fn kind_label(kind: &str) -> &'static str {
+    t(match kind {
+        "spaces" => "admin.actions.sectionSpaces",
+        "libraries" => "admin.actions.sectionLibraries",
+        "dm" => "channels.directMessages",
+        "channels" => "layout.channels",
+        "federated" => "gpui.ui.admin_rooms_federated",
+        _ => "admin.actions.sectionUnknown",
+    })
+}
+fn classify_rooms(
+    raw: &[Value],
+    known: &[Salon],
+    admin: Option<&str>,
+    hierarchy: &BTreeMap<String, HierarchyRoom>,
+    server: &str,
+) -> Vec<RoomView> {
+    let mut out = raw
+        .iter()
+        .filter_map(|v| {
+            let id = v["id"].as_str()?;
+            if Some(id) == admin {
+                return None;
+            }
+            let r = known.iter().find(|r| r.id == id);
+            let cached = hierarchy.get(id);
+            let ty = v["room_type"]
+                .as_str()
+                .or_else(|| cached.and_then(|c| c.room_type.as_deref()))
+                .unwrap_or_default();
+            let mut parents: Vec<String> = known
+                .iter()
+                .filter(|r| {
+                    r.is_space
+                        && (r.space_children.iter().any(|c| c == id)
+                            || r.board_room_id.as_deref() == Some(id))
+                })
+                .map(|r| r.name.clone())
+                .collect();
+            if parents.is_empty()
+                && let Some(cached) = cached {
+                    parents = cached.spaces.clone();
+                }
+            let library = known.iter().any(|r| r.board_room_id.as_deref() == Some(id))
+                || ty == "com.sion.board";
+            // The creator first: a version 12 room has no domain in its
+            // identifier.
+            let origin = room_origin(id, v["creator"].as_str(), server);
+            let shape = if r.is_some_and(|r| r.is_space)
+                || ty == "m.space"
+                || cached.is_some_and(|c| c.room_type.as_deref() == Some("m.space"))
+            {
+                "spaces"
+            } else if r.is_some_and(|r| r.is_soundboard) || library {
+                "libraries"
+            } else if r.is_some_and(|r| r.is_dm) {
+                "dm"
+            } else if r.is_some()
+                || !ty.is_empty()
+                || v["name"].as_str().is_some_and(|n| !n.is_empty())
+                || cached.is_some_and(|c| c.name.is_some())
+            {
+                "channels"
+            } else {
+                "other"
+            };
+            let kind = if matches!(origin, RoomOrigin::Federated(_)) {
+                "federated"
+            } else {
+                shape
+            };
+            let avatar = r
+                .and_then(|r| r.icon.clone())
+                .or_else(|| v["avatar_url"].as_str().map(str::to_owned))
+                .or_else(|| cached.and_then(|c| c.avatar.clone()));
+            Some(RoomView {
+                id: id.into(),
+                name: r
+                    .map(|r| r.name.clone())
+                    .filter(|n| !n.is_empty())
+                    .or_else(|| v["name"].as_str().map(str::to_owned))
+                    .or_else(|| {
+                        cached
+                            .and_then(|c| c.name.clone())
+                            .filter(|n| !n.is_empty())
+                    })
+                    .unwrap_or_else(|| t("admin.actions.unknownRoomName").into()),
+                kind,
+                shape,
+                parents: parents.join(", "),
+                voice: r.is_some_and(|r| r.has_voice) || ty == "m.voice_channel",
+                manageable: r.is_some_and(|r| r.is_space && r.membership == "join"),
+                avatar,
+                origin,
+            })
+        })
+        .collect::<Vec<_>>();
+    out.sort_by(|a, b| {
+        kind_order(a.kind)
+            .cmp(&kind_order(b.kind))
+            .then_with(|| a.name.cmp(&b.name))
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    out
+}
+
+/// A registration token as `!admin token list` publishes it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct TokenInfo {
+    /// Value of the token, without the backticks of the markdown rendering.
+    pub token: String,
+    /// Administrator announced by "Token created by @…".
+    pub creator: Option<String>,
+    /// Uses already consumed; missing for a static token (config/file).
+    pub uses: Option<u64>,
+    /// "Expires after N uses" limit; missing = no limit.
+    pub max_uses: Option<u64>,
+    /// Dated expiry, raw text of the server ("Expires in … (…)" or "Expired at
+    /// …"); missing = never.
+    pub expires: Option<String>,
+}
+impl TokenInfo {
+    fn new(token: String) -> Self {
+        Self {
+            token,
+            creator: None,
+            uses: None,
+            max_uses: None,
+            expires: None,
+        }
+    }
+    /// `Expires after 1 uses`: a single account can be created.
+    #[cfg(any(debug_assertions, test))]
+    fn single_use(&self) -> bool {
+        self.max_uses == Some(1)
+    }
+}
+/// Answer of the bot -> raw text, one list item per line. The Matrix body is
+/// markdown (`- \`token\` --- …`); `formatted_body` renders it as
+/// `<ul><li><code>token</code> --- …</li></ul>`. The block tags become line
+/// breaks so that two tokens are not glued together.
+fn reply_text(reply: &str) -> String {
+    let mut out = String::with_capacity(reply.len());
+    let mut rest = reply;
+    while let Some(start) = rest.find('<') {
+        out.push_str(&rest[..start]);
+        let Some(end) = rest[start..].find('>') else {
+            out.push_str(&rest[start..]);
+            rest = "";
+            break;
+        };
+        let tag = &rest[start + 1..start + end];
+        let name = tag
+            .trim_start_matches('/')
+            .split(|c: char| c.is_whitespace() || c == '/')
+            .next()
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if matches!(
+            name.as_str(),
+            "li" | "ul" | "ol" | "p" | "br" | "div" | "tr" | "pre" | "blockquote"
+        ) {
+            out.push('\n');
+        } else {
+            out.push(' ');
+        }
+        rest = &rest[start + end + 1..];
+    }
+    out.push_str(rest);
+    decode_entities(&out)
+}
+/// HTML entities of the `formatted_body` (the configuration tokens may contain
+/// `&`, `<`, `>`).
+fn decode_entities(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find('&') {
+        out.push_str(&rest[..start]);
+        let tail = &rest[start..];
+        let end = tail.find(';').filter(|end| *end <= 10);
+        let decoded = end.and_then(|end| {
+            let entity = &tail[1..end];
+            let decoded = match entity {
+                "amp" => Some('&'),
+                "lt" => Some('<'),
+                "gt" => Some('>'),
+                "quot" => Some('"'),
+                "apos" | "#39" | "#x27" => Some('\''),
+                "nbsp" => Some(' '),
+                _ => entity
+                    .strip_prefix('#')
+                    .and_then(|number| {
+                        if let Some(hex) = number.strip_prefix(['x', 'X']) {
+                            u32::from_str_radix(hex, 16).ok()
+                        } else {
+                            number.parse::<u32>().ok()
+                        }
+                    })
+                    .and_then(char::from_u32),
+            };
+            decoded.map(|decoded| (decoded, end))
+        });
+        if let Some((decoded, end)) = decoded {
+            out.push(decoded);
+            rest = &tail[end + 1..];
+        } else {
+            out.push('&');
+            rest = &tail[1..];
+        }
+    }
+    out.push_str(rest);
+    out
+}
+fn token_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || "._~-+/=&%$#!".contains(c)
+}
+fn plausible_token(word: &str) -> bool {
+    (4..=128).contains(&word.chars().count())
+        && word.chars().all(token_char)
+        && word.chars().any(|c| c.is_ascii_alphanumeric())
+}
+/// Splits `token --- metadata`; the clients sometimes render the em dash.
+fn token_separator(line: &str) -> Option<usize> {
+    [" --- ", " — ", " – ", " - "]
+        .iter()
+        .filter_map(|separator| line.find(separator))
+        .min()
+}
+fn number_after(meta: &str, prefix: &str) -> Option<u64> {
+    let at = meta.find(prefix)? + prefix.len();
+    meta[at..]
+        .chars()
+        .skip_while(|c| c.is_whitespace())
+        .take_while(|c| c.is_ascii_digit())
+        .collect::<String>()
+        .parse()
+        .ok()
+}
+/// Metadata of a list item. The labels come from `Display for
+/// DatabaseTokenInfo` / `Display for TokenExpires`.
+fn token_metadata(meta: &str) -> (Option<String>, Option<u64>, Option<u64>, Option<String>) {
+    let lower = meta.to_ascii_lowercase();
+    let creator = lower.find("created by ").and_then(|at| {
+        let user = meta[at + "created by ".len()..]
+            .split_whitespace()
+            .next()?
+            .trim_end_matches(['.', ',']);
+        (user.starts_with('@') && user.len() > 1).then(|| user.to_owned())
+    });
+    let uses = number_after(&lower, "used ");
+    let max_uses = number_after(&lower, "expires after ");
+    let expires = ["expires in ", "expired at "]
+        .iter()
+        .find_map(|prefix| lower.find(prefix))
+        .map(|at| meta[at..].trim().trim_end_matches('.').to_owned());
+    (creator, uses, max_uses, expires)
+}
+/// A list item `- \`token\` --- Token created by …`; the old patterns (`token:
+/// X`, line reduced to the token) are still accepted as a fallback.
+fn parse_token_item(line: &str) -> Option<TokenInfo> {
+    let trimmed = line.trim();
+    let (body, bulleted) = ["- ", "* ", "• ", "· ", "| "]
+        .iter()
+        .find_map(|marker| {
+            trimmed
+                .strip_prefix(marker)
+                .map(|rest| (rest.trim_start(), true))
+        })
+        .unwrap_or((trimmed, false));
+    if body.is_empty() || body.starts_with("---") {
+        return None;
+    }
+    let separator = token_separator(body);
+    let (head, meta) = match separator {
+        Some(at) => (&body[..at], &body[at..]),
+        None => (body, ""),
+    };
+    // Ancien motif A : « token: X » / « token = X ».
+    let head_lower = head.trim().to_ascii_lowercase();
+    let legacy = head_lower.starts_with("token:") || head_lower.starts_with("token=");
+    if legacy && !head_lower.starts_with("token created") {
+        let candidate = head.trim()["token".len()..]
+            .trim_start_matches([':', '='])
+            .trim();
+        let word = candidate
+            .split_whitespace()
+            .next()
+            .unwrap_or("")
+            .trim_matches(['`', '"', '\'', ',', ';']);
+        if plausible_token(word) {
+            return Some(TokenInfo::new(word.to_owned()));
+        }
+    }
+    let word = head
+        .trim()
+        .trim_matches('`')
+        .split_whitespace()
+        .next()
+        .unwrap_or("")
+        .trim_matches(['`', '"', '\'', ',', ';']);
+    if !plausible_token(word) {
+        return None;
+    }
+    // Pattern B: a line that is only a token. Without metadata, requiring a
+    // digit avoids taking a word of a sentence for a token.
+    if bulleted && separator.is_none() && !word.chars().any(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    if !bulleted && separator.is_none() && !word.chars().any(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let (creator, uses, max_uses, expires) = token_metadata(meta);
+    Some(TokenInfo {
+        token: word.to_owned(),
+        creator,
+        uses,
+        max_uses,
+        expires,
+    })
+}
+/// Analyses `!admin token list` (text or HTML) into complete tokens. The server
+/// writes "Found N registration tokens:" then `- \`token\` --- source`.
+fn parse_token_list(reply: &str) -> Vec<TokenInfo> {
+    let text = reply_text(reply);
+    let mut tokens: Vec<TokenInfo> = Vec::new();
+    for line in text.split(['\r', '\n']) {
+        let Some(info) = parse_token_item(line) else {
+            continue;
+        };
+        if !tokens.iter().any(|seen| seen.token == info.token) {
+            tokens.push(info);
+        }
+    }
+    if tokens.is_empty() {
+        // Fallback: the two older patterns, on the text already cleaned.
+        for token in legacy_tokens(&text) {
+            if !tokens.iter().any(|seen| seen.token == token) {
+                tokens.push(TokenInfo::new(token));
+            }
+        }
+    }
+    tokens
+}
+/// The answer explicitly says that there is no token: the only case where the
+/// panel can announce an open registration.
+fn token_list_reports_empty(reply: &str) -> bool {
+    let lower = reply_text(reply).to_ascii_lowercase();
+    lower.contains("found 0 registration tokens") || lower.contains("no registration tokens")
+}
+/// Secondary line of a token, split into unbreakable units: the view lines them
+/// up as `nowrap` and can only break between them, never "0/unlimited" in the
+/// middle of a unit.
+fn token_detail_parts(info: &TokenInfo) -> Vec<String> {
+    token_detail_parts_in(crate::i18n::language(), info)
+}
+fn token_detail_parts_in(language: &str, info: &TokenInfo) -> Vec<String> {
+    let mut parts: Vec<String> = Vec::new();
+    if let Some(creator) = &info.creator {
+        parts.push(crate::i18n::args_in(
+            language,
+            "admin.tokens.createdBy",
+            &[("user", creator.clone())],
+        ));
+    }
+    match (info.uses, info.max_uses) {
+        (Some(used), Some(1)) => parts.push(crate::i18n::args_in(
+            language,
+            "admin.tokens.usesSingle",
+            &[("used", used.to_string())],
+        )),
+        (Some(used), Some(max)) => parts.push(crate::i18n::args_in(
+            language,
+            "admin.tokens.usesRatio",
+            &[("used", used.to_string()), ("max", max.to_string())],
+        )),
+        (Some(used), None) => parts.push(crate::i18n::args_in(
+            language,
+            "admin.tokens.usesNoLimit",
+            &[("used", used.to_string())],
+        )),
+        (None, Some(max)) => parts.push(crate::i18n::args_in(
+            language,
+            "admin.tokens.maxUses",
+            &[("max", max.to_string())],
+        )),
+        (None, None) => {}
+    }
+    match info.expires.as_deref() {
+        Some(expires) => parts.push(expiry_detail_in(language, expires)),
+        None => parts.push(crate::i18n::in_language(language, "admin.tokens.noExpiry").to_owned()),
+    }
+    parts
+}
+/// "Expires in … (RFC3339)" -> "Expire le 16/11 à 16:38" (FR) / "Expires Nov 16
+/// at 16:38" (EN), local time; the text of the server stays the fallback when
+/// the date is unreadable.
+fn expiry_detail_in(language: &str, detail: &str) -> String {
+    let expired = detail.starts_with("Expired at ");
+    let inner = detail
+        .strip_prefix("Expires in ")
+        .or_else(|| detail.strip_prefix("Expired at "))
+        .unwrap_or(detail);
+    let date = inner
+        .rfind('(')
+        .and_then(|at| inner[at + 1..].strip_suffix(')'))
+        .unwrap_or(inner)
+        .trim();
+    let local = chrono::DateTime::parse_from_rfc3339(date)
+        .ok()
+        .map(|parsed| {
+            let local = parsed.with_timezone(&chrono::Local);
+            if language == "en" {
+                local.format("%b %-d at %-I:%M %p").to_string()
+            } else {
+                local.format("%d/%m à %H:%M").to_string()
+            }
+        });
+    match (expired, local) {
+        (true, Some(date)) => {
+            crate::i18n::args_in(language, "admin.tokens.expiredOn", &[("date", date)])
+        }
+        (false, Some(date)) => {
+            crate::i18n::args_in(language, "admin.tokens.expiresOn", &[("date", date)])
+        }
+        _ => crate::i18n::args_in(
+            language,
+            "admin.tokens.expiresRaw",
+            &[("detail", detail.to_owned())],
+        ),
+    }
+}
+fn legacy_tokens(clean: &str) -> Vec<String> {
+    let mut tokens: Vec<String> = Vec::new();
+    let mut push = |token: &str| {
+        if token.len() >= 4 && !tokens.iter().any(|seen| seen == token) {
+            tokens.push(token.to_owned());
+        }
+    };
+    // Pattern A: "token: XYZ" or "token = XYZ", case-insensitive.
+    let lower = clean.to_ascii_lowercase();
+    let bytes = lower.as_bytes();
+    let mut at = 0;
+    while let Some(found) = lower[at..].find("token") {
+        let mut i = at + found + "token".len();
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i < bytes.len() && (bytes[i] == b':' || bytes[i] == b'=') {
+            i += 1;
+            while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+                i += 1;
+            }
+            let start = i;
+            while i < bytes.len() && token_char(lower[i..].chars().next().unwrap_or(' ')) {
+                i += lower[i..].chars().next().map(char::len_utf8).unwrap_or(1);
+            }
+            let token = &clean[start..i.min(clean.len())];
+            if (4..=64).contains(&token.chars().count()) {
+                push(token);
+            }
+        }
+        at = at + found + "token".len();
+    }
+    // Pattern B: a whole line that looks like a token.
+    for line in clean.split(['\r', '\n']) {
+        let trimmed = line.trim().trim_start_matches(['-', '*', '•', '|']).trim();
+        let count = trimmed.chars().count();
+        if !(6..=64).contains(&count) || !trimmed.chars().all(token_char) {
+            continue;
+        }
+        if trimmed.chars().any(|c| c.is_ascii_alphabetic())
+            && trimmed
+                .chars()
+                .any(|c| c.is_ascii_digit() || "._~-".contains(c))
+        {
+            push(trimmed);
+        }
+    }
+    tokens
+}
+/// Token generated by `!admin token issue`: Continuwuity answers "New
+/// registration token issued: `<token>`. …" (the HTML puts the token in
+/// `<code>`), never a typed value, since only the server generates it.
+fn extract_issued_token(reply: &str) -> Option<String> {
+    let mut plain = String::with_capacity(reply.len());
+    let mut tag = false;
+    for c in reply.chars() {
+        match c {
+            '<' => tag = true,
+            '>' => {
+                tag = false;
+                plain.push(' ');
+            }
+            c if !tag => plain.push(c),
+            _ => {}
+        }
+    }
+    let lower = plain.to_lowercase();
+    let after = lower
+        .find("issued:")
+        .map(|position| &plain[position + "issued:".len()..]);
+    let token_char = |c: char| c.is_ascii_alphanumeric() || "._~-".contains(c);
+    if let Some(after) = after
+        && let Some(word) = after.split(|c: char| !token_char(c)).find(|word| {
+            (6..=64).contains(&word.chars().count())
+                && word.chars().any(|c| c.is_ascii_alphabetic())
+        }) {
+            return Some(word.to_owned());
+        }
+    parse_token_list(reply)
+        .into_iter()
+        .next()
+        .map(|token| token.token)
+}
+fn valid_token_duration(expiry: &str) -> bool {
+    (2..=16).contains(&expiry.len())
+        && expiry.starts_with(|c: char| c.is_ascii_digit())
+        && expiry.ends_with(|c: char| "smhdw".contains(c))
+        && expiry
+            .chars()
+            .all(|c| c.is_ascii_digit() || "smhdw".contains(c))
+}
+fn parse_token_uses(uses: &str) -> std::result::Result<u64, &'static str> {
+    let uses: u64 = uses.trim().parse().map_err(|_| "uses")?;
+    (1..=100_000).contains(&uses).then_some(uses).ok_or("uses")
+}
+/// Command that issues a token. Continuwuity requires **one** expiry mode
+/// (`--max-uses`, `--max-age`, `--once` or `--immortal`); only the field of the
+/// chosen mode is read, no other one can silently win.
+fn token_issue_command(
+    mode: TokenMode,
+    uses: &str,
+    expiry: &str,
+) -> std::result::Result<String, &'static str> {
+    match mode {
+        TokenMode::Uses => Ok(format!(
+            "!admin token issue --max-uses {}",
+            parse_token_uses(uses)?
+        )),
+        TokenMode::SingleUse => Ok("!admin token issue --once".into()),
+        TokenMode::Duration => {
+            let expiry = expiry.trim();
+            if !valid_token_duration(expiry) {
+                return Err("duration");
+            }
+            Ok(format!("!admin token issue --max-age {expiry}"))
+        }
+        TokenMode::Immortal => Ok("!admin token issue --immortal".into()),
+    }
+}
+/// Simple duration (`30m`, `12h`, `7d`) -> translated unit; a compound duration
+/// (`1h30m`) is not split and is shown as it is.
+fn duration_label_in(language: &str, value: &str) -> Option<String> {
+    let value = value.trim();
+    let unit = value.chars().last()?;
+    let digits = &value[..value.len() - unit.len_utf8()];
+    if digits.is_empty() || !digits.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let count: u64 = digits.parse().ok()?;
+    let key = match unit {
+        's' => "admin.tokens.durationSeconds",
+        'm' => "admin.tokens.durationMinutes",
+        'h' => "admin.tokens.durationHours",
+        'd' => "admin.tokens.durationDays",
+        'w' => "admin.tokens.durationWeeks",
+        _ => return None,
+    };
+    Some(crate::i18n::args_in(
+        language,
+        key,
+        &[("count", count.to_string())],
+    ))
+}
+/// Summary of the token about to be created, before the "Create" button. Empty
+/// until the field of the chosen mode is valid: the summary promises nothing.
+fn token_form_summary_in(language: &str, mode: TokenMode, uses: &str, expiry: &str) -> String {
+    match mode {
+        TokenMode::Uses => match parse_token_uses(uses) {
+            Ok(count) => crate::i18n::args_in(
+                language,
+                "admin.tokens.summaryUses",
+                &[("count", count.to_string())],
+            ),
+            Err(_) => String::new(),
+        },
+        TokenMode::SingleUse => {
+            crate::i18n::in_language(language, "admin.tokens.summaryOnce").to_owned()
+        }
+        TokenMode::Duration => {
+            let expiry = expiry.trim();
+            if !valid_token_duration(expiry) {
+                return String::new();
+            }
+            let duration = duration_label_in(language, expiry).unwrap_or_else(|| expiry.to_owned());
+            crate::i18n::args_in(
+                language,
+                "admin.tokens.summaryDuration",
+                &[("duration", duration)],
+            )
+        }
+        TokenMode::Immortal => {
+            crate::i18n::in_language(language, "admin.tokens.summaryImmortal").to_owned()
+        }
+    }
+}
+/// Matrix account announced by a registration notice of the bot, when the
+/// message really comes from the bot of the server (`admin_room_notices`).
+fn notice_user(text: &str, sender: &str) -> Option<String> {
+    if !(sender.starts_with("@conduit:") || sender.starts_with("@continuwuity:")) {
+        return None;
+    }
+    let start = text.find("New user \"")? + "New user \"".len();
+    let rest = &text[start..];
+    let end = rest.find('"')?;
+    let user = &rest[..end];
+    let tail = &rest[end + 1..];
+    if !user.starts_with('@') || !tail.trim_start().starts_with("registered on this server") {
+        return None;
+    }
+    Some(user.to_owned())
+}
+fn hierarchy_entries(value: &Value, space: &str, space_name: &str) -> Vec<(String, HierarchyRoom)> {
+    let mut out = Vec::new();
+    for room in value["rooms"].as_array().into_iter().flatten() {
+        let Some(id) = room["room_id"].as_str().filter(|id| !id.is_empty()) else {
+            continue;
+        };
+        if id == space {
+            continue;
+        }
+        out.push((
+            id.to_owned(),
+            HierarchyRoom {
+                name: room["name"].as_str().map(str::to_owned),
+                spaces: vec![space_name.to_owned()],
+                room_type: room["room_type"].as_str().map(str::to_owned),
+                avatar: room["avatar_url"].as_str().map(str::to_owned),
+            },
+        ));
+    }
+    out
+}
+impl SionApp {
+    /// Displayable URL of the logo of a room: an `mxc` goes through the core,
+    /// an http URL (preview fixture) stays as it is.
+    fn media_link(&self, url: &str) -> Option<String> {
+        if url.starts_with("mxc://") {
+            self.backend.media_url(url)
+        } else if url.starts_with("http://")
+            || url.starts_with("https://")
+            || url.starts_with("sion-media:")
+        {
+            Some(url.to_owned())
+        } else {
+            None
+        }
+    }
+    fn admin_button(
+        &self,
+        id: impl Into<SharedString>,
+        label: impl Into<SharedString>,
+        action: UiAction,
+        cx: &mut Context<Self>,
+    ) -> Button {
+        let id = id.into();
+        self.button(id.clone(), label, action, cx)
+            .relative()
+            .h(px(34.))
+            .px(px(14.))
+            .rounded(px(12.))
+            .text_size(px(12.))
+            .when(self.preview_mode, |b| b.child(self.record_bounds(&id)))
+    }
+    /// Destructive action: `Button` paints its label with the colour of its own
+    /// theme, so `.text_color` on the root does not tint the text.
+    fn admin_danger_button(
+        &self,
+        id: impl Into<SharedString>,
+        label: impl Into<SharedString>,
+        action: UiAction,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let p = self.palette;
+        let colors = (p.error, p.error.opacity(0.09), p.error.opacity(0.18));
+        self.admin_tinted_button(id.into(), label.into(), colors, action, cx)
+    }
+    /// Filled confirmation: error background and light label.
+    fn admin_danger_filled(
+        &self,
+        id: impl Into<SharedString>,
+        label: impl Into<SharedString>,
+        action: UiAction,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let p = self.palette;
+        let hover = Hsla {
+            l: (p.error.l - 0.06).max(0.),
+            ..p.error
+        };
+        self.admin_tinted_button(id.into(), label.into(), (p.on_error, p.error, hover), action, cx)
+    }
+    /// `colors`: text, background, background under the pointer.
+    fn admin_tinted_button(
+        &self,
+        id: SharedString,
+        label: SharedString,
+        colors: (Hsla, Hsla, Hsla),
+        action: UiAction,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        div()
+            .id(id.clone())
+            .relative()
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .h(px(34.))
+            .px(px(14.))
+            .rounded(px(12.))
+            .text_size(px(12.))
+            .text_color(colors.0)
+            .bg(colors.1)
+            .cursor_pointer()
+            .hover(move |style| style.bg(colors.2))
+            .on_click(cx.listener(move |this, _, window, cx| this.act(action.clone(), window, cx)))
+            .child(label)
+            .when(self.preview_mode, |d| d.child(self.record_bounds(&id)))
+    }
+    pub(super) fn close_admin(&mut self) {
+        self.admin.open = false;
+        self.admin.section = AdminSection::Overview;
+        self.admin.account_filter = AccountFilter::All;
+        self.admin.search = None;
+        self.admin.search_subscription = None;
+        self.admin.confirm_room = None;
+        self.admin.tokens_loading = false;
+        self.admin.generation += 1;
+        for (id, r) in std::mem::take(&mut self.admin.requests) {
+            // Links and invitation requests also serve the window of a space:
+            // their answer is awaited even with the window closed.
+            if matches!(
+                r,
+                AdminRequest::InviteCreate { .. } | AdminRequest::Asks | AdminRequest::AskSend | AdminRequest::AskReply(_)
+            ) {
+                self.admin.requests.insert(id, r);
+                continue;
+            }
+            if matches!(r, AdminRequest::Read(_) | AdminRequest::Admission) {
+                self.backend.dispatch(Action::CancelAdmin(id));
+            }
+            self.admin.retired.insert(id);
+        }
+        self.admission_close();
+        while self.admin.retired.len() > 256 {
+            self.admin.retired.pop_first();
+        }
+    }
+    pub(super) fn reset_admin(&mut self) {
+        if let Some(id) = self.admin.live_request.take() {
+            self.backend.dispatch(Action::CancelAdmin(id));
+            self.admin.retired.insert(id);
+        }
+        self.admin.live_generation += 1;
+        self.admin.live_pending = 0;
+        self.admin.live_accounts.clear();
+        self.admin.hierarchy.clear();
+        self.admin.hierarchy_requested.clear();
+        self.admin.suspensions.clear();
+        self.admin.tokens.clear();
+        self.admin.tokens_reply = None;
+        self.admin.tokens_error = None;
+        self.admin.tokens_loading = false;
+        self.admin.token_form = None;
+        self.admin.token_confirm = None;
+        self.admin.token_copied = None;
+        self.admin.token_notice = None;
+        self.admin.token_form_error = None;
+        self.admin.token_busy = false;
+        self.admin.token_mode = TokenMode::Uses;
+        self.admin.token_summary.clear();
+        self.admin.form_avatar = None;
+        if self.admin.open
+            && self.overlay.as_ref().is_some_and(|o| {
+                matches!(
+                    o.kind,
+                    OverlayKind::Form(
+                        FormKind::AdminAccount(_) | FormKind::CreateRoom | FormKind::AdminCommand
+                    )
+                )
+            })
+        {
+            self.overlay = None;
+        }
+        self.close_admin();
+        self.admin.accounts.clear();
+        self.admin.rooms.clear();
+        self.admin.stats = Value::Null;
+        self.admin.health = Value::Null;
+        self.admin.owner.clear();
+        self.admin.deleting = false;
+        self.admin.errors.clear();
+    }
+    pub(super) fn open_admin(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.server_admin() {
+            return;
+        }
+        self.close_message_preview_if_open(window);
+        self.close_image_gallery(window);
+        self.close_admin();
+        if self.admin.owner != self.user_id() {
+            self.reset_admin();
+            // `reset_admin` erases the global counter: the follow-up starts
+            // again for this account, otherwise the badge of the server button
+            // disappears.
+            self.watch_admissions(window, cx);
+        }
+        self.admin.owner = self.user_id().into();
+        self.admin.open = true;
+        self.overlay = None;
+        self.sync_admin_scope();
+        for r in [AdminRead::Stats, AdminRead::Accounts, AdminRead::Health] {
+            self.admin_read(r);
+        }
+        self.admin_tokens_read();
+        self.asks_read();
+        let generation = self.admin.generation;
+        cx.spawn_in(window, async move |view, cx| {
+            let mut tick = 0u32;
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_secs(15))
+                    .await;
+                tick += 1;
+                let health = tick.is_multiple_of(4);
+                if !view
+                    .update(cx, |this, cx| {
+                        if !this.admin.open || this.admin.generation != generation {
+                            return false;
+                        }
+                        // Counters every 15 s, uptime and memory every 60 s.
+                        this.admin_read(AdminRead::Stats);
+                        if health {
+                            this.admin_read(AdminRead::Health);
+                        }
+                        cx.notify();
+                        true
+                    })
+                    .unwrap_or(false)
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+    pub(super) fn sync_admin_scope(&mut self) {
+        if !self.admin.open {
+            return;
+        }
+        let scope = self
+            .preferences
+            .active_space
+            .clone()
+            .filter(|s| s != "@dm")
+            .unwrap_or_default();
+        if scope == self.admin.scope {
+            return;
+        }
+        let ids: Vec<_> = self
+            .admin
+            .requests
+            .iter()
+            .filter_map(|(id, r)| {
+                matches!(r, AdminRequest::Read(AdminRead::Accounts)).then_some(*id)
+            })
+            .collect();
+        for id in ids {
+            self.admin.requests.remove(&id);
+            self.admin.retired.insert(id);
+            self.backend.dispatch(Action::CancelAdmin(id));
+        }
+        self.admin.scope = scope;
+        self.admin.accounts.clear();
+        self.admin_read(AdminRead::Accounts);
+    }
+    fn admin_loading(&self, r: AdminRead) -> bool {
+        self.admin
+            .requests
+            .values()
+            .any(|v| matches!(v,AdminRequest::Read(k) if *k==r))
+    }
+    fn admin_read(&mut self, r: AdminRead) {
+        if !self.admin.open || self.admin_loading(r) {
+            return;
+        }
+        let id = self.next_request();
+        self.admin.requests.insert(id, AdminRequest::Read(r));
+        self.admin.errors.remove(r.key());
+        #[cfg(debug_assertions)]
+        if self.preview_mode {
+            if !self.admin.preview_hold {
+                let data = self.admin_fixture(r);
+                self.admin_result(id, Ok(data));
+            }
+            return;
+        }
+        self.backend.dispatch(Action::Query {
+            id,
+            kind: r.query(),
+            room: self.admin.scope.clone(),
+            term: String::new(),
+        });
+    }
+    pub(super) fn admin_event(&mut self, event: &Event) -> bool {
+        match event {
+            Event::Completed { id, data } => self.admin_result(*id, Ok(data.clone())),
+            Event::Failed {
+                id: Some(id),
+                message,
+            } => self.admin_result(*id, Err(message.clone())),
+            Event::AdminRoomAvatar { name, bytes } => {
+                self.set_form_avatar(name.clone(), bytes.clone());
+                true
+            }
+            _ => false,
+        }
+    }
+    fn admin_result(&mut self, id: u64, result: Result<Value, String>) -> bool {
+        if self.admin.retired.remove(&id) {
+            return true;
+        }
+        let Some(r) = self.admin.requests.remove(&id) else {
+            return false;
+        };
+        match r {
+            AdminRequest::Suspension(user) => {
+                if let Ok(value) = result
+                    && let Some(suspended) = value["suspended"].as_bool() {
+                        self.admin.suspensions.insert(user, suspended);
+                    }
+                return true;
+            }
+            AdminRequest::Live { scope, ids } => {
+                self.admin.live_request = None;
+                // The space changed in the meantime: the answer does not count
+                // for the new one.
+                if scope == self.admin_live_scope()
+                    && let Ok(value) = result {
+                        let accounts = value["accounts"].as_array().cloned().unwrap_or_default();
+                        if ids.is_empty() {
+                            self.admin.live_accounts = accounts;
+                        } else {
+                            for fresh in accounts {
+                                if let Some(id) = fresh["id"].as_str()
+                                    && let Some(old) = self
+                                        .admin
+                                        .live_accounts
+                                        .iter_mut()
+                                        .find(|account| account["id"] == id)
+                                    {
+                                        *old = fresh;
+                                    }
+                            }
+                        }
+                        self.admin.live_pending = self
+                            .admin
+                            .live_accounts
+                            .iter()
+                            .filter(|a| pending(a))
+                            .count();
+                    }
+                return true;
+            }
+            // The window of a space creates links and reads the requests
+            // without Administration open.
+            AdminRequest::InviteCreate { expire, target } => {
+                self.invite_created(result, expire, target);
+                return true;
+            }
+            AdminRequest::Asks => {
+                self.asks_loaded(result);
+                return true;
+            }
+            AdminRequest::AskSend => {
+                self.ask_sent(result);
+                return true;
+            }
+            AdminRequest::AskReply(request) => {
+                self.ask_replied(request, result);
+                return true;
+            }
+            AdminRequest::Admission => {
+                // A reading of a form closed or opened again since then no
+                // longer counts.
+                if self.admin.admission.request == Some(id) {
+                    self.admission_loaded(result);
+                }
+                return true;
+            }
+            _ => {}
+        }
+        if !self.admin.open {
+            return true;
+        }
+        match r {
+            AdminRequest::Read(r) => match result {
+                Err(e) => {
+                    self.admin.errors.insert(r.key(), e);
+                }
+                Ok(v) => match r {
+                    AdminRead::Accounts => {
+                        self.admin.accounts = v["accounts"].as_array().cloned().unwrap_or_default();
+                        if let Some(e) = v["admission_error"].as_str() {
+                            self.admin.errors.insert("accounts", e.into());
+                        }
+                    }
+                    AdminRead::Stats => self.admin.stats = v,
+                    AdminRead::Health => self.admin.health = v,
+                    AdminRead::Rooms => {
+                        self.admin.rooms = v["rooms"].as_array().cloned().unwrap_or_default()
+                    }
+                },
+            },
+            AdminRequest::Hierarchy(space) => {
+                if let Ok(value) = result {
+                    let name = self
+                        .rooms
+                        .iter()
+                        .find(|room| room.id == space)
+                        .map(|room| room.name.clone())
+                        .unwrap_or_default();
+                    for (id, mut entry) in hierarchy_entries(&value, &space, &name) {
+                        entry.avatar = entry.avatar.as_deref().and_then(|url| self.media_link(url));
+                        self.admin.hierarchy.insert(id, entry);
+                    }
+                }
+            }
+            AdminRequest::Tokens => {
+                self.admin.tokens_loading = false;
+                match result {
+                    Ok(value) => {
+                        let reply = value["reply"].as_str().unwrap_or_default().to_owned();
+                        self.admin.tokens = parse_token_list(&reply);
+                        self.admin.tokens_unknown =
+                            self.admin.tokens.is_empty() && !token_list_reports_empty(&reply);
+                        self.admin.tokens_raw = false;
+                        self.admin.tokens_reply = Some(reply);
+                        self.revoke_expired_invitations();
+                    }
+                    Err(e) => {
+                        self.admin.tokens_error = Some(e);
+                        self.admin.tokens.clear();
+                        self.admin.tokens_unknown = false;
+                        self.admin.tokens_reply = None;
+                    }
+                }
+            }
+            AdminRequest::TokenCreate => {
+                self.admin.token_busy = false;
+                match result {
+                    Ok(value) => {
+                        let reply = value["reply"].as_str().unwrap_or_default();
+                        let issued = extract_issued_token(reply);
+                        if let Some(token) = &issued
+                            && !self.admin.tokens.iter().any(|seen| &seen.token == token) {
+                                self.admin.tokens.push(TokenInfo::new(token.clone()));
+                            }
+                        // The form closes on success; a failure keeps the
+                        // fields so that the duration can be corrected.
+                        self.admin.token_form = None;
+                        self.admin.token_mode = TokenMode::Uses;
+                        self.admin.token_summary.clear();
+                        self.admin.token_form_error = None;
+                        self.admin.token_notice = Some(t("admin.tokens.created").into());
+                        self.admin.token_copied = issued;
+                        // The server stays the reference: the list is read
+                        // again, without blocking the display of the created
+                        // token.
+                        #[cfg(debug_assertions)]
+                        let preview = self.preview_mode;
+                        #[cfg(not(debug_assertions))]
+                        let preview = false;
+                        if !preview && !self.admin.tokens_loading {
+                            self.admin_tokens_read();
+                        }
+                    }
+                    Err(e) => self.admin.token_form_error = Some(e),
+                }
+            }
+            AdminRequest::TokenRevoke(token) => {
+                self.admin.token_busy = false;
+                match result {
+                    Ok(_) => {
+                        self.admin.tokens.retain(|seen| seen.token != token);
+                        self.admin.tokens_unknown = false;
+                        self.admin.token_confirm = None;
+                        self.admin.token_notice = Some(t("admin.tokens.revoked").into());
+                        // The list of the server decides after a deletion.
+                        #[cfg(debug_assertions)]
+                        let preview = self.preview_mode;
+                        #[cfg(not(debug_assertions))]
+                        let preview = false;
+                        if !preview {
+                            self.admin_tokens_read();
+                        }
+                    }
+                    Err(e) => self.admin.token_form_error = Some(e),
+                }
+            }
+            // Handled before the "open window" filter (see above).
+            AdminRequest::InviteCreate { .. }
+            | AdminRequest::Asks
+            | AdminRequest::AskSend
+            | AdminRequest::AskReply(_)
+            | AdminRequest::Admission => {}
+            AdminRequest::InviteExpire(token) => {
+                self.admin.token_busy = false;
+                if result.is_ok() {
+                    self.admin.tokens.retain(|seen| seen.token != token);
+                    #[cfg(debug_assertions)]
+                    let preview = self.preview_mode;
+                    #[cfg(not(debug_assertions))]
+                    let preview = false;
+                    if !preview {
+                        self.admin_tokens_read();
+                    }
+                }
+            }
+            AdminRequest::Live { .. } | AdminRequest::Suspension(_) => {}
+            AdminRequest::Delete(room) => {
+                self.admin.deleting = false;
+                match result {
+                    Ok(v) => {
+                        self.admin.rooms.retain(|r| r["id"] != room);
+                        self.admin.confirm_room = None;
+                        if v["partial_failures"]
+                            .as_array()
+                            .is_some_and(|a| !a.is_empty())
+                        {
+                            self.admin
+                                .errors
+                                .insert("rooms", t("gpui.adminPartialLeave").into());
+                        }
+                        self.admin_read(AdminRead::Stats);
+                    }
+                    Err(e) => {
+                        self.admin.errors.insert("rooms", e);
+                    }
+                }
+            }
+        }
+        true
+    }
+    /// Admitted account: it leaves "to approve" at once, without waiting for
+    /// all the accounts to be read again, which takes several seconds.
+    pub(super) fn admin_account_admitted(&mut self, user: &str) {
+        if let Some(account) = self.admin.accounts.iter_mut().find(|a| a["id"] == user) {
+            account["suspended"] = json!(false);
+            account["isolated"] = json!(false);
+        }
+    }
+    pub(super) fn admin_refresh(&mut self) {
+        for r in [AdminRead::Stats, AdminRead::Accounts, AdminRead::Health] {
+            self.admin_read(r);
+        }
+        self.admin_tokens_read();
+        if self.admin.section == AdminSection::Rooms {
+            self.admin_read(AdminRead::Rooms);
+        }
+    }
+    /// Opens (or closes) the inline form that creates a token.
+    pub(super) fn open_token_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.admin.token_form.is_some() {
+            self.admin.token_form = None;
+            self.admin.token_form_error = None;
+            self.admin.token_mode = TokenMode::Uses;
+            self.admin.token_summary.clear();
+            cx.notify();
+            return;
+        }
+        let uses = cx.new(|cx| InputState::new(window, cx).default_value("1"));
+        let expiry = cx
+            .new(|cx| InputState::new(window, cx).placeholder(t("admin.tokens.maxAgePlaceholder")));
+        self.admin.token_form = Some(TokenForm { uses, expiry });
+        self.admin.token_mode = TokenMode::Uses;
+        self.admin.token_summary =
+            token_form_summary_in(crate::i18n::language(), self.admin.token_mode, "1", "");
+        self.admin.token_form_error = None;
+        self.admin.token_notice = None;
+        cx.notify();
+    }
+    /// Sends `!admin token issue …` from the chosen mode and its field.
+    pub(super) fn submit_token_form(&mut self, cx: &mut Context<Self>) {
+        let Some(form) = &self.admin.token_form else {
+            return;
+        };
+        let uses = form.uses.read(cx).value().to_string();
+        let expiry = form.expiry.read(cx).value().to_string();
+        let command = match token_issue_command(self.admin.token_mode, &uses, &expiry) {
+            Ok(command) => command,
+            Err(kind) => {
+                self.admin.token_form_error = Some(
+                    t(if kind == "duration" {
+                        "admin.tokens.invalidDuration"
+                    } else {
+                        "admin.tokens.invalidUses"
+                    })
+                    .into(),
+                );
+                cx.notify();
+                return;
+            }
+        };
+        self.admin_token_command(AdminRequest::TokenCreate, command);
+        cx.notify();
+    }
+    /// Copies a token to the clipboard (never the network).
+    pub(super) fn copy_token(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(info) = self.admin.tokens.get(index) else {
+            return;
+        };
+        let token = info.token.clone();
+        cx.write_to_clipboard(ClipboardItem::new_string(token.clone()));
+        self.admin.token_copied = Some(token);
+        self.admin.token_notice = Some(t("admin.tokens.copied").into());
+        cx.notify();
+    }
+    pub(super) fn ask_revoke_token(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(info) = self.admin.tokens.get(index) else {
+            return;
+        };
+        let token = info.token.clone();
+        self.admin.token_confirm = if self.admin.token_confirm.as_deref() == Some(token.as_str()) {
+            None
+        } else {
+            Some(token)
+        };
+        self.admin.token_form_error = None;
+        cx.notify();
+    }
+    /// `!admin token revoke <token>`: the token is validated before it enters
+    /// the command (no separator character).
+    pub(super) fn revoke_confirmed_token(&mut self, cx: &mut Context<Self>) {
+        let Some(token) = self.admin.token_confirm.clone() else {
+            return;
+        };
+        if !(4..=64).contains(&token.len())
+            || !token
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "._~-".contains(c))
+        {
+            self.admin.token_form_error = Some(t("admin.tokens.invalidToken").into());
+            cx.notify();
+            return;
+        }
+        self.admin_token_command(
+            AdminRequest::TokenRevoke(token.clone()),
+            format!("!admin token revoke {token}"),
+        );
+        cx.notify();
+    }
+    fn admin_token_command(&mut self, request: AdminRequest, command: String) {
+        if self.admin.token_busy {
+            return;
+        }
+        self.admin.token_busy = true;
+        self.admin.token_form_error = None;
+        let id = self.next_request();
+        #[cfg(debug_assertions)]
+        if self.preview_mode {
+            // Preview: the payload is recorded, the answer is simulated.
+            let _ = crate::config::private_write(
+                &self
+                    .backend
+                    .directory
+                    .join("preview-admin-token-action.json"),
+                &serde_json::to_vec(&json!({ "command": command })).unwrap_or_default(),
+            );
+            let data = if matches!(request, AdminRequest::TokenCreate | AdminRequest::InviteCreate { .. }) {
+                json!({ "reply": "New registration token issued: `previewToken42`. Never expires." })
+            } else {
+                json!({ "reply": "Token revoked successfully." })
+            };
+            self.admin.requests.insert(id, request);
+            self.admin_result(id, Ok(data));
+            return;
+        }
+        self.admin.requests.insert(id, request);
+        self.backend.dispatch(Action::Mutate {
+            id,
+            kind: Mutation::AdminCommand,
+            room: String::new(),
+            target: String::new(),
+            fields: json!({ "command": command }),
+        });
+    }
+    /// Opens the picture picker of the room being created. No crop editor for a
+    /// room: the picture leaves as it is after the creation
+    /// (`changer_avatar_salon`).
+    pub(super) fn pick_admin_avatar(&mut self, cx: &mut Context<Self>) {
+        #[cfg(not(debug_assertions))]
+        let _ = cx;
+        #[cfg(debug_assertions)]
+        if self.preview_mode {
+            let image = crate::image_crop::fixture(160, 160);
+            let mut png = Vec::new();
+            if image
+                .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+                .is_ok()
+            {
+                let _ = crate::config::private_write(
+                    &self.backend.directory.join("preview-admin-avatar.json"),
+                    &serde_json::to_vec(&json!({ "name": "logo-preview.png", "bytes": png.len() }))
+                        .unwrap_or_default(),
+                );
+                self.set_form_avatar("logo-preview.png".into(), png);
+            }
+            cx.notify();
+            return;
+        }
+        let events = self.backend.events.clone();
+        self.backend.runtime.spawn(async move {
+            let Some((name, picked)) = crate::image_crop::pick().await else {
+                return;
+            };
+            let event = match picked {
+                Ok(bytes) => Event::AdminRoomAvatar { name, bytes },
+                Err(message) => Event::Failed { id: None, message },
+            };
+            let _ = events.send(event).await;
+        });
+    }
+    pub(super) fn clear_admin_avatar(&mut self) {
+        self.admin.form_avatar = None;
+    }
+    /// Decodes the preview once; the upload reuses the original bytes, limited
+    /// to 8 MiB.
+    fn set_form_avatar(&mut self, name: String, bytes: Vec<u8>) {
+        if bytes.len() > 8 * 1024 * 1024 {
+            if let Some(overlay) = &mut self.overlay {
+                overlay.error = Some(t("gpui.ui.media_too_large").into());
+            }
+            return;
+        }
+        let format = match image::guess_format(&bytes) {
+            Ok(image::ImageFormat::Png) => gpui::ImageFormat::Png,
+            Ok(image::ImageFormat::Jpeg) => gpui::ImageFormat::Jpeg,
+            Ok(image::ImageFormat::WebP) => gpui::ImageFormat::Webp,
+            Ok(image::ImageFormat::Gif) => gpui::ImageFormat::Gif,
+            _ => {
+                if let Some(overlay) = &mut self.overlay {
+                    overlay.error = Some(t("gpui.ui.image_unreadable").into());
+                }
+                return;
+            }
+        };
+        let mime = format!(
+            "image/{}",
+            match format {
+                gpui::ImageFormat::Png => "png",
+                gpui::ImageFormat::Jpeg => "jpeg",
+                gpui::ImageFormat::Webp => "webp",
+                _ => "gif",
+            }
+        );
+        self.admin.form_avatar = Some(FormAvatar {
+            name,
+            preview: gpui::Image::from_bytes(format, bytes.clone()),
+            bytes,
+            mime,
+        });
+        if let Some(overlay) = &mut self.overlay {
+            overlay.error = None;
+        }
+    }
+    pub(super) fn admin_is_suspended(&self, user: &str) -> bool {
+        self.admin.suspensions.get(user).copied().unwrap_or(false)
+    }
+    /// Badge of the global counter, painted on the server button of the rail
+    /// and of the header, without opening the panel.
+    pub(super) fn admin_badge(&self, id: &str) -> Option<AnyElement> {
+        let count = self.admin.live_pending;
+        (count > 0).then(|| {
+            div()
+                .absolute()
+                .top(px(1.))
+                .right(px(1.))
+                .min_w(px(16.))
+                .h(px(16.))
+                .px(px(4.))
+                .rounded_full()
+                .bg(self.palette.error)
+                .text_color(self.palette.on_error)
+                .text_size(px(10.))
+                .font_weight(FontWeight::BOLD)
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(count.to_string())
+                .child(self.record_bounds(&format!("{id}-badge")))
+                .into_any_element()
+        })
+    }
+    fn admin_live_scope(&self) -> String {
+        self.preferences
+            .active_space
+            .clone()
+            .filter(|space| space != "@dm")
+            .unwrap_or_default()
+    }
+    /// Follows the registrations outside the panel: discovery at sign-in,
+    /// suspensions checked every 2 min, complete discovery every hour. The open
+    /// panel keeps its own requests.
+    pub(super) fn watch_admissions(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.admin.live_generation += 1;
+        let generation = self.admin.live_generation;
+        self.admin.live_ticks = 0;
+        if !self.server_admin() {
+            self.admin.live_pending = 0;
+            return;
+        }
+        // The notices older than the follow-up must not start a discovery
+        // again.
+        self.admin.notices_since = chrono::Utc::now().timestamp_millis() - 60_000;
+        self.admin.notice_refresh = false;
+        self.admin_live_read(true);
+        cx.spawn_in(window, async move |view, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_secs(120))
+                    .await;
+                let keep = view
+                    .update(cx, |this, cx| {
+                        if !this.server_admin() || this.admin.live_generation != generation {
+                            return false;
+                        }
+                        this.admin.live_ticks += 1;
+                        let hourly = this.admin.live_ticks % 30 == 0;
+                        this.admin_live_read(hourly);
+                        cx.notify();
+                        true
+                    })
+                    .unwrap_or(false);
+                if !keep {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+    fn admin_live_read(&mut self, full: bool) {
+        if !self.server_admin() || self.admin.live_request.is_some() {
+            return;
+        }
+        let scope = self.admin_live_scope();
+        let ids: Vec<String> = self
+            .admin
+            .live_accounts
+            .iter()
+            .filter_map(|account| account["id"].as_str().map(str::to_owned))
+            .collect();
+        let full = full || ids.is_empty();
+        let id = self.next_request();
+        self.admin.live_request = Some(id);
+        self.admin.requests.insert(
+            id,
+            AdminRequest::Live {
+                scope: scope.clone(),
+                ids: if full { Vec::new() } else { ids.clone() },
+            },
+        );
+        #[cfg(debug_assertions)]
+        if self.preview_mode {
+            let data = if full {
+                self.admin_fixture(AdminRead::Accounts)
+            } else {
+                let recheck =
+                    std::fs::read(self.backend.directory.join("preview-admin-recheck.json"))
+                        .ok()
+                        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
+                recheck.unwrap_or_else(|| json!({ "accounts": self.admin.live_accounts }))
+            };
+            self.admin_result(id, Ok(data));
+            return;
+        }
+        self.backend.dispatch(Action::Query {
+            id,
+            kind: if full {
+                Query::AdminAccounts
+            } else {
+                Query::AdminRecheck
+            },
+            room: scope,
+            term: ids.join(","),
+        });
+    }
+    /// Registration notice posted by the bot in the administration room: one
+    /// grouped complete discovery, two seconds after the first one.
+    pub(super) fn admin_notice(
+        &mut self,
+        timeline: &FilSalon,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.server_admin() || self.admin_room() != Some(timeline.salon.as_str()) {
+            return;
+        }
+        let mut spotted = false;
+        for message in &timeline.messages {
+            if message.ts < self.admin.notices_since
+                || self.admin.notices_seen.contains(&message.event_id)
+            {
+                continue;
+            }
+            if notice_user(&message.text, &message.sender_id).is_none() {
+                continue;
+            }
+            self.admin.notices_seen.insert(message.event_id.clone());
+            spotted = true;
+        }
+        while self.admin.notices_seen.len() > 256 {
+            self.admin.notices_seen.pop_first();
+        }
+        if !spotted || self.admin.notice_refresh {
+            return;
+        }
+        self.admin.notice_refresh = true;
+        let generation = self.admin.live_generation;
+        cx.spawn_in(window, async move |view, cx| {
+            cx.background_executor().timer(Duration::from_secs(2)).await;
+            let _ = view.update(cx, |this, cx| {
+                this.admin.notice_refresh = false;
+                if this.server_admin() && this.admin.live_generation == generation {
+                    this.admin_live_read(true);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+    /// Suspension state read when the menu of a member opens, so that "Suspend"
+    /// becomes "Reactivate".
+    pub(super) fn admin_member_suspension(&mut self, user: String) {
+        if !self.server_admin() || self.admin.suspensions.contains_key(&user) {
+            return;
+        }
+        let id = self.next_request();
+        self.admin
+            .requests
+            .insert(id, AdminRequest::Suspension(user.clone()));
+        #[cfg(debug_assertions)]
+        if self.preview_mode {
+            self.admin.requests.remove(&id);
+            let suspended = std::fs::read(
+                self.backend
+                    .directory
+                    .join("preview-admin-suspensions.json"),
+            )
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+            .and_then(|value| value.get(user.as_str()).and_then(Value::as_bool));
+            if let Some(suspended) = suspended {
+                self.admin.suspensions.insert(user, suspended);
+            }
+            return;
+        }
+        self.backend.dispatch(Action::Query {
+            id,
+            kind: Query::AdminSuspension,
+            room: String::new(),
+            term: user,
+        });
+    }
+    fn admin_read_hierarchy(&mut self) {
+        if !self.admin.open || self.admin.section != AdminSection::Rooms {
+            return;
+        }
+        let spaces: Vec<(String, String)> = self
+            .rooms
+            .iter()
+            .filter(|room| room.is_space && room.membership != "invite")
+            .map(|room| (room.id.clone(), room.name.clone()))
+            .collect();
+        for (space, _) in spaces {
+            if !self.admin.hierarchy_requested.insert(space.clone()) {
+                continue;
+            }
+            let id = self.next_request();
+            self.admin
+                .requests
+                .insert(id, AdminRequest::Hierarchy(space.clone()));
+            #[cfg(debug_assertions)]
+            if self.preview_mode {
+                let data = std::fs::read(
+                    self.backend
+                        .directory
+                        .join(format!("preview-admin-hierarchy-{space}.json")),
+                )
+                .ok()
+                .or_else(|| {
+                    std::fs::read(self.backend.directory.join("preview-admin-hierarchy.json")).ok()
+                })
+                .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+                .unwrap_or_else(|| json!({"rooms":[]}));
+                self.admin_result(id, Ok(data));
+                continue;
+            }
+            self.backend.dispatch(Action::Query {
+                id,
+                kind: Query::SpaceHierarchy,
+                room: space,
+                term: String::new(),
+            });
+        }
+    }
+    fn admin_tokens_read(&mut self) {
+        if !self.admin.open || self.admin.tokens_loading {
+            return;
+        }
+        self.admin.tokens_loading = true;
+        self.admin.tokens_error = None;
+        let id = self.next_request();
+        self.admin.requests.insert(id, AdminRequest::Tokens);
+        #[cfg(debug_assertions)]
+        if self.preview_mode {
+            let reply = std::fs::read_to_string(
+                self.backend.directory.join("preview-admin-tokens.txt"),
+            )
+            .unwrap_or_else(|_| {
+                "Found 2 registration tokens:\n- `r10tL4u3PLUsmZQd` --- Token created by @flamme:sionchat.fr and used 0 times. Expires after 1 uses.\n- `yRxjBs3nJegeaXFy` --- Token created by @flamme:sionchat.fr and used 0 times. Expires after 1 uses.\n".into()
+            });
+            self.admin_result(id, Ok(json!({ "reply": reply })));
+            return;
+        }
+        self.backend.dispatch(Action::Mutate {
+            id,
+            kind: Mutation::AdminCommand,
+            room: String::new(),
+            target: String::new(),
+            fields: json!({ "command": "!admin token list" }),
+        });
+    }
+    pub(super) fn open_admin_form(
+        &mut self,
+        k: FormKind,
+        target: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.admin.open || !self.server_admin() {
+            return;
+        }
+        let create = matches!(k, FormKind::CreateRoom);
+        let approve = matches!(k, FormKind::AdminAccount("approve"));
+        self.open_form(k, target, window, cx);
+        // Approval: the spaces are ticked in the form; that of an invitation
+        // that has just been used is offered. Without a joined space, the
+        // approval keeps the space of the form.
+        if approve {
+            self.admission_open();
+        } else {
+            self.admission_close();
+        }
+        if create {
+            self.admin.form_avatar = None;
+            if let Some(o) = &mut self.overlay {
+                // The room is born in the active space, is linked to it and its
+                // members are invited. The `room` of the form is already the
+                // active space (`open_form`): do not erase it.
+                o.title = t("channels.createTitle").into();
+                o.flags.insert("public", true);
+                o.flags.insert("encrypted", false);
+                o.flags.remove("library");
+                if o.room.is_empty() && self.rooms.iter().any(|r| r.is_space) {
+                    o.error = Some(t("admin.actions.createNeedsSpace").into());
+                }
+            }
+        }
+    }
+    pub(super) fn admin_close_level(&mut self) -> bool {
+        if !self.admin.open {
+            return false;
+        }
+        if self.admin.deleting
+            || self.overlay.as_ref().is_some_and(|o| {
+                o.request.is_some()
+                    && matches!(
+                        o.kind,
+                        OverlayKind::Form(
+                            FormKind::AdminAccount(_)
+                                | FormKind::CreateRoom
+                                | FormKind::AdminCommand
+                        )
+                    )
+            })
+        {
+            return true;
+        }
+        if self.overlay.is_none() {
+            // Escape first cancels an inline confirmation, then closes the
+            // window.
+            if self.admin.confirm_room.take().is_none() && self.admin.token_confirm.take().is_none()
+            {
+                self.close_admin();
+            }
+            return true;
+        }
+        false
+    }
+    pub(super) fn admin_outside(&mut self, pos: Point<Pixels>, cx: &mut Context<Self>) {
+        if !self.admin.open || self.overlay.is_some() {
+            return;
+        }
+        let b = self.module_bounds.borrow();
+        let inside = ["admin-panel", "header-admin", "rail-admin"]
+            .iter()
+            .any(|k| b.get(*k).is_some_and(|b| b.contains(&pos)));
+        drop(b);
+        if !inside {
+            self.close_admin();
+            cx.notify();
+        }
+    }
+    /// Name of the local server (domain of the account), to tell a room created
+    /// here from a federated one.
+    fn admin_local_server(&self) -> String {
+        self.user_id()
+            .split_once(':')
+            .map(|(_, domain)| domain.to_owned())
+            .filter(|domain| !domain.is_empty())
+            .unwrap_or_else(|| self.preferences.server.clone())
+    }
+    pub(super) fn confirm_admin_room(&mut self, room: String) {
+        if !self.admin.open || !self.server_admin() || self.admin.deleting {
+            return;
+        }
+        if !classify_rooms(
+            &self.admin.rooms,
+            &self.rooms,
+            self.admin_room(),
+            &self.admin.hierarchy,
+            &self.admin_local_server(),
+        )
+        .iter()
+        .any(|r| r.id == room && r.shape != "dm")
+        {
+            return;
+        }
+        let id = self.next_request();
+        self.admin.deleting = true;
+        self.admin.errors.remove("rooms");
+        self.admin
+            .requests
+            .insert(id, AdminRequest::Delete(room.clone()));
+        #[cfg(debug_assertions)]
+        if self.preview_mode {
+            self.preview_admin_action("delete-room", &room, "", json!({"confirmed":true}));
+            self.admin_result(id, Ok(json!({"deleted_room":room})));
+            return;
+        }
+        self.backend.dispatch(Action::Mutate {
+            id,
+            kind: Mutation::AdminDeleteRoom,
+            room: String::new(),
+            target: room,
+            fields: json!({"confirmed":true}),
+        });
+    }
+    #[cfg(debug_assertions)]
+    fn admin_fixture(&self, r: AdminRead) -> Value {
+        if let Some(v) = std::fs::read(
+            self.backend
+                .directory
+                .join(format!("preview-admin-{}.json", r.key())),
+        )
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        {
+            return v;
+        }
+        match r {
+            AdminRead::Accounts => {
+                json!({"accounts":(0..self.admin.preview_count.max(8)).map(|i|json!({"id":if i==0{self.user_id().to_owned()}else{format!("@membre{i:04}:sion.test")},"admin":i<2,"inactive":false,"suspended":i==2,"isolated":i==3})).collect::<Vec<_>>()})
+            }
+            AdminRead::Stats => {
+                json!({"version":{"name":"Continuwuity","version":"0.5.0"},"users":{"count":1512},"total_rooms":21,"errors":[]})
+            }
+            AdminRead::Health => json!({"uptime":"2 jours, 14 heures","ram":"128 MiB"}),
+            AdminRead::Rooms => {
+                json!({"rooms":self.rooms.iter().map(|r|json!({"id":r.id,"name":r.name,"room_type":if r.is_space{"m.space"}else if r.is_soundboard{"com.sion.board"}else{""}})).chain([json!({"id":"!unknown:sion.test","name":null}),json!({"id":"!library:sion.test","name":"Bibliothèque commune","room_type":"com.sion.board"})]).collect::<Vec<_>>()})
+            }
+        }
+    }
+    #[cfg(debug_assertions)]
+    pub(super) fn preview_admin_action(
+        &mut self,
+        action: &str,
+        target: &str,
+        room: &str,
+        fields: Value,
+    ) {
+        if action == "create-room" {
+            if let Some(mut created) = self.rooms.first().cloned() {
+                created.id = "!created:sion.test".into();
+                created.name = fields["name"].as_str().unwrap_or_default().into();
+                created.has_voice = fields["voice"] == true;
+                created.is_dm = false;
+                created.is_space = false;
+                created.is_soundboard = false;
+                self.rooms.push(created);
+            }
+        } else if let Some(a) = self.admin.accounts.iter_mut().find(|a| a["id"] == target) {
+            match action {
+                "promote" => a["admin"] = json!(true),
+                "demote" => a["admin"] = json!(false),
+                "deactivate" => a["inactive"] = json!(true),
+                "approve" => {
+                    a["suspended"] = json!(false);
+                    a["isolated"] = json!(false);
+                }
+                _ => {}
+            }
+            let _ = crate::config::private_write(
+                &self.backend.directory.join("preview-admin-accounts.json"),
+                &serde_json::to_vec(&json!({"accounts":self.admin.accounts})).unwrap(),
+            );
+        }
+        let _ = crate::config::private_write(
+            &self.backend.directory.join("preview-admin-action.json"),
+            &serde_json::to_vec(
+                &json!({"action":action,"target":target,"room":room,"fields":fields}),
+            )
+            .unwrap(),
+        );
+    }
+
+    fn admin_shell(
+        &self,
+        title: String,
+        width: f32,
+        height: f32,
+        body: AnyElement,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        div()
+            .id("admin-dialog-backdrop")
+            .absolute()
+            .inset_0()
+            .bg(rgba(0x00000080))
+            // The wheel and the clicks do not go through the modal window:
+            // without occlusion, the chat behind would scroll under the cursor.
+            .occlude()
+            .flex()
+            .items_center()
+            .justify_center()
+            .on_click(cx.listener(|this, _, window, cx| this.act(UiAction::Close, window, cx)))
+            .child(
+                div()
+                    .id("admin-dialog")
+                    .relative()
+                    .w(px(width))
+                    .max_w(relative(0.94))
+                    .when(height > 0., |d| d.h(px(height)))
+                    .max_h(relative(0.90))
+                    .rounded(px(24.))
+                    .bg(self.palette.card)
+                    .p(px(24.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(16.))
+                    .shadow_lg()
+                    .on_click(|_, _, cx| cx.stop_propagation())
+                    .child(self.record_bounds("admin-dialog"))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_3()
+                            .flex_shrink_0()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .text_size(px(18.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(title),
+                            )
+                            .child(
+                                self.icon_control(
+                                    "admin-dialog-close",
+                                    IconName::X,
+                                    UiAction::Close,
+                                    cx,
+                                )
+                                .relative()
+                                .size(px(24.))
+                                .child(self.record_bounds("admin-dialog-close")),
+                            ),
+                    )
+                    .child(body),
+            )
+            .into_any_element()
+    }
+    fn admin_room_icon(shape: &str, voice: bool) -> IconName {
+        match shape {
+            "spaces" => IconName::Users,
+            "libraries" => IconName::Soundboard,
+            "dm" => IconName::MessageCircle,
+            "other" => IconName::Server,
+            _ => {
+                if voice {
+                    IconName::Volume2
+                } else {
+                    IconName::Hash
+                }
+            }
+        }
+    }
+    /// 36 px logo of the room: avatar when it exists, type icon otherwise,
+    /// never a generic square in place of a known logo.
+    fn admin_room_logo(&mut self, r: &RoomView, index: usize, dimension: f32) -> AnyElement {
+        let icon = Self::admin_room_icon(r.shape, r.voice);
+        let mut tile = self.logo_frame(dimension)
+            .relative()
+            .child(self.record_bounds(&format!("admin-room-logo-{index}")));
+        if let Some(url) = r.avatar.as_deref() {
+            tile = tile.child(self.watch_image(url, 96));
+            if let Some(image) = self.images.get(url) {
+                return tile
+                    .child(
+                        img(image.clone())
+                            .size_full()
+                            .object_fit(ObjectFit::Cover)
+                            .rounded(px(10.)),
+                    )
+                    .into_any_element();
+            }
+        }
+        tile.child(Icon::new(icon).size(px(dimension * 0.55)))
+            .into_any_element()
+    }
+    fn admin_room_row(&mut self, r: &RoomView, index: usize, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.palette;
+        // The subtitle tells the nature of the room then, for a federated room
+        // or one of unknown origin, where it comes from.
+        let mut subtitle = if r.shape == "channels" {
+            t(if r.voice {
+                "common.voice"
+            } else {
+                "common.text"
+            })
+            .to_owned()
+        } else {
+            kind_label(r.shape).to_owned()
+        };
+        if !r.parents.is_empty() {
+            subtitle.push_str(" · ");
+            subtitle.push_str(&r.parents);
+        }
+        match &r.origin {
+            RoomOrigin::Federated(server) => {
+                subtitle.push_str(" · ");
+                subtitle.push_str(&t_args(
+                    "gpui.ui.admin_room_origin",
+                    &[("server", server.clone())],
+                ));
+            }
+            RoomOrigin::Unknown => {
+                subtitle.push_str(" · ");
+                subtitle.push_str(t("gpui.ui.admin_room_origin_unknown"));
+            }
+            RoomOrigin::Local => {}
+        }
+        // Action column of fixed width: the logo and the text never move it, so
+        // "Delete" keeps the same x everywhere.
+        let mut manage_slot = div().w(px(208.)).flex_shrink_0().flex().justify_end();
+        if r.manageable {
+            manage_slot = manage_slot.child(
+                self.admin_button(
+                    SharedString::from(format!("admin-space-{index}")),
+                    t("spaces.manage"),
+                    UiAction::AdminManageSpace(r.id.clone()),
+                    cx,
+                )
+                .w(px(208.))
+                .small()
+                .disabled(self.admin.deleting),
+            );
+        }
+        let mut delete_slot = div().w(px(96.)).flex_shrink_0().flex().justify_end();
+        if r.shape != "dm" {
+            let label = t_args("admin.actions.deleteNamedRoom", &[("name", r.name.clone())]);
+            delete_slot = delete_slot.child(
+                self.admin_danger_button(
+                    SharedString::from(format!("admin-delete-{index}")),
+                    t("common.delete"),
+                    UiAction::AdminRoomReview(Some(r.id.clone())),
+                    cx,
+                )
+                .w(px(96.))
+                .tooltip(move |window, cx| {
+                    gpui_component::tooltip::Tooltip::new(label.clone()).build(window, cx)
+                }),
+            );
+        }
+        div()
+            .relative()
+            .w_full()
+            .h(px(64.))
+            .child(self.record_bounds(&format!("admin-server-room-{index}")))
+            .child(
+                div()
+                    .w_full()
+                    .h_full()
+                    .px(px(10.))
+                    .pr(px(14.))
+                    .rounded(px(12.))
+                    .bg(p.high)
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .child(self.admin_room_logo(r, index, 36.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(1.))
+                            .child(
+                                div()
+                                    .text_size(px(13.))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_ellipsis()
+                                    .child(r.name.clone()),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(p.muted)
+                                    .text_ellipsis()
+                                    .child(subtitle),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(10.))
+                                    .text_color(p.outline)
+                                    .text_ellipsis()
+                                    .child(r.id.clone()),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .w(px(312.))
+                            .flex_shrink_0()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(manage_slot)
+                            .child(delete_slot),
+                    ),
+            )
+            .into_any_element()
+    }
+    fn admin_room_confirm(&self, r: &RoomView, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.palette;
+        let message = match &r.origin {
+            RoomOrigin::Federated(server) => t_args(
+                "gpui.ui.admin_confirm_delete_federated",
+                &[("name", r.name.clone()), ("server", server.clone())],
+            ),
+            _ => t_args(
+                "admin.actions.confirmDeleteNamed",
+                &[("name", r.name.clone())],
+            ),
+        };
+        div()
+            .relative()
+            .w_full()
+            .px(px(10.))
+            .py(px(4.))
+            .child(
+                div()
+                    .relative()
+                    .w_full()
+                    .p(px(12.))
+                    .rounded(px(12.))
+                    .bg(p.error_container)
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(self.record_bounds("admin-room-confirmation"))
+                    .child(div().text_size(px(12.)).child(message))
+                    .child(
+                        div()
+                            .flex()
+                            .justify_end()
+                            .gap_2()
+                            .child(
+                                self.admin_button(
+                                    "admin-room-cancel",
+                                    t("common.cancel"),
+                                    UiAction::AdminRoomReview(None),
+                                    cx,
+                                )
+                                .small()
+                                .disabled(self.admin.deleting),
+                            )
+                            .child(self.admin_danger_filled(
+                                "admin-room-confirm",
+                                t("common.confirm"),
+                                UiAction::AdminDeleteRoom(r.id.clone()),
+                                cx,
+                            )),
+                    ),
+            )
+            .into_any_element()
+    }
+    pub(super) fn render_admin_form(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(o) = &self.overlay else {
+            return div().into_any_element();
+        };
+        let p = self.palette;
+        let create = matches!(o.kind, OverlayKind::Form(FormKind::CreateRoom));
+        let approve = matches!(o.kind, OverlayKind::Form(FormKind::AdminAccount("approve")));
+        let busy = o.request.is_some();
+        let mut fields = div()
+            .id("admin-form-fields")
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .gap(px(14.));
+        if !create {
+            // The creation form fits without a bar: no decorated scrolling
+            // area, so no useless bar.
+            fields = fields
+                .max_h(px(
+                    (f32::from(window.viewport_size().height) - 180.).max(80.)
+                ))
+                .overflow_y_scroll();
+        }
+        if let Some(reply) = o.data["reply"].as_str() {
+            fields = fields.child(
+                div()
+                    .text_size(px(13.))
+                    .child(crate::admin::plain_reply(reply)),
+            );
+            if o.data["partial_failures"]
+                .as_array()
+                .is_some_and(|a| !a.is_empty())
+            {
+                fields = fields.child(self.caption(t("gpui.ui.some_channels_could_not_be_joined")));
+            }
+        } else {
+            // The approval shows the account as a card: its identifier is still
+            // the field sent, without being editable.
+            for f in o.fields.iter().filter(|_| !approve) {
+                fields = fields.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.))
+                        .child(div().text_size(px(12.)).text_color(p.muted).child(f.label))
+                        .child(
+                            div()
+                                .relative()
+                                // "Create a room" has a multi-line topic.
+                                .child(match &f.input {
+                                    components::FieldInput::Line(state) => Input::new(state)
+                                        .w_full()
+                                        .large()
+                                        .h(px(44.))
+                                        .rounded(px(16.))
+                                        .bg(p.high)
+                                        .disabled(busy)
+                                        .into_any_element(),
+                                    components::FieldInput::Area(state) => Textarea::new(state)
+                                        .w_full()
+                                        .large()
+                                        .rounded(px(16.))
+                                        .bg(p.high)
+                                        .disabled(busy)
+                                        .into_any_element(),
+                                })
+                                .child(self.record_bounds(&format!("admin-field-{}", f.key))),
+                        ),
+                );
+            }
+            if create {
+                for (key, labels) in [
+                    ("voice", [t("common.text"), t("common.voice")]),
+                    (
+                        "public",
+                        [t("channels.accessInvite"), t("channels.accessPublic")],
+                    ),
+                    (
+                        "encrypted",
+                        [t("admin.actions.unencrypted"), t("admin.actions.encrypted")],
+                    ),
+                ] {
+                    let mut choice = div().flex().gap(px(8.));
+                    let choices = if key == "public" {
+                        [(true, labels[1]), (false, labels[0])]
+                    } else {
+                        [(false, labels[0]), (true, labels[1])]
+                    };
+                    for (v, label) in choices {
+                        choice = choice.child(
+                            self.admin_button(
+                                SharedString::from(format!("admin-choice-{key}-{v}")),
+                                label,
+                                UiAction::AdminChoice(key, v),
+                                cx,
+                            )
+                            .small()
+                            .flex_1()
+                            .min_w_0()
+                            .h(px(38.))
+                            .rounded(px(20.))
+                            .text_size(px(13.))
+                            .bg(if o.flags.get(key) == Some(&v) {
+                                p.accent
+                            } else {
+                                p.high
+                            })
+                            .text_color(if o.flags.get(key) == Some(&v) {
+                                p.on_accent
+                            } else {
+                                p.muted
+                            })
+                            .selected(o.flags.get(key) == Some(&v))
+                            .disabled(busy),
+                        );
+                    }
+                    fields = fields.child(choice);
+                }
+                if o.flags.get("encrypted") == Some(&true) {
+                    fields = fields.child(
+                        div()
+                            .p(px(10.))
+                            .rounded(px(12.))
+                            .bg(p.high)
+                            .text_size(px(11.))
+                            .text_color(p.muted)
+                            .child(t("admin.actions.encryptionHint")),
+                    );
+                }
+                // Icon of the room: chosen here, uploaded after the creation
+                // (`changer_avatar_salon`), without a crop editor.
+                let mut icon_row = div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(p.muted)
+                            .flex_1()
+                            .child(t("admin.roomIcon")),
+                    )
+                    .child(
+                        div()
+                            .id("admin-avatar-pick")
+                            .relative()
+                            .px(px(10.))
+                            .h(px(30.))
+                            .rounded(px(15.))
+                            .bg(p.high)
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .cursor_pointer()
+                            .text_size(px(11.))
+                            .hover(|s| s.bg(p.accent_container))
+                            .on_click(cx.listener(|this, _, _, cx| this.pick_admin_avatar(cx)))
+                            .child(Icon::new(IconName::Image).size(px(13.)))
+                            .child(t("admin.chooseImage"))
+                            .child(self.record_bounds("admin-avatar-pick")),
+                    );
+                if let Some(avatar) = &self.admin.form_avatar {
+                    icon_row = icon_row
+                        .child(
+                            div().size(px(30.)).rounded(px(8.)).overflow_hidden().child(
+                                gpui::img(gpui::ImageSource::Image(std::sync::Arc::new(
+                                    avatar.preview.clone(),
+                                )))
+                                .size_full(),
+                            ),
+                        )
+                        .child(
+                            div()
+                                .min_w_0()
+                                .text_size(px(10.))
+                                .text_color(p.outline)
+                                .text_ellipsis()
+                                .child(avatar.name.clone()),
+                        )
+                        .child(
+                            div()
+                                .id("admin-avatar-clear")
+                                .relative()
+                                .size(px(24.))
+                                .rounded(px(12.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .hover(|s| s.bg(p.error_container))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.clear_admin_avatar();
+                                    cx.notify();
+                                }))
+                                .tooltip(|window, cx| {
+                                    gpui_component::tooltip::Tooltip::new(t("admin.removeImage"))
+                                        .build(window, cx)
+                                })
+                                .child(Icon::new(IconName::X).size(px(12.)))
+                                .child(self.record_bounds("admin-avatar-clear")),
+                        );
+                    icon_row = icon_row.child(self.record_bounds("admin-avatar-preview"));
+                }
+                fields = fields.child(icon_row);
+            }
+            if approve {
+                fields = fields.child(self.render_admission(&o.target, busy, cx));
+            } else if matches!(o.kind, OverlayKind::Form(FormKind::AdminAccount(_))) {
+                fields = fields.child(self.caption(t("gpui.adminConfirmAccount")));
+            }
+        }
+        if let Some(e) = &o.error {
+            fields = fields.child(
+                div()
+                    .text_size(px(12.))
+                    .text_color(p.error)
+                    .child(e.clone()),
+            );
+        }
+        let done = o.data["reply"].is_string();
+        let admission = approve.then(|| self.admission_submit()).flatten();
+        let footer = div()
+            .flex()
+            .items_center()
+            .justify_end()
+            .gap(px(8.))
+            .when(approve && busy, |d| {
+                // One room after the other: several seconds for a space.
+                d.child(
+                    div()
+                        .relative()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .text_size(px(12.))
+                        .text_color(p.muted)
+                        .child(gpui_component::spinner::Spinner::new().color(p.accent))
+                        .child(t("gpui.admission.running"))
+                        .child(self.record_bounds("admin-approve-running")),
+                )
+            })
+            .child(
+                self.admin_button(
+                    "admin-form-cancel",
+                    t(if done { "common.close" } else { "common.cancel" }),
+                    UiAction::Close,
+                    cx,
+                )
+                .disabled(busy),
+            )
+            .children((!done).then(|| {
+                let (label, enabled) = match &admission {
+                    _ if busy => (t("common.loading").to_owned(), false),
+                    Some((label, enabled)) => (label.clone(), *enabled),
+                    None if create => (t("admin.actions.createRoom").to_owned(), true),
+                    None => (t("common.confirm").to_owned(), true),
+                };
+                self.admin_button("admin-form-submit", label, UiAction::Submit, cx)
+                    .primary()
+                    .text_color(p.on_accent)
+                    .disabled(!enabled)
+            }));
+        self.admin_shell(
+            o.title.clone(),
+            if create {
+                440.
+            } else if approve {
+                520.
+            } else {
+                480.
+            },
+            0.,
+            div()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .gap_4()
+                .child(if create {
+                    fields.into_any_element()
+                } else {
+                    self.with_scrollbar("admin-form-fields", ScrollbarAxis::Vertical, fields)
+                        .into_any_element()
+                })
+                .child(footer)
+                .into_any_element(),
+            cx,
+        )
+    }
+    pub(super) fn admin_set_filter(&mut self, kind: String) {
+        if !self.admin.deleting {
+            self.admin.room_filter = kind;
+            self.admin.confirm_room = None;
+        }
+    }
+    pub(super) fn admin_review_room(&mut self, room: Option<String>) {
+        if !self.admin.deleting {
+            self.admin.confirm_room = room;
+        }
+    }
+    #[cfg(debug_assertions)]
+    pub(super) fn admin_status(&self) -> Value {
+        let mut status = json!({"open":self.admin.open,"accounts":self.admin.accounts.len(),"pending":self.admin.accounts.iter().filter(|a|pending(a)).count(),
+            "live_pending":self.admin.live_pending,"live_accounts":self.admin.live_accounts.len(),"live_request":self.admin.live_request,
+            "tokens":self.admin.tokens.iter().map(|token|token.token.clone()).collect::<Vec<_>>(),
+            "tokens_info":self.admin.tokens.iter().map(|token|json!({"token":token.token,"creator":token.creator,"uses":token.uses,"max_uses":token.max_uses,"single_use":token.single_use(),"expires":token.expires})).collect::<Vec<_>>(),
+            "tokens_state":if !self.admin.tokens.is_empty(){"limited"}else if self.admin.tokens_unknown{"unknown"}else if self.admin.tokens_reply.is_some(){"open"}else{"unknown"},
+            "tokens_unknown":self.admin.tokens_unknown,"tokens_raw":self.admin.tokens_raw,"tokens_loading":self.admin.tokens_loading,"tokens_error":self.admin.tokens_error,"tokens_reply":self.admin.tokens_reply,
+            "token_form":self.admin.token_form.is_some(),"token_mode":self.admin.token_mode.key(),"token_summary":self.admin.token_summary,"token_notice":self.admin.token_notice,"token_copied":self.admin.token_copied,"token_confirm":self.admin.token_confirm,"token_busy":self.admin.token_busy,"token_form_error":self.admin.token_form_error,
+            "form_avatar":self.admin.form_avatar.as_ref().map(|a|a.name.clone()),"invite":self.invite_status(),"asks":self.asks_status(),
+            // Proof of occlusion: the wheel in an admin window must not move
+            // the chat behind, while the panel scrolls alone.
+            "chat_top":self.list.logical_scroll_top().item_ix,
+            "admin_scroll":f32::from(self.scroll_handle("admin").offset().y),
+            "rooms_top":self.admin.room_list.as_ref().map(|l|l.logical_scroll_top().item_ix),
+            "suspensions":self.admin.suspensions,"hierarchy":self.admin.hierarchy.iter().map(|(id,room)|(id.clone(),json!({"name":room.name,"spaces":room.spaces,"room_type":room.room_type}))).collect::<BTreeMap<_,_>>(),
+            "scope":self.admin.scope,"section":self.admin.section.id(),"account_filter":self.admin.account_filter.id(),"global_error":self.error,"form":self.overlay.as_ref().map(|o|json!({"flags":o.flags,"room":o.room,"error":o.error,"busy":o.request.is_some(),"done":o.data["reply"].is_string()})),
+            "errors":self.admin.errors,"requests":self.admin.requests.keys().collect::<Vec<_>>(),"deleting":self.admin.deleting,"filter":self.admin.room_filter,"confirm":self.admin.confirm_room,
+            "rooms_summary":self.admin_rooms_summary()});
+        status["admission"] = self.admission_status();
+        // Unbreakable units already computed for the view: the harness compares
+        // the exact text and checks that none is broken over two lines.
+        status["tokens_detail"] = json!(
+            self.admin
+                .tokens
+                .iter()
+                .map(token_detail_parts)
+                .collect::<Vec<_>>()
+        );
+        status
+    }
+    /// Summary of the classification of the rooms for the harness: group,
+    /// nature and original server, without reading the pixels to prove the
+    /// filter.
+    #[cfg(debug_assertions)]
+    fn admin_rooms_summary(&self) -> Value {
+        let server = self.admin_local_server();
+        let rooms = classify_rooms(
+            &self.admin.rooms,
+            &self.rooms,
+            self.admin_room(),
+            &self.admin.hierarchy,
+            &server,
+        );
+        let federated: Vec<Value> = rooms
+            .iter()
+            .filter(|r| r.kind == "federated")
+            .map(|r| {
+                json!({
+                    "id": r.id,
+                    "server": match &r.origin { RoomOrigin::Federated(server) => server.clone(), _ => String::new() },
+                })
+            })
+            .collect();
+        let mut counts = BTreeMap::new();
+        for kind in [
+            "spaces",
+            "channels",
+            "dm",
+            "libraries",
+            "other",
+            "federated",
+        ] {
+            counts.insert(kind, rooms.iter().filter(|r| r.kind == kind).count());
+        }
+        json!({
+            "server": server,
+            "all": rooms.len(),
+            "counts": counts,
+            "federated": federated,
+            "unknown_origin": rooms.iter().filter(|r| matches!(r.origin, RoomOrigin::Unknown)).map(|r| r.id.clone()).collect::<Vec<_>>(),
+            "confirm_federated": self.admin.confirm_room.as_ref().is_some_and(|id| rooms.iter().any(|r| &r.id == id && r.kind == "federated")),
+        })
+    }
+    pub(super) fn admin_fixture_navigation(&self) -> bool {
+        #[cfg(debug_assertions)]
+        {
+            self.admin.preview_navigation
+        }
+        #[cfg(not(debug_assertions))]
+        {
+            false
+        }
+    }
+    #[cfg(debug_assertions)]
+    pub(super) fn preview_admin_command(
+        &mut self,
+        value: Value,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match value["action"].as_str().unwrap_or_default() {
+            "hold" => {
+                self.admin.preview_hold = true;
+                self.admin_refresh();
+            }
+            "release" => {
+                self.admin.preview_hold = false;
+                let pending: Vec<_> = self
+                    .admin
+                    .requests
+                    .iter()
+                    .filter_map(|(id, r)| {
+                        if let AdminRequest::Read(k) = r {
+                            Some((*id, *k))
+                        } else {
+                            None
+                        }
+                    })
+                    .collect();
+                for (id, k) in pending {
+                    let data = self.admin_fixture(k);
+                    self.admin_result(id, Ok(data));
+                }
+            }
+            "fail-accounts" => {
+                let id = self.admin.requests.iter().find_map(|(id, r)| {
+                    matches!(r, AdminRequest::Read(AdminRead::Accounts)).then_some(*id)
+                });
+                if let Some(id) = id {
+                    self.admin_result(id, Err("Erreur locale de chargement des comptes".into()));
+                }
+            }
+            "late-error" => self.receive(
+                Event::Failed {
+                    id: value["request"].as_u64(),
+                    message: "Réponse périmée".into(),
+                },
+                window,
+                cx,
+            ),
+            "live-tick" => self.admin_live_read(value["full"] == true),
+            "notice" => {
+                // Notice really posted in the simulated administration room.
+                let Some(room) = self.admin_room().map(str::to_owned) else {
+                    return;
+                };
+                let now = chrono::Utc::now().timestamp_millis();
+                let timeline = FilSalon {
+                    salon: room,
+                    messages: vec![Message {
+                        id: format!("notice-{now}"),
+                        event_id: format!("$notice-{now}"),
+                        transaction_id: None,
+                        sender_id: "@conduit:sion.test".into(),
+                        user: "Continuwuity".into(),
+                        role: "bot",
+                        avatar_url: None,
+                        ts: now,
+                        text: format!(
+                            "New user \"{}\" registered on this server from 192.0.2.10",
+                            value["user"]
+                                .as_str()
+                                .unwrap_or("@membre-nouveau:sion.test")
+                        ),
+                        formatted_body: None,
+                        msgtype: Some("m.notice".into()),
+                        attachments: None,
+                        edited: None,
+                        reply_to: None,
+                        reactions: None,
+                        poll: None,
+                        thread: None,
+                        thread_summary: None,
+                    }],
+                    a_plus: false,
+                    epingles: Vec::new(),
+                };
+                self.admin_notice(&timeline, window, cx);
+            }
+            "no-space" => {
+                self.preferences.active_space = None;
+                self.persist();
+                self.sync_admin_scope();
+            }
+            "member-menu" => {
+                let user = value["user"]
+                    .as_str()
+                    .unwrap_or("@membre0002:sion.test")
+                    .to_owned();
+                let room = self.preferences.active_room.clone().unwrap_or_default();
+                self.open_member_menu(
+                    user,
+                    "Membre".into(),
+                    None,
+                    room,
+                    gpui::point(px(220.), px(180.)),
+                    window,
+                    cx,
+                );
+            }
+            "restore-space" => {
+                self.preferences.active_space = self
+                    .rooms
+                    .iter()
+                    .find(|room| room.is_space)
+                    .map(|room| room.id.clone());
+                self.persist();
+                self.sync_admin_scope();
+            }
+            "scope" => self.act(
+                UiAction::Space(Some("!preview-secondary:sion.test".into())),
+                window,
+                cx,
+            ),
+            "revoke" => {
+                self.admin.preview_navigation = true;
+                self.receive(Event::ServerNavigation(None), window, cx);
+                self.admin.preview_navigation = false;
+            }
+            _ => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        HierarchyRoom, RoomOrigin, TokenInfo, TokenMode, classify_rooms, duration_label_in,
+        extract_issued_token, notice_user, parse_token_list, pending, room_origin,
+        token_detail_parts_in, token_form_summary_in, token_issue_command,
+        token_list_reports_empty,
+    };
+    use serde_json::json;
+    /// Complete text really shown by the Continuwuity 26.9.1 bot in the Admin
+    /// Room (two single-use tokens).
+    const REAL_TOKEN_LIST: &str = "Found 2 registration tokens:\n• r10tL4u3PLUsmZQd --- Token created by @flamme:sionchat.fr and used 0 times. Expires after 1 uses.\n• yRxjBs3nJegeaXFy --- Token created by @flamme:sionchat.fr and used 0 times. Expires after 1 uses.";
+    fn values(tokens: &[TokenInfo]) -> Vec<&str> {
+        tokens.iter().map(|token| token.token.as_str()).collect()
+    }
+    #[test]
+    fn unknown_status_does_not_make_every_account_pending() {
+        assert!(!pending(&json!({"suspended":null,"isolated":null})));
+        assert!(pending(&json!({"suspended":true})));
+        assert!(pending(&json!({"isolated":true})));
+        assert!(!pending(&json!({"inactive":true,"suspended":true})));
+    }
+    #[test]
+    fn room_origin_prefers_the_creator_then_the_id_domain_and_never_guesses_federated() {
+        // Version 12: no domain in the identifier any more, the creator
+        // decides.
+        let v12 = "!78kroCmLxZ5pFBQUyo2cyo8tol7TOo35PmNufY9VLZU";
+        assert_eq!(
+            room_origin(v12, Some("@apercu:sion.test"), "sion.test"),
+            RoomOrigin::Local
+        );
+        assert_eq!(
+            room_origin(v12, Some("@manjaro:matrix.org"), "sion.test"),
+            RoomOrigin::Federated("matrix.org".into())
+        );
+        // Old identifier: the domain is enough when the creator is unknown.
+        assert_eq!(
+            room_origin("!abc:matrix.org", None, "sion.test"),
+            RoomOrigin::Federated("matrix.org".into())
+        );
+        assert_eq!(
+            room_origin("!abc:sion.test", None, "sion.test"),
+            RoomOrigin::Local
+        );
+        // Without a creator nor a domain: local, marked "unknown origin".
+        assert_eq!(
+            room_origin("!sansdomaine", None, "sion.test"),
+            RoomOrigin::Unknown
+        );
+        // The creator counts even when the identifier carries another domain.
+        assert_eq!(
+            room_origin("!abc:matrix.org", Some("@apercu:sion.test"), "sion.test"),
+            RoomOrigin::Local
+        );
+    }
+    #[test]
+    fn federated_rooms_leave_local_groups_and_keep_their_nature() {
+        let rooms = classify_rooms(
+            &[
+                json!({"id":"!HPbvQlLpHJZbLdmiHm:matrix.org","name":"Manjaro Linux Community Space","room_type":"m.space","creator":"@manjaro:matrix.org"}),
+                json!({"id":"!78kroCmLxZ5pFBQUyo2cyo8tol7TOo35PmNufY9VLZU","name":"Salon v12","creator":"@apercu:sion.test"}),
+                json!({"id":"!sansdomaine","name":"Sans preuve"}),
+            ],
+            &[],
+            None,
+            &Default::default(),
+            "sion.test",
+        );
+        let federated = rooms.iter().find(|r| r.id.starts_with("!HPbv")).unwrap();
+        assert_eq!(federated.kind, "federated");
+        assert_eq!(federated.shape, "spaces");
+        assert_eq!(federated.origin, RoomOrigin::Federated("matrix.org".into()));
+        let v12 = rooms.iter().find(|r| r.id.starts_with("!78kro")).unwrap();
+        assert_eq!(v12.kind, "channels");
+        assert_eq!(v12.origin, RoomOrigin::Local);
+        let unknown = rooms.iter().find(|r| r.id == "!sansdomaine").unwrap();
+        assert_eq!(unknown.kind, "channels");
+        assert_eq!(unknown.origin, RoomOrigin::Unknown);
+        assert!(
+            rooms.iter().position(|r| r.kind == "federated")
+                > rooms.iter().position(|r| r.kind == "channels")
+        );
+    }
+    #[test]
+    fn metadata_classifies_rooms_without_guessing_dms_or_exposing_the_admin_room() {
+        let rooms = classify_rooms(
+            &[
+                json!({"id":"!space","room_type":"m.space"}),
+                json!({"id":"!board","room_type":"com.sion.board"}),
+                json!({"id":"!unknown"}),
+                json!({"id":"!named","name":"Deux personnes"}),
+                json!({"id":"!admin"}),
+            ],
+            &[],
+            Some("!admin"),
+            &Default::default(),
+            "sion.test",
+        );
+        assert_eq!(rooms.len(), 4);
+        for (id, kind) in [
+            ("!space", "spaces"),
+            ("!board", "libraries"),
+            ("!unknown", "other"),
+            ("!named", "channels"),
+        ] {
+            assert_eq!(rooms.iter().find(|r| r.id == id).unwrap().kind, kind);
+        }
+    }
+    #[test]
+    fn hierarchy_names_unjoined_rooms_and_their_space() {
+        let mut hierarchy = std::collections::BTreeMap::new();
+        hierarchy.insert(
+            "!unknown".to_owned(),
+            HierarchyRoom {
+                name: Some("Annonces".into()),
+                spaces: vec!["La communauté".into()],
+                room_type: None,
+                avatar: Some("sion-media://localhost/logo?avatar=1".into()),
+            },
+        );
+        let rooms = classify_rooms(
+            &[json!({"id":"!unknown"})],
+            &[],
+            None,
+            &hierarchy,
+            "sion.test",
+        );
+        assert_eq!(rooms.len(), 1);
+        assert_eq!(rooms[0].name, "Annonces");
+        assert_eq!(rooms[0].kind, "channels");
+        assert_eq!(rooms[0].parents, "La communauté");
+        assert_eq!(
+            rooms[0].avatar.as_deref(),
+            Some("sion-media://localhost/logo?avatar=1")
+        );
+    }
+    #[test]
+    fn registration_token_list_parses_the_real_bot_reply() {
+        let tokens = parse_token_list(REAL_TOKEN_LIST);
+        assert_eq!(
+            values(&tokens),
+            vec!["r10tL4u3PLUsmZQd", "yRxjBs3nJegeaXFy"]
+        );
+        assert_eq!(tokens[0].creator.as_deref(), Some("@flamme:sionchat.fr"));
+        assert_eq!(tokens[0].uses, Some(0));
+        assert_eq!(tokens[0].max_uses, Some(1));
+        assert!(tokens[0].single_use());
+        assert_eq!(tokens[0].expires, None);
+        assert_eq!(tokens[1].creator.as_deref(), Some("@flamme:sionchat.fr"));
+        assert!(!token_list_reports_empty(REAL_TOKEN_LIST));
+    }
+    /// Each piece of information is an unbreakable unit: the view can only
+    /// break between them (never "0/unlimited" broken in two).
+    #[test]
+    fn registration_token_detail_is_split_into_unbreakable_units() {
+        let tokens = parse_token_list(REAL_TOKEN_LIST);
+        assert_eq!(
+            token_detail_parts_in("fr", &tokens[0]),
+            vec![
+                "créé par @flamme:sionchat.fr",
+                "0/1 · usage unique",
+                "N'expire pas",
+            ]
+        );
+        assert_eq!(
+            token_detail_parts_in("en", &tokens[0]),
+            vec![
+                "created by @flamme:sionchat.fr",
+                "0/1 · single use",
+                "Never expires",
+            ]
+        );
+        let tokens = parse_token_list(
+            "- `tokAbc123` --- Token created by @a:s.t and used 3 times. Expires in 2 days (2026-11-18T09:30:00Z).",
+        );
+        let parts = token_detail_parts_in("fr", &tokens[0]);
+        assert_eq!(parts[0], "créé par @a:s.t");
+        assert_eq!(parts[1], "Utilisations : 3 · sans limite");
+        let local = chrono::DateTime::parse_from_rfc3339("2026-11-18T09:30:00Z")
+            .expect("RFC3339")
+            .with_timezone(&chrono::Local)
+            .format("%d/%m à %H:%M")
+            .to_string();
+        assert_eq!(parts[2], format!("Expire le {local}"));
+        let english = token_detail_parts_in("en", &tokens[0]);
+        let local = chrono::DateTime::parse_from_rfc3339("2026-11-18T09:30:00Z")
+            .expect("RFC3339")
+            .with_timezone(&chrono::Local)
+            .format("%b %-d at %-I:%M %p")
+            .to_string();
+        assert_eq!(english[2], format!("Expires {local}"));
+        // A limit of N uses: a single "Uses: x/y" unit.
+        let tokens = parse_token_list(
+            "- `tokCap456` --- Token created by @a:s.t and used 2 times. Never expires.",
+        );
+        assert_eq!(
+            token_detail_parts_in("fr", &tokens[0]),
+            vec![
+                "créé par @a:s.t",
+                "Utilisations : 2 · sans limite",
+                "N'expire pas"
+            ]
+        );
+    }
+    /// The `formatted_body` of the bot: `<ul><li><code>token</code> --- …`.
+    #[test]
+    fn registration_token_list_parses_the_html_rendering() {
+        let html = "<p>Found 2 registration tokens:</p>\n<ul>\n<li><code>r10tL4u3PLUsmZQd</code> --- Token created by @flamme:sionchat.fr and used 0 times. Expires after 1 uses.</li>\n<li><code>yRxjBs3nJegeaXFy</code> --- Token created by @flamme:sionchat.fr and used 0 times. Expires after 1 uses.</li>\n</ul>\n";
+        let tokens = parse_token_list(html);
+        assert_eq!(
+            values(&tokens),
+            vec!["r10tL4u3PLUsmZQd", "yRxjBs3nJegeaXFy"]
+        );
+        assert_eq!(tokens[0].uses, Some(0));
+        assert_eq!(tokens[0].max_uses, Some(1));
+        // Configuration token with an HTML entity.
+        let html = "<ul><li><code>cfg&amp;Token42</code> --- Static token set in the server configuration.</li></ul>";
+        let tokens = parse_token_list(html);
+        assert_eq!(values(&tokens), vec!["cfg&Token42"]);
+        assert_eq!(tokens[0].creator, None);
+        assert_eq!(tokens[0].uses, None);
+    }
+    /// Expiry variants of `Display for TokenExpires`, static tokens, empty
+    /// lists and unreadable answers.
+    #[test]
+    fn registration_token_expiry_and_empty_lists_are_distinguished() {
+        let tokens = parse_token_list(
+            "- `tokAbc123` --- Token created by @a:s.t and used 3 times. Expires in 2 days (2026-11-18T09:30:00Z).",
+        );
+        assert_eq!(tokens[0].uses, Some(3));
+        assert_eq!(tokens[0].max_uses, None);
+        assert_eq!(
+            tokens[0].expires.as_deref(),
+            Some("Expires in 2 days (2026-11-18T09:30:00Z)")
+        );
+        let tokens = parse_token_list(
+            "- `tokDef456` --- Token created by @a:s.t and used 4 times. Expired at 2026-11-15T09:30:00Z.",
+        );
+        assert_eq!(
+            tokens[0].expires.as_deref(),
+            Some("Expired at 2026-11-15T09:30:00Z")
+        );
+        let tokens = parse_token_list(
+            "- `tokGhi789` --- Token created by @a:s.t and used 0 times. Never expires.",
+        );
+        assert_eq!(tokens[0].uses, Some(0));
+        assert_eq!(tokens[0].max_uses, None);
+        assert_eq!(tokens[0].expires, None);
+        let tokens = parse_token_list(
+            "- `tokenFile1` --- Static token set in the registration token file.\n- `initialTok` --- Initial setup token.",
+        );
+        assert_eq!(values(&tokens), vec!["tokenFile1", "initialTok"]);
+        assert!(tokens.iter().all(|token| token.uses.is_none()));
+        // Explicitly empty: the only proof of an open registration.
+        let empty = "Found 0 registration tokens:";
+        assert!(parse_token_list(empty).is_empty());
+        assert!(token_list_reports_empty(empty));
+        // Header alone / unrelated answer: unknown, not "open".
+        assert!(parse_token_list("Found 2 registration tokens:\n").is_empty());
+        assert!(!token_list_reports_empty("Found 2 registration tokens:\n"));
+        assert!(!token_list_reports_empty("Failed to fetch the token list."));
+        assert!(parse_token_list("Failed to fetch the token list.").is_empty());
+    }
+    /// Older patterns, kept as a fallback.
+    #[test]
+    fn legacy_token_replies_are_still_parsed_without_duplicates() {
+        let tokens = parse_token_list(
+            "<p>Registration tokens:</p>\n- token: aBcD1234\n- eFgH5678ij\n- eFgH5678ij\n",
+        );
+        assert_eq!(values(&tokens), vec!["aBcD1234", "eFgH5678ij"]);
+        assert!(tokens.iter().all(|token| token.uses.is_none()));
+        assert_eq!(
+            values(&parse_token_list("token = XYZ-9876")),
+            vec!["XYZ-9876"]
+        );
+        assert!(parse_token_list("<p>No registration tokens.</p>").is_empty());
+        assert!(token_list_reports_empty("<p>No registration tokens.</p>"));
+    }
+    /// The commands are those of Continuwuity: `issue` only accepts one expiry
+    /// mode at a time, and the chosen mode decides.
+    #[test]
+    fn registration_token_commands_match_the_server_syntax() {
+        assert_eq!(
+            token_issue_command(TokenMode::Uses, "5", "").as_deref(),
+            Ok("!admin token issue --max-uses 5")
+        );
+        assert_eq!(
+            token_issue_command(TokenMode::Duration, "1", "7d").as_deref(),
+            Ok("!admin token issue --max-age 7d")
+        );
+        assert_eq!(
+            token_issue_command(TokenMode::SingleUse, "1", "").as_deref(),
+            Ok("!admin token issue --once")
+        );
+        assert_eq!(
+            token_issue_command(TokenMode::Immortal, "1", "").as_deref(),
+            Ok("!admin token issue --immortal")
+        );
+        // No field outside the mode can win: a duration left in the form does
+        // not override the chosen number of uses.
+        assert_eq!(
+            token_issue_command(TokenMode::Uses, "5", "7d").as_deref(),
+            Ok("!admin token issue --max-uses 5")
+        );
+        assert_eq!(
+            token_issue_command(TokenMode::Duration, "9", "30m").as_deref(),
+            Ok("!admin token issue --max-age 30m")
+        );
+        // An invalid duration never enters the command.
+        for bad in ["7", "d7", "7 jours", "", "7d; !admin users deactivate"] {
+            assert_eq!(
+                token_issue_command(TokenMode::Duration, "1", bad),
+                Err("duration"),
+                "{bad}"
+            );
+        }
+        for bad in ["0", "-1", "abc", "", "100001"] {
+            assert_eq!(
+                token_issue_command(TokenMode::Uses, bad, ""),
+                Err("uses"),
+                "{bad}"
+            );
+        }
+        // The modes without a field read none.
+        for bad in ["0", "abc", "100001"] {
+            assert_eq!(
+                token_issue_command(TokenMode::SingleUse, bad, "n'importe quoi").as_deref(),
+                Ok("!admin token issue --once")
+            );
+            assert_eq!(
+                token_issue_command(TokenMode::Immortal, bad, "n'importe quoi").as_deref(),
+                Ok("!admin token issue --immortal")
+            );
+        }
+        // The answer of the bot gives the generated token, not a typed value.
+        assert_eq!(
+            extract_issued_token("New registration token issued: `aBcD1234efGh`. Never expires."),
+            Some("aBcD1234efGh".into())
+        );
+        assert_eq!(
+            extract_issued_token(
+                "<p>New registration token issued: <code>zzTop9876</code>. Expires after 7 days.</p>"
+            ),
+            Some("zzTop9876".into())
+        );
+        assert_eq!(extract_issued_token("Token revoked successfully."), None);
+    }
+    #[test]
+    fn token_form_summary_says_exactly_what_will_be_created() {
+        assert_eq!(
+            token_form_summary_in("fr", TokenMode::Uses, "1", ""),
+            "Le token sera valable pour 1 inscription."
+        );
+        assert_eq!(
+            token_form_summary_in("fr", TokenMode::Uses, "3", ""),
+            "Le token sera valable pour 3 inscriptions."
+        );
+        assert_eq!(
+            token_form_summary_in("en", TokenMode::Uses, "1", ""),
+            "The token will be valid for 1 registration."
+        );
+        assert_eq!(
+            token_form_summary_in("en", TokenMode::Uses, "3", ""),
+            "The token will be valid for 3 registrations."
+        );
+        assert_eq!(
+            token_form_summary_in("fr", TokenMode::SingleUse, "4", "7d"),
+            "Le token sera valable pour une seule inscription."
+        );
+        assert_eq!(
+            token_form_summary_in("fr", TokenMode::Duration, "1", "30m"),
+            "Le token sera valable pendant 30 min, sans limite d'utilisations."
+        );
+        assert_eq!(
+            token_form_summary_in("fr", TokenMode::Duration, "1", "1h"),
+            "Le token sera valable pendant 1 heure, sans limite d'utilisations."
+        );
+        assert_eq!(
+            token_form_summary_in("en", TokenMode::Duration, "1", "7d"),
+            "The token will be valid for 7 days, with no limit on uses."
+        );
+        assert_eq!(
+            token_form_summary_in("fr", TokenMode::Immortal, "1", ""),
+            "Le token n'expirera jamais, sans limite d'utilisations."
+        );
+        // Invalid field: no summary, so no promise.
+        assert!(token_form_summary_in("fr", TokenMode::Uses, "0", "").is_empty());
+        assert!(token_form_summary_in("fr", TokenMode::Duration, "1", "7").is_empty());
+    }
+    #[test]
+    fn duration_labels_cover_simple_units_only() {
+        assert_eq!(duration_label_in("fr", "30m").as_deref(), Some("30 min"));
+        assert_eq!(duration_label_in("fr", "1h").as_deref(), Some("1 heure"));
+        assert_eq!(duration_label_in("fr", "12h").as_deref(), Some("12 heures"));
+        assert_eq!(duration_label_in("fr", "7d").as_deref(), Some("7 jours"));
+        assert_eq!(duration_label_in("fr", "2w").as_deref(), Some("2 semaines"));
+        assert_eq!(duration_label_in("en", "7d").as_deref(), Some("7 days"));
+        assert_eq!(duration_label_in("en", "1h").as_deref(), Some("1 hour"));
+        // Compound duration: not split, the raw value is shown.
+        assert_eq!(duration_label_in("fr", "1h30m"), None);
+        assert_eq!(duration_label_in("fr", "7"), None);
+    }
+    #[test]
+    fn only_the_server_bot_registration_notice_counts() {
+        assert_eq!(
+            notice_user(
+                "New user \"@marie:sion.test\" registered on this server from 192.0.2.9",
+                "@continuwuity:sion.test"
+            )
+            .as_deref(),
+            Some("@marie:sion.test")
+        );
+        assert!(
+            notice_user(
+                "New user \"@marie:sion.test\" registered on this server",
+                "@marie:sion.test"
+            )
+            .is_none()
+        );
+        assert!(notice_user("Bonjour", "@conduit:sion.test").is_none());
+    }
+}

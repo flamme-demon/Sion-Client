@@ -1,8 +1,8 @@
 // Mirrors the critical session keys (auth credentials + device/user id) from
 // localStorage to a file in the Tauri app-data dir, OUTSIDE the webview
-// profile. localStorage peut être purgé par une mise à jour de la webview
-// major upgrade (observed 144→148: logged out + new device + recovery-key
-// re-entry) and by the "purge cache" action. Persisting these keys externally
+// profile. localStorage may be purged by a major upgrade of the webview
+// (observed 144→148: logged out + new device + recovery-key re-entry) and by
+// the "purge cache" action. Persisting these keys externally
 // lets us re-hydrate localStorage on boot so the session resumes seamlessly —
 // no forced re-login, no new device, no recovery-key prompt.
 //
@@ -34,7 +34,7 @@ async function getInvoke() {
 
 /** Write the current snapshot of the session keys to app-data. Fire-and-forget;
  *  any failure is swallowed so it can never break the auth flow. */
-export async function mirrorSessionToAppData(): Promise<void> {
+async function mirrorSessionToAppData(): Promise<void> {
   if (!isTauri()) return;
   try {
     const blob: Record<string, string> = {};
@@ -50,7 +50,7 @@ export async function mirrorSessionToAppData(): Promise<void> {
 }
 
 /** Restore session keys from app-data into localStorage when localStorage is
- *  missing them (e.g. après qu'une mise à jour a purgé le profil). Never clobbers a
+ *  missing them (e.g. after an update purged the profile). Never clobbers a
  *  value already present in localStorage. Must run BEFORE stores read auth. */
 export async function hydrateSessionFromAppData(): Promise<void> {
   if (!isTauri()) return;
@@ -81,9 +81,9 @@ let mirrorTimer: ReturnType<typeof setTimeout> | null = null;
 export function startSettingsMirror(): void {
   if (!isTauri()) return;
   import("../stores/useSettingsStore").then(({ useSettingsStore }) => {
-    // Réécrit aussi le snapshot tout de suite : une migration Zustand qui a
-    // eu lieu pendant le bootstrap doit atteindre le miroir global sans
-    // attendre que l'utilisateur change manuellement un réglage.
+    // Also rewrites the snapshot at once: a Zustand migration that took place
+    // during the bootstrap must reach the global mirror without waiting for the
+    // user to change a setting by hand.
     void mirrorSessionToAppData();
     useSettingsStore.subscribe(() => {
       if (mirrorTimer) clearTimeout(mirrorTimer);

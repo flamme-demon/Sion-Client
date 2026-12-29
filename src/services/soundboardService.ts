@@ -1,10 +1,10 @@
-import { Filter, Direction } from "matrix-js-sdk";
+import i18n from "../i18n";
+import { formatBytes } from "../utils/formatBytes";
 import { getSharedAudioContext } from "./audioContext";
 import { playNativePcm, playNativeTone } from "./nativeAudioPlayback";
 import { audioBufferToNativePcm } from "./nativeAudioPcm";
-import { getMatrixClient, findSoundboardRoom, uploadFile } from "./matrixService";
+import { findSoundboardRoom } from "./matrixService";
 import * as core from "./matrixCore";
-import { moteurRust } from "./moteur";
 import { voiceNativePublishData, extendVoiceNativeSoundboardBadge, bytesToB64 } from "./voiceNativeService";
 import { useAppStore } from "../stores/useAppStore";
 
@@ -24,19 +24,25 @@ export interface SoundEntry {
    *  Stored in the Matrix metadata so every viewer applies the same boost.
    *  Defaults to 1.0 for sounds uploaded before this field existed. */
   gain: number;
-  /** Voix de référence : transcription exacte de l'extrait. Les modèles qui
-   *  l'exigent la retrouvent ainsi sans que l'utilisateur la ressaisisse. */
+  /**
+   * Reference voice: exact transcription of the excerpt. The models that
+   * require it find it there without the user typing it again.
+   */
   refText: string | null;
-  /** Voix de référence : portrait (mxc) affiché dans la galerie. */
+  /** Reference voice: portrait (mxc) shown in the gallery. */
   avatarUrl: string | null;
-  /** "voice" = extrait de référence pour la synthèse, jamais listé parmi les
-   *  sons jouables. Le nom de catégorie ne peut pas servir de marqueur : il est
-   *  librement modifiable par l'utilisateur. */
+  /**
+   * "voice" = reference excerpt for the synthesis, never listed among the
+   * playable sounds. The name of the category cannot serve as a marker: the
+   * user can change it freely.
+   */
   kind: "sound" | "voice";
-  /** Modèle audio.cpp associé : celui retenu pour une voix de référence, celui
-   *  qui a produit le clip pour un son généré. Purement informatif — la
-   *  génération reste libre d'en employer un autre. Null pour tout ce qui a été
-   *  publié avant l'existence du champ. */
+  /**
+   * Associated audio.cpp model: the one chosen for a reference voice, the one
+   * that made the clip for a generated sound. For information only, the
+   * generation may use another one. Null for everything published before the
+   * field existed.
+   */
   ttsModel: string | null;
 }
 
@@ -45,211 +51,13 @@ export const SOUNDBOARD_MAX_DURATION_MS = 20_000; // 20s
 const AFK_LIKE_TOPIC = "sion-soundboard"; // data-channel topic for broadcasts
 
 // Custom field namespace in m.audio content
-const SB_NAMESPACE = "com.sion.soundboard";
-
-type RawContent = {
-  msgtype?: string;
-  body?: string;
-  url?: string;
-  info?: { size?: number; mimetype?: string; duration?: number };
-  [SB_NAMESPACE]?: {
-    label?: string;
-    category?: string;
-    emoji?: string;
-    /** New format: gain stored as integer percentage (e.g. 240 = 2.40×).
-     *  Required because Matrix enforces js_int on event values; a float
-     *  multiplier (2.4) gets rejected with M_BAD_JSON. */
-    gain_pct?: number;
-    /** Transcription de l'extrait (voix de référence). */
-    ref_text?: string;
-    /** Portrait mxc de la voix. */
-    avatar?: string;
-    /** "voice" pour un extrait de référence TTS. */
-    kind?: string;
-    /** Identifiant du modèle audio.cpp associé, à titre informatif. */
-    tts_model?: string;
-    /** Legacy field from the v1.1.0 initial release — multiplier (1, 2, 3).
-     *  Only round integer values landed (Matrix rejected floats), so when
-     *  reading we treat any value here as a multiplier and prefer
-     *  `gain_pct` if both are present. */
-    gain?: number;
-  };
-};
-
-function stripExtension(name: string): string {
-  return name.replace(/\.[^.]+$/, "");
-}
-
-function normalizeCategory(raw: string | undefined): string {
-  if (!raw) return "Autre";
-  const trimmed = raw.split("/").map((s) => s.trim()).filter(Boolean).join("/");
-  return trimmed || "Autre";
-}
-
-function parseSound(ev: {
-  getId: () => string | undefined;
-  getContent: () => RawContent;
-  getSender: () => string | null;
-  getTs: () => number;
-}): SoundEntry | null {
-  const id = ev.getId();
-  if (!id) return null;
-  const content = ev.getContent();
-  if (content.msgtype !== "m.audio") return null;
-  const url = content.url;
-  if (!url || !url.startsWith("mxc://")) return null;
-  const meta = content[SB_NAMESPACE] || {};
-  const body = content.body || "sound";
-  // Read gain — prefer the new `gain_pct` (int %) field, fall back to the
-  // legacy `gain` multiplier from v1.1.0 for sounds uploaded before the
-  // float-rejection fix.
-  let gain = 1.0;
-  if (typeof meta.gain_pct === "number" && Number.isFinite(meta.gain_pct)) {
-    gain = meta.gain_pct / 100;
-  } else if (typeof meta.gain === "number" && Number.isFinite(meta.gain)) {
-    gain = meta.gain;
-  }
-  gain = Math.max(0, Math.min(5, gain));
-  return {
-    eventId: id,
-    mxcUrl: url,
-    label: meta.label || stripExtension(body),
-    category: normalizeCategory(meta.category),
-    emoji: meta.emoji || null,
-    body,
-    mimetype: content.info?.mimetype || "audio/mpeg",
-    size: content.info?.size || 0,
-    duration: content.info?.duration ?? null,
-    senderId: ev.getSender() || "",
-    timestamp: ev.getTs() || 0,
-    gain,
-    refText: meta.ref_text || null,
-    avatarUrl: meta.avatar || null,
-    // Repli sur la catégorie pour les voix enregistrées avant l'existence du
-    // drapeau, sinon elles disparaîtraient de la galerie.
-    kind: meta.kind === "voice" || normalizeCategory(meta.category) === "Voix" ? "voice" : "sound",
-    ttsModel: meta.tts_model || null,
-  };
-}
-
-// A reusable server-side filter that returns ONLY `m.room.message` events. The
-// soundboard room's raw timeline is bloated with `m.room.member` (it invites
-// every server user), `m.replace` edits and redactions — a plain
-// `scrollback(200)` is diluted by that noise and, past a few hundred events,
-// stops surfacing the oldest sounds. Paginating a FILTERED timeline fetches
-// just the audio (+ edit) messages server-side: fewer bytes, faster parse, and
-// complete regardless of how much membership churn the room has accumulated.
-let sbFilter: Filter | null = null;
-
-export async function fetchSoundboardMessages(
-  client: NonNullable<ReturnType<typeof getMatrixClient>>,
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  room: any,
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-): Promise<any[]> {
-  try {
-    if (!sbFilter) {
-      sbFilter = new Filter(client.getUserId() || "");
-      sbFilter.setDefinition({ room: { timeline: { types: ["m.room.message"], limit: 100 } } });
-    }
-    // Reusing the same Filter returns the same (cached) timeline set, so after
-    // the first full back-pagination later calls find the token exhausted and
-    // just re-read the accumulated events. New uploads arrive via sync.
-    const timelineSet = room.getOrCreateFilteredTimelineSet(sbFilter, { prepopulateTimeline: true });
-    const timeline = timelineSet.getLiveTimeline();
-    let guard = 0;
-    while (guard < 50 && timeline.getPaginationToken(Direction.Backward) !== null) {
-      const more = await client.paginateEventTimeline(timeline, { backwards: true, limit: 100 });
-      guard++;
-      if (!more) break;
-    }
-    return timeline.getEvents();
-  } catch (err) {
-    // Fallback for servers/SDK paths where filtered pagination isn't available.
-    console.warn("[Sion] soundboard filtered fetch failed, falling back to scrollback:", err);
-    try { await client.scrollback(room, 400); } catch { /* ignore */ }
-    return room.getLiveTimeline().getEvents();
-  }
-}
 
 /**
- * Returns all sound entries from the soundboard room, fetched via a
- * message-only filtered pagination (see fetchSoundboardMessages).
+ * Returns all sound entries from the soundboard room.
  */
 export async function listSounds(): Promise<SoundEntry[]> {
-  if (moteurRust()) {
-    const salon = await findSoundboardRoom("vocal");
-    return salon ? core.sons(salon) : [];
-  }
-  const client = getMatrixClient();
-  if (!client) return [];
-  const roomId = await findSoundboardRoom("vocal");
-  if (!roomId) return [];
-  const room = client.getRoom(roomId);
-  if (!room) return [];
-
-  const events = await fetchSoundboardMessages(client, room);
-
-  // First pass — collect original m.audio events (not edits themselves).
-  const sounds: SoundEntry[] = [];
-  for (const ev of events) {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const content = (ev as any).getContent?.() as RawContent | undefined;
-    if (!content) continue;
-    // Skip replacement events — they should not be treated as standalone entries.
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const relates = (content as any)["m.relates_to"];
-    if (relates?.rel_type === "m.replace") continue;
-    const s = parseSound(ev as never);
-    if (s) sounds.push(s);
-  }
-
-  // Second pass — overlay metadata from the latest edit (if any).
-  const editByOriginal = new Map<string, { meta: RawContent[typeof SB_NAMESPACE]; body: string; ts: number }>();
-  for (const ev of events) {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const content = (ev as any).getContent?.() as RawContent | undefined;
-    if (!content) continue;
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const relates = (content as any)["m.relates_to"];
-    if (relates?.rel_type !== "m.replace" || !relates?.event_id) continue;
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const newContent = (content as any)["m.new_content"] as RawContent | undefined;
-    if (!newContent) continue;
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const ts = (ev as any).getTs?.() || 0;
-    const existing = editByOriginal.get(relates.event_id);
-    if (!existing || ts > existing.ts) {
-      editByOriginal.set(relates.event_id, {
-        meta: newContent[SB_NAMESPACE],
-        body: newContent.body || "",
-        ts,
-      });
-    }
-  }
-  for (const s of sounds) {
-    const edit = editByOriginal.get(s.eventId);
-    if (!edit) continue;
-    if (edit.meta?.label) s.label = edit.meta.label;
-    if (edit.meta?.category) s.category = normalizeCategory(edit.meta.category);
-    if (edit.meta && "emoji" in edit.meta) s.emoji = edit.meta.emoji || null;
-    // Gain overlay — same prefer-new-fallback-legacy logic as parseSound.
-    // An edit that omits both fields means the user reset to default 1.0.
-    if (edit.meta && "gain_pct" in edit.meta) {
-      const g = typeof edit.meta.gain_pct === "number" && Number.isFinite(edit.meta.gain_pct) ? edit.meta.gain_pct / 100 : 1.0;
-      s.gain = Math.max(0, Math.min(5, g));
-    } else if (edit.meta && "gain" in edit.meta) {
-      const g = typeof edit.meta.gain === "number" && Number.isFinite(edit.meta.gain) ? edit.meta.gain : 1.0;
-      s.gain = Math.max(0, Math.min(5, g));
-    } else if (edit.meta) {
-      s.gain = 1.0;
-    }
-    if (edit.meta && "ref_text" in edit.meta) s.refText = edit.meta.ref_text || null;
-    if (edit.meta && "avatar" in edit.meta) s.avatarUrl = edit.meta.avatar || null;
-    if (edit.meta && "tts_model" in edit.meta) s.ttsModel = edit.meta.tts_model || null;
-  }
-
-  return sounds.sort((a, b) => b.timestamp - a.timestamp);
+  const salon = await findSoundboardRoom("vocal");
+  return salon ? core.sons(salon) : [];
 }
 
 export async function getSoundboardRoomId(): Promise<string | null> {
@@ -266,68 +74,26 @@ export async function uploadSound(
   category: string,
   emoji: string | null,
   gain: number = 1.0,
-  /** Renseigné pour un extrait de référence TTS : marque le son comme voix et
-   *  porte ses métadonnées propres. */
+  /**
+   * Filled in for a TTS reference excerpt: marks the sound as a voice and
+   * carries its own metadata.
+   */
   voice?: { refText?: string; avatar?: string },
-  /** Modèle audio.cpp à mémoriser, pour une voix comme pour un son généré. */
+  /**
+   * audio.cpp model to remember, for a voice as well as for a generated sound.
+   */
   ttsModel?: string,
 ): Promise<{ eventId: string; mxcUrl: string; duration: number | null }> {
   const bibliotheque = await bibliothequeRequise();
-  if (moteurRust()) {
-    if (file.size > SOUNDBOARD_MAX_FILE_SIZE) {
-      throw new Error(`Fichier trop lourd (max ${Math.round(SOUNDBOARD_MAX_FILE_SIZE / 1024)} KB)`);
-    }
-    if (!file.type.startsWith("audio/")) throw new Error("Le fichier doit être un audio");
-    const duree = await probeDuration(file).catch(() => null);
-    if (duree !== null && duree > SOUNDBOARD_MAX_DURATION_MS) {
-      throw new Error(`Son trop long (max ${Math.round(SOUNDBOARD_MAX_DURATION_MS / 1000)}s)`);
-    }
-    return core.ajouterSon(file, label, category, emoji, gain, voice, ttsModel, duree, bibliotheque);
-  }
-  const client = getMatrixClient();
-  if (!client) throw new Error("Matrix client not initialized");
-  const roomId = bibliotheque;
-  if (!roomId) throw new Error("Soundboard room not created yet");
   if (file.size > SOUNDBOARD_MAX_FILE_SIZE) {
-    throw new Error(`Fichier trop lourd (max ${Math.round(SOUNDBOARD_MAX_FILE_SIZE / 1024)} KB)`);
+    throw new Error(i18n.t("soundboard.fileTooLarge", { size: formatBytes(SOUNDBOARD_MAX_FILE_SIZE) }));
   }
-  if (!file.type.startsWith("audio/")) {
-    throw new Error("Le fichier doit être un audio");
+  if (!file.type.startsWith("audio/")) throw new Error(i18n.t("soundboard.errorNotAudio"));
+  const duree = await probeDuration(file).catch(() => null);
+  if (duree !== null && duree > SOUNDBOARD_MAX_DURATION_MS) {
+    throw new Error(i18n.t("soundboard.tooLong", { seconds: Math.round(SOUNDBOARD_MAX_DURATION_MS / 1000) }));
   }
-  const duration = await probeDuration(file).catch(() => null);
-  if (duration !== null && duration > SOUNDBOARD_MAX_DURATION_MS) {
-    throw new Error(`Son trop long (max ${Math.round(SOUNDBOARD_MAX_DURATION_MS / 1000)}s)`);
-  }
-  const mxcUrl = await uploadFile(file);
-  const content: Record<string, unknown> = {
-    msgtype: "m.audio",
-    body: file.name,
-    url: mxcUrl,
-    info: {
-      mimetype: file.type,
-      size: file.size,
-      ...(duration !== null ? { duration } : {}),
-    },
-    [SB_NAMESPACE]: {
-      label: label.trim().slice(0, 60) || stripExtension(file.name),
-      category: normalizeCategory(category),
-      ...(emoji ? { emoji } : {}),
-      // Persist gain only when it deviates from default. Stored as integer
-      // percentage to satisfy Matrix's js_int constraint — a float gets
-      // rejected with M_BAD_JSON.
-      ...(gain !== 1.0 ? { gain_pct: Math.round(clampGain(gain) * 100) } : {}),
-      ...(voice ? { kind: "voice" } : {}),
-      ...(voice?.refText ? { ref_text: voice.refText } : {}),
-      ...(voice?.avatar ? { avatar: voice.avatar } : {}),
-      ...(ttsModel ? { tts_model: ttsModel } : {}),
-    },
-  };
-  const res = await client.sendMessage(roomId, content as never);
-  // L'URL mxc est renvoyée en plus de l'id : diffuser un son fraîchement
-  // uploadé l'exige, et la retrouver via listSounds obligerait à attendre la
-  // synchro de la room.
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  return { eventId: (res as any).event_id as string, mxcUrl, duration };
+  return core.ajouterSon(file, label, category, emoji, gain, voice, ttsModel, duree, bibliotheque);
 }
 
 function probeDuration(file: File): Promise<number> {
@@ -351,19 +117,21 @@ function probeDuration(file: File): Promise<number> {
 
 // ---- Playback ----
 
-const blobCache = new Map<string, string>(); // mxc -> blob URL (LRU borné)
+const blobCache = new Map<string, string>(); // mxc → blob URL (bounded LRU)
 const blobRequests = new Map<string, Promise<string>>();
 
-/** Plafond du cache de sons. Chaque entrée retient les OCTETS du fichier
- *  (pas seulement une URL) : une soundboard de 200 sons écoutés finissait par
- *  garder des centaines de mégaoctets pour rien. Au-delà, on révoque l'entrée
- *  la plus ancienne — un son rejoué se re-télécharge, coût négligeable. */
+/**
+ * Limit of the sound cache. Each entry holds the BYTES of the file (not only a
+ * URL): a soundboard of 200 sounds listened to would keep hundreds of megabytes
+ * for nothing. Beyond it, the oldest entry is revoked: a sound played again is
+ * downloaded again, at a negligible cost.
+ */
 const BLOB_CACHE_MAX = 24;
 
-async function resolveBlobUrl(mxcUrl: string): Promise<string> {
+export async function resolveBlobUrl(mxcUrl: string): Promise<string> {
   const cached = blobCache.get(mxcUrl);
   if (cached) {
-    // Coup de jeune LRU : l'entrée redevient la plus récente.
+    // LRU refresh: the entry becomes the most recent again.
     blobCache.delete(mxcUrl);
     blobCache.set(mxcUrl, cached);
     return cached;
@@ -376,31 +144,16 @@ async function resolveBlobUrl(mxcUrl: string): Promise<string> {
 }
 
 async function downloadBlobUrl(mxcUrl: string): Promise<string> {
-  if (moteurRust()) {
-    // Le cœur télécharge (authentifié) et sert le son par sion-media.
-    const url = await core.urlMedia(mxcUrl);
-    if (!url) throw new Error("Cannot resolve mxc URL");
-    const res = await fetch(url);
-    if (!res.ok) throw new Error(`Fetch failed: ${res.status}`);
-    return garderEnCache(mxcUrl, URL.createObjectURL(await res.blob()));
-  }
-  const client = getMatrixClient();
-  if (!client) throw new Error("Matrix client not initialized");
-  const httpUrl = client.mxcUrlToHttp(mxcUrl, undefined, undefined, undefined, true, true, true);
-  if (!httpUrl) throw new Error("Cannot resolve mxc URL");
-  // Matrix v1.11+ authenticated media endpoint (_matrix/client/v1/media/*)
-  // requires a Bearer token, unlike the legacy _matrix/media/* endpoints.
-  const token = client.getAccessToken();
-  const res = await fetch(httpUrl, {
-    headers: token ? { Authorization: `Bearer ${token}` } : {},
-  });
+  // The core downloads (with authentication) and serves the sound through
+  // sion-media.
+  const url = await core.urlMedia(mxcUrl);
+  if (!url) throw new Error("Cannot resolve mxc URL");
+  const res = await fetch(url);
   if (!res.ok) throw new Error(`Fetch failed: ${res.status}`);
-  const blob = await res.blob();
-  return garderEnCache(mxcUrl, URL.createObjectURL(blob));
+  return garderEnCache(mxcUrl, URL.createObjectURL(await res.blob()));
 }
 
-/** Met un son en cache ; éviction LRU : la plus ancienne sort, son URL est
- *  révoquée. */
+/** Caches a sound; LRU eviction: the oldest leaves, its URL is revoked. */
 function garderEnCache(mxcUrl: string, blobUrl: string): string {
   const previous = blobCache.get(mxcUrl);
   if (previous && previous !== blobUrl) URL.revokeObjectURL(previous);
@@ -413,18 +166,6 @@ function garderEnCache(mxcUrl: string, blobUrl: string): string {
     if (old) URL.revokeObjectURL(old);
   }
   return blobUrl;
-}
-
-/**
- * Récupère un son en File — utilisé par la génération de voix, qui doit
- * matérialiser l'extrait de référence sur disque pour le moteur audio.cpp.
- * Passe par le même cache de blobs que la lecture.
- */
-export async function fetchSoundFile(entry: SoundEntry): Promise<File> {
-  const url = await resolveBlobUrl(entry.mxcUrl);
-  const blob = await (await fetch(url)).blob();
-  const ext = entry.body.includes(".") ? entry.body.split(".").pop() : "ogg";
-  return new File([blob], `ref.${ext}`, { type: entry.mimetype });
 }
 
 export function invalidateSoundCache(mxcUrl: string): void {
@@ -445,79 +186,17 @@ export async function editSound(
   category: string,
   emoji: string | null,
   gain: number = original.gain,
-  /** Champs propres aux voix de référence. Omettre une clé la laisse
-   *  inchangée ; la passer à null l'efface. */
+  /**
+   * Fields specific to the reference voices. Leaving out a key keeps it
+   * unchanged; passing null erases it.
+   */
   voice?: { refText?: string | null; avatar?: string | null },
 ): Promise<void> {
-  if (moteurRust()) {
-    return core.modifierSon(original.eventId, label, category, emoji, gain, voice ?? {}, await bibliothequeRequise());
-  }
-  const client = getMatrixClient();
-  if (!client) throw new Error("Matrix client not initialized");
-  const roomId = await findSoundboardRoom("vocal");
-  if (!roomId) throw new Error("Soundboard room not created");
-
-  const clamped = clampGain(gain);
-  // Une édition est un remplacement : ce que newMeta omet, la relecture va le
-  // chercher dans l'événement d'origine. D'où la reprise explicite de `kind` et
-  // du modèle — sans elle, renommer une voix la rendrait à la soundboard, où
-  // elle n'a rien à faire.
-  const newMeta: Record<string, unknown> = {
-    label: label.trim().slice(0, 60) || original.label,
-    category: normalizeCategory(category),
-    ...(emoji ? { emoji } : {}),
-    // See uploadSound: gain_pct is an integer percentage to comply with
-    // Matrix's js_int validation.
-    ...(clamped !== 1.0 ? { gain_pct: Math.round(clamped * 100) } : {}),
-    ...(original.kind === "voice" ? { kind: "voice" } : {}),
-    ...(original.ttsModel ? { tts_model: original.ttsModel } : {}),
-  };
-  // `undefined` = ne pas toucher, `null` = effacer. Les distinguer impose de
-  // tester la présence de la clé, pas sa véracité.
-  if (voice && "refText" in voice) newMeta.ref_text = voice.refText || "";
-  if (voice && "avatar" in voice) newMeta.avatar = voice.avatar || "";
-
-  // m.replace edit — keep the same url/info/body, only patch the com.sion field.
-  const newContent: Record<string, unknown> = {
-    msgtype: "m.audio",
-    body: original.body,
-    url: original.mxcUrl,
-    info: {
-      mimetype: original.mimetype,
-      size: original.size,
-      ...(original.duration !== null ? { duration: original.duration } : {}),
-    },
-    [SB_NAMESPACE]: newMeta,
-    "m.new_content": {
-      msgtype: "m.audio",
-      body: original.body,
-      url: original.mxcUrl,
-      info: {
-        mimetype: original.mimetype,
-        size: original.size,
-        ...(original.duration !== null ? { duration: original.duration } : {}),
-      },
-      [SB_NAMESPACE]: newMeta,
-    },
-    "m.relates_to": {
-      rel_type: "m.replace",
-      event_id: original.eventId,
-    },
-  };
-
-  await client.sendMessage(roomId, newContent as never);
+  return core.modifierSon(original.eventId, label, category, emoji, gain, voice ?? {}, await bibliothequeRequise());
 }
 
 export async function deleteSound(eventId: string): Promise<void> {
-  if (moteurRust()) {
-    return core.supprimerDuSoundboard(eventId, await bibliothequeRequise());
-  }
-  const client = getMatrixClient();
-  if (!client) throw new Error("Matrix client not initialized");
-  const roomId = await findSoundboardRoom("vocal");
-  if (!roomId) throw new Error("Soundboard room not created");
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  await (client as any).redactEvent(roomId, eventId);
+  return core.supprimerDuSoundboard(eventId, await bibliothequeRequise());
 }
 
 let playbackVolume = 0.2;
@@ -536,13 +215,15 @@ function clampGain(v: number): number {
   return Math.max(SOUND_GAIN_MIN, Math.min(SOUND_GAIN_MAX, v));
 }
 
-/** Décodage PCM 48 kHz mono pour le chemin natif, converti une fois pour
- *  toutes au format de rendu. Le rééchantillonnage linéaire suffit : les clips
- *  sont bornés à 20 s et WebRTC reçoit le PCM final sans flux IPC temps réel.
- *  Retourne aussi la durée réellement décodée (ms), seule vérité disponible
- *  quand la métadonnée Matrix du son est absente ou fausse. Exporté pour que
- *  les cues de retour d'action (micro) empruntent le même chemin que la
- *  soundboard en appel. */
+/**
+ * PCM 48 kHz mono decoding for the native path, converted once and for all to
+ * the playback format. The linear resampling is enough: the clips are limited
+ * to 20 s and WebRTC receives the final PCM without a real-time IPC stream.
+ * Also returns the duration really decoded (ms), the only truth available when
+ * the Matrix metadata of the sound is missing or wrong. Exported so that the
+ * feedback cues (microphone) take the same path as the soundboard during a
+ * call.
+ */
 export async function decodeNativeSoundboardPcm(url: string): Promise<{ pcmB64: string; durationMs: number | null }> {
   const response = await fetch(url);
   if (!response.ok) throw new Error(`Sound decode failed: ${response.status}`);
@@ -560,12 +241,14 @@ async function playSoundNative(url: string, gain: number): Promise<number | null
   return durationMs;
 }
 
-/** Plays the sound locally with the per-sound gain applied. Used both for
- *  user-initiated plays and for handling remote broadcasts.
+/**
+ * Plays the sound locally with the per-sound gain applied. Used both for
+ * user-initiated plays and for handling remote broadcasts.
  *
- *  Retourne la durée réellement lue (ms), ou `null` si elle n'est pas
- *  mesurable — les appelants s'en servent pour diffuser un payload honnête et
- *  pour caler l'échéance du badge sur la lecture, pas sur l'arrivée du paquet. */
+ * Returns the duration really played (ms), or `null` when it cannot be measured:
+ * the callers use it to broadcast an honest payload and to set the deadline of
+ * the badge on the playback, not on the arrival of the packet.
+ */
 export async function playSoundLocal(mxcUrl: string, gain: number = 1.0): Promise<number | null> {
   // Respect the deafen state — if the user is sourdine, they don't want to
   // hear anything, including their own soundboard triggers. Broadcast still
@@ -579,15 +262,21 @@ export async function playSoundLocal(mxcUrl: string, gain: number = 1.0): Promis
 const afkEncoder = new TextEncoder();
 const afkDecoder = new TextDecoder();
 
-/** Repli quand la durée du son n'est pas connue (sonde d'upload en échec,
- *  métadonnée absente) — miroir de `BADGE_DEFAULT_MS` côté Rust. */
+/**
+ * Fallback when the duration of the sound is not known (failed upload probe,
+ * missing metadata): mirror of `BADGE_DEFAULT_MS` in Rust.
+ */
 export const SOUNDBOARD_BADGE_DEFAULT_MS = 3_000;
-/** Plafond de sécurité : une durée aberrante ne doit pas figer un rond pour
- *  la session — miroir de `BADGE_MAX_MS` côté Rust. */
+/**
+ * Safety limit: an absurd duration must not freeze a ring for the session.
+ * Mirror of `BADGE_MAX_MS` in Rust.
+ */
 export const SOUNDBOARD_BADGE_MAX_MS = 60_000;
 
-/** Normalise la durée annoncée dans un payload de badge : 0/absente → repli,
- *  au-delà du plafond → plafond. Miroir JS de `sane_badge_ms` (voice_native.rs). */
+/**
+ * Normalises the duration announced in a badge payload: 0/missing → fallback,
+ * beyond the limit → limit. JS mirror of `sane_badge_ms` (voice_native.rs).
+ */
 export function resolveBadgeDurationMs(durationMs: number | null | undefined): number {
   if (typeof durationMs !== "number" || !Number.isFinite(durationMs) || durationMs <= 0) {
     return SOUNDBOARD_BADGE_DEFAULT_MS;
@@ -597,16 +286,16 @@ export function resolveBadgeDurationMs(durationMs: number | null | undefined): n
 
 /**
  * Broadcasts a play command to all participants in the currently connected
- * LiveKit voice channel. Does nothing if not connected.
- * Remote peers decide whether to play based on their own settings.
+ * LiveKit voice channel. Does nothing if not connected. Remote peers decide
+ * whether to play based on their own settings.
  *
  * The payload carries the emoji (fallback "🔊") and duration so receivers can
- * render a "now playing" badge on the sender's avatar without having to
- * resolve the sound from their local soundboard cache first.
+ * render a "now playing" badge on the sender's avatar without having to resolve
+ * the sound from their local soundboard cache first.
  *
- * `durationMs` doit être la durée **réellement lue** (`playSoundLocal` la
- * renvoie) : la métadonnée Matrix peut manquer ou être fausse, et c'est elle
- * qui décide de la fin du rond chez tout le monde.
+ * `durationMs` must be the duration **really played** (`playSoundLocal` returns
+ * it): the Matrix metadata may be missing or wrong, and it decides when the
+ * ring ends for everyone.
  */
 export function broadcastSound(mxcUrl: string, emoji: string | null, durationMs: number | null, gain: number = 1.0): void {
   const resolvedEmoji = emoji || "🔊";
@@ -621,8 +310,8 @@ export function broadcastSound(mxcUrl: string, emoji: string | null, durationMs:
     // SoundEntry.gain for the played sound.
     gain,
   }));
-  // Moteur Rust : `voice_native_publish_data`. Le badge local est posé côté
-  // Rust (le data-channel ne revient pas vers l'expéditeur).
+  // The local badge is set in Rust (the data channel does not come back to the
+  // sender).
   voiceNativePublishData(AFK_LIKE_TOPIC, bytesToB64(payload)).catch((err) => {
     console.warn("[Sion] soundboard broadcast natif failed:", err);
   });
@@ -631,19 +320,19 @@ export function broadcastSound(mxcUrl: string, emoji: string | null, durationMs:
 export const SOUNDBOARD_TOPIC = AFK_LIKE_TOPIC;
 
 /**
- * Handles a data-channel payload for the soundboard topic. Called by le
- * relais data-channel natif (`useLiveKit` → `voice-native-data`).
+ * Handles a data-channel payload for the soundboard topic. Called by the native
+ * data-channel relay (`useLiveKit` → `voice-native-data`).
  *
- * Le badge est posé par le Rust à l'arrivée du paquet, donc **avant** que ce
- * client n'ait téléchargé, décodé et mis en file le clip : on repousse
- * l'échéance sur la durée réellement mesurée au démarrage de la lecture, pour
- * que le rond finisse avec le son et pas avec la latence de démarrage.
+ * Rust sets the badge when the packet arrives, so **before** this client has
+ * downloaded, decoded and queued the clip: the deadline is pushed back to the
+ * duration really measured when the playback starts, so that the ring ends with
+ * the sound and not with the startup latency.
  */
 export async function handleRemoteBroadcast(payload: Uint8Array, senderIdentity: string): Promise<void> {
   try {
     const data = JSON.parse(afkDecoder.decode(payload)) as { mxc?: string; emoji?: string; duration?: number; gain?: number };
     if (!data.mxc) return;
-    // Le badge "now playing" est posé par le moteur Rust à la réception.
+    // The "now playing" badge is set by the Rust engine on reception.
     const { useSettingsStore } = await import("../stores/useSettingsStore");
     if (!useSettingsStore.getState().soundboardEnabled) return;
     // Older senders may not include `gain` — default to 1.0 (no boost).
@@ -653,7 +342,7 @@ export async function handleRemoteBroadcast(payload: Uint8Array, senderIdentity:
         senderIdentity,
         resolveBadgeDurationMs(measuredMs ?? data.duration),
         data.emoji || "🔊",
-      ).catch(() => { /* badge best-effort : la lecture, elle, a réussi */ });
+      ).catch(() => { /* best-effort badge: the playback itself succeeded */ });
     }
   } catch (err) {
     console.warn("[Sion] soundboard remote play failed:", err);

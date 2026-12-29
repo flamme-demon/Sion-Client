@@ -21,8 +21,8 @@ describe("migration sion-settings v0/v1 → v2", () => {
   });
 
   it("répare un snapshot sans objet voiceSounds", () => {
-    const migrated = migrateSettingsState({ voiceSounds: null, screenShareAudio: false });
-    expect(migrated.screenShareAudio).toBe(false);
+    const migrated = migrateSettingsState({ voiceSounds: null, joinMuted: false });
+    expect(migrated.joinMuted).toBe(false);
     expect(Object.keys(migrated.voiceSounds ?? {})).toHaveLength(10);
   });
 

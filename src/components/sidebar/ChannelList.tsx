@@ -22,7 +22,7 @@ const SORT_KEYS: Record<ChannelSortMode, string> = {
 };
 
 export function ChannelList({ compact = false, navigationEspaces = true }: { compact?: boolean; navigationEspaces?: boolean }) {
-  const { t, i18n } = useTranslation(undefined, { bindI18n: "languageChanged loaded" });
+  const { t } = useTranslation();
   const isMobile = useIsMobile();
   const channels = useMatrixStore((s) => s.channels);
   const espaceActif = useEspacesStore((s) => s.espaceActif);
@@ -34,10 +34,6 @@ export function ChannelList({ compact = false, navigationEspaces = true }: { com
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
   const salonsHorsEspace = useMemo(() => salonsDansEspace(channels, null, hierarchies), [channels, hierarchies]);
-
-  useEffect(() => {
-    if (import.meta.env.DEV && i18n && !i18n.exists("spaces.chooseRooms")) void i18n.reloadResources().catch(() => {});
-  }, [i18n]);
 
   // Close menu on outside click
   useEffect(() => {
@@ -73,7 +69,7 @@ export function ChannelList({ compact = false, navigationEspaces = true }: { com
 
   return (
     <div className="sion-liste-salons" style={{ flex: 1, overflowY: 'auto', padding: compact ? '4px 6px' : '4px 12px' }}>
-      {/* Sur téléphone, les espaces restent dans la liste ; desktop utilise le rail. */}
+      {/* On a phone, the spaces stay in the list; the wide layout uses the rail. */}
       {(isMobile || !compact) && <div style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '8px 12px' }}>
         {isMobile && navigationEspaces && <NavigationEspaces />}
         {(!isMobile || !navigationEspaces) && <span className="sion-titre" style={{ fontSize: 11, fontWeight: 600, color: 'var(--color-on-surface-variant)' }}>{t(sidebarView === "dm" ? "channels.tabDM" : "layout.channels")}</span>}

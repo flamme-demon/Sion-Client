@@ -1,20 +1,17 @@
 /**
- * Téléphone : les vidéos des memes gardées en mémoire (blob).
+ * Phone: the videos of the memes kept in memory (blob).
  *
- * Lue par son adresse `sion-media`, une vidéo repasse à chaque lecture par
- * l'interception des requêtes du WebView : 240 à 390 ms avant la première
- * image, contre ~60 ms depuis un blob (mesuré le 29/09 sur un Xiaomi 12, pour
- * un meme de 738 Ko). Un meme joué une fois reste donc en mémoire, et ceux du
- * salon sont préchargés en entrant en vocal — en Wi-Fi seulement : en données
- * mobiles, ils ne sont chargés qu'à la demande.
+ * Read through its `sion-media` address, a video goes through the request
+ * interception of the WebView at each playback: 240 to 390 ms before the first
+ * picture, against ~60 ms from a blob (measured on a phone, for a 738 kB meme).
+ * A meme played once therefore stays in memory, and those of the room are
+ * preloaded when entering a voice room, on Wi-Fi only: on mobile data, they are
+ * only loaded on demand.
  */
 import * as core from "./matrixCore";
-import { mxcToHttp } from "./matrixService";
-import { moteurRust } from "./moteur";
 import { useAppStore } from "../stores/useAppStore";
-import { SUR_ANDROID } from "../utils/plateforme";
 
-/** Au-delà, les memes joués le moins récemment sortent du cache. */
+/** Beyond this, the memes played least recently leave the cache. */
 const OCTETS_MAX = 25 * 1024 * 1024;
 
 const cache = new Map<string, { url: string; octets: number }>();
@@ -22,14 +19,14 @@ const enCours = new Map<string, Promise<string | null>>();
 let total = 0;
 
 async function adresse(mxc: string): Promise<string | null> {
-  return moteurRust() ? core.urlMedia(mxc) : mxcToHttp(mxc);
+  return core.urlMedia(mxc);
 }
 
 function ranger(mxc: string, blob: Blob): string {
   const url = URL.createObjectURL(blob);
   cache.set(mxc, { url, octets: blob.size });
   total += blob.size;
-  // Map : ordre d'insertion = du plus ancien au plus récent.
+  // Map: insertion order = from the oldest to the most recent.
   for (const [cle, entree] of cache) {
     if (total <= OCTETS_MAX || cle === mxc) break;
     URL.revokeObjectURL(entree.url);
@@ -39,11 +36,11 @@ function ranger(mxc: string, blob: Blob): string {
   return url;
 }
 
-/** URL `blob:` du meme, téléchargé au besoin (une seule fois à la fois). */
+/** `blob:` URL of the meme, downloaded when needed (only once at a time). */
 export async function urlMeme(mxc: string): Promise<string | null> {
   const deja = cache.get(mxc);
   if (deja) {
-    // Remis en tête : c'est le plus récemment joué.
+    // Moved to the front: it is the most recently played.
     cache.delete(mxc);
     cache.set(mxc, deja);
     return deja.url;
@@ -63,7 +60,7 @@ export async function urlMeme(mxc: string): Promise<string | null> {
   return promesse;
 }
 
-/** Données mobiles (4G/5G) plutôt que Wi-Fi : Chromium le dit sur Android. */
+/** Mobile data (4G/5G) rather than Wi-Fi: Chromium tells it on Android. */
 function surReseauMobile(): boolean {
   const connexion = (navigator as Navigator & { connection?: { type?: string } }).connection;
   return connexion?.type === "cellular";
@@ -74,7 +71,7 @@ async function precharger(): Promise<void> {
   const { listMemes } = await import("./memeboardService");
   const memes = await listMemes().catch(() => []);
   let octets = 0;
-  // Un à la fois : le préchargement ne doit pas gêner la voix.
+  // One at a time: the preloading must not disturb the voice.
   for (const meme of memes) {
     if (!useAppStore.getState().connectedVoiceChannel) return;
     const url = await urlMeme(meme.mxcUrl);
@@ -83,8 +80,6 @@ async function precharger(): Promise<void> {
   }
 }
 
-if (SUR_ANDROID) {
-  useAppStore.subscribe((etat, avant) => {
-    if (etat.connectedVoiceChannel && !avant.connectedVoiceChannel) void precharger();
-  });
-}
+useAppStore.subscribe((etat, avant) => {
+  if (etat.connectedVoiceChannel && !avant.connectedVoiceChannel) void precharger();
+});

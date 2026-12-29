@@ -12,7 +12,6 @@ pub struct PlaybackStatus {
     error: Option<String>,
 }
 
-#[cfg(feature = "native-voice")]
 mod runtime {
     use super::PlaybackStatus;
     use base64::Engine;
@@ -60,7 +59,7 @@ mod runtime {
             return Err("PCM incomplet".into());
         }
         Ok(bytes
-            .chunks_exact(2)
+            .as_chunks::<2>().0.iter()
             .map(|v| i16::from_le_bytes([v[0], v[1]]))
             .collect())
     }
@@ -175,12 +174,6 @@ mod runtime {
         *player.pushed.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
         Ok(())
     }
-    pub fn pause(id: u64, paused: bool) -> Result<(), String> {
-        let player = get(id)?;
-        player.stream.paused.store(paused, Ordering::Release);
-        *player.pushed.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
-        Ok(())
-    }
     pub fn volume(id: u64, gain: f32) -> Result<(), String> {
         get(id)?.stream.set_gain(gain).map_err(str::to_string)
     }
@@ -279,56 +272,15 @@ mod runtime {
         }
     }
 
+    /// Host (unit tests): no AudioTrack, playback fails plainly.
     #[cfg(not(target_os = "android"))]
     fn run_output(
-        stream: &Arc<Stream>,
-        allow_deafened: bool,
-        output_device: Option<String>,
-        alive: impl Fn() -> bool,
+        _stream: &Arc<Stream>,
+        _allow_deafened: bool,
+        _output_device: Option<String>,
+        _alive: impl Fn() -> bool,
     ) -> Result<(), String> {
-        use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-        let mut local = None;
-        while !stream.stopped.load(Ordering::Acquire) && !stream.status().2 && alive() {
-            if route(stream, allow_deafened) == VOCAL {
-                local.take();
-            } else if local.is_none() {
-                let host = cpal::default_host();
-                let device = output_device
-                    .as_deref()
-                    .filter(|name| !name.is_empty())
-                    .and_then(|name| {
-                        host.output_devices().ok()?.find(|d| {
-                            d.description()
-                                .is_ok_and(|description| description.name() == name)
-                        })
-                    })
-                    .or_else(|| host.default_output_device())
-                    .ok_or("aucune sortie audio native")?;
-                let config = device.default_output_config().map_err(|e| e.to_string())?;
-                let rate = config.sample_rate();
-                let channels = config.channels() as usize;
-                let source = stream.clone();
-                let output = match config.sample_format() {
-                    cpal::SampleFormat::F32 => device.build_output_stream(
-                        config.into(),
-                        move |out: &mut [f32], _: &cpal::OutputCallbackInfo| {
-                            source.output(out, rate, channels)
-                        },
-                        |e| log::warn!("[Sion][audio] {e}"),
-                        None,
-                    ),
-                    _ => return Err("format de sortie audio native non géré".into()),
-                }
-                .map_err(|e| e.to_string())?;
-                output.play().map_err(|e| e.to_string())?;
-                local = Some(output);
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        if !stream.stopped.load(Ordering::Acquire) {
-            std::thread::sleep(Duration::from_millis(120));
-        }
-        Ok(())
+        Err("sortie audio Android seulement".into())
     }
 
     #[cfg(target_os = "android")]
@@ -431,27 +383,14 @@ pub fn audio_native_open(
     allow_deafened: bool,
     output_device: Option<String>,
 ) -> Result<u64, String> {
-    #[cfg(feature = "native-voice")]
-    return runtime::open(
+    runtime::open(
         pcm_b64,
         channels,
         gain,
         finished,
         allow_deafened,
         output_device,
-    );
-    #[cfg(not(feature = "native-voice"))]
-    {
-        let _ = (
-            pcm_b64,
-            channels,
-            gain,
-            finished,
-            allow_deafened,
-            output_device,
-        );
-        Err("audio natif non compilé".into())
-    }
+    )
 }
 #[tauri::command]
 pub fn audio_native_push(
@@ -460,53 +399,21 @@ pub fn audio_native_push(
     channels: u8,
     finished: bool,
 ) -> Result<(), String> {
-    #[cfg(feature = "native-voice")]
-    return runtime::push(id, pcm_b64, channels, finished);
-    #[cfg(not(feature = "native-voice"))]
-    {
-        let _ = (id, pcm_b64, channels, finished);
-        Err("audio natif non compilé".into())
-    }
-}
-#[tauri::command]
-pub fn audio_native_pause(id: u64, paused: bool) -> Result<(), String> {
-    #[cfg(feature = "native-voice")]
-    return runtime::pause(id, paused);
-    #[cfg(not(feature = "native-voice"))]
-    {
-        let _ = (id, paused);
-        Err("audio natif non compilé".into())
-    }
+    runtime::push(id, pcm_b64, channels, finished)
 }
 #[tauri::command]
 pub fn audio_native_volume(id: u64, gain: f32) -> Result<(), String> {
-    #[cfg(feature = "native-voice")]
-    return runtime::volume(id, gain);
-    #[cfg(not(feature = "native-voice"))]
-    {
-        let _ = (id, gain);
-        Err("audio natif non compilé".into())
-    }
+    runtime::volume(id, gain)
 }
 
 #[tauri::command]
 pub fn audio_native_status(id: u64) -> Result<PlaybackStatus, String> {
-    #[cfg(feature = "native-voice")]
-    return runtime::status(id);
-    #[cfg(not(feature = "native-voice"))]
-    {
-        let _ = id;
-        Err("audio natif non compilé".into())
-    }
+    runtime::status(id)
 }
 #[tauri::command]
 pub fn audio_native_stop(id: u64) {
-    #[cfg(feature = "native-voice")]
     runtime::stop(id);
-    #[cfg(not(feature = "native-voice"))]
-    let _ = id;
 }
 pub fn shutdown() {
-    #[cfg(feature = "native-voice")]
     runtime::shutdown();
 }

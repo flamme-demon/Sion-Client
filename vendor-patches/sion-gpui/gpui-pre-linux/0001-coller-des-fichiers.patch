@@ -1,0 +1,84 @@
+diff --git a/src/linux/wayland/clipboard.rs b/src/linux/wayland/clipboard.rs
+index 86dc7da..80132a2 100644
+--- a/src/linux/wayland/clipboard.rs
++++ b/src/linux/wayland/clipboard.rs
+@@ -19,7 +19,16 @@ pub(crate) const TEXT_MIME_TYPES: [&str; 3] =
+ pub(crate) const FILE_LIST_MIME_TYPE: &str = "text/uri-list";
+ 
+ /// Text mime types that we'll accept from other programs.
+-pub(crate) const ALLOWED_TEXT_MIME_TYPES: [&str; 2] = ["text/plain;charset=utf-8", "UTF8_STRING"];
++pub(crate) const ALLOWED_TEXT_MIME_TYPES: [&str; 3] =
++    ["text/plain;charset=utf-8", "UTF8_STRING", "text/plain"];
++
++/// Sion: file lists offered by file managers, read before their thumbnail or
++/// text representations so a copied file pastes as an attachment.
++const FILE_LIST_MIME_TYPES: [&str; 3] = [
++    FILE_LIST_MIME_TYPE,
++    "x-special/gnome-copied-files",
++    "application/x-kde4-urilist",
++];
+ 
+ pub(crate) struct Clipboard {
+     connection: Connection,
+@@ -117,6 +126,14 @@ impl<T: ReceiveData> DataOffer<T> {
+         Some(ClipboardItem::new_string(result))
+     }
+ 
++    fn read_files(&self, connection: &Connection) -> Option<ClipboardItem> {
++        let mime = FILE_LIST_MIME_TYPES
++            .into_iter()
++            .find(|mime| self.has_mime_type(mime))?;
++        let text = String::from_utf8(self.read_bytes(connection, mime)?).ok()?;
++        Some(ClipboardItem::new_string(text.replace("\r\n", "\n")))
++    }
++
+     fn read_image(&self, connection: &Connection) -> Option<ClipboardItem> {
+         for format in ImageFormat::iter() {
+             let mime_type = format.mime_type();
+@@ -201,7 +218,8 @@ impl Clipboard {
+         }
+ 
+         let item = offer
+-            .read_text(&self.connection)
++            .read_files(&self.connection)
++            .or_else(|| offer.read_text(&self.connection))
+             .or_else(|| offer.read_image(&self.connection))?;
+ 
+         self.cached_read = Some(item.clone());
+diff --git a/src/linux/x11/clipboard.rs b/src/linux/x11/clipboard.rs
+index 18b25ed..470b949 100644
+--- a/src/linux/x11/clipboard.rs
++++ b/src/linux/x11/clipboard.rs
+@@ -78,7 +78,9 @@ x11rb::atom_manager! {
+         TEXT_MIME_UNKNOWN: b"text/plain",
+ 
+         // HTML: b"text/html",
+-        // URI_LIST: b"text/uri-list",
++        URI_LIST: b"text/uri-list",
++        GNOME_FILES: b"x-special/gnome-copied-files",
++        KDE_FILES: b"application/x-kde4-urilist",
+ 
+         PNG__MIME: ImageFormat::mime_type(ImageFormat::Png ).as_bytes(),
+         JPEG_MIME: ImageFormat::mime_type(ImageFormat::Jpeg).as_bytes(),
+@@ -1037,9 +1039,20 @@ impl Clipboard {
+             self.inner.atoms.TEXT_MIME_UNKNOWN,
+         ];
+ 
++        // Sion: a file manager may also offer a thumbnail. Keep the original
++        // file list (returned as text) before its image/text representations.
++        let file_format_atoms: &[Atom] = &[
++            self.inner.atoms.URI_LIST,
++            self.inner.atoms.GNOME_FILES,
++            self.inner.atoms.KDE_FILES,
++        ];
++
+         // image formats first, as they are more specific, and read will return the first
+         // format that the contents can be converted to
+-        let mut format_atoms = Vec::with_capacity(image_entries.len() + text_format_atoms.len());
++        let mut format_atoms = Vec::with_capacity(
++            file_format_atoms.len() + image_entries.len() + text_format_atoms.len(),
++        );
++        format_atoms.extend_from_slice(file_format_atoms);
+         format_atoms.extend(image_entries.iter().map(|(atom, _)| *atom));
+         format_atoms.extend_from_slice(text_format_atoms);
+ 

@@ -1,14 +1,14 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 /**
- * Contrat du rond soundboard côté JS.
+ * Contract of the soundboard ring on the JS side.
  *
- * Le rond jaune n'est pas piloté par la lecture réelle mais par une échéance
- * dérivée d'une durée : celle qu'annonce le payload (miroir de
- * `sane_badge_ms` / `BADGE_DEFAULT_MS` côté Rust) et celle que ce client
- * mesure quand il joue le son. Ces tests verrouillent les deux — un repli qui
- * change d'un côté sans l'autre rallumerait le bug « le rond s'éteint avant la
- * fin » (cf. `voice_native.rs`, `soundboard_badge_fallback_matches_js_contract`).
+ * The yellow ring is not driven by the real playback but by a deadline derived
+ * from a duration: the one the payload announces (mirror of `sane_badge_ms` /
+ * `BADGE_DEFAULT_MS` in Rust) and the one this client measures when it plays the
+ * sound. These tests lock both: a fallback that changes on one side only would
+ * bring back a ring that goes out before the end (see `voice_native.rs`,
+ * `soundboard_badge_fallback_matches_js_contract`).
  */
 
 const publishData = vi.fn().mockResolvedValue(undefined);
@@ -23,10 +23,12 @@ vi.mock("./nativeAudioPlayback", () => ({
   playNativeTone: vi.fn(),
 }));
 
-/** Base64 minimal, hissé par `vi.hoisted` : les fabriques `vi.mock` sont
- *  elles-mêmes hissées et ne peuvent pas lire un `const` du fichier. Même
- *  implémentation que `bytesToB64` (concaténation, pas de `spread` — un clip
- *  de 4 s fait 400 000 octets et ferait sauter la pile). */
+/**
+ * Minimal base64, hoisted by `vi.hoisted`: the `vi.mock` factories are hoisted
+ * themselves and cannot read a `const` of the file. Same implementation as
+ * `bytesToB64` (concatenation, no `spread`: a 4 s clip is 400,000 bytes and
+ * would overflow the stack).
+ */
 const { b64encode, b64decode } = vi.hoisted(() => ({
   b64encode: (bytes: Uint8Array) => {
     let bin = "";
@@ -39,18 +41,11 @@ const { b64encode, b64decode } = vi.hoisted(() => ({
 vi.mock("./voiceNativeService", () => ({
   voiceNativePublishData: (...args: unknown[]) => publishData(...args),
   extendVoiceNativeSoundboardBadge: (...args: unknown[]) => extendBadge(...args),
-  playVoiceNativeSoundboard: (...args: unknown[]) => playNativeSoundboard(...args),
   bytesToB64: (bytes: Uint8Array) => b64encode(bytes),
 }));
 
-vi.mock("./matrixService", () => ({
-  getMatrixClient: () => ({
-    mxcUrlToHttp: () => "https://media.example.org/sound",
-    getAccessToken: () => "token",
-  }),
-  findSoundboardRoom: async () => "!sb:example.org",
-  uploadFile: async () => "mxc://x/y",
-}));
+vi.mock("./matrixService", () => ({ findSoundboardRoom: async () => "!sb:example.org" }));
+vi.mock("./matrixCore", () => ({ urlMedia: async () => "https://media.example.org/sound" }));
 
 vi.mock("./audioContext", () => ({
   getSharedAudioContext: () => ({
@@ -81,7 +76,7 @@ import {
   SOUNDBOARD_TOPIC,
 } from "./soundboardService";
 
-/** Buffer audio factice : 4800 frames à 48 kHz → 100 ms décodées. */
+/** Dummy audio buffer: 4800 frames at 48 kHz → 100 ms decoded. */
 function fakeDecoded(durationSec: number) {
   return {
     length: Math.round(durationSec * 48_000),
@@ -99,7 +94,7 @@ beforeEach(() => {
   decodeAudioData.mockReset();
   appState = { isDeafened: false, connectedVoiceChannel: null };
   settingsState = { soundboardEnabled: true };
-  // Node n'implémente pas les object URLs : la résolution mxc → blob en a besoin.
+  // Node does not implement object URLs: resolving mxc → blob needs them.
   Object.assign(URL, {
     createObjectURL: vi.fn(() => "blob:fake"),
     revokeObjectURL: vi.fn(),
@@ -130,7 +125,7 @@ describe("durée annoncée dans le payload de diffusion", () => {
     expect(SOUNDBOARD_BADGE_MAX_MS).toBe(60_000);
     expect(resolveBadgeDurationMs(null)).toBe(3_000);
     expect(resolveBadgeDurationMs(undefined)).toBe(3_000);
-    // Le `?? 3000` d'avant laissait passer 0 : rond de 0 ms, éteint aussitôt peint.
+    // A plain `?? 3000` would let 0 through: a 0 ms ring, gone as soon as painted.
     expect(resolveBadgeDurationMs(0)).toBe(3_000);
     expect(resolveBadgeDurationMs(-5)).toBe(3_000);
     expect(resolveBadgeDurationMs(Number.NaN)).toBe(3_000);
@@ -179,8 +174,8 @@ describe("réarmement du badge chez le récepteur", () => {
   );
 
   it("repousse l'échéance de l'expéditeur sur la durée locale", async () => {
-    // Sourdine : le son n'est pas joué ici, mais le badge doit rester calé sur
-    // la durée annoncée (comportement inchangé), porté par l'identité reçue.
+    // Deafened: the sound is not played here, but the badge must keep the
+    // announced duration, carried by the received identity.
     appState = { isDeafened: true, connectedVoiceChannel: "!v:example.org" };
     await handleRemoteBroadcast(payload, "@picsou:sionchat.fr:DEVICE");
     expect(extendBadge).toHaveBeenCalledWith("@picsou:sionchat.fr:DEVICE", 15_000, "🎵");

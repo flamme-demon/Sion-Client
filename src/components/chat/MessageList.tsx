@@ -6,8 +6,7 @@ import { LecteursMessage } from "./LecteursMessage";
 import { useAppStore, APP_SESSION_START_TS } from "../../stores/useAppStore";
 import { useMatrixStore } from "../../stores/useMatrixStore";
 import { findAdminRoom } from "../../services/adminCommandService";
-import { moteurRust } from "../../services/moteur";
-import { EVENEMENTS_ACTIVITE, EVENEMENT_PRESENCE, etatPresence } from "../../services/premierPlan";
+import { PRESENCE_EVENTS, etatPresence } from "../../services/premierPlan";
 import { useIsMobile } from "../../hooks/useIsMobile";
 import { groupesImages, lignesMosaique, ratioImage } from "../../utils/mosaique";
 import "./Mosaique.css";
@@ -18,12 +17,18 @@ import { useFenetreMessages } from "../../hooks/useFenetreMessages";
 
 const EMPTY_MESSAGES: never[] = [];
 const SCROLL_TOP_THRESHOLD = 100;
-/** Plafond de paginations pour rejoindre un message épinglé ancien. */
+/** Limit of the paginations to reach an old pinned message. */
 const MAX_JUMP_PAGES = 25;
-/** Pages remontées au plus pour retrouver le dernier message lu à l'ouverture
- *  d'un salon (~30 messages chacune ; le cœur Rust n'en garde de toute façon
- *  que 300). */
+/**
+ * Most pages loaded to find the last read message when a room opens (~30
+ * messages each; the Rust core only keeps 300 anyway).
+ */
 const MAX_PAGES_DERNIER_LU = 12;
+/**
+ * Below this, an open room loads its history by itself (one page of the Rust
+ * core, like `HISTORY_FILL` of the GPUI client).
+ */
+const HISTORIQUE_MINIMUM = 30;
 
 /** Returns true if both timestamps fall on the same calendar day (local time). */
 function isSameDay(a: number, b: number): boolean {
@@ -123,7 +128,6 @@ export function MessageList() {
   const isLoading = activeChannel ? roomLoadingHistory[activeChannel] ?? false : false;
   const hasMore = activeChannel ? roomHasMore[activeChannel] ?? false : false;
 
-
   const scrollToMessageId = useAppStore((s) => s.scrollToMessageId);
   const setScrollToMessageId = useAppStore((s) => s.setScrollToMessageId);
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
@@ -139,24 +143,32 @@ export function MessageList() {
   // the scroll container's default (top) on reload.
   const prevChannelRef = useRef<string | null>(null);
   const prevMessagesLenRef = useRef(0);
-  /** Dernier message de la liste au rendu précédent : c'est LUI qui distingue
-   *  un ajout en bas (nouveau message) d'un ajout en HAUT (historique chargé
-   *  en remontant) — les deux font grandir le tableau, mais seul le premier
-   *  justifie de coller au bas. */
+  /**
+   * Last message of the list at the previous render: THIS is what tells an
+   * addition at the bottom (new message) from one at the TOP (history loaded
+   * while going up). Both make the array grow, but only the first justifies
+   * sticking to the bottom.
+   */
   const prevLastIdRef = useRef<string | null>(null);
   const suppressScrollLoadRef = useRef(false);
-  /** Hauteur et position juste avant une pagination vers le haut. */
+  /** Height and position just before an upward pagination. */
   const prependAnchorRef = useRef<{ height: number; top: number } | null>(null);
   const channelJustChangedRef = useRef(false);
-  /** Vrai une fois la vue placée à l'ouverture du salon : avant, arriver en
-   *  bas (défilement recalé par le changement de contenu) ne vaut pas
-   *  lecture — c'était marquer lus des messages jamais montrés. */
+  /**
+   * True once the view is placed when the room opens: before that, reaching the
+   * bottom (scrolling adjusted by a change of content) does not count as
+   * reading, or messages never shown would be marked read.
+   */
   const positionneRef = useRef(false);
-  /** Jusqu'à quand garder le bandeau « nouveaux messages » en haut de la vue
-   *  (horodatage ms) ; 0 = plus d'ancrage. */
+  /**
+   * Until when the "new messages" banner is kept in view (timestamp in ms); 0 =
+   * no anchoring any more.
+   */
   const ancreJusquaRef = useRef(0);
-  /** À l'ouverture, le dernier message lu n'était pas chargé : on remonte
-   *  l'historique jusqu'à lui pour placer le bandeau des non-lus. */
+  /**
+   * When opening, the last read message was not loaded: the history is loaded
+   * up to it to place the unread banner.
+   */
   const chercheDernierLuRef = useRef(false);
   const pagesDernierLuRef = useRef(0);
 
@@ -166,16 +178,19 @@ export function MessageList() {
 
   const currentUserId = useMatrixStore((s) => s.currentUserId);
 
-  // ── Présence : un message n'est lu que si quelqu'un est là pour le voir.
-  // Sion ouvert sur un salon, en bas du fil, pendant qu'on est parti : chaque
-  // message arrivé était marqué lu aussitôt, et au retour rien ne distinguait
-  // ce qu'on avait manqué (28/09). La présence est celle de `premierPlan`
-  // (commune aux notifications) : fenêtre quittée, cachée, ou une minute sans
-  // souris ni clavier = absent.
+  // --- Presence: a message is only read if someone is there to see it ---
+  //
+  // With Sion open on a room, at the bottom of the thread, while the user is
+  // away, each message would otherwise be marked read at once, and nothing
+  // would show what was missed. The presence is that of `premierPlan` (shared
+  // with the notifications): window left, hidden, or a minute without any input
+  // = away.
   const presentRef = useRef(!isMobile || chatVisible);
   const [present, setPresent] = useState(!isMobile || chatVisible);
-  /** Génération des défilements vers le bas en attente (rAF, minuteur) : un
-   *  placement sur le bandeau l'incrémente, ce qui les annule. */
+  /**
+   * Generation of the pending scrolls to the bottom (rAF, timer): a placement
+   * on the banner increments it, which cancels them.
+   */
   const defilementGenRef = useRef(0);
   const scrollFramesRef = useRef(new Set<number>());
   const scrollTimersRef = useRef(new Set<ReturnType<typeof setTimeout>>());
@@ -240,8 +255,8 @@ export function MessageList() {
   useEffect(() => {
     channelOpenedAtRef.current = Date.now();
   }, [activeChannel]);
-  // Absent, mon message ne prouve rien : il est parti de la notification (ou
-  // d'un autre appareil) sans que ce salon ait été vu (29/09).
+  // Away, the user's own message proves nothing: it left from the notification
+  // (or another device) without this room being seen.
   useEffect(() => {
     if (!sepAnchor || messages.length === 0 || !currentUserId || !presentRef.current) return;
     const last = messages[messages.length - 1];
@@ -269,7 +284,7 @@ export function MessageList() {
 
   // Mark messages as read when at bottom
   const markAsRead = useCallback((raison: string = "?") => {
-    // Personne devant l'écran : rien n'est lu (voir « Présence » plus bas).
+    // Nobody in front of the screen: nothing is read (see "Presence").
     if (!presentRef.current || (isMobile && !chatVisible)) return;
     if (!activeChannel || messages.length === 0) return;
     let dernier = messages.length - 1;
@@ -279,7 +294,8 @@ export function MessageList() {
     const lastId = lastMsg.eventId || String(lastMsg.id);
     if (lastId && lastId !== lastReadMessageId[activeChannel]) {
       setLastReadMessageId(activeChannel, lastId);
-      // Diagnostic (28/09) : qui marque lu, et d'où — la vue était-elle en bas ?
+      // Diagnostics: who marks as read, and from where (was the view at the
+      // bottom?)
       const el = containerRef.current;
       const ecart = el ? Math.round(el.scrollHeight - el.scrollTop - el.clientHeight) : -1;
       void import("@tauri-apps/plugin-log")
@@ -290,7 +306,7 @@ export function MessageList() {
     }
   }, [activeChannel, messages, lastReadMessageId, setLastReadMessageId, isMobile, chatVisible]);
 
-  /** Valeurs du dernier rendu, pour les écouteurs de la fenêtre. */
+  /** Values of the last render, for the listeners of the window. */
   const courantRef = useRef<{ salon: string | null; dernierLu: string | undefined; lire: () => void }>({
     salon: null, dernierLu: undefined, lire: () => {},
   });
@@ -302,48 +318,47 @@ export function MessageList() {
     };
   });
   useEffect(() => {
-    // Réévaluée à chaque évènement de la fenêtre ; `premierPlan`, chargé au
-    // démarrage, a déjà mis son état à jour (écouteurs posés avant ceux-ci).
+    // Evaluated again at each event of the window; `premierPlan`, loaded at
+    // startup, has already updated its state (its listeners were set before
+    // these).
     const evaluer = () => {
       const etat = etatPresence();
-      // Le chat reste monté derrière les salons : les messages masqués
-      // ne sont pas lus tant que l'utilisateur n'y revient pas.
+      // The chat stays mounted behind the rooms: the hidden messages are not
+      // read until the user comes back to it.
       const p = etat.present && (!isMobile || chatVisible);
       if (p === presentRef.current) return;
       presentRef.current = p;
       setPresent(p);
       void import("@tauri-apps/plugin-log")
         .then(({ info }) => info(
-          `[Sion][présence] ${p ? "présent" : "absent"} (visible=${etat.visible}, fenêtre quittée=${etat.quittee}, inactif ${etat.inactifS} s)`,
+          `[Sion][présence] ${p ? "présent" : "absent"} (visible=${etat.visible}, fenêtre quittée=${etat.quittee})`,
         ))
         .catch(() => {});
       const { salon, dernierLu, lire } = courantRef.current;
       if (!p) {
-        // Départ : ce qui arrivera désormais est nouveau, le bandeau se
-        // posera juste avant (sans écraser un bandeau déjà affiché).
+        // Leaving: what arrives from now on is new, the banner will be placed
+        // just before it (without overwriting a banner already shown).
         if (salon) setSepAnchor((a) => a ?? dernierLu);
       } else if (isAtBottomRef.current) {
-        // Retour, en bas du fil : tout est sous les yeux. Le bandeau reste.
+        // Back, at the bottom of the thread: everything is in sight. The banner
+        // stays.
         lire();
       }
     };
-    const evenements = [...EVENEMENTS_ACTIVITE, "blur", EVENEMENT_PRESENCE] as const;
-    for (const e of evenements) window.addEventListener(e, evaluer, { passive: true });
+    for (const e of PRESENCE_EVENTS) window.addEventListener(e, evaluer, { passive: true });
     document.addEventListener("visibilitychange", evaluer);
-    const minuterie = window.setInterval(evaluer, 5000);
     const premier = window.setTimeout(evaluer, 0);
     return () => {
-      for (const e of evenements) window.removeEventListener(e, evaluer);
+      for (const e of PRESENCE_EVENTS) window.removeEventListener(e, evaluer);
       document.removeEventListener("visibilitychange", evaluer);
-      window.clearInterval(minuterie);
       window.clearTimeout(premier);
     };
   }, [isMobile, chatVisible]);
 
   // Scroll to bottom helper
   const scrollToBottom = useCallback(() => {
-    // Un placement sur le bandeau des non-lus survenu entre-temps annule ce
-    // défilement (voir `placerSurSeparateur`).
+    // A placement on the unread banner in the meantime cancels this scroll (see
+    // `placerSurSeparateur`).
     const generation = ++defilementGenRef.current;
     const doScroll = () => {
       if (generation !== defilementGenRef.current) return;
@@ -398,30 +413,32 @@ export function MessageList() {
     return false;
   }, [activeChannel, isAdminRoom, lastReadMessageId, messages, currentUserId]);
 
-  /** Place le bandeau « nouveaux messages » en BAS de la vue : on le voit en
-   *  arrivant, les nouveaux messages sont dessous, hors de la vue, et il faut
-   *  descendre pour les lire — c'est ce geste qui les marque lus. En haut de
-   *  la vue, peu de nouveaux messages ne pouvaient pas y monter (le fil
-   *  s'arrête à son dernier message) : on arrivait en bas, tout déjà affiché
-   *  et lu (28/09). Faux s'il n'est pas dans le fil. */
+  /**
+   * Places the "new messages" banner at the BOTTOM of the view: it is seen on
+   * arrival, the new messages are below, out of view, and one has to scroll
+   * down to read them, which is what marks them read. At the top of the view, a
+   * few new messages could not get up there (the thread stops at its last
+   * message). False when it is not in the thread.
+   */
   const placerSurSeparateur = useCallback((): boolean => {
     const el = containerRef.current;
     const sep = el?.querySelector<HTMLElement>("[data-unread-sep]");
     if (!el || !sep) return false;
-    // Annule les défilements vers le bas encore en attente : programmés par
-    // le changement de hauteur du fil à l'ouverture du salon, ils passaient
-    // APRÈS ce placement, ramenaient la vue en bas, et les non-lus étaient
-    // marqués lus sans avoir été vus (journal du 28/09 : « placement à
-    // l'ouverture … vue à 0 px du bas »).
+    // Cancels the scrolls to the bottom still pending: scheduled by the change
+    // of height of the thread when the room opened, they would run AFTER this
+    // placement, bring the view back to the bottom, and mark the unread
+    // messages read without having been seen.
     defilementGenRef.current++;
     const basDuBandeau = sep.getBoundingClientRect().bottom - el.getBoundingClientRect().top + el.scrollTop;
     el.scrollTop = Math.max(0, basDuBandeau - el.clientHeight + 8);
     return true;
   }, []);
 
-  /** Fin du placement à l'ouverture : l'état « en bas » est relu — quand
-   *  tout tient à l'écran, aucun évènement de défilement ne le ferait — et
-   *  la lecture enregistrée si l'on y est. */
+  /**
+   * End of the placement at opening: the "at the bottom" state is read again
+   * (when everything fits on the screen, no scroll event would do it) and the
+   * reading recorded if it applies.
+   */
   const finirPositionnement = useCallback(() => {
     const el = containerRef.current;
     if (!el) return;
@@ -432,7 +449,7 @@ export function MessageList() {
     if (atBottom) markAsRead("placement à l'ouverture");
   }, [markAsRead]);
 
-  /** Une page d'historique de plus, vue ancrée, pour retrouver le dernier lu. */
+  /** One more page of history, view anchored, to find the last read message. */
   const remonterPourDernierLu = useCallback(() => {
     if (!activeChannel) return;
     const el = containerRef.current;
@@ -445,22 +462,21 @@ export function MessageList() {
   // Position the scroll on channel-open: at the unread separator if the
   // user has a backlog of unread, otherwise at the bottom.
   const positionInitialScroll = useCallback(() => {
-    // Le bandeau fait foi : s'il est dans le fil, on y va — en bas de la vue,
-    // les nouveaux messages dessous (voir `placerSurSeparateur`).
+    // The banner decides: if it is in the thread, go to it, at the bottom of
+    // the view, the new messages below (see `placerSurSeparateur`).
     if (placerSurSeparateur()) {
-      // WebKit n'ancre pas le défilement : un aperçu de lien ou une image qui
-      // prend sa taille au-dessus pousserait le bandeau hors de vue. On le
-      // replace pendant quelques secondes, tant que l'utilisateur ne touche
-      // à rien (voir `arreterAncre` et l'observateur de hauteur).
+      // The scrolling is not anchored: a link preview or a picture that takes
+      // its size above would push the banner out of view. It is placed again
+      // for a few seconds, as long as the user touches nothing (see
+      // `arreterAncre` and the height observer).
       ancreJusquaRef.current = Date.now() + 4000;
       nextScrollFrame(finirPositionnement);
       return;
     }
-    // Le dernier lu n'est pas chargé (après un redémarrage, le cœur ne
-    // recharge que les messages récents) alors que d'autres ont écrit : tout
-    // le chargé est plus récent que lui, donc non lu. On remonte jusqu'à lui
-    // (effet « recherche du dernier lu »), sans rien marquer comme lu en
-    // attendant — avant, on arrivait en bas, bandeau introuvable.
+    // The last read message is not loaded (after a restart, the core only loads
+    // the recent ones) although others have written: everything loaded is newer
+    // than it, so unread. Go up to it (effect "search for the last read"),
+    // without marking anything read in the meantime.
     const dernierLu = activeChannel ? lastReadMessageId[activeChannel] : undefined;
     const charge = (id: string) => messages.some((m) => (m.eventId || String(m.id)) === id);
     if (dernierLu && !charge(dernierLu) && hasMore && messages.some((m) => m.senderId !== currentUserId)) {
@@ -470,13 +486,13 @@ export function MessageList() {
       remonterPourDernierLu();
       return;
     }
-    // Rien de nouveau : en bas.
+    // Nothing new: at the bottom.
     scrollToBottom();
     nextScrollFrame(finirPositionnement);
   }, [placerSurSeparateur, finirPositionnement, activeChannel, lastReadMessageId, messages, hasMore, currentUserId, scrollToBottom, remonterPourDernierLu, nextScrollFrame]);
 
-  // Recherche du dernier lu (voir `positionInitialScroll`) : à chaque page
-  // chargée, le bandeau est-il apparu ?
+  // Search for the last read message (see `positionInitialScroll`): at each
+  // loaded page, has the banner appeared?
   useEffect(() => {
     if (!chercheDernierLuRef.current) return;
     if (placerSurSeparateur()) {
@@ -489,7 +505,8 @@ export function MessageList() {
     const trouve = !!dernierLu && messages.some((m) => (m.eventId || String(m.id)) === dernierLu);
     if (isLoading && !trouve) return;
     if (trouve || !hasMore || pagesDernierLuRef.current >= MAX_PAGES_DERNIER_LU) {
-      // Trouvé sans non-lu d'autrui après lui, ou hors d'atteinte : en bas.
+      // Found without an unread message from someone else after it, or out of
+      // reach: at the bottom.
       chercheDernierLuRef.current = false;
       scrollToBottom();
       nextScrollFrame(finirPositionnement);
@@ -514,13 +531,11 @@ export function MessageList() {
     }
   }, [activeChannel, currentUserId, messages.length]);
 
-  // Fin de la fenêtre « salon tout juste ouvert », 5 s après le changement de
-  // salon — et lui seul. Le minuteur vivait dans l'effet ci-dessus, qui dépend
-  // aussi du nombre de messages : un message arrivé pendant ces 5 s annulait
-  // le minuteur (nettoyage) sans qu'aucun autre ne soit posé. La fenêtre ne se
-  // refermait jamais, et plus aucun message reçu n'était marqué comme lu —
-  // point rouge et « 1 nouveau message » sur un message déjà vu (28/09 ; au
-  // démarrage, les fils arrivent justement dans ces 5 s).
+  // End of the "room just opened" window, 5 s after the change of room, and
+  // only that. In the effect above, which also depends on the number of
+  // messages, a message arriving during these 5 s would cancel the timer
+  // without setting another: the window would never close, and no received
+  // message would be marked read any more.
   useEffect(() => {
     const timer = setTimeout(() => { channelJustChangedRef.current = false; }, 5000);
     return () => clearTimeout(timer);
@@ -534,9 +549,9 @@ export function MessageList() {
     const prevLen = prevMessagesLenRef.current;
     const currLen = messages.length;
     prevMessagesLenRef.current = currLen;
-    // Ajout en HAUT (historique paginé) : le dernier message ne change pas.
-    // Dans ce cas on ne colle JAMAIS au bas — c'est le bug « je remonte, ça me
-    // renvoie en bas » (les deux cas font grandir le tableau).
+    // Addition at the TOP (paginated history): the last message does not
+    // change. In that case NEVER stick to the bottom (both cases make the array
+    // grow).
     const lastId = currLen > 0 ? String(messages[currLen - 1].id ?? "") : null;
     const prevLastId = prevLastIdRef.current;
     prevLastIdRef.current = lastId;
@@ -547,8 +562,8 @@ export function MessageList() {
     // window. Must run BEFORE the channelJustChanged early-return below,
     // otherwise sending a message within 5s of opening the channel leaves
     // the scroll wherever it was.
-    // Sauf absent : une réponse partie de la notification suit le chemin
-    // des autres messages (vue arrêtée sur le bandeau, rien de lu).
+    // Except when away: a reply sent from the notification takes the path of
+    // the other messages (view stopped at the banner, nothing read).
     if (currLen > prevLen && currentUserId && presentRef.current) {
       const lastMsg = messages[currLen - 1];
       if (lastMsg.senderId === currentUserId && (lastMsg.ts ?? 0) >= channelOpenedAtRef.current) {
@@ -587,18 +602,17 @@ export function MessageList() {
     if ((!isAtBottomRef.current || isPrepend) && prevLen > 0) {
       suppressScrollLoadRef.current = true;
       const ancre = prependAnchorRef.current;
-      // On replace la vue sur le contenu qu'elle montrait : tout ce qui s'est
-      // ajouté au-dessus a poussé la hauteur totale d'autant, et `scrollTop`
-      // n'a pas bougé — d'où l'impression d'être redescendu.
+      // The view is put back on the content it showed: everything added above
+      // increased the total height by as much, and `scrollTop` did not move.
       const restaurer = () => {
         if (!ancre) return;
         const delta = el.scrollHeight - ancre.height;
         if (delta > 0) el.scrollTop = ancre.top + delta;
       };
       restaurer();
-      // Les médias prennent leur hauteur définitive après coup (image décodée,
-      // métadonnées vidéo). On réajuste tant que la hauteur bouge, brièvement,
-      // au lieu de figer une correction sur une mesure prématurée.
+      // The media take their final height afterwards (decoded picture, video
+      // metadata). Adjust as long as the height moves, briefly, instead of
+      // freezing a correction on a premature measure.
       const observer = new ResizeObserver(restaurer);
       for (const enfant of Array.from(el.children).slice(0, 40)) {
         observer.observe(enfant);
@@ -611,10 +625,10 @@ export function MessageList() {
       return;
     }
 
-    // Jamais de collage en bas pour un ajout en HAUT (historique paginé).
+    // Never stick to the bottom for an addition at the TOP (paginated history).
     if (isAtBottomRef.current && !isPrepend) {
-      // Absent : la vue ne suit plus le bas du fil, elle s'arrête sur le
-      // bandeau ; au retour, on descend lire ce qui est arrivé.
+      // Away: the view no longer follows the bottom of the thread, it stops on
+      // the banner; on return, one scrolls down to read what arrived.
       if (!presentRef.current && placerSurSeparateur()) return;
       scrollToBottom();
       markAsRead("nouveau message, vue en bas");
@@ -635,8 +649,8 @@ export function MessageList() {
       const currHeight = contentEl.offsetHeight;
       if (currHeight !== lastHeight) {
         lastHeight = currHeight;
-        // Le bandeau des non-lus reste en haut de la vue pendant que le
-        // contenu prend ses dimensions (voir `positionInitialScroll`).
+        // The unread banner stays in view while the content takes its
+        // dimensions (see `positionInitialScroll`).
         if (ancreJusquaRef.current > Date.now() && placerSurSeparateur()) return;
         if (isAtBottomRef.current) scrollToBottom();
       }
@@ -648,37 +662,42 @@ export function MessageList() {
   const userHasScrolledRef = useRef(false);
   useEffect(() => { userHasScrolledRef.current = false; }, [activeChannel]);
 
-  // Un fil Rust reçu à la connexion peut être vide tout en annonçant aPlus.
-  // Ce drapeau décrit la pagination, pas un historique déjà chargé.
-  const historiqueInitialRef = useRef({ salon: "", utilisateur: currentUserId, demande: false });
+  // A thread received at sign-in may be empty while announcing aPlus. This flag
+  // describes the pagination, not a history already loaded. A thread that is
+  // too short is completed too: a private conversation whose synchronisation
+  // only brought the last message does not scroll, and loading on scroll would
+  // never start.
+  const historiqueInitialRef = useRef({ salon: "", utilisateur: currentUserId, demandeA: null as number | null });
   useEffect(() => {
     if (historiqueInitialRef.current.salon !== activeChannel || historiqueInitialRef.current.utilisateur !== currentUserId) {
-      historiqueInitialRef.current = { salon: activeChannel, utilisateur: currentUserId, demande: false };
+      historiqueInitialRef.current = { salon: activeChannel, utilisateur: currentUserId, demandeA: null };
     }
     if (!activeChannel) return;
     const historique = roomHasMore[activeChannel];
-    if (historique === false || (historique === true && messages.length > 0) || roomLoadingHistory[activeChannel]) return;
-    // Une seule tentative automatique par visite, même si la page reste vide
-    // ou la requête échoue. Revenir dans le salon permet de réessayer.
-    if (historiqueInitialRef.current.demande) return;
-    historiqueInitialRef.current.demande = true;
+    if (historique === false || (historique === true && messages.length >= HISTORIQUE_MINIMUM) || roomLoadingHistory[activeChannel]) return;
+    // One page at a time, and the next only if the previous one added messages:
+    // an empty page or a failed request stops the filling. Coming back to the
+    // room allows a new attempt.
+    const precedente = historiqueInitialRef.current.demandeA;
+    if (precedente !== null && messages.length <= precedente) return;
+    historiqueInitialRef.current.demandeA = messages.length;
     void import("@tauri-apps/plugin-log").then(({ info }) => info(
       `[Sion][historique] chargement initial salon=${activeChannel} messages=${messages.length}`,
     )).catch(() => {});
     void loadRoomHistory(activeChannel);
   }, [activeChannel, currentUserId, messages.length, roomHasMore, roomLoadingHistory, loadRoomHistory]);
 
-  // Recoller au bas quand la HAUTEUR DISPONIBLE change.
+  // Stick to the bottom again when the AVAILABLE HEIGHT changes.
   //
-  // Le positionnement initial se fait sur la hauteur du moment. La vue du
-  // partage d'écran, elle, se monte après — chargée paresseusement — et prend
-  // sa place au-dessus de la liste : le bas se déplace, `scrollTop` ne bouge
-  // pas, et on se retrouve plusieurs messages trop haut. Même effet en
-  // redimensionnant la fenêtre ou en ouvrant un panneau du dock.
+  // The initial placement is done with the height of the moment. The screen
+  // share view is mounted later, being loaded lazily, and takes its place above
+  // the list: the bottom moves, `scrollTop` does not, and the view ends up
+  // several messages too high. Same effect when resizing the window or opening
+  // a panel of the dock.
   //
-  // On ne recolle que si on était déjà en bas : quelqu'un qui lit l'historique
-  // ne doit pas être ramené de force. Et jamais pendant une pagination vers le
-  // haut, qui gère sa propre position.
+  // Only when the view was already at the bottom: someone reading the history
+  // must not be brought back by force. And never during an upward pagination,
+  // which handles its own position.
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
@@ -696,20 +715,19 @@ export function MessageList() {
     return () => observer.disconnect();
   }, []);
 
-  /** L'utilisateur prend la main : le bandeau des non-lus n'est plus
-   *  maintenu en haut de la vue. */
+  /** The user takes over: the unread banner is no longer kept in view. */
   const arreterAncre = useCallback(() => { ancreJusquaRef.current = 0; }, []);
 
-  /** Des messages d'autrui non lus restent plus bas : point rouge sur la
-   *  flèche « tout en bas ». */
+  /**
+   * Unread messages from others remain below: red dot on the "go to the bottom"
+   * arrow.
+   */
   const nonLusEnDessous = useMemo(() => computeHasUnread(), [computeHasUnread]);
 
-  // Le bandeau disparaît 5 s après que TOUT a été lu (arrivée en bas, en
-  // présence) — pas avant : il marque où commençaient les nouveaux messages.
-  // L'ancienne règle guettait le passage « flèche visible → cachée » : le
-  // moindre retour de la flèche dans ces 5 s (image qui finit de charger,
-  // bandeau replacé) annulait le minuteur sans le relancer, et le bandeau
-  // restait pour de bon (28/09).
+  // The banner disappears 5 s after EVERYTHING was read (bottom reached, user
+  // present), not before: it marks where the new messages started. Watching the
+  // arrow go from visible to hidden was not enough: any return of the arrow
+  // within these 5 s cancelled the timer without starting it again.
   useEffect(() => {
     if (!sepAnchor || !present || nonLusEnDessous) return;
     const minuteur = setTimeout(() => setSepAnchor(undefined), 5000);
@@ -731,8 +749,8 @@ export function MessageList() {
     // Only update state when it actually changes (avoids re-rendering 158 messages)
     if (wasAtBottom !== atBottom) {
       setShowScrollDown(!atBottom);
-      // Pas avant que la vue ait été placée à l'ouverture du salon : un
-      // recalage du défilement n'est pas une lecture.
+      // Not before the view was placed at the opening of the room: an
+      // adjustment of the scrolling is not a reading.
       if (atBottom && positionneRef.current) markAsRead("défilement jusqu'en bas");
     }
 
@@ -749,27 +767,24 @@ export function MessageList() {
       return;
     }
     if (isScrollable && el.scrollTop < SCROLL_TOP_THRESHOLD && activeChannel && hasMore && !isLoading) {
-      // Instantané AVANT la pagination : la seule mesure qui survit à tout ce
-      // qui va s'insérer en tête. Additionner la hauteur des premiers enfants
-      // du DOM, comme on le faisait, suppose qu'ils correspondent un pour un
-      // aux messages ajoutés — faux dès qu'il y a l'indicateur de chargement,
-      // un séparateur de date, ou un média dont la hauteur arrive plus tard.
+      // Snapshot BEFORE the pagination: the only measure that survives
+      // everything inserted at the top. Adding the height of the first children
+      // of the DOM would assume that they match the added messages one for one,
+      // which is wrong with the loading indicator, a date separator, or a media
+      // whose height arrives later.
       prependAnchorRef.current = { height: el.scrollHeight, top: el.scrollTop };
       loadRoomHistory(activeChannel);
     }
   }, [activeChannel, hasMore, isLoading, loadRoomHistory, markAsRead, debutAffiche, afficherPlus]);
 
-  // Aller à un message précis (barre des épinglés).
+  // Go to a given message (pinned bar).
   //
-  // Un épinglé peut dater de plusieurs mois : il n'est alors pas dans la
-  // portion chargée du fil. L'ancienne version ne faisait rien dans ce cas —
-  // elle effaçait la demande sans bouger. L'utilisateur restait en haut de
-  // liste, où la pagination automatique s'enchaînait toute seule, d'où
-  // l'impression de « remonter tout en haut sans raison ».
+  // A pinned message may be several months old: it is then not in the loaded
+  // part of the thread.
   //
-  // On remonte donc l'historique jusqu'à trouver la cible, par paginations
-  // successives et avec un plafond : sans lui, un épinglé supprimé ou hors
-  // d'atteinte ferait défiler le salon entier.
+  // The history is therefore loaded until the target is found, page after page
+  // and with a limit: without it, a pinned message that was deleted or is out
+  // of reach would load the whole room.
   const jumpPagesRef = useRef(0);
   useEffect(() => {
     if (!scrollToMessageId) return;
@@ -784,9 +799,9 @@ export function MessageList() {
     if (!el) return;
     const cible = el.querySelector(`[data-event-id="${pendingJump}"]`);
     if (cible) {
-      // Pas de défilement animé : la cible vient peut-être d'arriver au milieu
-      // d'une insertion en tête, et une animation partirait d'une position qui
-      // n'existera plus à son terme.
+      // No animated scroll: the target may have just arrived in the middle of
+      // an insertion at the top, and an animation would start from a position
+      // that no longer exists when it ends.
       suppressScrollLoadRef.current = true;
       cible.scrollIntoView({ block: "center" });
       setHighlightedId(pendingJump);
@@ -796,18 +811,18 @@ export function MessageList() {
       return;
     }
     if (!activeChannel || !hasMore || jumpPagesRef.current >= MAX_JUMP_PAGES) {
-      // Hors d'atteinte : on abandonne sans laisser la pagination s'emballer,
-      // et on montre le message en entier plutôt que rien (moteur Rust).
-      if (moteurRust()) useAppStore.getState().setApercuMessage(pendingJump);
+      // Out of reach: give up without letting the pagination run away, and show
+      // the whole message rather than nothing.
+      useAppStore.getState().setApercuMessage(pendingJump);
       setPendingJump(null);
       return;
     }
     if (isLoading) return;
     jumpPagesRef.current += 1;
     suppressScrollLoadRef.current = true;
-    // Même ancrage qu'une remontée à la main : sans lui, chaque page ajoutée
-    // en tête laissait la vue « collée au bas » redescendre — la liste
-    // montait et descendait sans jamais montrer la cible.
+    // Same anchoring as when going up by hand: without it, each page added at
+    // the top let a view "stuck to the bottom" go down again, and the list
+    // moved up and down without ever showing the target.
     if (el) prependAnchorRef.current = { height: el.scrollHeight, top: el.scrollTop };
     isAtBottomRef.current = false;
     loadRoomHistory(activeChannel);
@@ -879,7 +894,7 @@ export function MessageList() {
         <div ref={contentRef} className="flex flex-col min-w-0">
         {/* Top indicator */}
         {isLoading && (
-          <div className="text-center text-text-muted text-sm py-3">{t("chat.loading")}</div>
+          <div className="text-center text-text-muted text-sm py-3">{t("common.loading")}</div>
         )}
         {!isLoading && !hasMore && debutAffiche === 0 && messages.length > 0 && (
           <div className="text-center text-text-muted text-sm py-3">{t("chat.conversationStart")}</div>
@@ -936,7 +951,7 @@ export function MessageList() {
       {showScrollDown && (
         <button
           onClick={() => {
-            // La main à l'utilisateur : le bandeau n'est plus maintenu en vue.
+            // The user has control: the banner is no longer kept in view.
             ancreJusquaRef.current = 0;
             scrollToBottom();
             markAsRead("flèche");

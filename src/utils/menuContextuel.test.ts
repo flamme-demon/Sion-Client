@@ -68,7 +68,7 @@ describe("menu contextuel : clic droit et appui long", () => {
     g.onTouchEnd(fin);
     expect(fin.preventDefault).toHaveBeenCalled();
     expect(ouvertALInstant()).toBe(true);
-    // Une seconde plus tard, le clic droit refonctionne normalement.
+    // One second later, the right click works normally again.
     maintenant += 1_000;
     expect(ouvertALInstant()).toBe(false);
     g.onContextMenu(clicDroit(5, 6));

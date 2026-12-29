@@ -11,11 +11,10 @@ import { useSettingsStore } from "../../stores/useSettingsStore";
 import type { Channel } from "../../types/matrix";
 
 const contexte = vi.hoisted(() => ({ montages: 0, quitter: vi.fn().mockResolvedValue(undefined), unregister: vi.fn(), invoke: vi.fn() }));
-vi.mock("../../i18n", () => ({ default: { t: (key: string) => key, changeLanguage: vi.fn() } }));
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 vi.mock("../../hooks/useIsMobile", () => ({ useIsMobile: () => true }));
 vi.mock("../../services/adminCommandService", () => ({ findAdminRoom: () => null }));
-vi.mock("../../services/matrixService", () => ({ getMatrixClient: () => null, leaveRoom: vi.fn() }));
+vi.mock("../../services/matrixService", () => ({ leaveRoom: vi.fn() }));
 vi.mock("@tauri-apps/api/app", () => ({ onBackButtonPress: vi.fn(async () => ({ unregister: contexte.unregister })) }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: contexte.invoke }));
 vi.mock("../layout/MainArea", () => ({ MainArea: function Chat() {

@@ -4,7 +4,7 @@ const invoke = vi.fn();
 vi.mock("@tauri-apps/api/core", () => ({ invoke: (...args: unknown[]) => invoke(...args) }));
 
 import {
-  moteurMatrix, connecter, fils, chargerHistorique, urlLecture, creerSondage, envoyerFichier, requeteAdmin, ErreurApiAdmin, appareils, detailsSalon, amorcer, modifierSon, modifierMeme, rechercherUtilisateurs,
+  connecter, fils, chargerHistorique, urlLecture, creerSondage, envoyerFichier, requeteAdmin, ErreurApiAdmin, appareils, detailsSalon, amorcer, modifierSon, modifierMeme, rechercherUtilisateurs,
   envoyerTexte, repondre,
 } from "./matrixCore";
 
@@ -22,17 +22,6 @@ describe("matrixCore", () => {
     invoke.mockResolvedValue({ utilisateurs: [], limite: false });
     expect(await rechercherUtilisateurs("Alice")).toEqual({ utilisateurs: [], limite: false });
     expect(invoke).toHaveBeenLastCalledWith("matrix_rechercher_utilisateurs", { terme: "Alice" });
-  });
-  it("retombe sur le moteur JS si le pont ne répond pas (hors Tauri)", async () => {
-    invoke.mockImplementation(() => Promise.reject(new Error("pas de Tauri")));
-    expect(await moteurMatrix()).toBe("js");
-  });
-
-  it("n'active le moteur Rust que sur une réponse explicite", async () => {
-    invoke.mockResolvedValue("rust");
-    expect(await moteurMatrix()).toBe("rust");
-    invoke.mockResolvedValue("autre chose");
-    expect(await moteurMatrix()).toBe("js");
   });
 
   it("passe les arguments de connexion sous les noms attendus par Tauri", async () => {
@@ -59,7 +48,7 @@ describe("matrixCore", () => {
     expect(await urlLecture("http://sion-media.localhost/00ff00ff00ff00ff?vignette=1")).toBe(
       "http://127.0.0.1:41234/matrix/00ff00ff00ff00ff",
     );
-    // Média en clair : la clé porte l'adresse mxc:// encodée.
+    // Unencrypted media: the key carries the encoded mxc:// address.
     expect(await urlLecture("sion-media://localhost/mbXhjOi8vaHMvYWJj_-")).toBe("http://127.0.0.1:41234/matrix/mbXhjOi8vaHMvYWJj_-");
     expect(await urlLecture("https://ailleurs/son.mp3")).toBe("https://ailleurs/son.mp3");
     invoke.mockResolvedValue(0);
@@ -74,12 +63,12 @@ describe("matrixCore", () => {
     });
   });
 
-  it("dépose le fichier en octets bruts puis l'envoie par son chemin", async () => {
+  it("dépose le fichier puis l'envoie par son chemin", async () => {
     invoke.mockImplementation((commande: string) => Promise.resolve(commande === "stage_media" ? "/tmp/sion-media/x.png" : "$f"));
     const id = await envoyerFichier("!a:hs", new File([new Uint8Array([1, 2, 3])], "x.png", { type: "image/png" }));
     expect(id).toBe("$f");
     const depot = invoke.mock.calls.find((c) => c[0] === "stage_media");
-    expect(depot?.[1]).toBeInstanceOf(Uint8Array);
+    expect(depot?.[1]).toEqual({ base64: "AQID", suite: null });
     expect(depot?.[2]).toEqual({ headers: { "x-sion-ext": "png" } });
     expect(invoke).toHaveBeenLastCalledWith("matrix_envoyer_fichier", {
       salon: "!a:hs", chemin: "/tmp/sion-media/x.png", nom: "x.png", mime: "image/png", largeur: null, hauteur: null, dureeMs: null, legende: null,
@@ -135,7 +124,7 @@ describe("matrixCore", () => {
   });
 
   it("rend l'infini du créateur d'un salon v12 comme le JS", async () => {
-    // i64::MAX tel que JSON.parse le lit : 2⁶³.
+    // i64::MAX as JSON.parse reads it: 2⁶³.
     const infini = 2 ** 63;
     invoke.mockResolvedValue({
       membres: [{ userId: "@a:hs", displayName: "A", avatarUrl: null, powerLevel: infini }, { userId: "@b:hs", displayName: "B", avatarUrl: null, powerLevel: 50 }],

@@ -1,25 +1,30 @@
-//! Banc sur un serveur Continuwuity JETABLE (tranches T4 et T5) — ignoré par
-//! défaut, jamais en CI. Ce que le compte de test réel ne permet pas : un
-//! compte neuf (inscription par jeton), son amorçage, la vérification entre
-//! appareils, et l'administration par un vrai compte administrateur.
+//! Test on a DISPOSABLE Continuwuity server, ignored by default and never in CI. It covers what the
+//! real test account does not allow: a new account (registration by token), its setup, the
+//! verification between devices, and the administration by a real administrator account.
 //!
-//! Premier lancement (crée le compte `admin`, mot de passe dans les journaux,
-//! à la ligne qui suit « Created user @admin ») :
+//! First start (creates the account `admin`, password in the logs, on the line after "Created user
+//! @admin"):
 //!
 //! ```sh
-//! docker run -d --name sion-banc-matrix -p 127.0.0.1:6167:8008 -v sion_banc_matrix:/var/lib/continuwuity \
-//!   -e CONTINUWUITY_SERVER_NAME=sion.test -e CONTINUWUITY_DATABASE_PATH=/var/lib/continuwuity \
-//!   -e CONTINUWUITY_ADDRESS=0.0.0.0 -e CONTINUWUITY_ALLOW_REGISTRATION=true \
-//!   -e CONTINUWUITY_REGISTRATION_TOKEN=<jeton> -e CONTINUWUITY_ALLOW_FEDERATION=false \
-//!   forgejo.ellis.link/continuwuation/continuwuity:latest /sbin/conduwuit --execute "users create-user admin"
+//! docker run -d --name sion-banc-matrix -p 127.0.0.1:6167:8008 \
+//!   -v sion_banc_matrix:/var/lib/continuwuity \
+//!   -e CONTINUWUITY_SERVER_NAME=sion.test \
+//!   -e CONTINUWUITY_DATABASE_PATH=/var/lib/continuwuity \
+//!   -e CONTINUWUITY_ADDRESS=0.0.0.0 \
+//!   -e CONTINUWUITY_ALLOW_REGISTRATION=true \
+//!   -e CONTINUWUITY_REGISTRATION_TOKEN=<jeton> \
+//!   -e CONTINUWUITY_ALLOW_FEDERATION=false \
+//!   forgejo.ellis.link/continuwuation/continuwuity:latest \
+//!   /sbin/conduwuit --execute "users create-user admin"
 //! ```
 //!
-//! Ensuite, recréer le conteneur SANS `--execute` (même volume, même jeton) :
-//! rejouée, la création échoue (le compte existe) et arrête le serveur. Après
-//! quoi `docker start sion-banc-matrix` suffit.
+//! Then create the container again WITHOUT `--execute` (same volume, same token): run again, the
+//! creation fails (the account exists) and stops the server. After that, `docker start
+//! sion-banc-matrix` is enough.
 //!
 //! ```sh
-//! SION_BANC_SERVEUR=http://127.0.0.1:6167 SION_BANC_JETON=<jeton> SION_BANC_ADMIN_MDP=<mot de passe admin> \
+//! SION_BANC_SERVEUR=http://127.0.0.1:6167 SION_BANC_JETON=<jeton> \
+//!   SION_BANC_ADMIN_MDP=<mot de passe admin> \
 //!   cargo test -p sion-matrix --test banc_local -- --ignored --nocapture
 //! ```
 #![recursion_limit = "256"]
@@ -87,13 +92,13 @@ async fn banc_local_t4_t5() {
     let alice = format!("alice{nonce}");
     let mdp = format!("mdp-de-test-{nonce}");
 
-    // ── Inscription (T4) : compte neuf par jeton, connecté comme appareil 1.
-    let a1 = appareil("Sion — Alice 1");
-    a1.coeur.inscrire(&serveur, &alice, &mdp, Some(&jeton), None).await.expect("inscription par jeton");
+    // --- Registration: new account by token, signed in as device 1 ---
+    let a1 = appareil("Sion Client 1.0.0 — Desktop (Linux)");
+    a1.coeur.inscrire(&serveur, sion_matrix::DemandeInscription::par_jeton(&alice, &mdp, &jeton)).await.expect("inscription par jeton");
     let id_alice = a1.coeur.client().await.unwrap().user_id().unwrap().to_string();
     println!("1. {id_alice} inscrite et connectée");
 
-    // ── Amorçage (T5).
+    // --- Setup ---
     assert!(a1.coeur.a_besoin_amorcage().await.unwrap(), "compte neuf : amorçage requis");
     let cle = a1.coeur.amorcer(Some(&mdp)).await.expect("amorçage");
     assert!(!a1.coeur.a_besoin_amorcage().await.unwrap());
@@ -101,7 +106,7 @@ async fn banc_local_t4_t5() {
     assert!(a1.coeur.amorcer(Some(&mdp)).await.is_err(), "second amorçage REFUSÉ");
     println!("2. compte amorcé ; second amorçage refusé");
 
-    // Un salon chiffré et un message, sauvegardé.
+    // An encrypted room and a message, backed up.
     let salon = a1.coeur.creer_salon("Banc chiffré", false, false, true).await.expect("salon chiffré");
     let texte = format!("secret {nonce}");
     let _ = attendre("salon chiffré connu", || a1.coeur.salons_actuels().into_iter().find(|s| s.id == salon)).await;
@@ -109,7 +114,7 @@ async fn banc_local_t4_t5() {
     let client1 = a1.coeur.client().await.unwrap();
     client1.encryption().backups().wait_for_steady_state().await.expect("sauvegarde envoyée");
 
-    // ── Appareil 2 : indéchiffrable, puis récupération par la clé.
+    // --- Device 2: undecryptable, then recovery with the key ---
     let a2 = appareil("Sion — Alice 2");
     a2.coeur.connecter(&serveur, &alice, &mdp).await.expect("appareil 2");
     assert!(!a2.coeur.appareil_verifie().await.unwrap(), "appareil 2 pas encore vérifié");
@@ -118,14 +123,13 @@ async fn banc_local_t4_t5() {
         fil(&a2.coeur, &salon).filter(|f| f.messages.iter().any(|m| m.msgtype.as_deref() == Some("m.encrypted")))
     })
     .await;
-    assert!(a2.coeur.messages_indechiffrables());
     let id_utd = fil(&a2.coeur, &salon)
         .and_then(|f| f.messages.iter().find(|m| m.msgtype.as_deref() == Some("m.encrypted")).map(|m| m.id.clone()))
         .unwrap();
     let restaures = a2.coeur.restaurer_par_cle(&cle).await.expect("récupération par clé");
     assert!(restaures >= 1);
     {
-        // Diagnostic : la clé est-elle importée (déchiffrement direct) ?
+        // Diagnostic: is the key imported (direct decryption)?
         let client2 = a2.coeur.client().await.unwrap();
         let room = client2.get_room(&matrix_sdk::ruma::RoomId::parse(&salon).unwrap()).unwrap();
         let ev = room.event(&matrix_sdk::ruma::EventId::parse(&id_utd).unwrap(), None).await.unwrap();
@@ -136,7 +140,7 @@ async fn banc_local_t4_t5() {
             !matches!(ev.kind, matrix_sdk::deserialized_responses::TimelineEventKind::UnableToDecrypt { .. })
         );
         tokio::time::sleep(Duration::from_secs(3)).await;
-        let (cache, _) = room.event_cache().await.unwrap();
+        let (cache, _) = client2.event_cache().unwrap().room(room.room_id()).await.unwrap();
         let evs = cache.events().await.unwrap();
         let utd: Vec<_> = evs
             .iter()
@@ -151,15 +155,15 @@ async fn banc_local_t4_t5() {
     })
     .await;
     println!("3. appareil 2 : indéchiffrable → clé de récupération → vérifié, message lu");
-    // Une demande de vérification part vers TOUS les appareils du compte, et
-    // chacun l'accepte ; celui qui n'est pas retenu est annulé. Pour une
-    // vérification entre l'appareil 1 et l'appareil 3 seulement :
+    // A verification request goes to ALL the devices of the account, and each
+    // accepts it; the ones not retained are cancelled. For a verification
+    // between device 1 and device 3 only:
     a2.coeur.deconnecter().await.expect("déconnexion de l'appareil 2");
 
-    // ── Appareil 3 : vérification par emojis avec l'appareil 1.
+    // --- Device 3: emoji verification with device 1 ---
     let a3 = appareil("Sion — Alice 3");
     a3.coeur.connecter(&serveur, &alice, &mdp).await.expect("appareil 3");
-    // L'appareil 1 doit connaître l'appareil 3 pour accepter sa demande.
+    // Device 1 must know device 3 to accept its request.
     tokio::time::sleep(Duration::from_secs(2)).await;
     a3.coeur.demarrer_verification().await.expect("demande de vérification");
     let e3 = etape_de_verification(&a3.coeur, "comparing").await;
@@ -173,7 +177,7 @@ async fn banc_local_t4_t5() {
     let emojis: Vec<_> = e3.emojis.iter().map(|e| e.emoji.as_str()).collect();
     println!("4. appareil 3 vérifié par emojis {}", emojis.join(" "));
     assert!(a3.coeur.appareil_verifie().await.unwrap(), "appareil 3 vérifié par l'appareil 1");
-    // Les secrets reçus de l'appareil 1 permettent de lire l'historique.
+    // The secrets received from device 1 allow the history to be read.
     a3.coeur.charger_historique(&salon).await.ok();
     let mut lu = false;
     for _ in 0..40 {
@@ -187,7 +191,7 @@ async fn banc_local_t4_t5() {
     println!("   historique lisible sur l'appareil 3 après vérification : {lu}");
     assert!(lu, "l'appareil vérifié doit recevoir la clé de sauvegarde et lire l'historique");
 
-    // ── Nouvelle clé de récupération : l'ancienne ne vaut plus, la nouvelle oui.
+    // --- New recovery key: the old one is no longer valid, the new one is ---
     let nouvelle = a1.coeur.nouvelle_cle_recuperation().await.expect("nouvelle clé");
     assert_ne!(nouvelle, cle);
     let a4 = appareil("Sion — Alice 4");
@@ -197,14 +201,14 @@ async fn banc_local_t4_t5() {
     assert!(a4.coeur.appareil_verifie().await.unwrap());
     println!("5. nouvelle clé de récupération : ancienne refusée, nouvelle acceptée");
 
-    // ── Administration (T4) par le compte administrateur du banc.
+    // --- Administration by the administrator account of the test server ---
     let admin = appareil("Sion — admin du banc");
     admin.coeur.connecter(&serveur, "admin", &mdp_admin).await.expect("connexion admin");
     let salon_admin = attendre("salon d'administration rejoint", || {
         admin.coeur.salons_actuels().into_iter().find(|s| s.name.to_lowercase().contains("admin")).map(|s| s.id)
     })
     .await;
-    // Les membres du salon doivent être connus pour reconnaître le robot.
+    // The members of the room must be known to recognise the bot.
     tokio::time::sleep(Duration::from_secs(2)).await;
     assert_eq!(admin.coeur.salon_admin().await.unwrap().as_deref(), Some(salon_admin.as_str()));
     let liste = admin.coeur.commande_admin("!admin users list-users").await.expect("commande au robot");
@@ -217,14 +221,14 @@ async fn banc_local_t4_t5() {
         .unwrap();
     println!("6. robot : list-users OK ; API admin salons → {} ; suspension d'Alice → {} {}", salons_admin.status, suspension.status, suspension.corps);
 
-    // Salon public : Alice y est ajoutée d'office par le robot.
+    // Public room: the bot adds the account to it directly.
     let public = admin.coeur.creer_salon("Banc public", false, true, false).await.expect("salon public");
     attendre("Alice ajoutée au salon public", || a1.coeur.salons_actuels().into_iter().find(|s| s.id == public)).await;
-    // L'état du salon tout neuf doit être arrivé chez l'administrateur (sinon
-    // matrix-sdk ne connaît pas encore ses niveaux : `InsufficientData`).
+    // The state of the new room must have reached the administrator (otherwise
+    // matrix-sdk does not know its power levels yet: `InsufficientData`).
     attendre("salon public synchronisé chez l'admin", || admin.coeur.salons_actuels().into_iter().find(|s| s.id == public)).await;
     admin.coeur.changer_niveau(&public, &id_alice, 50).await.expect("niveau");
-    // Le nouvel état des niveaux revient par la synchro.
+    // The new state of the power levels comes back through the sync.
     let mut niveau = None;
     for _ in 0..120 {
         let d = admin.coeur.details_salon(&public).await.unwrap();
@@ -241,61 +245,58 @@ async fn banc_local_t4_t5() {
     })
     .await;
     admin.coeur.inviter(&public, &id_alice).await.expect("invitation");
-    // L'invitation est acceptée d'office par la synchro d'Alice.
+    // The sync accepts the invitation by itself.
     attendre("Alice revenue par invitation", || a1.coeur.salons_actuels().into_iter().find(|s| s.id == public)).await;
     admin.coeur.bannir(&public, &id_alice, Some("banc")).await.expect("bannissement");
     println!("7. salon public : ajout d'office, niveau 50, expulsion, invitation acceptée, bannissement");
 
-    // ── Fonctions propres à Sion (T6).
-    let sb = admin.coeur.creer_ou_synchroniser_soundboard().await.expect("soundboard");
-    // Créé au premier passage sur ce serveur, repris ensuite ; la nouvelle
-    // Alice y est ajoutée d'office dans les deux cas.
-    assert!(sb.invited_count >= 1, "{sb:?}");
-    assert!(admin.coeur.creer_ou_synchroniser_soundboard().await.unwrap().already_existed);
-    attendre("Alice dans la soundboard", || a1.coeur.salons_actuels().into_iter().find(|s| s.id == sb.room_id)).await;
-    assert_eq!(a1.coeur.salon_soundboard().await.unwrap().as_deref(), Some(sb.room_id.as_str()));
-    // Refus de l'ajout : trop lourd, pas un audio, trop long.
-    assert!(admin.coeur.ajouter_son(vec![0; 1024 * 1024 + 1], "gros.mp3", "audio/mpeg", None, "", "", None, 1.0, None, None).await.is_err());
-    assert!(admin.coeur.ajouter_son(vec![1, 2], "x.png", "image/png", None, "", "", None, 1.0, None, None).await.is_err());
-    assert!(admin.coeur.ajouter_son(vec![1, 2], "long.ogg", "audio/ogg", Some(25_000), "", "", None, 1.0, None, None).await.is_err());
+    // --- Functions specific to Sion ---
+    let sb = admin.coeur.creer_salon_dans("Banc board", false, false, false, None, true).await.expect("board");
+    let cible = Some(sb.as_str());
+    admin.coeur.inviter(&sb, &id_alice).await.expect("invitation au board");
+    attendre("Alice dans le board", || a1.coeur.salons_actuels().into_iter().find(|s| s.id == sb)).await;
+    // Refused additions: too heavy, not an audio file, too long.
+    assert!(admin.coeur.ajouter_son_dans(cible, vec![0; 1024 * 1024 + 1], "gros.mp3", "audio/mpeg", None, "", "", None, 1.0, None, None).await.is_err());
+    assert!(admin.coeur.ajouter_son_dans(cible, vec![1, 2], "x.png", "image/png", None, "", "", None, 1.0, None, None).await.is_err());
+    assert!(admin.coeur.ajouter_son_dans(cible, vec![1, 2], "long.ogg", "audio/ogg", Some(25_000), "", "", None, 1.0, None, None).await.is_err());
     let ajoute = admin
         .coeur
-        .ajouter_son(b"OggS-son-de-test".to_vec(), "ding.ogg", "audio/ogg", Some(800), " Ding ", "Réactions", Some("🔔"), 2.0, None, None)
+        .ajouter_son_dans(cible, b"OggS-son-de-test".to_vec(), "ding.ogg", "audio/ogg", Some(800), " Ding ", "Réactions", Some("🔔"), 2.0, None, None)
         .await
         .expect("ajout d'un son");
-    admin.coeur.modifier_son(&ajoute.event_id, "Ding !", "Réactions/Courts", None, 1.5, None, None).await.expect("édition");
+    admin.coeur.modifier_son_dans(cible, &ajoute.event_id, "Ding !", "Réactions/Courts", None, 1.5, None, None).await.expect("édition");
     let mut vu = None;
     for _ in 0..40 {
-        vu = a1.coeur.sons().await.unwrap().into_iter().find(|x| x.event_id == ajoute.event_id);
+        vu = a1.coeur.sons_dans(cible).await.unwrap().into_iter().find(|x| x.event_id == ajoute.event_id);
         if vu.as_ref().is_some_and(|x| x.label == "Ding !") {
             break;
         }
         tokio::time::sleep(Duration::from_millis(250)).await;
     }
     let vu = vu.expect("son vu par Alice");
-    // Une édition sans emoji n'écrit pas la clé : l'emoji d'origine reste
-    // (règle du JS, qui ne sait pas l'effacer par une édition).
+    // An edit without an emoji does not write the key: the original emoji
+    // stays.
     assert_eq!((vu.label.as_str(), vu.category.as_str(), vu.gain, vu.emoji.as_deref(), vu.duration), ("Ding !", "Réactions/Courts", 1.5, Some("🔔"), Some(800)));
-    // Le fichier du son se lit par le cœur, à l'identique.
+    // The file of the sound can be read through the core, unchanged.
     let url = a1.coeur.url_media(&vu.mxc_url).expect("URL du son");
     let cle = url.strip_prefix(sion_matrix::PREFIXE_PAR_DEFAUT).unwrap().to_owned();
     assert_eq!(a1.coeur.media(&cle, false).await.unwrap(), b"OggS-son-de-test");
     let meme = admin
         .coeur
-        .envoyer_meme(b"video".to_vec(), "video/mp4", 640, 360, 3000, Some((b"apercu".to_vec(), "image/webp".into())), "Chat !", Some("🐱"), Some("Animaux/Chats"))
+        .envoyer_meme_dans(cible, b"video".to_vec(), "video/mp4", 640, 360, 3000, Some((b"apercu".to_vec(), "image/webp".into())), "Chat !", Some("🐱"), Some("Animaux/Chats"))
         .await
         .expect("meme");
-    let memes = admin.coeur.memes().await.unwrap();
+    let memes = admin.coeur.memes_dans(cible).await.unwrap();
     let m = memes.iter().find(|x| x.event_id == meme).expect("meme relu");
     assert_eq!(m.category, "Animaux/Chats");
     assert_eq!((m.label.as_str(), m.largeur, m.duration_ms, m.apercu_mxc.is_some()), ("Chat !", Some(640), Some(3000), true));
-    assert!(admin.coeur.sons().await.unwrap().iter().all(|x| x.event_id != meme), "un meme n'est pas un son");
-    admin.coeur.supprimer_du_soundboard(&ajoute.event_id).await.expect("suppression du son");
-    admin.coeur.supprimer_du_soundboard(&meme).await.expect("suppression du meme");
-    assert!(admin.coeur.sons().await.unwrap().iter().all(|x| x.event_id != ajoute.event_id));
-    println!("9. soundboard : salon créé (Alice ajoutée d'office), refus, son ajouté/édité/lu/supprimé, meme");
+    assert!(admin.coeur.sons_dans(cible).await.unwrap().iter().all(|x| x.event_id != meme), "un meme n'est pas un son");
+    admin.coeur.supprimer_du_soundboard_dans(cible, &ajoute.event_id).await.expect("suppression du son");
+    admin.coeur.supprimer_du_soundboard_dans(cible, &meme).await.expect("suppression du meme");
+    assert!(admin.coeur.sons_dans(cible).await.unwrap().iter().all(|x| x.event_id != ajoute.event_id));
+    println!("9. board : salon créé, Alice invitée, refus, son ajouté/édité/lu/supprimé, meme");
 
-    // Transcription : relayée en direct à l'autre appareil, déchiffrée.
+    // Transcript: relayed live to the other device, decrypted.
     let mut relais = a3.coeur.evenements_sion();
     let segment = serde_json::json!({ "text": format!("bonjour {nonce}"), "t0": 0, "t1": 1200, "v": 1 });
     a1.coeur.envoyer_evenement(&salon, "com.sion.transcript", segment.clone()).await.expect("segment");
@@ -314,10 +315,11 @@ async fn banc_local_t4_t5() {
     assert!(historique.iter().any(|e| e.content["text"] == segment["text"]), "segment relu dans l'historique");
     println!("10. transcription relayée en direct (salon chiffré) et relue dans l'historique");
 
-    // Versions et nom d'appareil.
+    // Versions and device name.
     let annonces = a1.coeur.publier_version("2.0.0-banc", "Linux", 42).await.expect("version");
     assert!(annonces >= 1);
-    // L'état publié revient par la synchro ; ensuite, rien à republier.
+    // The published state comes back through the sync; then there is nothing
+    // left to publish.
     let mut v = Vec::new();
     for _ in 0..80 {
         v = a1.coeur.versions_salon(&salon).await.unwrap();
@@ -330,25 +332,11 @@ async fn banc_local_t4_t5() {
     tokio::time::sleep(Duration::from_secs(1)).await;
     assert_eq!(a1.coeur.publier_version("2.0.0-banc", "Linux", 43).await.unwrap(), 0, "rien à republier");
     let ouverts = admin.coeur.ouvrir_droit_version().await.expect("droit d'annonce");
-    assert!(a1.coeur.rafraichir_nom_appareil("Sion — Alice 1 (2.0.0)").await.unwrap());
-    assert!(!a1.coeur.rafraichir_nom_appareil("Sion — Alice 1 (2.0.0)").await.unwrap());
-    // Push : une règle absente → erreur (le JS l'ignore) ; pas d'écriture hasardeuse.
-    assert!(a1.coeur.supprimer_regle_push("global", "override", "fr.sionchat.suppress_messages").await.is_err());
-    assert!(a1.coeur.supprimer_regle_push("global", "override", "../x").await.is_err());
-    // Pousseur déclaré puis retiré (`kind: null`), au format du JS.
-    let pousseur = |kind: serde_json::Value| {
-        serde_json::json!({
-            "app_display_name": "Sion Client", "app_id": "fr.sionchat.client",
-            "data": { "url": "https://push.sion.test/_matrix/push/v1/notify", "format": "event_id_only" },
-            "device_display_name": "Sion — banc", "kind": kind, "lang": "fr",
-            "pushkey": format!("https://push.sion.test/sion_{nonce}"), "append": false,
-        })
-    };
-    a1.coeur.definir_pousseur(pousseur("http".into())).await.expect("pousseur déclaré");
-    a1.coeur.definir_pousseur(pousseur(serde_json::Value::Null)).await.expect("pousseur retiré");
-    println!("11. versions annoncées ({annonces} salon(s)), droit ouvert dans {ouverts} salon(s), nom d'appareil, push");
+    assert!(a1.coeur.rafraichir_nom_appareil("Sion Client 2.0.0 — Desktop (Linux)").await.unwrap());
+    assert!(!a1.coeur.rafraichir_nom_appareil("Sion Client 2.0.0 — Desktop (Linux)").await.unwrap());
+    println!("11. versions annoncées ({annonces} salon(s)), droit ouvert dans {ouverts} salon(s), nom d'appareil");
 
-    // ── Compte d'Alice : nom, avatar, mot de passe.
+    // --- Account: name, avatar, password ---
     a1.coeur.changer_nom("Alice du banc").await.expect("nom");
     assert_eq!(admin.coeur.nom_utilisateur(&id_alice).await.unwrap().as_deref(), Some("Alice du banc"));
     const PNG: &[u8] = &[

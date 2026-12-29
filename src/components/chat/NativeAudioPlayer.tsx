@@ -60,7 +60,7 @@ export function NativeAudioPlayer({ source }: { source: string }) {
     <button type="button" aria-label={t(playing ? "chat.pause" : "chat.play")} onClick={() => playing ? stop() : void start(position)}>
       {playing ? "⏸" : "▶"}
     </button>
-    <input type="range" aria-label={t("chat.playbackPosition", { defaultValue: "Position de lecture" })}
+    <input type="range" aria-label={t("chat.playbackPosition")}
       min={0} max={duration || 1} step={0.1} value={Math.min(position, duration || 1)} disabled={!duration}
       onChange={(event) => {
         const time = Number(event.target.value);
@@ -68,7 +68,7 @@ export function NativeAudioPlayer({ source }: { source: string }) {
         if (playing) void start(time);
       }} style={{ flex: 1, minWidth: 100 }} />
     <span style={{ fontSize: 12, fontVariantNumeric: "tabular-nums" }}>{format(position)} / {format(duration)}</span>
-    <input type="range" aria-label={t("chat.volume", { defaultValue: "Volume" })}
+    <input type="range" aria-label={t("common.volume")}
       min={0} max={1} step={0.05} value={volume}
       onChange={(event) => {
         const gain = Number(event.target.value);
@@ -76,6 +76,6 @@ export function NativeAudioPlayer({ source }: { source: string }) {
         volumeRef.current = gain;
         player.current?.setGain(gain);
       }} style={{ width: 70 }} />
-    {failed && <span role="alert" style={{ fontSize: 12 }}>{t("chat.audioPlayFailed", { defaultValue: "Impossible de lire cet audio" })}</span>}
+    {failed && <span role="alert" style={{ fontSize: 12 }}>{t("chat.audioPlayFailed")}</span>}
   </div>;
 }

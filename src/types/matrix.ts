@@ -9,8 +9,8 @@ interface MatrixUser {
   presence?: MatrixPresence;
 }
 
-/** Un appareil en appel (`call.member`). */
-export interface VoiceDevice {
+/** A device in a call (`call.member`). */
+interface VoiceDevice {
   id: string;
   muted: boolean;
   deafened: boolean;
@@ -57,6 +57,10 @@ export interface Channel {
   /** Sound/meme library designated by the space. */
   boardRoomId?: string;
   membership?: "join" | "invite";
+  /** Private room of a transcribed meeting: never listed with the others. */
+  isTranscript?: boolean;
+  /** Voice room of this meeting. */
+  transcriptParent?: string;
 }
 
 export interface FileAttachment {
@@ -64,19 +68,11 @@ export interface FileAttachment {
   name: string;
   size: number;
   mimeType: string;
-  /** Direct HTTP media URL; points to encrypted content when encryptedFile is present. */
+  /** Address served by the Rust core, already decrypted. */
   url: string;
   thumbnailUrl?: string;
   width?: number;
   height?: number;
-  /** Present for E2EE media; decrypt before displaying. */
-  encryptedFile?: {
-    url: string;
-    key: { alg: string; key_ops: string[]; kty: string; k: string; ext: boolean };
-    iv: string;
-    hashes: Record<string, string>;
-    v: string;
-  };
 }
 
 export interface ChatMessage {

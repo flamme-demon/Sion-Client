@@ -1,7 +1,5 @@
-import * as sdk from "matrix-js-sdk";
 import * as core from "./matrixCore";
-import { moteurRust } from "./moteur";
-import { getMatrixClient, inviteUser, leaveRoom, mxcToHttp, setRoomAvatar, setRoomName, setRoomTopic } from "./matrixService";
+import { inviteUser, setRoomAvatar, setRoomName, setRoomTopic } from "./matrixService";
 import { useEspacesStore } from "../stores/useEspacesStore";
 import { useMatrixStore } from "../stores/useMatrixStore";
 import { adresseEspace, salonCommun } from "../utils/espaces";
@@ -12,38 +10,21 @@ const creationsBibliotheques = new Map<string, Promise<{ roomId: string; already
 export const espaceSelectionne = (id = useEspacesStore.getState().espaceActif): Channel | undefined => {
   return useMatrixStore.getState().channels.find((c) => c.isSpace && c.id === id);
 };
-function client() {
-  const c = getMatrixClient();
-  if (!c) throw new Error("Matrix client not initialized");
-  return c;
-}
 export async function lireEtat(salon: string, type: string, cle = ""): Promise<Record<string, unknown> | undefined> {
-  if (moteurRust()) return (await core.etats(salon, type)).find((e) => e.stateKey === cle)?.content;
-  // Custom events are valid Matrix state events.
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  return client().getRoom(salon)?.currentState.getStateEvents(type as any, cle)?.getContent();
+  return (await core.etats(salon, type)).find((e) => e.stateKey === cle)?.content;
 }
 export async function envoyerEtat(salon: string, type: string, contenu: Record<string, unknown>, cle = "") {
-  if (moteurRust()) await core.envoyerEtat(salon, type, cle, contenu);
-  else {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    await client().sendStateEvent(salon, type as any, contenu, cle);
-  }
+  await core.envoyerEtat(salon, type, cle, contenu);
   if (type === "m.space.child") viderDecouvertesEspaces();
 }
 export async function responsables(espace: string): Promise<boolean> {
-  if (moteurRust()) { const d = await core.detailsSalon(espace); return d.moi >= d.niveauEtat; }
-  const c = client();
-  return c.getRoom(espace)?.currentState.maySendStateEvent("m.space.child", c.getUserId()!) ?? false;
+  const d = await core.detailsSalon(espace); return d.moi >= d.niveauEtat;
 }
 export async function verifierResponsable(espace: string) {
   if (!await responsables(espace)) throw new Error("spaces.permissionDenied");
 }
 export async function administrateurEspace(espace: string): Promise<boolean> {
-  if (moteurRust()) return (await core.detailsSalon(espace)).moi >= 100;
-  const c = client();
-  const moi = c.getUserId();
-  return !!moi && (c.getRoom(espace)?.getMember(moi)?.powerLevel ?? 0) >= 100;
+  return (await core.detailsSalon(espace)).moi >= 100;
 }
 export function serveursVia(salon: string): string[] {
   const ch = useMatrixStore.getState().channels.find((c) => c.id === salon);
@@ -71,8 +52,10 @@ const FRAICHEUR_DECOUVERTE_MS = 60_000;
 let generationDecouverte = 0;
 let compteDecouverte: string | null = null;
 
-/** Métadonnées de consultation uniquement : elles restent en mémoire pour
- * éviter de redemander la fédération à chaque retour dans un sous-espace. */
+/**
+ * Read-only metadata: kept in memory to avoid asking the federation at each
+ * return to a subspace.
+ */
 export function viderDecouvertesEspaces(): void {
   generationDecouverte++;
   decouvertes.clear();
@@ -86,8 +69,10 @@ const arreterSuiviCompte = useEspacesStore.subscribe((etat, avant) => {
 });
 if (import.meta.hot) import.meta.hot.dispose(() => { arreterSuiviCompte(); viderDecouvertesEspaces(); });
 
-/** Liste consultable avant d'adhérer. Les serveurs anciens peuvent omettre
- * join_rule : l'API de jointure reste responsable de vérifier l'accès. */
+/**
+ * List that can be read before joining. Old servers may omit join_rule: the
+ * join API stays responsible for checking the access.
+ */
 export async function decouvrirSalonsEspace(espace: string): Promise<SalonDecouvrable[]> {
   const utilisateur = useMatrixStore.getState().currentUserId;
   if (compteDecouverte !== utilisateur) { viderDecouvertesEspaces(); compteDecouverte = utilisateur; }
@@ -122,7 +107,7 @@ async function lireSalonsDecouvrables(espace: string, utilisateur: string | null
     if (!room || room.room_id === espace) return [];
     return [(async () => {
       const icon = room.avatar_url?.startsWith("mxc://")
-        ? await (moteurRust() ? core.urlMedia(room.avatar_url) : Promise.resolve(mxcToHttp(room.avatar_url))).catch(() => null)
+        ? await (core.urlMedia(room.avatar_url)).catch(() => null)
         : null;
       return { ...room, via: lien.content.via!, suggested: lien.content.suggested === true, icon: icon ?? undefined };
     })()];
@@ -134,9 +119,7 @@ export async function hierarchieEspace(espace: string): Promise<SalonHierarchie[
   const pages = new Set<string>();
   let suivant: string | undefined;
   do {
-    const r = moteurRust()
-      ? await core.hierarchieEspace(espace, suivant)
-      : await client().getRoomHierarchy(espace, 100, 1, false, suivant);
+    const r = await core.hierarchieEspace(espace, suivant);
     for (const room of r.rooms) rooms.set(room.room_id, room);
     suivant = r.next_batch;
     if (suivant && pages.has(suivant)) throw new Error("spaces.hierarchyIncomplete");
@@ -146,65 +129,33 @@ export async function hierarchieEspace(espace: string): Promise<SalonHierarchie[
 }
 export async function rejoindreAvecVia(adresse: string, via: string[]) {
   const utilisateur = useMatrixStore.getState().currentUserId;
-  const id = moteurRust() ? await core.rejoindreAvecVia(adresse, via)
-    : (await client().joinRoom(adresse, { viaServers: via })).roomId;
+  const id = await core.rejoindreAvecVia(adresse, via);
   if (useMatrixStore.getState().currentUserId === utilisateur) useEspacesStore.getState().oublierSalonQuitte(id);
   return id;
 }
-export async function rejoindreSalonsCommuns(espace: string, respecterDeparts = true): Promise<string[]> {
-  const utilisateur = useMatrixStore.getState().currentUserId;
-  const rooms = await hierarchieEspace(espace);
-  const racine = rooms.find((r) => r.room_id === espace);
-  const liens = (racine?.children_state ?? []).filter((e) => e.type === "m.space.child" && e.content.via?.length);
-  const echecs: string[] = [];
-  for (const lien of liens) {
-    if (useMatrixStore.getState().currentUserId !== utilisateur) break;
-    const room = rooms.find((r) => r.room_id === lien.state_key);
-    if (!room || room.room_type === "m.space") continue;
-    if (respecterDeparts && useEspacesStore.getState().salonsQuittes.includes(room.room_id)) continue;
-    if (!(room.join_rule === "public" || (["restricted", "knock_restricted"].includes(room.join_rule ?? "") && room.allowed_room_ids?.includes(espace)))) continue;
-    if (useMatrixStore.getState().channels.some((c) => c.id === room.room_id && c.membership !== "invite")) continue;
-    try { await rejoindreAvecVia(room.room_id, lien.content.via!); } catch { echecs.push(room.name ?? room.room_id); }
-  }
-  return echecs;
-}
 export async function rejoindreEspace(entree: string) {
   const { adresse, via } = adresseEspace(entree);
-  let id: string;
-  if (moteurRust()) id = await core.rejoindreEspace(adresse, via);
-  else {
-    const rejoints = new Set(client().getRooms().filter((r) => r.getMyMembership() === "join").map((r) => r.roomId));
-    id = await rejoindreAvecVia(adresse, via);
-    const creation = await client().getStateEvent(id, "m.room.create", "");
-    if (creation.type !== "m.space") {
-      if (!rejoints.has(id)) await leaveRoom(id);
-      throw new Error("spaces.notSpace");
-    }
-  }
+  const id = await core.rejoindreEspace(adresse, via);
   useEspacesStore.getState().choisir(id);
   return { id };
 }
 export async function creerEspace(nom: string, sujet: string, publique: boolean): Promise<string> {
   if (!nom.trim()) throw new Error("spaces.nameRequired");
-  const id = moteurRust() ? await core.creerEspace(nom.trim(), sujet, publique)
-    : (await client().createRoom({ name: nom.trim(), topic: sujet, creation_content: { type: "m.space" },
-      preset: publique ? sdk.Preset.PublicChat : sdk.Preset.PrivateChat,
-      power_level_content_override: { users: { [client().getUserId()!]: 100 }, events_default: 100, state_default: 50, invite: 50 },
-    })).room_id;
+  const id = await core.creerEspace(nom.trim(), sujet, publique);
   useEspacesStore.getState().choisir(id);
   return id;
 }
 export async function lierSalon(espace: string, salon: string, commun: boolean) {
   await verifierResponsable(espace);
   let regle = await lireEtat(salon, "m.room.join_rules");
-  // Un salon tout neuf peut précéder son état dans /sync.
+  // A brand new room may come before its state in /sync.
   const debut = Date.now();
   while (!regle && Date.now() - debut < 20000) {
     await new Promise((r) => setTimeout(r, 150));
     regle = await lireEtat(salon, "m.room.join_rules");
   }
   if (commun && !salonCommun(regle, espace)) throw new Error("spaces.privateRoom");
-  // Un salon public rattaché à une équipe devient accessible aux membres de celle-ci.
+  // A public room attached to a team becomes accessible to its members.
   if (commun && regle?.join_rule === "public") await envoyerEtat(salon, "m.room.join_rules", { join_rule: "restricted", allow: [{ type: "m.room_membership", room_id: espace }] });
   const via = serveursVia(salon);
   await envoyerEtat(salon, "m.space.parent", { via, canonical: true }, espace);
@@ -222,49 +173,24 @@ export async function retirerSalon(espace: string, salon: string) {
 }
 export async function creerSalonDansEspace(espace: string, nom: string, vocal: boolean, commun: boolean, chiffre = false, bibliotheque = false, inviter = true) {
   await verifierResponsable(espace);
-  const id = moteurRust() ? await core.creerSalon(nom, vocal, commun, chiffre, espace, bibliotheque)
-    : (await client().createRoom({ name: nom, preset: sdk.Preset.PrivateChat,
-      initial_state: [
-        { type: "m.room.join_rules", state_key: "", content: commun ? { join_rule: "restricted", allow: [{ type: "m.room_membership", room_id: espace }] } : { join_rule: "invite" } },
-        { type: "m.room.history_visibility", state_key: "", content: { history_visibility: "shared" } },
-        ...(vocal || bibliotheque ? [{ type: "m.room.type", state_key: "", content: { type: bibliotheque ? "com.sion.board" : "m.voice_channel" } }] : []),
-        ...(chiffre ? [{ type: "m.room.encryption", state_key: "", content: { algorithm: "m.megolm.v1.aes-sha2" } }] : []),
-      ], power_level_content_override: { users: Object.fromEntries((await membresEspace(espace)).filter((m) => m.powerLevel >= 50).map((m) => [m.userId, Math.min(m.powerLevel, 100)]).concat([[client().getUserId()!, 100]])), events_default: bibliotheque ? 50 : 0, state_default: 50, invite: 50,
-        events: { "org.matrix.msc3401.call.member": 0, "com.sion.version": 0 } },
-    })).room_id;
+  const id = await core.creerSalon(nom, vocal, commun, chiffre, espace, bibliotheque);
   await lierSalon(espace, id, commun);
   if (commun && inviter) await inviterMembresEspace(espace, id);
   return id;
 }
 export async function membresEspace(espace: string): Promise<{ userId: string; displayName?: string; powerLevel: number }[]> {
-  if (moteurRust()) return (await core.detailsSalon(espace, true)).membres;
-  const room = client().getRoom(espace);
-  if (!room) throw new Error("spaces.notSpace");
-  await room.loadMembersIfNeeded();
-  return room.getJoinedMembers().map((m) => ({ userId: m.userId, displayName: m.name, powerLevel: m.powerLevel }));
+  return (await core.detailsSalon(espace, true)).membres;
 }
-/** Invitations actuelles de cet espace : les départs et refus sont exclus.
- * Le pont d'état existant permet de les lire aussi dans le moteur Rust. */
+/** Current invitations of this space: departures and refusals are left out. */
 export async function invitationsEspace(espace: string): Promise<core.UtilisateurAnnuaire[]> {
-  let invitations: core.UtilisateurAnnuaire[];
-  if (moteurRust()) {
-    const etats = await core.etats(espace, "m.room.member");
-    invitations = await Promise.all(etats.filter((e) => e.content.membership === "invite").map(async (e) => ({
-      userId: e.stateKey,
-      displayName: typeof e.content.displayname === "string" && e.content.displayname.trim()
-        ? e.content.displayname.trim() : e.stateKey.slice(1).split(":")[0],
-      avatarUrl: typeof e.content.avatar_url === "string" && e.content.avatar_url.startsWith("mxc://")
-        ? await core.urlMedia(e.content.avatar_url).catch(() => null) : null,
-    })));
-  } else {
-    const room = client().getRoom(espace);
-    if (!room) throw new Error("spaces.notSpace");
-    await room.loadMembersIfNeeded();
-    invitations = room.getMembersWithMembership("invite").map((m) => ({
-      userId: m.userId, displayName: m.rawDisplayName?.trim() || m.userId.slice(1).split(":")[0],
-      avatarUrl: m.getMxcAvatarUrl() ? mxcToHttp(m.getMxcAvatarUrl()!) : null,
-    }));
-  }
+  const etats = await core.etats(espace, "m.room.member");
+  const invitations: core.UtilisateurAnnuaire[] = await Promise.all(etats.filter((e) => e.content.membership === "invite").map(async (e) => ({
+    userId: e.stateKey,
+    displayName: typeof e.content.displayname === "string" && e.content.displayname.trim()
+      ? e.content.displayname.trim() : e.stateKey.slice(1).split(":")[0],
+    avatarUrl: typeof e.content.avatar_url === "string" && e.content.avatar_url.startsWith("mxc://")
+      ? await core.urlMedia(e.content.avatar_url).catch(() => null) : null,
+  })));
   return invitations.sort((a, b) => a.displayName.localeCompare(b.displayName, undefined, { sensitivity: "base" }));
 }
 export async function inviterMembresEspace(espace: string, salon: string): Promise<string[]> {
@@ -275,8 +201,8 @@ export async function inviterMembresEspace(espace: string, salon: string): Promi
     if (m.userId === compte) continue;
     try { await inviteUser(salon, m.userId); } catch (e) {
       if (useMatrixStore.getState().currentUserId !== compte) throw new Error("spaces.libraryChanged", { cause: e });
-      // Déjà membre : une invitation inutile ne devient pas un échec.
-      const membres = moteurRust() ? (await core.detailsSalon(salon)).membres : client().getRoom(salon)?.getJoinedMembers();
+      // Already a member: a useless invitation does not become a failure.
+      const membres = (await core.detailsSalon(salon)).membres;
       if (!membres?.some((u) => u.userId === m.userId)) { console.warn("[Sion][espaces] invitation échouée", e); echecs.push(m.userId); }
     }
   }
@@ -331,7 +257,9 @@ export async function modifierEspace(espace: string, nom: string, sujet: string,
   if (image) await setRoomAvatar(espace, image);
 }
 
-/** Matrix n'hérite pas des rôles du parent : synchroniser aussi les salons communs connus. */
+/**
+ * Matrix does not inherit the roles of the parent: also synchronise the known common rooms.
+ */
 export async function changerRoleEspace(espace: string, user: string, niveau: number) {
   const { setUserPowerLevel } = await import("./matrixService");
   await verifierResponsable(espace);

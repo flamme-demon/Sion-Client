@@ -12,13 +12,12 @@ import type { Channel, ChatMessage } from "../../types/matrix";
 
 const contexte = vi.hoisted(() => ({ mobile: false, partager: vi.fn().mockResolvedValue("copie") }));
 vi.mock("../../services/partageInvitation", () => ({ partagerInvitation: contexte.partager }));
-vi.mock("../../i18n", () => ({ default: { t: (key: string) => key, changeLanguage: vi.fn() } }));
 vi.mock("react-i18next", () => ({ useTranslation: () => ({
   t: (key: string, options?: { count?: number }) => key === "chat.unreadCount" ? `${options?.count} non lus` : key,
 }) }));
 vi.mock("../../hooks/useIsMobile", () => ({ useIsMobile: () => contexte.mobile }));
 vi.mock("../../services/adminCommandService", () => ({ findAdminRoom: () => "!admin" }));
-vi.mock("../../services/matrixService", () => ({ getMatrixClient: () => null, leaveRoom: vi.fn() }));
+vi.mock("../../services/matrixService", () => ({ leaveRoom: vi.fn() }));
 vi.mock("./ChannelItem", () => ({ ChannelItem: ({ channel }: { channel: Channel }) => <div data-room={channel.id}>{channel.name}</div> }));
 vi.mock("./MatrixRain", () => ({ MatrixRain: () => null }));
 
@@ -171,9 +170,9 @@ async function clicDroitEspace(mobile = false) {
   await act(async () => vue.container.querySelector('[data-space-id="!espace"]')!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 20, clientY: 40 })));
 }
 
-it("le clic droit affiche partager, gérer et membres sans changer la conversation ou l'espace", async () => {
+it("le clic droit affiche partager, gérer, inviter sans compte et membres sans changer la conversation ou l'espace", async () => {
   await clicDroitEspace();
-  expect(Array.from(document.querySelectorAll('[role="menuitem"]')).map(b => b.textContent)).toEqual(["spaces.shareInvitation", "spaces.manageSpace", "spaces.members"]);
+  expect(Array.from(document.querySelectorAll('[role="menuitem"]')).map(b => b.textContent)).toEqual(["spaces.shareInvitation", "spaces.manageSpace", "spaces.inviteWithoutAccount", "spaces.members"]);
   expect(useEspacesStore.getState().fenetre).toBeNull();
   expect(useEspacesStore.getState().espaceActif).toBeNull();
   expect(useAppStore.getState().activeChannel).toBe("!general");
@@ -201,6 +200,14 @@ it.each([false, true])("ouvre directement les membres du bon espace depuis son m
   expect(document.querySelector('[role="menu"]')).toBeNull();
   expect(useAppStore.getState().connectedVoiceChannel).toBe("!vocal");
   if (mobile) expect(useAppStore.getState().mobileView).toBe("sidebar");
+});
+
+it("« Inviter quelqu'un sans compte » ouvre les membres du bon espace, bloc des nouveaux venus en tête", async () => {
+  await clicDroitEspace();
+  await act(async () => Array.from(document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')).find((b) => b.textContent === "spaces.inviteWithoutAccount")!.click());
+  expect(useEspacesStore.getState()).toMatchObject({ espaceActif: "!espace", fenetre: "gerer", rubrique: "membres", nouveauVenu: true });
+  useEspacesStore.getState().ouvrir("gerer", "general");
+  expect(useEspacesStore.getState().nouveauVenu).toBe(false);
 });
 
 it("attend l'acceptation de l'invitation avant de proposer la liste des membres", async () => {

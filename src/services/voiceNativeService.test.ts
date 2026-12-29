@@ -2,13 +2,11 @@ import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 
 const invokeMock = vi.fn();
 const listenMock = vi.fn();
-const getMatrixClientMock = vi.fn();
 const getRoomMemberInfoMock = vi.fn();
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: (...args: unknown[]) => invokeMock(...args) }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: (...args: unknown[]) => listenMock(...args) }));
 vi.mock("./matrixService", () => ({
-  getMatrixClient: (...args: unknown[]) => getMatrixClientMock(...args),
   getRoomMemberInfo: (...args: unknown[]) => getRoomMemberInfoMock(...args),
 }));
 
@@ -19,27 +17,22 @@ import {
   voiceNativeDisconnect,
   setVoiceNativeMuted,
   setVoiceNativeDeafened,
-  setVoiceNativeE2EEKey,
   onVoiceNativeStatus,
   onVoiceNativeParticipants,
   onVoiceNativeData,
-  onVoiceNativeLocalShareFailed,
   onVoiceNativeFrameStopped,
   setVoiceNativeShareAudioMuted,
   setVoiceNativeShareAudioVolume,
-  setVoiceNativeScreensharing,
   parseVoiceNativeVideoPacket,
   overlayMatrixVoiceState,
   matrixUserIdOf,
   resolveNativeDisplayName,
   voiceNativePublishData,
-  playVoiceNativeSoundboard,
   getVoiceNativeAudioLevel,
   startVoiceNativeMicrophoneTest,
   stopVoiceNativeAudioTest,
   testVoiceNativeSpeaker,
   setVoiceNativeAudioQuality,
-  toConnectionQuality,
   shouldAutoJoinVoice,
   b64ToBytes,
   bytesToB64,
@@ -52,8 +45,6 @@ afterEach(() => vi.unstubAllGlobals());
 beforeEach(() => {
   invokeMock.mockReset();
   listenMock.mockReset();
-  getMatrixClientMock.mockReset();
-  getMatrixClientMock.mockReturnValue(null);
   getRoomMemberInfoMock.mockReset();
   getRoomMemberInfoMock.mockImplementation((_roomId: string, userId: string) => ({ displayName: userId, avatarUrl: null }));
 });
@@ -134,16 +125,6 @@ describe("voiceNativeService (pont voix native, moteur Rust)", () => {
     expect(invokeMock).toHaveBeenLastCalledWith("voice_native_set_audio_quality", { quality: "voiceHD" });
   });
 
-  it("setVoiceNativeE2EEKey transfère clé brute au provider natif", async () => {
-    invokeMock.mockResolvedValue(true);
-    await expect(setVoiceNativeE2EEKey("@a:srv:D1", 3, "QUJD")).resolves.toBe(true);
-    expect(invokeMock).toHaveBeenCalledWith("voice_native_set_e2ee_key", {
-      identity: "@a:srv:D1",
-      keyIndex: 3,
-      keyB64: "QUJD",
-    });
-  });
-
   it("disconnect/mute/deafen appellent la bonne commande", async () => {
     invokeMock.mockResolvedValue({ state: "disconnected" });
     await voiceNativeDisconnect();
@@ -183,12 +164,6 @@ describe("voiceNativeService (pont voix native, moteur Rust)", () => {
     expect(onParts).toHaveBeenCalledWith([{ identity: "@a:b:c" }]);
   });
 
-  it("toConnectionQuality mappe le vocabulaire LiveKit, inconnu → unknown", () => {
-    expect(toConnectionQuality("excellent")).toBe("excellent");
-    expect(toConnectionQuality("poor")).toBe("poor");
-    expect(toConnectionQuality("n'importe quoi")).toBe("unknown");
-  });
-
   it("shouldAutoJoinVoice ne percute ni session ni connexion en cours", () => {
     expect(shouldAutoJoinVoice("!a", null, null)).toBe(true);
     expect(shouldAutoJoinVoice("!a", "!a", null)).toBe(false);
@@ -225,26 +200,6 @@ describe("voiceNativeService (pont voix native, moteur Rust)", () => {
     });
   });
 
-  it("playVoiceNativeSoundboard transmet le PCM et le gain au mixeur", async () => {
-    invokeMock.mockResolvedValue(undefined);
-    await playVoiceNativeSoundboard("AQD//w==", 0.35);
-    expect(invokeMock).toHaveBeenCalledWith("voice_native_play_soundboard", {
-      pcmB64: "AQD//w==",
-      gain: 0.35,
-      localFeedback: false,
-    });
-  });
-
-  it("playVoiceNativeSoundboard marque les retours d'action, seuls admis en sourdine", async () => {
-    invokeMock.mockResolvedValue(undefined);
-    await playVoiceNativeSoundboard("AQD//w==", 0.35, true);
-    expect(invokeMock).toHaveBeenCalledWith("voice_native_play_soundboard", {
-      pcmB64: "AQD//w==",
-      gain: 0.35,
-      localFeedback: true,
-    });
-  });
-
   it("onVoiceNativeData aplatit topic/payload_b64/sender pour le dispatch front", async () => {
     const calls: Array<(ev: unknown) => void> = [];
     listenMock.mockImplementation((_event: unknown, cb: (ev: unknown) => void) => {
@@ -271,19 +226,6 @@ describe("voiceNativeService (pont voix native, moteur Rust)", () => {
     expect(seen).toEqual([{ sender: "@p:h" }]);
   });
 
-  it("onVoiceNativeLocalShareFailed relaie la panne de capture locale", async () => {
-    const calls: Array<(ev: unknown) => void> = [];
-    listenMock.mockImplementation((_event: unknown, cb: (ev: unknown) => void) => {
-      calls.push(cb);
-      return Promise.resolve(() => {});
-    });
-    const seen: unknown[] = [];
-    await onVoiceNativeLocalShareFailed((ev) => seen.push(ev));
-    expect(listenMock).toHaveBeenCalledWith("voice-native-local-share-failed", expect.any(Function));
-    calls[0]({ payload: { reason: "capture interrompue" } });
-    expect(seen).toEqual([{ reason: "capture interrompue" }]);
-  });
-
   it("setVoiceNativeShareAudioMuted transmet sender + muted (retour = piste trouvée ?)", async () => {
     invokeMock.mockResolvedValue(true);
     await expect(setVoiceNativeShareAudioMuted("@p:h", true)).resolves.toBe(true);
@@ -301,35 +243,6 @@ describe("voiceNativeService (pont voix native, moteur Rust)", () => {
     expect(invokeMock).toHaveBeenCalledWith("voice_native_set_screenshare_audio_volume", {
       sender: "@p:h",
       volume: 0.35,
-    });
-  });
-
-  it("setVoiceNativeScreensharing transmet enabled (+ sourceId optionnel)", async () => {
-    invokeMock.mockResolvedValue({ audioPublished: true });
-    await setVoiceNativeScreensharing(true);
-    expect(invokeMock).toHaveBeenCalledWith("voice_native_set_screensharing", {
-      enabled: true,
-      sourceId: null,
-      withAudio: true,
-      resolution: "1080p",
-      framerate: 15,
-      // Défaut = h264 (encodage matériel) : `auto` est résolu par l'appelant.
-      videoCodec: "h264",
-    });
-    await setVoiceNativeScreensharing(false, {
-      sourceId: 42,
-      withAudio: false,
-      resolution: "1440p",
-      framerate: 60,
-      videoCodec: "h264",
-    });
-    expect(invokeMock).toHaveBeenCalledWith("voice_native_set_screensharing", {
-      enabled: false,
-      sourceId: 42,
-      withAudio: false,
-      resolution: "1440p",
-      framerate: 60,
-      videoCodec: "h264",
     });
   });
 
@@ -369,15 +282,15 @@ describe("voiceNativeService (pont voix native, moteur Rust)", () => {
       connectionQuality: "unknown" as const,
     });
     const participants = [mk("@picsou:example.org:DEVICE1"), mk("@narkow:example.org:DEVICE2")];
-    // Picsou : Matrix dit sourdine, LiveKit ne sait pas → badge AFK.
+    // Matrix says deafened, LiveKit does not know → AFK badge.
     const merged = overlayMatrixVoiceState(participants, [
       { id: "@picsou:example.org", muted: false, deafened: true },
     ]);
     expect(merged[0].isDeafened).toBe(true);
     expect(merged[0].isMuted).toBe(false);
-    // Narkow : absent de Matrix → inchangé (même référence).
+    // Missing from Matrix → unchanged (same reference).
     expect(merged[1]).toBe(participants[1]);
-    // Autres champs préservés.
+    // Other fields preserved.
     expect(merged[0].identity).toBe("@picsou:example.org:DEVICE1");
   });
 
@@ -386,8 +299,8 @@ describe("voiceNativeService (pont voix native, moteur Rust)", () => {
       identity, name: identity, isSpeaking: true, isMuted: false, isDeafened: false,
       isScreenSharing: false, audioLevel: 0, connectionQuality: "unknown" as const,
     });
-    // 29/09 : flamme en appel depuis le PC (micro coupé) et le téléphone
-    // (en train de parler) — le téléphone ne doit pas s'afficher coupé.
+    // One account in a call from the computer (microphone off) and from the
+    // phone (speaking): the phone must not be shown as muted.
     const participants = [mk("@flamme:example.org:PC"), mk("@flamme:example.org:TEL")];
     const merged = overlayMatrixVoiceState(participants, [{
       id: "@flamme:example.org", muted: true, deafened: false,
@@ -411,41 +324,14 @@ describe("voiceNativeService (pont voix native, moteur Rust)", () => {
       audioLevel: 0,
       connectionQuality: "unknown" as const,
     });
-    // LiveKit déjà vrai + Matrix faux → reste vrai (OU logique).
+    // LiveKit already true + Matrix false → stays true (logical OR).
     const participants = [mk("@p:h", true, true)];
     const merged = overlayMatrixVoiceState(participants, [{ id: "@p:h", muted: false, deafened: false }]);
     expect(merged).toBe(participants);
-    // Liste Matrix vide → même référence (pas de re-render inutile).
+    // Empty Matrix list → same reference (no useless re-render).
     expect(overlayMatrixVoiceState(participants, [])).toBe(participants);
   });
 
-  it("resolveNativeDisplayName préfère le pseudo Matrix au localpart", () => {
-    // Sans client : repli localpart, jamais l'identité longue.
-    expect(resolveNativeDisplayName("@narkow:example.org:xyz", "!room")).toBe("narkow");
-    expect(resolveNativeDisplayName("local", "!room")).toBe("local");
-    // Membre de la room : son pseudo.
-    getMatrixClientMock.mockReturnValue({
-      getRoom: () => ({ getMember: () => ({ name: "Narkow le Magnifique" }) }),
-      getUser: () => null,
-    });
-    expect(resolveNativeDisplayName("@narkow:example.org:xyz", "!room")).toBe("Narkow le Magnifique");
-    // Le nom de membre peut être son MXID brut : il ne doit pas masquer le
-    // vrai pseudo du profil global.
-    getMatrixClientMock.mockReturnValue({
-      getRoom: () => ({ getMember: () => ({ name: "@narkow:example.org" }) }),
-      getUser: () => ({ displayName: "Narkow" }),
-    });
-    expect(resolveNativeDisplayName("@narkow:example.org:xyz", "!room")).toBe("Narkow");
-    // Pas de membre, displayname global : repli global.
-    getMatrixClientMock.mockReturnValue({
-      getRoom: () => null,
-      getUser: () => ({ displayName: "Narkow" }),
-    });
-    expect(resolveNativeDisplayName("@narkow:example.org:xyz", "!room")).toBe("Narkow");
-    // Rien nulle part : localpart.
-    getMatrixClientMock.mockReturnValue({ getRoom: () => null, getUser: () => null });
-    expect(resolveNativeDisplayName("@narkow:example.org:xyz", "!room")).toBe("narkow");
-  });
   it("résout le pseudo depuis les membres du moteur Matrix Rust, sans client JS", () => {
     getRoomMemberInfoMock.mockReturnValue({ displayName: "  Alice du salon  ", avatarUrl: null });
     expect(resolveNativeDisplayName("@alice:example.org:PC", "!vocal:example.org")).toBe("Alice du salon");

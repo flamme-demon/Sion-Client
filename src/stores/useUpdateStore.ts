@@ -1,7 +1,6 @@
 import { create } from "zustand";
 import { checkForUpdate, type UpdateInfo } from "../services/updateService";
 import { useSettingsStore } from "./useSettingsStore";
-import { openExternalUrl } from "../utils/openExternal";
 
 export type UpdateStatus = "unchecked" | "idle" | "checking" | "available" | "downloading" | "ready" | "installing" | "permission" | "error";
 interface AndroidUpdateBridge {
@@ -57,10 +56,6 @@ export const useUpdateStore = create<UpdateState>((set, get) => ({
   download: async () => {
     const update = get().update;
     if (!update || busy(get().status) || get().status === "checking") return;
-    if (!window.__TAURI_INTERNALS__ || !update.integrated) {
-      await openExternalUrl(update.downloadUrl);
-      return;
-    }
     set({ status: "downloading", downloaded: 0, total: null, error: null, stagedPath: null });
     let unlisten: (() => void) | undefined;
     try {
@@ -82,23 +77,20 @@ export const useUpdateStore = create<UpdateState>((set, get) => ({
     if (update.channel !== "stable" && !useSettingsStore.getState().experimentalUpdates) return;
     set({ status: "installing", error: null });
     try {
+      // Built-in installation: the APK, through its Android installer.
       const bridge = androidBridge();
-      if (bridge) {
-        const result = bridge.installUpdate(stagedPath, update.version);
-        if (result.startsWith("error:")) throw new Error(result.slice(6));
-        set({ status: result === "permission" ? "permission" : "installing" });
+      if (!bridge) throw new Error("installation intégrée indisponible");
+      const result = bridge.installUpdate(stagedPath, update.version);
+      if (result.startsWith("error:")) throw new Error(result.slice(6));
+      set({ status: result === "permission" ? "permission" : "installing" });
+      clearInterval(installPoll);
+      installPoll = setInterval(() => {
+        const state = bridge.updateInstallState();
+        if (state === "permission" || state === "installing") return;
         clearInterval(installPoll);
-        installPoll = setInterval(() => {
-          const state = bridge.updateInstallState();
-          if (state === "permission" || state === "installing") return;
-          clearInterval(installPoll);
-          if (state.startsWith("error:")) set({ status: "error", error: state.slice(6) });
-          else set({ status: "ready" });
-        }, 1000);
-      } else {
-        const { invoke } = await import("@tauri-apps/api/core");
-        await invoke("update_install", { tag: update.tag });
-      }
+        if (state.startsWith("error:")) set({ status: "error", error: state.slice(6) });
+        else set({ status: "ready" });
+      }, 1000);
     } catch (error) {
       set({ status: "error", error: String(error) });
     }

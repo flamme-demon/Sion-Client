@@ -5,7 +5,7 @@ import { useEspacesStore } from "../stores/useEspacesStore";
 import { salonsDansEspace } from "../utils/espaces";
 import { useSettingsStore } from "../stores/useSettingsStore";
 
-/** Synchronisation légère : aucun abonnement aux messages ni aux frappes. */
+/** Light synchronisation: no subscription to the messages or to the typing. */
 export function useEspaces() {
   const utilisateur = useMatrixStore((s) => s.currentUserId);
   useEffect(() => {

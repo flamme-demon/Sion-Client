@@ -1,6 +1,6 @@
 
 
-export type ConnectionQuality = "excellent" | "good" | "poor" | "lost" | "unknown";
+type ConnectionQuality = "excellent" | "good" | "poor" | "lost" | "unknown";
 
 export interface ParticipantInfo {
   identity: string;

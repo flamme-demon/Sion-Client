@@ -50,7 +50,7 @@ export function LargeMessageModal({ sizeKb, onConfirm, onClose }: Props) {
               background: 'var(--color-surface-container-high)', color: 'var(--color-on-surface)',
               fontSize: 13, fontFamily: 'inherit',
             }}
-          >{t("auth.cancel")}</button>
+          >{t("common.cancel")}</button>
           <button
             onClick={onConfirm}
             style={{

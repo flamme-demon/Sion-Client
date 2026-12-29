@@ -14,6 +14,7 @@ import { useLayoutStore } from "../../stores/useLayoutStore";
 import { preloadHeavyScreens } from "../../services/lazyScreens";
 import { nomServeur } from "../../utils/nomServeur";
 import { useSettingsStore } from "../../stores/useSettingsStore";
+import { ActionsModale, BoutonModale, Modale } from "../Modale";
 
 export function ServerHeader({ compact = false }: { compact?: boolean }) {
   const { t } = useTranslation();
@@ -21,7 +22,6 @@ export function ServerHeader({ compact = false }: { compact?: boolean }) {
   const sidebarView = useSettingsStore((s) => s.sidebarView);
   const toggleSidebar = useLayoutStore((s) => s.toggleSidebar);
   const toggleAdmin = useAppStore((s) => s.toggleAdmin);
-  const showAdmin = useAppStore((s) => s.showAdmin);
   const toggleSettings = useAppStore((s) => s.toggleSettings);
   const toggleAccountPanel = useAppStore((s) => s.toggleAccountPanel);
   const isAdmin = useAdminStore((s) => s.isAdmin);
@@ -55,7 +55,7 @@ export function ServerHeader({ compact = false }: { compact?: boolean }) {
   if (!isMobile && compact) return null;
   if (!isMobile) return (
     <div style={{ padding: compact ? '16px 8px' : '20px 18px', borderBottom: '1px solid var(--color-border)', flexShrink: 0 }}>
-      <button type="button" onClick={() => espace && useEspacesStore.getState().ouvrir("gerer")} className="sion-titre" title={serverName} style={{ border: 0, padding: 0, background: 'none', cursor: espace ? 'pointer' : 'default', width: '100%', fontSize: 14, fontWeight: 700, color: 'var(--color-on-surface)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', textAlign: compact ? 'center' : 'left' }}>{sidebarView === "dm" ? t("channels.directMessages", { defaultValue: t("channels.tabDM") }) : serverName}</button>
+      <button type="button" onClick={() => espace && useEspacesStore.getState().ouvrir("gerer")} className="sion-titre" title={serverName} style={{ border: 0, padding: 0, background: 'none', cursor: espace ? 'pointer' : 'default', width: '100%', fontSize: 14, fontWeight: 700, color: 'var(--color-on-surface)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', textAlign: compact ? 'center' : 'left' }}>{sidebarView === "dm" ? t("channels.directMessages") : serverName}</button>
       {!compact && <div style={{ marginTop: 4, fontSize: 11, color: 'var(--color-on-surface-variant)' }}>{sidebarView === "dm" ? serverName : espace ? t("spaces.manage") : t("server.online")}</div>}
     </div>
   );
@@ -70,10 +70,10 @@ export function ServerHeader({ compact = false }: { compact?: boolean }) {
       padding: compact ? '16px 0 12px 0' : '16px 16px 12px 16px',
     }}>
       {compact ? (
-        // Rail : le logo seul devient le bouton de redéploiement du menu.
+        // Rail: the logo alone becomes the button that unfolds the menu.
         <button
           onClick={toggleSidebar}
-          title={t("layout.expandSidebar", { defaultValue: "Agrandir le menu (Ctrl+B)" })}
+          title={t("layout.expandSidebar")}
           style={{
             width: 40,
             height: 40,
@@ -121,249 +121,123 @@ export function ServerHeader({ compact = false }: { compact?: boolean }) {
       </div>
       )}
       <div style={{ display: 'flex', flexDirection: compact ? 'column' : 'row', gap: compact ? 4 : 2, alignItems: 'center' }}>
-        {!isMobile && isAdmin !== false && (
-          <button
-            onClick={toggleAdmin}
-            data-panel-toggle
-            style={{
-              padding: 8,
-              borderRadius: 12,
-              display: 'flex',
-              alignItems: 'center',
-              cursor: 'pointer',
-              border: 'none',
-              transition: 'background 200ms',
-              background: showAdmin ? 'var(--color-secondary-container)' : 'transparent',
-              color: showAdmin ? 'var(--color-on-secondary-container)' : 'var(--color-on-surface-variant)',
-              position: 'relative',
-            }}
-            title={t("admin.title")}
+        {/* Profile avatar with dropdown menu */}
+        <div ref={profileMenuRef} style={{ position: 'relative' }}>
+          <div
+            onClick={() => setShowProfileMenu(!showProfileMenu)}
+            style={{ cursor: 'pointer' }}
           >
-            <ServerIcon />
-            {pendingCount > 0 && (
-              <span style={{
-                position: 'absolute',
-                top: 2,
-                right: 2,
-                minWidth: 16,
-                height: 16,
-                borderRadius: 8,
-                background: 'var(--color-error)',
-                color: 'var(--color-on-error)',
-                fontSize: 10,
-                fontWeight: 700,
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                padding: '0 4px',
-                lineHeight: 1,
-              }}>
-                {pendingCount}
-              </span>
-            )}
-          </button>
-        )}
-        {!isMobile && (
-          <button
-            onClick={() => setShowLogoutConfirm(true)}
-            onMouseEnter={(e) => {
-              e.currentTarget.style.background = 'var(--color-error-container)';
-              e.currentTarget.style.color = 'var(--color-error)';
-            }}
-            onMouseLeave={(e) => {
-              e.currentTarget.style.background = 'transparent';
-              e.currentTarget.style.color = 'var(--color-on-surface-variant)';
-            }}
-            style={{
+            <UserAvatar name={displayName} speaking={false} size="sm" avatarUrl={avatarUrl} />
+          </div>
+          {showProfileMenu && (
+            <div style={{
+              position: 'absolute',
+              top: '100%',
+              right: 0,
+              marginTop: 8,
+              background: 'var(--color-surface-container)',
+              borderRadius: 16,
               padding: 8,
-              borderRadius: 12,
-              display: 'flex',
-              alignItems: 'center',
-              cursor: 'pointer',
-              border: 'none',
-              transition: 'all 200ms',
-              background: 'transparent',
-              color: 'var(--color-on-surface-variant)',
-            }}
-            title={t("auth.logout")}
-          >
-            <LogoutIcon />
-          </button>
-        )}
-
-        {/* Mobile: profile avatar with dropdown menu */}
-        {isMobile && (
-          <div ref={profileMenuRef} style={{ position: 'relative' }}>
-            <div
-              onClick={() => setShowProfileMenu(!showProfileMenu)}
-              style={{ cursor: 'pointer' }}
-            >
-              <UserAvatar name={displayName} speaking={false} size="sm" avatarUrl={avatarUrl} />
-            </div>
-            {showProfileMenu && (
-              <div style={{
-                position: 'absolute',
-                top: '100%',
-                right: 0,
-                marginTop: 8,
-                background: 'var(--color-surface-container)',
-                borderRadius: 16,
-                padding: 8,
-                minWidth: 200,
-                zIndex: 100,
-                boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
-              }}>
-                {/* User info */}
-                <div
-                  onClick={() => { setShowProfileMenu(false); toggleAccountPanel(); }}
-                  style={{
-                    display: 'flex', alignItems: 'center', gap: 10,
-                    padding: '10px 12px', borderRadius: 12, cursor: 'pointer',
-                    transition: 'background 150ms',
-                  }}
-                >
-                  <UserAvatar name={displayName} speaking={false} size="sm" avatarUrl={avatarUrl} />
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--color-on-surface)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{displayName}</div>
-                    <div style={{ fontSize: 10, color: 'var(--color-outline)' }}>{t("settings.account")}</div>
-                  </div>
+              minWidth: 200,
+              zIndex: 100,
+              boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
+            }}>
+              {/* User info */}
+              <div
+                onClick={() => { setShowProfileMenu(false); toggleAccountPanel(); }}
+                style={{
+                  display: 'flex', alignItems: 'center', gap: 10,
+                  padding: '10px 12px', borderRadius: 12, cursor: 'pointer',
+                  transition: 'background 150ms',
+                }}
+              >
+                <UserAvatar name={displayName} speaking={false} size="sm" avatarUrl={avatarUrl} />
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--color-on-surface)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{displayName}</div>
+                  <div style={{ fontSize: 10, color: 'var(--color-outline)' }}>{t("settings.account")}</div>
                 </div>
+              </div>
 
-                <div style={{ height: 1, background: 'var(--color-outline-variant)', margin: '4px 8px' }} />
+              <div style={{ height: 1, background: 'var(--color-outline-variant)', margin: '4px 8px' }} />
 
-                {/* Settings */}
+              {/* Settings */}
+              <button
+                onClick={() => { setShowProfileMenu(false); toggleSettings(); }}
+                onPointerEnter={() => preloadHeavyScreens(0)}
+                style={{
+                  width: '100%', display: 'flex', alignItems: 'center', gap: 10,
+                  padding: '10px 12px', borderRadius: 12, cursor: 'pointer',
+                  border: 'none', background: 'transparent', fontFamily: 'inherit',
+                  color: 'var(--color-on-surface)', fontSize: 13,
+                }}
+              >
+                <SettingsIcon />
+                {t("settings.title")}
+              </button>
+
+              {/* Admin */}
+              {isAdmin !== false && (
                 <button
-                  onClick={() => { setShowProfileMenu(false); toggleSettings(); }}
-                  onPointerEnter={() => preloadHeavyScreens(0)}
+                  onClick={() => { setShowProfileMenu(false); toggleAdmin(); }}
                   style={{
                     width: '100%', display: 'flex', alignItems: 'center', gap: 10,
                     padding: '10px 12px', borderRadius: 12, cursor: 'pointer',
                     border: 'none', background: 'transparent', fontFamily: 'inherit',
                     color: 'var(--color-on-surface)', fontSize: 13,
+                    position: 'relative',
                   }}
                 >
-                  <SettingsIcon />
-                  {t("settings.title")}
+                  <ServerIcon />
+                  {t("admin.title")}
+                  {pendingCount > 0 && (
+                    <span style={{
+                      marginLeft: 'auto',
+                      minWidth: 18, height: 18, borderRadius: 9,
+                      background: 'var(--color-error)', color: 'var(--color-on-error)',
+                      fontSize: 10, fontWeight: 700,
+                      display: 'flex', alignItems: 'center', justifyContent: 'center',
+                      padding: '0 5px',
+                    }}>
+                      {pendingCount}
+                    </span>
+                  )}
                 </button>
+              )}
 
-                {/* Admin */}
-                {isAdmin !== false && (
-                  <button
-                    onClick={() => { setShowProfileMenu(false); toggleAdmin(); }}
-                    style={{
-                      width: '100%', display: 'flex', alignItems: 'center', gap: 10,
-                      padding: '10px 12px', borderRadius: 12, cursor: 'pointer',
-                      border: 'none', background: 'transparent', fontFamily: 'inherit',
-                      color: 'var(--color-on-surface)', fontSize: 13,
-                      position: 'relative',
-                    }}
-                  >
-                    <ServerIcon />
-                    {t("admin.title")}
-                    {pendingCount > 0 && (
-                      <span style={{
-                        marginLeft: 'auto',
-                        minWidth: 18, height: 18, borderRadius: 9,
-                        background: 'var(--color-error)', color: 'var(--color-on-error)',
-                        fontSize: 10, fontWeight: 700,
-                        display: 'flex', alignItems: 'center', justifyContent: 'center',
-                        padding: '0 5px',
-                      }}>
-                        {pendingCount}
-                      </span>
-                    )}
-                  </button>
-                )}
+              <div style={{ height: 1, background: 'var(--color-outline-variant)', margin: '4px 8px' }} />
 
-                <div style={{ height: 1, background: 'var(--color-outline-variant)', margin: '4px 8px' }} />
-
-                {/* Logout */}
-                <button
-                  onClick={() => { setShowProfileMenu(false); setShowLogoutConfirm(true); }}
-                  style={{
-                    width: '100%', display: 'flex', alignItems: 'center', gap: 10,
-                    padding: '10px 12px', borderRadius: 12, cursor: 'pointer',
-                    border: 'none', background: 'transparent', fontFamily: 'inherit',
-                    color: 'var(--color-error)', fontSize: 13,
-                  }}
-                >
-                  <LogoutIcon />
-                  {t("auth.logout")}
-                </button>
-              </div>
-            )}
-          </div>
-        )}
+              {/* Logout */}
+              <button
+                onClick={() => { setShowProfileMenu(false); setShowLogoutConfirm(true); }}
+                style={{
+                  width: '100%', display: 'flex', alignItems: 'center', gap: 10,
+                  padding: '10px 12px', borderRadius: 12, cursor: 'pointer',
+                  border: 'none', background: 'transparent', fontFamily: 'inherit',
+                  color: 'var(--color-error)', fontSize: 13,
+                }}
+              >
+                <LogoutIcon />
+                {t("auth.logout")}
+              </button>
+            </div>
+          )}
+        </div>
       </div>
 
       {showLogoutConfirm && (
-        <div
-          onClick={() => setShowLogoutConfirm(false)}
-          style={{
-            position: 'fixed',
-            inset: 0,
-            background: 'rgba(0,0,0,0.5)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 9999,
-          }}
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            style={{
-              background: 'var(--color-surface-container)',
-              borderRadius: 24,
-              padding: '28px 28px 20px 28px',
-              maxWidth: 360,
-              width: '90%',
-              boxShadow: '0 8px 32px rgba(0,0,0,0.3)',
-            }}
-          >
-            <div style={{ fontSize: 18, fontWeight: 600, color: 'var(--color-on-surface)', marginBottom: 12 }}>
-              {t("auth.logoutConfirmTitle")}
-            </div>
-            <div style={{ fontSize: 13, color: 'var(--color-on-surface-variant)', lineHeight: 1.5, marginBottom: 24 }}>
-              {t("auth.logoutConfirmMessage")}
-            </div>
-            <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
-              <button
-                onClick={() => setShowLogoutConfirm(false)}
-                style={{
-                  padding: '10px 20px',
-                  borderRadius: 20,
-                  border: 'none',
-                  cursor: 'pointer',
-                  fontSize: 14,
-                  fontWeight: 500,
-                  fontFamily: 'inherit',
-                  background: 'var(--color-surface-container-high)',
-                  color: 'var(--color-on-surface)',
-                  transition: 'background 200ms',
-                }}
-              >
-                {t("auth.cancel")}
-              </button>
-              <button
-                onClick={() => { setShowLogoutConfirm(false); resetMatrix(); logout(); }}
-                style={{
-                  padding: '10px 20px',
-                  borderRadius: 20,
-                  border: 'none',
-                  cursor: 'pointer',
-                  fontSize: 14,
-                  fontWeight: 500,
-                  fontFamily: 'inherit',
-                  background: 'var(--color-error)',
-                  color: 'var(--color-on-error)',
-                  transition: 'background 200ms',
-                }}
-              >
-                {t("auth.logoutConfirm")}
-              </button>
-            </div>
+        <Modale titre={t("auth.logoutConfirmTitle")} onFermer={() => setShowLogoutConfirm(false)}>
+          <div style={{ fontSize: 13, color: 'var(--color-on-surface-variant)', lineHeight: 1.5, marginBottom: 24 }}>
+            {t("auth.logoutConfirmMessage")}
           </div>
-        </div>
+          <ActionsModale>
+            <BoutonModale onClick={() => setShowLogoutConfirm(false)}>
+              {t("common.cancel")}
+            </BoutonModale>
+            <BoutonModale ton="danger" onClick={() => { setShowLogoutConfirm(false); resetMatrix(); logout(); }}>
+              {t("auth.logoutConfirm")}
+            </BoutonModale>
+          </ActionsModale>
+        </Modale>
       )}
     </div>
   );

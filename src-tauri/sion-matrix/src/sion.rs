@@ -1,7 +1,6 @@
-//! Fonctions propres à Sion (tranche T6), partie pure : ports exacts de
-//! `soundboardService.ts` (lecture des sons, surcouche des éditions, contenus
-//! d'ajout et d'édition), `memeboardService.ts` (lecture et contenu des
-//! memes) et des versions de client (`com.sion.client_version`).
+//! Functions specific to Sion, pure part: reading of the sounds and memes,
+//! merging of their edits, contents of additions and edits, and client versions
+//! (`com.sion.client_version`).
 use std::collections::HashMap;
 
 use serde::Serialize;
@@ -9,23 +8,21 @@ use serde_json::{json, Map, Value};
 
 use crate::messages::EvenementBrut;
 
-/// Espace de noms des métadonnées d'un son (`m.audio`).
+/// Namespace of the metadata of a sound (`m.audio`).
 pub(crate) const ESPACE_SON: &str = "com.sion.soundboard";
-/// Espace de noms d'un meme (`m.video` / `m.image`).
+/// Namespace of a meme (`m.video` / `m.image`).
 pub(crate) const ESPACE_MEME: &str = "com.sion.meme";
-/// Version du client, événement d'état dont la clé est l'utilisateur.
+/// Client version, a state event whose key is the account.
 pub(crate) const EVENEMENT_VERSION: &str = "com.sion.client_version";
 
-/// Bornes du gain à l'ENVOI (`SOUND_GAIN_MIN` / `SOUND_GAIN_MAX`) ; à la
-/// lecture, le JS tolère jusqu'à 5.
+/// Limit of the gain when SENDING; when reading, up to 5 is tolerated.
 const GAIN_MAX_ENVOI: f64 = 3.0;
 const GAIN_MAX_LECTURE: f64 = 5.0;
-/// Taille et durée maximales d'un son (`SOUNDBOARD_MAX_FILE_SIZE`,
-/// `SOUNDBOARD_MAX_DURATION_MS`).
+/// Largest size and duration of a sound.
 pub(crate) const TAILLE_MAX_SON: u64 = 1024 * 1024;
 pub(crate) const DUREE_MAX_SON_MS: i64 = 20_000;
 
-/// Miroir de `SoundEntry`.
+/// Mirror of `SoundEntry`.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Son {
@@ -47,7 +44,7 @@ pub struct Son {
     pub tts_model: Option<String>,
 }
 
-/// Miroir de `MemeEntry`.
+/// Mirror of `MemeEntry`.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Meme {
@@ -65,7 +62,7 @@ pub struct Meme {
     pub timestamp: i64,
 }
 
-/// Miroir de `SionMemberVersion`.
+/// Mirror of `SionMemberVersion`.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VersionMembre {
@@ -75,9 +72,9 @@ pub struct VersionMembre {
     pub ts: i64,
 }
 
-// ── Petits outils calqués sur le JS ─────────────────────────────────────────
+// --- Small helpers ---
 
-/// Chaîne « vraie » au sens JS (présente et non vide).
+/// A string that is present and not empty.
 fn texte(v: Option<&Value>) -> Option<String> {
     v.and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_owned)
 }
@@ -87,7 +84,7 @@ fn nombre(v: Option<&Value>) -> Option<f64> {
     v.and_then(Value::as_f64).filter(|x| x.is_finite())
 }
 
-/// `stripExtension` : `/\.[^.]+$/` retiré.
+/// Removes `/\.[^.]+$/`.
 fn sans_extension(nom: &str) -> String {
     match nom.rfind('.') {
         Some(i) if i + 1 < nom.len() => nom[..i].to_owned(),
@@ -115,9 +112,8 @@ fn est_edition(contenu: &Value) -> bool {
     contenu.pointer("/m.relates_to/rel_type").and_then(Value::as_str) == Some("m.replace")
 }
 
-/// Dernière édition de chaque événement (strictement la plus récente, quel
-/// qu'en soit l'auteur, comme le JS) : les métadonnées `espace` de son
-/// `m.new_content`, s'il en a.
+/// Last edit of each event (strictly the most recent, whoever wrote it): the
+/// `espace` metadata of its `m.new_content`, when it has some.
 fn dernieres_editions<'a>(evenements: &'a [EvenementBrut], espace: &str) -> HashMap<&'a str, (i64, Option<&'a Value>)> {
     let mut editions: HashMap<&str, (i64, Option<&Value>)> = HashMap::new();
     for ev in evenements {
@@ -162,7 +158,7 @@ fn lire_son(ev: &EvenementBrut) -> Option<Son> {
         gain: gain.clamp(0.0, GAIN_MAX_LECTURE),
         ref_text: texte(meta.get("ref_text")),
         avatar_url: texte(meta.get("avatar")),
-        // Repli sur la catégorie pour les voix d'avant le drapeau.
+        // Falls back to the category for the voices older than the flag.
         kind: if meta.get("kind").and_then(Value::as_str) == Some("voice") || cat == "Voix" { "voice" } else { "sound" },
         tts_model: texte(meta.get("tts_model")),
         category: cat,
@@ -170,9 +166,8 @@ fn lire_son(ev: &EvenementBrut) -> Option<Son> {
     })
 }
 
-/// `listSounds` : les sons d'origine, avec les métadonnées de leur dernière
-/// édition (quel qu'en soit l'auteur, comme le JS), du plus récent au plus
-/// ancien. Un son supprimé (contenu vidé) disparaît de lui-même.
+/// The original sounds with the metadata of their last edit, newest first. A
+/// deleted sound (emptied content) disappears by itself.
 pub(crate) fn sons(evenements: &[EvenementBrut]) -> Vec<Son> {
     let mut sons: Vec<Son> = evenements.iter().filter(|e| !est_edition(&e.contenu)).filter_map(lire_son).collect();
     let editions = dernieres_editions(evenements, ESPACE_SON);
@@ -188,7 +183,7 @@ pub(crate) fn sons(evenements: &[EvenementBrut]) -> Vec<Son> {
         if a("emoji") {
             son.emoji = texte(meta.get("emoji"));
         }
-        // Une édition sans gain ramène au niveau d'origine.
+        // An edit without a gain returns to the original level.
         son.gain = if a("gain_pct") {
             nombre(meta.get("gain_pct")).map_or(1.0, |p| p / 100.0)
         } else if a("gain") {
@@ -211,14 +206,14 @@ pub(crate) fn sons(evenements: &[EvenementBrut]) -> Vec<Son> {
     sons
 }
 
-/// Ce qui distingue une voix de référence (synthèse) d'un son.
+/// What tells a reference voice (speech synthesis) from a sound.
 #[derive(Clone, Debug, Default)]
 pub struct Voix {
     pub ref_text: Option<String>,
     pub avatar: Option<String>,
 }
 
-/// Contenu d'un nouveau son (`uploadSound`).
+/// Content of a new sound.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn contenu_nouveau_son(
     nom_fichier: &str,
@@ -239,7 +234,7 @@ pub(crate) fn contenu_nouveau_son(
     if let Some(e) = emoji.filter(|e| !e.is_empty()) {
         meta.insert("emoji".into(), e.into());
     }
-    // Pourcentage entier : Matrix refuse les nombres à virgule (M_BAD_JSON).
+    // Whole percentage: Matrix refuses decimal numbers (M_BAD_JSON).
     if gain != 1.0 {
         meta.insert("gain_pct".into(), ((borne_gain(gain) * 100.0).round() as i64).into());
     }
@@ -262,13 +257,12 @@ pub(crate) fn contenu_nouveau_son(
     json!({ "msgtype": "m.audio", "body": nom_fichier, "url": mxc, "info": info, ESPACE_SON: meta })
 }
 
-/// Changement d'un champ de voix à l'édition : absent = inchangé, `Some(None)`
-/// = effacé (le JS distingue `undefined` et `null`).
+/// Change of a voice field in an edit: absent = unchanged, `Some(None)` =
+/// cleared.
 pub type ChampVoix = Option<Option<String>>;
 
-/// Contenu d'une édition de son (`editSound`) : un remplacement complet, qui
-/// reprend `kind` et le modèle — sans quoi renommer une voix la rendrait à la
-/// soundboard.
+/// Content of the edit of a sound: a full replacement, which keeps `kind` and
+/// the model, or renaming a voice would turn it back into a sound.
 pub(crate) fn contenu_edition_son(
     original: &Son,
     label: &str,
@@ -337,8 +331,8 @@ fn lire_meme(ev: &EvenementBrut) -> Option<Meme> {
     })
 }
 
-/// `listMemes`, du plus récent au plus ancien, avec le nom et l'emoji de leur
-/// dernière édition — même règle que les sons.
+/// The memes, newest first, with the name and emoji of their last edit (same
+/// rule as the sounds).
 pub(crate) fn memes(evenements: &[EvenementBrut]) -> Vec<Meme> {
     let mut memes: Vec<Meme> = evenements.iter().filter_map(lire_meme).collect();
     let editions = dernieres_editions(evenements, ESPACE_MEME);
@@ -350,7 +344,7 @@ pub(crate) fn memes(evenements: &[EvenementBrut]) -> Vec<Meme> {
         if let Some(l) = texte(meta.get("label")) {
             meme.label = l;
         }
-        // `"emoji": null` présent = emoji retiré.
+        // `"emoji": null` present = emoji removed.
         if meta.get("emoji").is_some() {
             meme.emoji = texte(meta.get("emoji"));
         }
@@ -362,9 +356,9 @@ pub(crate) fn memes(evenements: &[EvenementBrut]) -> Vec<Meme> {
     memes
 }
 
-/// Contenu d'une édition de meme : le message d'origine repris tel quel
-/// (vidéo, aperçu, dimensions), seules ses métadonnées changent. Le volume en
-/// vigueur est reconduit : une édition remplace toutes les métadonnées.
+/// Content of the edit of a meme: the original message as is (video, preview,
+/// size), only its metadata change. The volume in force is carried over, since
+/// an edit replaces all the metadata.
 pub(crate) fn contenu_edition_meme(original: &EvenementBrut, actuel: &Meme, label: &str, emoji: Option<&str>, cat: Option<&str>) -> Value {
     let mut base = original.contenu.clone();
     if let Some(objet) = base.as_object_mut() {
@@ -384,7 +378,7 @@ pub(crate) fn contenu_edition_meme(original: &EvenementBrut, actuel: &Meme, labe
     contenu
 }
 
-/// Ce que produit la préparation d'un meme (`MemePrepare`), téléversé.
+/// What the preparation of a meme produces (`MemePrepare`), uploaded.
 pub struct MemeTeleverse<'a> {
     pub mxc: &'a str,
     pub mime: &'a str,
@@ -395,15 +389,14 @@ pub struct MemeTeleverse<'a> {
     pub apercu: Option<(&'a str, &'a str)>,
 }
 
-/// Nom de fichier d'un meme (`envoyerMeme`) : lettres, chiffres, espace, `_`
-/// et `-` gardés.
+/// File name of a meme: letters, digits, space, `_` and `-` are kept.
 pub(crate) fn nom_fichier_meme(label: &str, gif: bool) -> String {
     let net: String = label.chars().filter(|c| c.is_alphanumeric() || " _-".contains(*c)).collect();
     let net = net.trim();
     format!("{}.{}", if net.is_empty() { "meme" } else { net }, if gif { "gif" } else { "mp4" })
 }
 
-/// Contenu d'un meme (`envoyerMeme`).
+/// Content of a meme.
 pub(crate) fn contenu_meme(m: &MemeTeleverse, nom_fichier: &str, label: &str, emoji: Option<&str>, cat: Option<&str>) -> Value {
     let mut info = json!({ "mimetype": m.mime, "size": m.taille, "w": m.largeur, "h": m.hauteur, "duration": m.duree_ms });
     if let Some((mxc, mime)) = m.apercu {
@@ -420,10 +413,10 @@ pub(crate) fn contenu_meme(m: &MemeTeleverse, nom_fichier: &str, label: &str, em
     })
 }
 
-// ── Versions de client ──────────────────────────────────────────────────────
+// --- Client versions ---
 
-/// `getRoomClientVersions` : (clé d'état, contenu) → versions, la plus
-/// récente d'abord ; un membre sans version est absent.
+/// (state key, content) → versions, most recent first; a member without a
+/// version is left out.
 pub(crate) fn versions(etats: &[(String, Value)]) -> Vec<VersionMembre> {
     let mut liste: Vec<VersionMembre> = etats
         .iter()
@@ -441,13 +434,14 @@ pub(crate) fn versions(etats: &[(String, Value)]) -> Vec<VersionMembre> {
     liste
 }
 
-/// `ouvrirDroitAnnonceVersion` : les niveaux à écrire pour que tout membre
-/// puisse annoncer sa version, ou `None` s'il n'y a rien à faire (déjà
-/// ouvert) ou pas le droit. `mon_niveau` vient de matrix-sdk : il connaît le
-/// créateur d'un salon v12, de niveau infini, que le JS (qui lit la table)
-/// croyait à 0 — et qui ne pouvait donc jamais ouvrir ce droit.
+/// The power levels to write so that every member can announce their version
+/// and publish a departure witness, or `None` when there is nothing to do
+/// (already open) or no right to do it. `mon_niveau` comes from matrix-sdk: it
+/// knows the creator of a v12 room, whose level is infinite and absent from the
+/// table.
 pub(crate) fn niveaux_avec_version_ouverte(niveaux: &Value, mon_niveau: i64) -> Option<Value> {
-    if niveaux.pointer(&format!("/events/{EVENEMENT_VERSION}")).and_then(Value::as_i64) == Some(0) {
+    let ouvert = |type_: &str| niveaux.pointer(&format!("/events/{type_}")).and_then(Value::as_i64) == Some(0);
+    if ouvert(EVENEMENT_VERSION) && ouvert(crate::appels::TYPE_TEMOIN_APPEL) {
         return None;
     }
     let requis = niveaux
@@ -463,7 +457,165 @@ pub(crate) fn niveaux_avec_version_ouverte(niveaux: &Value, mon_niveau: i64) -> 
         nouveau["events"] = json!({});
     }
     nouveau["events"][EVENEMENT_VERSION] = 0.into();
+    nouveau["events"][crate::appels::TYPE_TEMOIN_APPEL] = 0.into();
     Some(nouveau)
+}
+
+// --- Deletion of a card and its files ---
+
+/// What must be removed for a card to really disappear. An edit copies the
+/// whole original message, address of the file included: the card alone is not
+/// enough. `fichiers` only keeps the `mxc://` that no other live event of the
+/// room still uses.
+#[derive(Debug, Default, PartialEq)]
+pub(crate) struct PlanSuppression {
+    /// The card first (when it is still there), then its edits.
+    pub carte: Option<String>,
+    pub editions: Vec<String>,
+    pub fichiers: Vec<FichierCarte>,
+}
+
+/// A file of a removed card and those who named it there. Any member can write
+/// any address in a card or an edit: the file is deleted from the server only
+/// when one of them uploaded it (see `televerseurs`), never someone else's
+/// avatar or picture.
+#[derive(Debug, PartialEq)]
+pub(crate) struct FichierCarte {
+    pub mxc: String,
+    pub auteurs: Vec<String>,
+}
+
+/// The server empties the content of a deleted message. Continuwuity does not
+/// set `redacted_because`: an `m.room.message` without any key is the proof.
+fn est_vide(ev: &EvenementBrut) -> bool {
+    ev.supprime || ev.contenu.as_object().is_some_and(Map::is_empty)
+}
+
+fn cible_edition(ev: &EvenementBrut) -> Option<&str> {
+    est_edition(&ev.contenu)
+        .then(|| ev.contenu.pointer("/m.relates_to/event_id").and_then(Value::as_str))
+        .flatten()
+}
+
+/// The files of a card or an edit: `url`, `info.thumbnail_url` and the voice
+/// avatar, in the content and in its `m.new_content`. An address slipped
+/// elsewhere (text, label) is never a file of the card.
+fn adresses_fichiers(contenu: &Value, sortie: &mut std::collections::BTreeSet<String>) {
+    for c in std::iter::once(contenu).chain(contenu.get("m.new_content")) {
+        let champs = [c.get("url"), c.pointer("/info/thumbnail_url"), c.get(ESPACE_SON).and_then(|m| m.get("avatar"))];
+        for adresse in champs.into_iter().flatten().filter_map(Value::as_str) {
+            if adresse.starts_with("mxc://") {
+                sortie.insert(adresse.to_owned());
+            }
+        }
+    }
+}
+
+/// All the `mxc://` addresses of a content, wherever they are: what a live
+/// event mentions is never deleted.
+fn adresses(valeur: &Value, sortie: &mut std::collections::BTreeSet<String>) {
+    match valeur {
+        Value::String(s) if s.starts_with("mxc://") => {
+            sortie.insert(s.clone());
+        }
+        Value::Array(liste) => liste.iter().for_each(|v| adresses(v, sortie)),
+        Value::Object(objet) => objet.values().for_each(|v| adresses(v, sortie)),
+        _ => {}
+    }
+}
+
+fn plan_pour(evenements: &[EvenementBrut], carte: Option<&str>, editions: &[&str]) -> PlanSuppression {
+    use std::collections::{BTreeMap, BTreeSet, HashSet};
+    let retires: HashSet<&str> = carte.into_iter().chain(editions.iter().copied()).collect();
+    let vides: HashSet<&str> = evenements.iter().filter(|e| est_vide(e)).map(|e| e.id.as_str()).collect();
+    let mut candidats: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let mut utilises = BTreeSet::new();
+    for ev in evenements.iter().filter(|e| !est_vide(e)) {
+        if retires.contains(ev.id.as_str()) {
+            let mut fichiers = BTreeSet::new();
+            adresses_fichiers(&ev.contenu, &mut fichiers);
+            for mxc in fichiers {
+                candidats.entry(mxc).or_default().insert(ev.expediteur.clone());
+            }
+            continue;
+        }
+        // The edit of a deleted card no longer keeps its file alive.
+        if cible_edition(ev).is_some_and(|c| retires.contains(c) || vides.contains(c)) {
+            continue;
+        }
+        adresses(&ev.contenu, &mut utilises);
+    }
+    let encore_la = |id: &str| evenements.iter().any(|e| e.id == id && !est_vide(e));
+    PlanSuppression {
+        carte: carte.filter(|id| encore_la(id)).map(str::to_owned),
+        editions: editions.iter().filter(|id| encore_la(id)).map(|id| (*id).to_owned()).collect(),
+        fichiers: candidats
+            .into_iter()
+            .filter(|(mxc, _)| !utilises.contains(mxc))
+            .map(|(mxc, auteurs)| FichierCarte { mxc, auteurs: auteurs.into_iter().collect() })
+            .collect(),
+    }
+}
+
+/// Deletes the card `id`: itself, its edits and the files this frees.
+pub(crate) fn plan_suppression_carte(evenements: &[EvenementBrut], id: &str) -> PlanSuppression {
+    let editions: Vec<&str> =
+        evenements.iter().filter(|e| cible_edition(e) == Some(id)).map(|e| e.id.as_str()).collect();
+    plan_pour(evenements, Some(id), &editions)
+}
+
+/// Leftovers of a card already deleted (by another client, or without the
+/// administration rights of the server): its edits that can still be read, and
+/// the files they name. The emptied card must be seen in the room: a card
+/// merely outside the pages read does not count.
+pub(crate) fn plan_restes(evenements: &[EvenementBrut]) -> PlanSuppression {
+    let vides: std::collections::HashSet<&str> =
+        evenements.iter().filter(|e| est_vide(e)).map(|e| e.id.as_str()).collect();
+    let editions: Vec<&str> = evenements
+        .iter()
+        .filter(|e| !est_vide(e) && cible_edition(e).is_some_and(|c| vides.contains(c)))
+        .map(|e| e.id.as_str())
+        .collect();
+    plan_pour(evenements, None, &editions)
+}
+
+/// Who uploaded `mxc`, from the answer of the bot to `!admin query raw raw-keys
+/// mediaid_user <mxc>`: Continuwuity stores there a key
+/// `<mxc>\xFF<utilisateur>` per local upload. The key is shown escaped
+/// (`\u{fffd}` or the character itself), as text or HTML. Empty when the answer
+/// says nothing readable: the file then stays.
+pub(crate) fn televerseurs(reponse: &str, mxc: &str) -> Vec<String> {
+    // The byte 0xFF, unreadable in UTF-8: the replacement character, as is or
+    // escaped by `{:?}`, or the escaped byte.
+    const SEPARATEURS: [&str; 4] = ["\u{FFFD}", "\\u{fffd}", "\\u{FFFD}", "\\xff"];
+    let mut trouves = Vec::new();
+    for (position, _) in reponse.match_indices(mxc) {
+        let reste = &reponse[position + mxc.len()..];
+        // Another file whose identifier starts the same has no separator here:
+        // ignored.
+        let Some(apres) = SEPARATEURS.iter().find_map(|s| reste.strip_prefix(s)) else {
+            continue;
+        };
+        let Some(identifiant) = apres.strip_prefix('@') else { continue };
+        let identifiant: String =
+            identifiant.chars().take_while(|c| c.is_ascii_alphanumeric() || "._=-/+:[]".contains(*c)).collect();
+        let valide = identifiant.split_once(':').is_some_and(|(l, s)| !l.is_empty() && !s.is_empty());
+        let utilisateur = format!("@{identifiant}");
+        if valide && !trouves.contains(&utilisateur) {
+            trouves.push(utilisateur);
+        }
+    }
+    trouves
+}
+
+/// An `mxc://` address of this server, safe to hand to the administration bot
+/// (no space or argument slipped into the command).
+pub(crate) fn mxc_local<'a>(mxc: &'a str, serveur: &str) -> Option<&'a str> {
+    let (hote, id) = mxc.strip_prefix("mxc://")?.split_once('/')?;
+    (hote == serveur
+        && !id.is_empty()
+        && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'))
+    .then_some(mxc)
 }
 
 #[cfg(test)]
@@ -483,10 +635,10 @@ mod tests {
         let s = &sons(&[son_brut("$s", 1, json!({ "label": "Ouf", "category": " Réactions / Drôle ", "gain_pct": 240 }))])[0];
         assert_eq!((s.label.as_str(), s.category.as_str(), s.gain, s.kind), ("Ouf", "Réactions/Drôle", 2.4, "sound"));
         assert_eq!((s.size, s.duration, s.mimetype.as_str()), (42, Some(900), "audio/mpeg"));
-        // Sans métadonnées : nom de fichier sans extension, catégorie « Autre ».
+        // Without metadata: file name without its extension, default category.
         let s = &sons(&[son_brut("$t", 1, Value::Null)])[0];
         assert_eq!((s.label.as_str(), s.category.as_str(), s.gain), ("ouf", "Autre", 1.0));
-        // Ancien gain multiplicateur, et voix d'avant le drapeau.
+        // Old multiplier gain, and voice older than the flag.
         let s = &sons(&[son_brut("$u", 1, json!({ "gain": 2, "category": "Voix" }))])[0];
         assert_eq!((s.gain, s.kind), (2.0, "voice"));
     }
@@ -508,7 +660,7 @@ mod tests {
         let liste = sons(&[orig, edition(3, json!({ "label": "Final", "category": "B" })), edition(2, json!({ "label": "Ancienne" }))]);
         assert_eq!(liste.len(), 1);
         let s = &liste[0];
-        // Édition sans gain : retour à 1 ; sans « emoji » : emoji inchangé.
+        // Edit without a gain: back to 1; without `emoji`: emoji unchanged.
         assert_eq!((s.label.as_str(), s.category.as_str(), s.gain, s.emoji.as_deref()), ("Final", "B", 1.0, Some("😮")));
     }
 
@@ -594,13 +746,13 @@ mod tests {
             edition_meme("$e2", 3, "$m", json!({ "label": "Chat final", "emoji": null })),
             edition_meme("$e1", 2, "$m", json!({ "label": "Ancien", "emoji": "🙀" })),
         ]);
-        // L'édition n'est pas un meme de plus.
+        // The edit is not one more meme.
         assert_eq!(liste.len(), 1);
         let m = &liste[0];
-        // Emoji retiré par `null` ; sans `gain_pct`, le volume reste.
+        // Emoji removed by `null`; without `gain_pct`, the volume stays.
         assert_eq!((m.event_id.as_str(), m.label.as_str(), m.emoji.as_deref(), m.gain), ("$m", "Chat final", None, 1.5));
         assert_eq!((m.mxc_url.as_str(), m.timestamp), ("mxc://hs/v", 1));
-        // Sans emoji dans l'édition, celui d'origine est gardé.
+        // Without an emoji in the edit, the original one is kept.
         let liste = memes(&[meme_brut("$m", 1, json!({ "label": "Chat", "emoji": "🐱" })), edition_meme("$e", 2, "$m", json!({ "label": "Matou" }))]);
         assert_eq!((liste[0].label.as_str(), liste[0].emoji.as_deref()), ("Matou", Some("🐱")));
     }
@@ -616,10 +768,10 @@ mod tests {
         assert_eq!((nouveau["url"].as_str(), nouveau["msgtype"].as_str()), (Some("mxc://hs/v"), Some("m.video")));
         assert_eq!(nouveau["info"]["thumbnail_url"], "mxc://hs/a");
         assert!(nouveau.get("m.relates_to").is_none());
-        // Nom vide : l'actuel est gardé ; emoji vide : retiré.
+        // Empty name: the current one is kept; empty emoji: removed.
         let c = contenu_edition_meme(&orig, &actuel, " ", Some(""), None);
         assert_eq!(c["m.new_content"][ESPACE_MEME], json!({ "label": "Chat", "category": "Autre", "emoji": null, "gain_pct": 150 }));
-        // L'édition relue donne bien le meme modifié.
+        // Read again, the edit does give the modified meme.
         let relu = memes(&[orig, ev("$e", 2, c)]);
         assert_eq!((relu.len(), relu[0].label.as_str(), relu[0].emoji.as_deref()), (1, "Chat", None));
     }
@@ -634,9 +786,124 @@ mod tests {
         let v = versions(&etats);
         assert_eq!(v.iter().map(|x| (x.user_id.as_str(), x.os.as_str())).collect::<Vec<_>>(), [("@b:hs", "?"), ("@a:hs", "Linux")]);
         let niveaux = json!({ "state_default": 50, "users": { "@a:hs": 100 } });
-        assert_eq!(niveaux_avec_version_ouverte(&niveaux, 100).unwrap()["events"][EVENEMENT_VERSION], 0);
+        let ouvert = niveaux_avec_version_ouverte(&niveaux, 100).unwrap();
+        assert_eq!(ouvert["events"][EVENEMENT_VERSION], 0);
+        assert_eq!(ouvert["events"][crate::appels::TYPE_TEMOIN_APPEL], 0);
         assert!(niveaux_avec_version_ouverte(&niveaux, 0).is_none(), "pas le droit");
-        let ouvert = json!({ "events": { EVENEMENT_VERSION: 0 } });
-        assert!(niveaux_avec_version_ouverte(&ouvert, 100).is_none(), "déjà ouvert");
+        // Type already open before the witness: completed, not given up.
+        let partiel = json!({ "events": { EVENEMENT_VERSION: 0 } });
+        let complete = niveaux_avec_version_ouverte(&partiel, 100).expect("le témoin reste à ouvrir");
+        assert_eq!(complete["events"][crate::appels::TYPE_TEMOIN_APPEL], 0);
+        let mut deja = json!({ "events": { EVENEMENT_VERSION: 0 } });
+        deja["events"][crate::appels::TYPE_TEMOIN_APPEL] = 0.into();
+        assert!(niveaux_avec_version_ouverte(&deja, 100).is_none(), "déjà ouvert");
+    }
+
+    fn carte_meme(id: &str, fichier: &str, apercu: &str) -> EvenementBrut {
+        ev(id, 1, json!({ "msgtype": "m.video", "body": "x.mp4", "url": fichier,
+            "info": { "thumbnail_url": apercu }, ESPACE_MEME: { "label": "x" } }))
+    }
+
+    fn edition(id: &str, cible: &str, fichier: &str) -> EvenementBrut {
+        let base = json!({ "msgtype": "m.video", "url": fichier, ESPACE_MEME: { "label": "renommé" } });
+        let mut contenu = base.clone();
+        contenu["m.new_content"] = base;
+        contenu["m.relates_to"] = json!({ "rel_type": "m.replace", "event_id": cible });
+        ev(id, 2, contenu)
+    }
+
+    fn vide(id: &str) -> EvenementBrut {
+        ev(id, 1, json!({}))
+    }
+
+    fn mxcs(plan: &PlanSuppression) -> Vec<&str> {
+        plan.fichiers.iter().map(|f| f.mxc.as_str()).collect()
+    }
+
+    #[test]
+    fn supprimer_une_carte_retire_ses_editions_et_ses_fichiers() {
+        let evenements = [
+            carte_meme("$a", "mxc://hs/video", "mxc://hs/apercu"),
+            edition("$a1", "$a", "mxc://hs/video"),
+            carte_meme("$b", "mxc://hs/autre", "mxc://hs/apercu-b"),
+        ];
+        let plan = plan_suppression_carte(&evenements, "$a");
+        assert_eq!(plan.carte.as_deref(), Some("$a"));
+        assert_eq!(plan.editions, ["$a1"]);
+        assert_eq!(mxcs(&plan), ["mxc://hs/apercu", "mxc://hs/video"]);
+        assert!(plan.fichiers.iter().all(|f| f.auteurs == ["@a:hs"]));
+    }
+
+    #[test]
+    fn un_fichier_encore_utilise_par_une_autre_carte_reste() {
+        let evenements = [
+            carte_meme("$a", "mxc://hs/video", "mxc://hs/apercu"),
+            carte_meme("$b", "mxc://hs/video", "mxc://hs/apercu-b"),
+        ];
+        assert_eq!(mxcs(&plan_suppression_carte(&evenements, "$a")), ["mxc://hs/apercu"]);
+    }
+
+    #[test]
+    fn les_restes_d_une_carte_supprimee_sont_retrouves_par_ses_editions() {
+        // The card was emptied by the server, its edit keeps the address.
+        let evenements = [vide("$a"), edition("$a1", "$a", "mxc://hs/video"), carte_meme("$b", "mxc://hs/b", "mxc://hs/bb")];
+        let plan = plan_restes(&evenements);
+        assert_eq!((plan.carte.as_deref(), plan.editions.as_slice(), mxcs(&plan)), (None, &["$a1".to_owned()][..], vec!["mxc://hs/video"]));
+        // Card outside the pages read: nothing proves it was deleted.
+        assert_eq!(plan_restes(&[edition("$c1", "$c", "mxc://hs/c")]), PlanSuppression::default());
+        // Nothing to do on a clean board.
+        assert_eq!(plan_restes(&[carte_meme("$b", "mxc://hs/b", "mxc://hs/bb")]), PlanSuppression::default());
+    }
+
+    #[test]
+    fn une_carte_deja_supprimee_n_est_pas_supprimee_deux_fois() {
+        let plan = plan_suppression_carte(&[vide("$a"), edition("$a1", "$a", "mxc://hs/video")], "$a");
+        assert_eq!((plan.carte, plan.editions.len(), plan.fichiers.len()), (None, 1, 1));
+    }
+
+    #[test]
+    fn seuls_les_champs_de_fichier_designent_un_fichier_et_leur_auteur_est_note() {
+        // A member slips someone else's avatar into the text, the label and the
+        // file of an edit of their own card, then deletes it.
+        let mut piege = edition("$p1", "$p", "mxc://hs/avatar-de-victime");
+        piege.expediteur = "@pirate:hs".into();
+        piege.contenu["body"] = "mxc://hs/image-de-victime".into();
+        piege.contenu["m.new_content"][ESPACE_MEME]["label"] = "mxc://hs/autre-image".into();
+        let plan = plan_restes(&[vide("$p"), piege]);
+        // Only the `url` field counts, and it is attributed to that member: the
+        // bot will only delete it when the server says that they uploaded it
+        // (`televerseurs`).
+        assert_eq!(plan.fichiers, [FichierCarte { mxc: "mxc://hs/avatar-de-victime".into(), auteurs: vec!["@pirate:hs".into()] }]);
+        // The voice avatar and the thumbnail are files of the card.
+        let voix = ev("$v", 1, json!({ "msgtype": "m.audio", "url": "mxc://hs/son", "info": { "thumbnail_url": "mxc://hs/vignette" }, ESPACE_SON: { "avatar": "mxc://hs/portrait" } }));
+        assert_eq!(mxcs(&plan_suppression_carte(&[voix], "$v")), ["mxc://hs/portrait", "mxc://hs/son", "mxc://hs/vignette"]);
+    }
+
+    #[test]
+    fn le_televerseur_est_lu_dans_la_cle_brute_du_serveur() {
+        let mxc = "mxc://hs/AbC123";
+        // Text answer: the key escaped by `{:?}`, or with the character.
+        let texte = "```\n\"mxc://hs/AbC123\\u{fffd}@alice:hs\"\n```\n\nQuery completed in 1ms";
+        assert_eq!(televerseurs(texte, mxc), ["@alice:hs"]);
+        let brut = "\"mxc://hs/AbC123\u{FFFD}@alice:hs\"";
+        assert_eq!(televerseurs(brut, mxc), ["@alice:hs"]);
+        // HTML answer (formatted_body): escaped quotes.
+        let html = "<pre><code>&quot;mxc://hs/AbC123\u{FFFD}@bob.b-2:hs&quot;\n</code></pre>";
+        assert_eq!(televerseurs(html, mxc), ["@bob.b-2:hs"]);
+        // A file with a longer name is not this one; nothing readable: empty.
+        assert!(televerseurs("\"mxc://hs/AbC1234\u{FFFD}@eve:hs\"", mxc).is_empty());
+        assert!(televerseurs("```\n\n```\n\nQuery completed in 1ms", mxc).is_empty());
+        assert!(televerseurs("Unknown command", mxc).is_empty());
+        // Two uploads: both authors, without duplicates.
+        let deux = "\"mxc://hs/AbC123\u{FFFD}@a:hs\"\n\"mxc://hs/AbC123\u{FFFD}@b:hs\"\n\"mxc://hs/AbC123\u{FFFD}@a:hs\"";
+        assert_eq!(televerseurs(deux, mxc), ["@a:hs", "@b:hs"]);
+    }
+
+    #[test]
+    fn seules_les_adresses_locales_et_propres_vont_au_robot() {
+        assert_eq!(mxc_local("mxc://hs/AbC-d_9", "hs"), Some("mxc://hs/AbC-d_9"));
+        for refus in ["mxc://autre/abc", "mxc://hs/", "mxc://hs/a b", "mxc://hs/a\n!admin", "https://hs/abc", "mxc://hs/a/b"] {
+            assert_eq!(mxc_local(refus, "hs"), None, "{refus:?}");
+        }
     }
 }

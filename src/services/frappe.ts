@@ -1,12 +1,11 @@
 /**
- * « En train d'écrire » : ce que la zone de saisie signale au serveur.
+ * "Typing": what the text field tells the server.
  *
- * Un appel par frappe serait inutile : on ne répète « j'écris » qu'au plus
- * toutes les 3 s (le serveur garde l'indication ~4 s de plus, et matrix-sdk
- * filtre encore derrière), et on dit « j'ai fini » après 5 s sans frappe, à
- * l'envoi, en vidant le champ ou en changeant de salon.
+ * One call per keystroke would be useless: "typing" is only repeated every 3 s
+ * at most (the server keeps the indication ~4 s longer, and matrix-sdk filters
+ * again behind), and "done" is sent after 5 s without a keystroke, when
+ * sending, when emptying the field or when changing room.
  */
-import { moteurRust } from "./moteur";
 
 const RAPPEL_MS = 3_000;
 const SILENCE_MS = 5_000;
@@ -20,9 +19,9 @@ async function envoyer(salon: string, actif: boolean): Promise<void> {
   await core.ecrire(salon, actif).catch(() => {});
 }
 
-/** Une frappe dans le champ du salon. */
+/** A keystroke in the field of the room. */
 export function jEcris(salon: string): void {
-  if (!moteurRust() || !salon) return;
+  if (!salon) return;
   if (salonEnCours && salonEnCours !== salon) jArrete();
   const maintenant = Date.now();
   if (salonEnCours !== salon || maintenant - dernierRappel >= RAPPEL_MS) {
@@ -34,7 +33,7 @@ export function jEcris(salon: string): void {
   minuterie = setTimeout(jArrete, SILENCE_MS);
 }
 
-/** Fin de frappe : message envoyé, champ vidé, salon quitté, silence. */
+/** End of typing: message sent, field emptied, room left, silence. */
 export function jArrete(): void {
   if (minuterie) {
     clearTimeout(minuterie);

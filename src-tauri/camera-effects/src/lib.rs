@@ -1,4 +1,4 @@
-//! Effets locaux avant publication : aucune dépendance à la webview.
+//! Local effects applied before publishing; no dependency on the webview.
 mod accessories;
 pub mod latest;
 #[cfg(target_os = "linux")]
@@ -14,7 +14,10 @@ use image::{
 use serde::{Deserialize, Serialize};
 use std::{
     path::Path,
-    sync::{Arc, Mutex, RwLock},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc, Mutex, RwLock,
+    },
     time::{Duration, Instant},
 };
 use vision::{Analysis, Face, PersonSegmenter, Worker, PERSON_SIZE};
@@ -129,12 +132,17 @@ impl Background {
             limits.max_image_width = Some(8192);
             limits.max_image_height = Some(8192);
             limits.max_alloc = Some(96 * 1024 * 1024);
-            reader.limits(limits);
-            let img = reader
-                .decode()
-                .map_err(|e| format!("Image webcam illisible : {e}"))?
-                .into_rgba8();
-            frames.push((imageops::thumbnail(&img, 640, 640), 1000));
+            reader.limits(limits.clone());
+            let illisible = |e: image::ImageError| format!("Image webcam illisible : {e}");
+            let mut decoder = reader.into_decoder().map_err(illisible)?;
+            limits.reserve(decoder.total_bytes()).map_err(illisible)?;
+            // Photo taken upright with a phone: stored on its side, with an
+            // EXIF tag that `image` does not apply by itself.
+            let orientation = decoder.orientation().unwrap_or(image::metadata::Orientation::NoTransforms);
+            let img = image::DynamicImage::from_decoder(decoder).map_err(illisible)?.into_rgba8();
+            let mut img = image::DynamicImage::ImageRgba8(imageops::thumbnail(&img, 640, 640));
+            img.apply_orientation(orientation);
+            frames.push((img.into_rgba8(), 1000));
         }
         if frames.is_empty() {
             return Err("Le fond ne contient aucune image.".into());
@@ -172,6 +180,16 @@ pub struct Status {
 pub struct Control {
     config: RwLock<Arc<Config>>,
     pub status: Mutex<Status>,
+    /// Incremented when a configuration is **committed**. A frame producer
+    /// reads it before and after the processing: when it changed, the picture
+    /// may come from a replaced configuration and must not be sent.
+    revision: AtomicU64,
+    /// Configurations being prepared (background being decoded). While it is
+    /// not zero, a stable revision proves nothing: a frame read during the
+    /// loading would use the old snapshot although the new configuration is
+    /// already accepted. Producers therefore hold their pictures during the
+    /// whole loading.
+    applying: AtomicU64,
 }
 impl Default for Control {
     fn default() -> Self {
@@ -184,10 +202,21 @@ impl Default for Control {
                 ready: true,
                 ..Default::default()
             }),
+            revision: AtomicU64::new(0),
+            applying: AtomicU64::new(0),
         }
     }
 }
 impl Control {
+    /// Current revision of the configuration.
+    pub fn revision(&self) -> u64 {
+        self.revision.load(Ordering::Acquire)
+    }
+    /// True while a configuration is being prepared (background being decoded).
+    /// No frame computed in that window is valid.
+    pub fn applying(&self) -> bool {
+        self.applying.load(Ordering::Acquire) != 0
+    }
     pub fn settings(&self) -> Settings {
         self.config
             .read()
@@ -196,40 +225,65 @@ impl Control {
             .clone()
     }
     pub fn configure(&self, mut settings: Settings) -> Result<(), String> {
+        // No write lock while decoding: the `applying` counter holds the
+        // frames, the revision only moves at the commit.
+        self.applying.fetch_add(1, Ordering::AcqRel);
+        let staged = self.prepare_config(&mut settings);
+        let result = match staged {
+            Ok(background) => {
+                let old = self
+                    .config
+                    .read()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .clone();
+                let waiting = settings.person() && !old.settings.person()
+                    || settings.face() && !old.settings.face();
+                let simple = !settings.person() && !settings.face();
+                *self.config.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(Config {
+                    settings,
+                    background,
+                });
+                // Commit: from here on, any frame must have used the new
+                // configuration.
+                self.revision.fetch_add(1, Ordering::AcqRel);
+                let mut status = self.status.lock().unwrap_or_else(|e| e.into_inner());
+                status.error = None;
+                if simple {
+                    status.ready = true;
+                } else if waiting {
+                    status.ready = false;
+                }
+                Ok(())
+            }
+            Err(error) => Err(error),
+        };
+        self.applying.fetch_sub(1, Ordering::AcqRel);
+        result
+    }
+
+    /// Prepares the configuration outside the lock: reuses the loaded
+    /// background when the path is the same, decodes it otherwise. A failure
+    /// leaves the previous configuration in place.
+    fn prepare_config(&self, settings: &mut Settings) -> Result<Option<Arc<Background>>, String> {
         settings.blur = settings.blur.clamp(4, 24);
         let old = self
             .config
             .read()
             .unwrap_or_else(|e| e.into_inner())
             .clone();
-        let background = if settings.background == BackgroundMode::Image {
+        if settings.background == BackgroundMode::Image {
             if settings.background_path.is_empty() {
                 return Err("Choisis une image ou une vidéo pour ce fond.".into());
             }
             if old.settings.background_path == settings.background_path && old.background.is_some()
             {
-                old.background.clone()
+                Ok(old.background.clone())
             } else {
-                Some(Arc::new(Background::load(&settings.background_path)?))
+                Ok(Some(Arc::new(Background::load(&settings.background_path)?)))
             }
         } else {
-            None
-        };
-        let waiting =
-            settings.person() && !old.settings.person() || settings.face() && !old.settings.face();
-        let simple = !settings.person() && !settings.face();
-        *self.config.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(Config {
-            settings,
-            background,
-        });
-        let mut status = self.status.lock().unwrap_or_else(|e| e.into_inner());
-        status.error = None;
-        if simple {
-            status.ready = true;
-        } else if waiting {
-            status.ready = false;
+            Ok(None)
         }
-        Ok(())
     }
 }
 
@@ -361,8 +415,8 @@ impl Processor {
         let mut segmentation_ms = 0.0;
         let mut segmentation_error = None;
         if settings.person() {
-            // Détourer cette image avant de la publier. Réutiliser un masque
-            // d'une autre image révèle le fond derrière une main en mouvement.
+            // Cut out this very picture before publishing it. Reusing the mask
+            // of another picture reveals the background behind a moving hand.
             let started = Instant::now();
             let segmenter = self.segmenter.get_or_insert_with(PersonSegmenter::new);
             match segmenter.segment(tensor_input(&image, PERSON_SIZE, true)) {
@@ -446,8 +500,8 @@ impl Processor {
             let color = accent(&settings.accent);
             for y in 0..oh {
                 for x in 0..ow {
-                    // L'interpolation et le contour sont calculés une fois
-                    // pour cette image, avant le mélange de ses pixels.
+                    // Interpolation and outline are computed once per picture,
+                    // before blending its pixels.
                     let [a, edge] = self
                         .matte
                         .as_ref()
@@ -702,7 +756,7 @@ fn apply_filter(image: &mut RgbaImage, filter: Filter, gain: f32, ms: u64) {
     }
 }
 
-/// Le fichier est décodé avant de remplacer la configuration courante.
+/// The file is decoded before the current configuration is replaced.
 pub fn validate_background(path: &Path) -> Result<(), String> {
     Background::load(&path.to_string_lossy()).map(|_| ())
 }

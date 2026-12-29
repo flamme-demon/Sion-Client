@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, type CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
 import { PinIcon } from "../icons";
 import { useAppStore } from "../../stores/useAppStore";
@@ -7,6 +7,21 @@ import { useMatrixStore } from "../../stores/useMatrixStore";
 import * as matrixService from "../../services/matrixService";
 import { plainPreview } from "../../utils/plainPreview";
 import { allerAuMessage } from "../../services/allerAuMessage";
+
+const FLECHE: CSSProperties = {
+  width: 24,
+  height: 24,
+  borderRadius: 6,
+  border: 'none',
+  background: 'transparent',
+  color: 'var(--color-on-surface-variant)',
+  cursor: 'pointer',
+  fontSize: 14,
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  padding: 0,
+};
 
 export function PinnedBar() {
   const { t } = useTranslation();
@@ -19,10 +34,9 @@ export function PinnedBar() {
   const channelMessages = messages[activeChannel] || [];
 
   // Match pinned IDs to actual messages
-  // Du plus récent au plus ancien, comme la liste complète. L'ordre brut de
-  // l'événement d'état Matrix est celui des ajouts successifs, donc la plus
-  // ancienne d'abord : le bandeau et la liste présentaient les mêmes épingles
-  // en sens inverse l'un de l'autre.
+  // Newest first, like the complete list. The raw order of the Matrix state
+  // event is that of the successive additions, so oldest first: the banner and
+  // the list would show the same pins in opposite orders.
   const pinnedMessages = (pinnedIds
     .map((id) => channelMessages.find((m) => m.eventId === id || m.id === id))
     .filter(Boolean) as typeof channelMessages)
@@ -37,10 +51,10 @@ export function PinnedBar() {
     setActiveIndex(0);
   }, [activeChannel, pinnedMessages.length]);
 
-  // Rotation automatique toutes les 5 s quand plusieurs épinglés sont chargés.
-  // Le minuteur vit dans l'effet plutôt que dans un `useCallback` mémoïsé : la
-  // mémoïsation manuelle n'apportait rien et empêchait le compilateur React de
-  // traiter le composant.
+  // Automatic rotation every 5 s when several pinned messages are loaded. The
+  // timer lives in the effect rather than in a memoised `useCallback`: manual
+  // memoisation brought nothing and kept the React compiler from handling the
+  // component.
   const pinnedCount = pinnedMessages.length;
   useEffect(() => {
     if (pinnedCount <= 1) return;
@@ -50,9 +64,9 @@ export function PinnedBar() {
     return () => clearInterval(minuteur);
   }, [pinnedCount]);
 
-  // On se base sur les IDs, pas sur les messages chargés : un épinglé ancien
-  // n'est pas dans le fil local, et faire disparaître la barre pour autant
-  // rendait ces épingles totalement inaccessibles.
+  // Based on the IDs, not on the loaded messages: an old pinned message is not
+  // in the local thread, and hiding the bar for that reason would make these
+  // pins impossible to reach.
   if (pinnedIds.length === 0) return null;
 
   const currentPinned = pinnedMessages.length > 0
@@ -60,8 +74,8 @@ export function PinnedBar() {
     : null;
 
   const handleClick = () => {
-    // Aucun épinglé chargé dans la rotation : on ouvre le panneau, qui va
-    // les chercher sur le serveur.
+    // No pinned message loaded in the rotation: open the panel, which fetches
+    // them from the server.
     if (!currentPinned) { useLayoutStore.getState().ouvrirPanneau("pinned"); return; }
     const eventId = currentPinned.eventId || String(currentPinned.id);
     allerAuMessage(eventId);
@@ -86,9 +100,9 @@ export function PinnedBar() {
     <div
       onClick={handleClick}
       style={{
-        // Ancre du panneau de liste : sans `relative`, son `top: 100%` se
-        // calait sur le conteneur de toute la colonne de chat et le plaçait
-        // sous la zone visible.
+        // Anchor of the list panel: without `relative`, its `top: 100%` would
+        // refer to the container of the whole chat column and place it under
+        // the visible area.
         position: 'relative',
         display: 'flex',
         alignItems: 'center',
@@ -141,7 +155,7 @@ export function PinnedBar() {
           fontWeight: 600,
           color: 'var(--color-primary)',
         }}>
-          {currentPinned ? currentPinned.user : t("chat.pinnedList", { defaultValue: "Messages épinglés" })}
+          {currentPinned ? currentPinned.user : t("chat.pinnedList")}
         </span>
         <span style={{
           fontSize: 12,
@@ -152,25 +166,23 @@ export function PinnedBar() {
         }}>
           {currentPinned
             ? (plainPreview(currentPinned.text)
-               // Un message sans texte est une pièce jointe : son nom est plus
-               // parlant qu'un libellé générique, et c'est ce que montre déjà
-               // la liste complète.
+               // A message without text is an attachment: its name says more
+               // than a generic label, and the complete list already shows it.
                || currentPinned.attachments?.[0]?.name
                || (currentPinned.attachments?.length
-                   ? t("chat.attachedFile", { defaultValue: "Fichier joint" })
+                   ? t("chat.attachedFile")
                    : "..."))
-            : t("chat.pinnedCount", { defaultValue: "{{count}} épinglé(s) — cliquer pour voir la liste", count: pinnedIds.length })}
+            : t("chat.pinnedCount", { count: pinnedIds.length })}
         </span>
       </div>
 
-      {/* Liste complète : la rotation ne montre que les épinglés chargés. */}
+      {/* Complete list: the rotation only shows the loaded pinned messages. */}
       <button
         type="button"
-        // Ouvre le PANNEAU des épinglés au lieu d'une bulle ancrée : la vidéo
-        // d'un partage est une fenêtre native posée par-dessus la page, sous
-        // laquelle toute bulle disparaît (18/09). Un panneau se déplace.
+        // Opens the PANEL of the pinned messages instead of an anchored bubble,
+        // which the video of a share could cover. A panel can be moved.
         onClick={(e) => { e.stopPropagation(); useLayoutStore.getState().basculerPanneau("pinned"); }}
-        title={t("chat.pinnedList", { defaultValue: "Messages épinglés" })}
+        title={t("chat.pinnedList")}
         style={{
           width: 24, height: 24, borderRadius: 6, border: 'none', flexShrink: 0,
           background: 'transparent',
@@ -192,20 +204,7 @@ export function PinnedBar() {
         <div style={{ display: 'flex', gap: 4, flexShrink: 0 }}>
           <button
             onClick={handlePrev}
-            style={{
-              width: 24,
-              height: 24,
-              borderRadius: 6,
-              border: 'none',
-              background: 'transparent',
-              color: 'var(--color-on-surface-variant)',
-              cursor: 'pointer',
-              fontSize: 14,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              padding: 0,
-            }}
+            style={FLECHE}
             onMouseEnter={(e) => { e.currentTarget.style.background = 'var(--color-secondary-container)'; }}
             onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; }}
           >
@@ -213,20 +212,7 @@ export function PinnedBar() {
           </button>
           <button
             onClick={handleNext}
-            style={{
-              width: 24,
-              height: 24,
-              borderRadius: 6,
-              border: 'none',
-              background: 'transparent',
-              color: 'var(--color-on-surface-variant)',
-              cursor: 'pointer',
-              fontSize: 14,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              padding: 0,
-            }}
+            style={FLECHE}
             onMouseEnter={(e) => { e.currentTarget.style.background = 'var(--color-secondary-container)'; }}
             onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; }}
           >

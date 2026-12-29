@@ -4,7 +4,7 @@ import { montage } from "../../test/interface";
 import { ConfirmationSuppressionBoard } from "./ConfirmationSuppressionBoard";
 
 vi.mock("react-i18next", () => ({ useTranslation: () => ({
-  t: (key: string, options?: { defaultValue?: string }) => options?.defaultValue ?? key,
+  t: (key: string) => key,
 }) }));
 const vue = montage();
 const confirmer = vi.fn();
@@ -60,7 +60,7 @@ it("un double clic n'envoie qu'une requête et la fenêtre reste ouverte pendant
   expect(document.activeElement).toBe(dialogue());
   expect(bouton("annuler").disabled).toBe(true);
   expect(bouton("confirmer").disabled).toBe(true);
-  expect(bouton("confirmer").textContent).toBe("Suppression…");
+  expect(bouton("confirmer").textContent).toBe("common.deleting");
   await act(async () => {
     dialogue().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     document.querySelector<HTMLElement>(".sion-confirmation-suppression-fond")!.click();

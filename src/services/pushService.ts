@@ -1,87 +1,47 @@
 /**
  * Push notification service using ntfy + Matrix pushers.
  *
- * Marche à suivre :
- * 1. fabriquer un sujet unique pour cet appareil ;
- * 2. déclarer auprès de Matrix un pusher HTTP pointant vers l'URL de ce sujet.
+ * Steps:
+ * 1. make a unique topic for this device;
+ * 2. declare to Matrix an HTTP pusher that points to the URL of this topic.
  *
- * L'application ne reçoit pas les notifications elle-même : c'est ntfy qui les
- * livre au système. L'abonnement SSE qui vivait ici était mort — plus personne
- * ne l'appelait depuis le passage au pusher serveur.
+ * The page does not receive the notifications itself: ntfy delivers them to the
+ * system.
  */
 
-import { getMatrixClient } from "./matrixService";
 import * as core from "./matrixCore";
-import { moteurRust } from "./moteur";
-import { PushRuleKind } from "matrix-js-sdk";
-import type { NotificationMode } from "../stores/useSettingsStore";
 
-// Serveur ntfy de Sion : public (il figure dans chaque pousseur déclaré au
-// serveur Matrix) ; `VITE_NTFY_BASE_URL` le remplace pour un autre serveur.
-// Il n'était défini que par un `.env` local, absent de la CI : le module
-// levait une erreur au chargement et l'APK construit par la CI n'aurait
-// enregistré aucun push (30/09).
+// ntfy server of Sion: public (it appears in each pusher declared to the Matrix
+// server); `VITE_NTFY_BASE_URL` replaces it for another server. The default
+// value lives here because the CI has no `.env`.
 export const NTFY_BASE_URL: string = import.meta.env.VITE_NTFY_BASE_URL || "https://push.sionchat.fr";
 const PUSH_APP_ID = "fr.sionchat.client";
 
-/**
- * Configure Matrix push rules based on notification mode.
- * This controls what the SERVER sends as push, not client-side filtering.
- *
- * - "all": default rules (notify for all messages in joined rooms)
- * - "mentions": only mentions, replies to me, and DMs
- * - "minimal": only DMs
- */
-export async function syncPushRules(_mode: NotificationMode): Promise<void> {
-  // Disabled — push rule filtering is handled in NtfyListenerService (Android)
-  // Server-side push rules for E2EE rooms are unreliable
-  // Clean up any previously created rules
-  const client = getMatrixClient();
-  if (!client) return;
-  try {
-    await client.deletePushRule("global", PushRuleKind.Override, "fr.sionchat.suppress_messages").catch(() => {});
-    await client.deletePushRule("global", PushRuleKind.Override, "fr.sionchat.suppress_mentions").catch(() => {});
-  } catch { /* rules may simply not exist yet */ }
-  return;
-}
-
-// Note: server-side push rules for E2EE rooms are unreliable with Continuwuity.
-// Notification filtering is handled client-side in NtfyListenerService (Android).
-
-/** Salon d'administration déjà rendu muet côté serveur pendant cette session. */
+/** Administration room already muted on the server during this session. */
 let salonAdminMuet: string | null = null;
 
 /**
- * Le salon d'administration ne pousse plus vers les téléphones : commandes
- * des autres admins et réponses du bot y arrivaient par dizaines par heure,
- * et chaque push réveillait la radio pour rien — 272 en 35 h sur un
- * téléphone en mode « mentions », qui les jetait (05/10). Règle de salon :
- * elle ne regarde que l'identifiant, fiable même chiffré. Les non-lus de
- * Sion sont calculés côté client et n'en dépendent pas. Les règles valent
- * pour tout le compte : un seul appareil suffit à la poser.
+ * The administration room does not push to the phones: the commands of the
+ * other admins and the answers of the bot would arrive by dozens per hour, each
+ * push waking up the radio for nothing. Room rule: it only looks at the
+ * identifier, reliable even when encrypted. The unread counts of Sion are
+ * computed by the client and do not depend on it. The rules hold for the whole
+ * account: a single device is enough to set it.
  */
 export async function couperPushSalonAdmin(salon: string): Promise<void> {
   if (salonAdminMuet === salon) return;
   const corps = { actions: [] };
-  if (moteurRust()) {
-    const { definirReglePush } = await import("./matrixCore");
-    await definirReglePush("global", "room", salon, corps);
-  } else {
-    const client = getMatrixClient();
-    if (!client) return;
-    await client.addPushRule("global", PushRuleKind.RoomSpecific, salon, corps);
-  }
+  await core.definirReglePush("global", "room", salon, corps);
   salonAdminMuet = salon;
 }
 
 /**
- * Sujet ntfy de cet appareil : 128 bits tirés au hasard à sa première
- * déclaration, puis gardés tant que le compte et l'appareil restent les
- * mêmes. Le nom du sujet est le seul secret qui protège l'écoute : dérivé du
- * compte et de l'appareil (jusqu'à la 2.0 beta 5), il se devinait, et
- * n'importe qui pouvait lire les avis de messages (salon, événement) ou en
- * publier de faux. Perdu (données effacées), un nouveau est tiré : le cœur
- * retire alors le pusher de l'ancien.
+ * ntfy topic of this device: 128 random bits drawn when it is first declared,
+ * then kept as long as the account and the device stay the same. The name of
+ * the topic is the only secret that protects the listening: derived from the
+ * account and the device, it could be guessed, and anyone could have read the
+ * message notices (room, event) or published false ones. Once lost (data
+ * erased), a new one is drawn: the core then removes the pusher of the old one.
  */
 const CLE_SUJET = "sion-push-sujet";
 const FORME_SUJET = /^sion_[0-9a-f]{32}$/;
@@ -91,41 +51,34 @@ export function sujetAppareil(userId: string, deviceId: string): string {
   try {
     const garde = JSON.parse(localStorage.getItem(CLE_SUJET) ?? "null") as { compte?: string; sujet?: string } | null;
     if (garde?.compte === compte && garde.sujet && FORME_SUJET.test(garde.sujet)) return garde.sujet;
-  } catch { /* illisible : on en tire un autre */ }
+  } catch { /* unreadable: draw another one */ }
   const octets = crypto.getRandomValues(new Uint8Array(16));
   const sujet = `sion_${Array.from(octets, (o) => o.toString(16).padStart(2, "0")).join("")}`;
   try {
     localStorage.setItem(CLE_SUJET, JSON.stringify({ compte, sujet }));
-  } catch { /* stockage indisponible : sujet de cette session seulement */ }
+  } catch { /* storage not available: topic for this session only */ }
   return sujet;
 }
 
-/** Déconnexion : le prochain compte (ou appareil) aura son propre sujet. */
+/** Sign-out: the next account (or device) will have its own topic. */
 function oublierSujet(): void {
   try {
     localStorage.removeItem(CLE_SUJET);
-  } catch { /* rien à oublier */ }
+  } catch { /* nothing to forget */ }
 }
 
-/** Pour les journaux : l'adresse sans le secret. */
+/** For the logs: the address without the secret. */
 export function sujetMasque(topicUrl: string): string {
   return topicUrl.replace(/(sion_[0-9a-z]{4})[0-9a-z]+/, "$1…");
 }
 
-/** Moteur JS : sujet de cet appareil, d'après le client. */
-function getTopicId(): string {
-  const client = getMatrixClient();
-  const userId = client?.getUserId();
-  const deviceId = client?.getDeviceId();
-  if (!userId || !deviceId) return "";
-  return sujetAppareil(userId, deviceId);
-}
-
-/** Passerelle Matrix de ntfy (spec « push gateway ») : le serveur y poste,
- *  ntfy publie sur le sujet donné comme clé du pusher. */
+/**
+ * Matrix gateway of ntfy ("push gateway" specification): the server posts
+ * there, ntfy publishes on the topic given as the pusher key.
+ */
 const PASSERELLE = `${NTFY_BASE_URL}/_matrix/push/v1/notify`;
 
-/** Moteur Rust : sujet de cet appareil, d'après la session. */
+/** Topic of this device, from the session. */
 async function sujetRust(): Promise<{ topicUrl: string; appareil: string } | null> {
   const { useAuthStore } = await import("../stores/useAuthStore");
   const c = useAuthStore.getState().credentials;
@@ -133,91 +86,29 @@ async function sujetRust(): Promise<{ topicUrl: string; appareil: string } | nul
   return { topicUrl: `${NTFY_BASE_URL}/${sujetAppareil(c.userId, c.deviceId)}`, appareil: c.deviceId };
 }
 
-const SUR_ANDROID = /Android/i.test(navigator.userAgent);
-
 /** Register a Matrix HTTP pusher that sends notifications to our ntfy topic */
 export async function registerPusher(): Promise<void> {
-  if (moteurRust()) {
-    // Le cœur déclare le pusher — sur téléphone seulement : sur PC, personne
-    // n'écoute le sujet ntfy (les notifications viennent de la synchro).
-    // Avant : `getMatrixClient()` rendait null avec le moteur Rust, et aucun
-    // pusher n'était déclaré — plus aucun push sur Android (29/09).
-    if (!SUR_ANDROID) return;
-    const s = await sujetRust();
-    if (!s) return;
-    try {
-      await core.enregistrerPusher(PASSERELLE, s.topicUrl, PUSH_APP_ID, s.appareil);
-      console.info(`[Sion][push] pusher déclaré (${sujetMasque(s.topicUrl)})`);
-      const { startPushListener } = await import("./androidVoiceService");
-      startPushListener(s.topicUrl);
-    } catch (err) {
-      console.warn("[Sion][push] pusher non déclaré :", err);
-    }
-    return;
-  }
-  const client = getMatrixClient();
-  if (!client) return;
-
-  const topicId = getTopicId();
-  if (!topicId) return;
-
-  const topicUrl = `${NTFY_BASE_URL}/${topicId}`;
-
+  const s = await sujetRust();
+  if (!s) return;
   try {
-    await client.setPusher({
-      app_display_name: "Sion Client",
-      app_id: PUSH_APP_ID,
-      data: {
-        url: PASSERELLE,
-        format: "event_id_only",
-      },
-      device_display_name: client.getDeviceId() || "Sion Device",
-      kind: "http",
-      lang: "fr",
-      pushkey: topicUrl,
-      append: false,
-    });
-
-    // Start Android background push listener service
-    import("./androidVoiceService").then(({ startPushListener }) => {
-      startPushListener(topicUrl);
-    }).catch(() => {});
+    await core.enregistrerPusher(PASSERELLE, s.topicUrl, PUSH_APP_ID, s.appareil);
+    console.info(`[Sion][push] pusher déclaré (${sujetMasque(s.topicUrl)})`);
+    const { startPushListener } = await import("./androidVoiceService");
+    startPushListener(s.topicUrl);
   } catch (err) {
-    console.warn("[Sion] Failed to register pusher:", err);
+    console.warn("[Sion][push] pusher non déclaré :", err);
   }
+  return;
 }
 
 /** Unregister the pusher (on logout) */
 export async function unregisterPusher(): Promise<void> {
-  if (moteurRust()) {
-    if (!SUR_ANDROID) return;
-    // L'écoute s'arrête quoi qu'il arrive au retrait côté serveur.
-    const { stopPushListener } = await import("./androidVoiceService");
-    stopPushListener();
-    const s = await sujetRust();
-    if (!s) return;
-    await core.retirerPusher(s.topicUrl, PUSH_APP_ID).catch(() => {});
-    oublierSujet();
-    return;
-  }
-  const client = getMatrixClient();
-  if (!client) return;
-
-  const topicId = getTopicId();
-  if (!topicId) return;
-
-  const topicUrl = `${NTFY_BASE_URL}/${topicId}`;
-
-  try {
-    await client.setPusher({
-      app_display_name: "Sion Client",
-      app_id: PUSH_APP_ID,
-      data: { url: NTFY_BASE_URL },
-      device_display_name: client.getDeviceId() || "Sion Device",
-      kind: null as unknown as string,
-      lang: "fr",
-      pushkey: topicUrl,
-    });
-  } catch { /* ignore */ }
+  // The listening stops whatever happens to the removal on the server.
+  const { stopPushListener } = await import("./androidVoiceService");
+  stopPushListener();
+  const s = await sujetRust();
+  if (!s) return;
+  await core.retirerPusher(s.topicUrl, PUSH_APP_ID).catch(() => {});
   oublierSujet();
+  return;
 }

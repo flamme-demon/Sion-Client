@@ -1,0 +1,64 @@
+# Dependencies patched by Sion. Each `path` folder is rebuilt from crates.io
+# (version + SHA-256) and the patches of `patches`.
+# See build-scripts/vendor-patches.py.
+
+[[crate]]
+path = "sion-gpui/vendor/livekit"
+name = "livekit"
+version = "0.13.0"
+sha256 = "f165c34523d3ce90c548da82a3cea4f8380524c6758bf9d84b4b4fa3b7e02398"
+patches = "vendor-patches/sion-gpui/livekit"
+
+[[crate]]
+path = "sion-gpui/vendor/libwebrtc"
+name = "libwebrtc"
+version = "0.5.0"
+sha256 = "43f12fcb6710cb7c0bbe86c016d1bd81a05197a8174dad3a2f8b37c2cbdb1aa0"
+patches = "vendor-patches/sion-gpui/libwebrtc"
+
+[[crate]]
+path = "sion-gpui/vendor/webrtc-sys"
+name = "webrtc-sys"
+version = "0.4.0"
+sha256 = "18083241b90ba273fb00d16629897f0dffb5614b5cc7e0a2f9efe4e628d4799b"
+patches = "vendor-patches/sion-gpui/webrtc-sys"
+
+[[crate]]
+path = "sion-gpui/vendor/gpui-pre"
+name = "gpui-pre"
+version = "0.3.15"
+sha256 = "933811cd383807da1024c6804f7edc070075d2459c36b2f6981e159f11407086"
+patches = "vendor-patches/sion-gpui/gpui-pre"
+remove = ["Cargo.lock", ".cargo_vcs_info.json"]
+
+[[crate]]
+path = "sion-gpui/vendor/gpui-pre-wgpu"
+name = "gpui-pre-wgpu"
+version = "0.3.15"
+sha256 = "84c135df80a9c3d2b359653561b47c2ff07658bfab0f87ca68ef2ee3ce44b696"
+patches = "vendor-patches/sion-gpui/gpui-pre-wgpu"
+remove = ["Cargo.lock", ".cargo_vcs_info.json"]
+
+[[crate]]
+path = "sion-gpui/vendor/gpui-pre-linux"
+name = "gpui-pre-linux"
+version = "0.3.15"
+sha256 = "e91cb845a791ee8ce6b8b150eb2214eda5ccbf23b84367cc366422e2269754cb"
+patches = "vendor-patches/sion-gpui/gpui-pre-linux"
+remove = ["Cargo.lock", ".cargo_vcs_info.json"]
+
+[[crate]]
+path = "sion-gpui/vendor/wgpu-core"
+name = "wgpu-core"
+version = "30.0.2"
+sha256 = "ad661da2ee99f208c30090b585284b2ab5b8bf2358ddf2d2215592808ec62f1a"
+patches = "vendor-patches/sion-gpui/wgpu-core"
+remove = ["Cargo.lock", ".cargo_vcs_info.json"]
+
+[[crate]]
+path = "sion-gpui/vendor/cosmic-text"
+name = "cosmic-text"
+version = "0.19.0"
+sha256 = "be17b688510d934ce13f48a2beba700e11583e281e0fda99c22bb256a14eda73"
+patches = "vendor-patches/sion-gpui/cosmic-text"
+remove = ["Cargo.lock", ".cargo_vcs_info.json"]

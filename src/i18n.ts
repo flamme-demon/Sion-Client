@@ -35,12 +35,10 @@ i18n
       loadPath: "/locales/{{lng}}/translation.json",
     },
     detection: {
-      // Détection : le choix EXPLICITE de l'utilisateur (store Zustand
-      // `sion-settings`, passé en `lng` ci-dessus) gagne. Sinon on suit la
-      // langue du système. On ne met volontairement PAS en cache le résultat
-      // détecté (`i18nextLng`) : un ancien cache « en » restait collé après
-      // un changement de langue système, et le profil webview WRY est
-      // distinct du profil CEF (nouvel origin en dev).
+      // Detection: the user's EXPLICIT choice (Zustand store `sion-settings`,
+      // passed as `lng` above) wins. Otherwise follow the language of the
+      // system. The detected result (`i18nextLng`) is NOT cached on purpose: an
+      // old "en" would stick after a change of the system language.
       order: ["navigator", "htmlTag"],
       caches: [],
     },

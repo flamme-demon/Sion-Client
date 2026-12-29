@@ -1,5 +1,6 @@
 // @refresh reset
-// En dev, repartir sur un montage propre quand le calcul des compteurs change.
+// In development, start from a clean mount when the computation of the counters
+// changes.
 import { useMemo } from "react";
 import { useMatrixStore } from "../stores/useMatrixStore";
 import { useAppStore, APP_SESSION_START_TS } from "../stores/useAppStore";
@@ -7,7 +8,10 @@ import { findAdminRoom } from "../services/adminCommandService";
 import { useEspacesStore } from "../stores/useEspacesStore";
 import { salonsDansEspace } from "../utils/espaces";
 
-/** Compteurs isolés des listes de salons pour ne pas les rafraîchir à chaque message. */
+/**
+ * Counters isolated from the lists of rooms, so that these are not refreshed at each
+ * message.
+ */
 export function useNonLusNavigation() {
   const channels = useMatrixStore((s) => s.channels);
   const messages = useMatrixStore((s) => s.messages);
@@ -39,7 +43,8 @@ export function useNonLusNavigation() {
       if (!msgs?.length) continue;
       const lastReadId = lastReadMessageId[ch.id];
       const idx = lastReadId ? msgs.findIndex((m) => (m.eventId || String(m.id)) === lastReadId) : -1;
-      // Sans repère chargé, ignorer l'historique provenant de la synchronisation initiale.
+      // Without a loaded marker, ignore the history that comes from the initial
+      // synchronisation.
       const unread = idx < 0 ? msgs.filter(sessionFilter).length : msgs.slice(idx + 1).filter(isUnreadMsg).length;
       if (!unread) continue;
       if (ch.isDM) unreadDMs += unread;

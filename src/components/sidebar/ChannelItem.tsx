@@ -12,16 +12,13 @@ import { useSettingsStore } from "../../stores/useSettingsStore";
 import { useVoiceChannel } from "../../hooks/useVoiceChannel";
 import { useIsMobile } from "../../hooks/useIsMobile";
 import { findAdminRoom } from "../../services/adminCommandService";
-import { getMatrixClient } from "../../services/matrixService";
 import * as matrixService from "../../services/matrixService";
 import type { Channel, UserRole } from "../../types/matrix";
-import { moteurRust } from "../../services/moteur";
 import { quitterSalon } from "../../services/quitterSalon";
 import { MenuMessage } from "../chat/MenuMessage";
 import { ConfirmationDepartSalon } from "./ConfirmationDepartSalon";
 import { ConservationSalon } from "./ConservationSalon";
 import * as cacheRust from "../../services/cacheRust";
-import { plateformeLocale, plateformeMobile } from "../../utils/plateforme";
 import { appareilDeIdentite, estCetAppareil } from "../../utils/identiteVocale";
 import { gestesMenuContextuel, STYLE_SANS_SELECTION } from "../../utils/menuContextuel";
 
@@ -37,18 +34,23 @@ function roleColor(role: UserRole): string {
   return "var(--color-on-surface-variant)";
 }
 
-/** Contenu d'un mini-avatar : l'image en `<img>`, pas en fond CSS. Une image
- *  du moteur Rust déjà chargée ailleurs dans la page doit pouvoir être
- *  rechargée (voir repriseImages.ts) ; un fond CSS qui échoue reste vide,
- *  sans événement d'erreur. */
-/** Personne dont on a coupé le son pour soi (menu du participant) : on le
- *  voit dans la liste, sans quoi on l'oublie et on croit qu'elle se tait. */
+/**
+ * Content of a mini avatar: the picture as an `<img>`, not as a CSS background.
+ * A picture already loaded elsewhere in the page must be able to load again
+ * (see repriseImages.ts); a CSS background that fails stays empty, without an
+ * error event.
+ */
+/**
+ * Someone muted for the user only (menu of the participant): shown in the list,
+ * or one forgets it and believes that the person is silent.
+ */
 function CoupeePourMoi({ identite }: { identite: string }) {
+  const { t } = useTranslation();
   const utilisateur = identite.match(/^(@[^:]+:[^:]+)/)?.[1] || identite;
   const coupee = useSettingsStore((s) => s.volumesParticipants[utilisateur]?.coupe ?? false);
   if (!coupee) return null;
   return (
-    <span title="Son coupé pour moi" style={{ display: 'flex', color: 'var(--color-error)', flexShrink: 0 }}>
+    <span title={t("contextMenu.mutedForMe")} style={{ display: 'flex', color: 'var(--color-error)', flexShrink: 0 }}>
       <SpeakerOffIcon />
     </span>
   );
@@ -61,8 +63,8 @@ function ContenuMiniAvatar({ url, nom }: { url?: string; nom: string }) {
 
 // Extract display name and avatar from LiveKit participant identity
 function getParticipantInfo(identity: string, roomId: string | null, localUserId: string | null, localDeviceId: string | null, localDisplayName: string | null, localAvatarUrl: string | undefined) {
-  // Cet appareil — pas mes autres appareils (PC et téléphone dans le même
-  // appel) : ils sont des participants distants comme les autres.
+  // This device, not the user's other ones (computer and phone in the same
+  // call): those are remote participants like the others.
   const isLocal = estCetAppareil(identity, localUserId, localDeviceId);
 
   if (isLocal && localDisplayName) {
@@ -73,35 +75,12 @@ function getParticipantInfo(identity: string, roomId: string | null, localUserId
   const userIdMatch = identity.match(/^(@[^:]+:[^:]+)/);
   const userId = userIdMatch ? userIdMatch[1] : identity;
 
-  if (moteurRust() && roomId) {
-    // Moteur Rust : participants de l'appel et membres du salon, tenus par
-    // le cœur.
+  if (roomId) {
+    // Participants of the call and members of the room, held by the core.
     const vocal = cacheRust.salonsConnus().find((c) => c.id === roomId)?.voiceUsers?.find((u) => u.id === userId);
     if (vocal) return { name: vocal.name, avatarUrl: vocal.avatarUrl, isLocal: false };
     const membre = cacheRust.detailsSalon(roomId)?.membres.find((m) => m.userId === userId);
     if (membre) return { name: membre.displayName, avatarUrl: membre.avatarUrl ?? undefined, isLocal: false };
-  }
-
-  const client = getMatrixClient();
-  if (client) {
-    // Try room member first — populated from room state events, reliable after sync
-    if (roomId) {
-      const room = client.getRoom(roomId);
-      const member = room?.getMember?.(userId);
-      if (member?.name) {
-        const avatarMxc = member.getMxcAvatarUrl?.() || member.events?.member?.getContent?.()?.avatar_url;
-        const avatarUrl = avatarMxc ? (client.mxcUrlToHttp(avatarMxc) ?? undefined) : undefined;
-        return { name: member.name, avatarUrl, isLocal: false };
-      }
-    }
-
-    // Fallback: global User object (may not have displayName right after reload)
-    const user = client.getUser(userId);
-    if (user) {
-      const name = user.displayName || userIdMatch?.[1]?.replace("@", "").split(":")[0] || identity;
-      const avatarUrl = user.avatarUrl ? (client.mxcUrlToHttp(user.avatarUrl) ?? undefined) : undefined;
-      return { name, avatarUrl, isLocal: false };
-    }
   }
 
   // Fallback: extract localpart from identity
@@ -109,8 +88,14 @@ function getParticipantInfo(identity: string, roomId: string | null, localUserId
   return { name: localpart, avatarUrl: undefined, isLocal: false };
 }
 
+/** Direct room just opened, until the core publishes it. */
+function discussionProvisoire(id: string, dmUserId: string, name: string): Channel {
+  const maintenant = Date.now();
+  return { id, name, hasVoice: false, voiceUsers: [], createdAt: maintenant, lastActivity: maintenant, isDM: true, dmUserId };
+}
+
 export function ChannelItem({ channel, compact = false }: { channel: Channel; compact?: boolean }) {
-  const { t } = useTranslation(undefined, { bindI18n: "languageChanged loaded" });
+  const { t } = useTranslation();
   const activeChannel = useAppStore((s) => s.activeChannel);
   const connectedVoiceChannel = useAppStore((s) => s.connectedVoiceChannel);
   const setActiveChannel = useAppStore((s) => s.setActiveChannel);
@@ -127,9 +112,11 @@ export function ChannelItem({ channel, compact = false }: { channel: Channel; co
 
   const isMobile = useIsMobile();
   const openUserContextMenu = useAppStore((s) => s.openUserContextMenu);
+  const ouvrirProfil = (u: { id: string; name: string; avatarUrl?: string | null }) =>
+    openUserContextMenu({ userId: u.id, userName: u.name, avatarUrl: u.avatarUrl ?? undefined, salon: channel.id });
   const [hoveredUserId, setHoveredUserId] = useState<string | null>(null);
-  // Le salon rejoint affiche toujours ses participants ; un clic sur toute
-  // la ligne permet aussi d'explorer les occupants des autres salons.
+  // The joined room always shows its participants; a click on the whole line
+  // also lets one see who is in the other rooms.
   const [expandedVoice, setExpandedVoice] = useState(false);
   const participantsId = useId();
 
@@ -198,7 +185,7 @@ export function ChannelItem({ channel, compact = false }: { channel: Channel; co
       if (!exists) {
         useMatrixStore.getState().setChannels([
           ...channels,
-          { id: roomId, name: userName, hasVoice: false, voiceUsers: [], createdAt: Date.now(), lastActivity: Date.now(), isDM: true, dmUserId: userId },
+          discussionProvisoire(roomId, userId, userName),
         ]);
       }
     } catch (err) {
@@ -215,6 +202,8 @@ export function ChannelItem({ channel, compact = false }: { channel: Channel; co
     }
 
     const localUserId = credentials?.userId || null;
+    // The names come from the core's cache, filled once connected.
+    void matrixConnected;
     const localDisplayName = credentials?.displayName || null;
     const localAvatarUrl = credentials?.avatarUrl;
 
@@ -237,13 +226,11 @@ export function ChannelItem({ channel, compact = false }: { channel: Channel; co
         // Local: use the store (canonical truth). Remote: read the deafened
         // flag broadcast via LiveKit participant metadata.
         const deafened = isSelf ? isDeafened : p.isDeafened;
-        // Téléphone ou ordinateur, par appareil : on peut être connecté des
-        // deux (`sion_platform` des call.member, relayé par voiceUsers).
+        // Phone or computer, per device: one can be connected from both
+        // (`sion_platform` of the call.member events, relayed by voiceUsers).
         const userId = p.identity.match(/^(@[^:]+:[^:]+)/)?.[1] ?? p.identity;
         const appareil = appareilDeIdentite(p.identity);
-        const mobile = isSelf
-          ? plateformeMobile(plateformeLocale())
-          : !!channel.voiceUsers.find((u) => u.id === userId)?.devices?.find((d) => d.id === appareil)?.mobile;
+        const mobile = isSelf || !!channel.voiceUsers.find((u) => u.id === userId)?.devices?.find((d) => d.id === appareil)?.mobile;
         return {
           id: p.identity,
           name: info.name,
@@ -257,14 +244,14 @@ export function ChannelItem({ channel, compact = false }: { channel: Channel; co
           mobile,
         };
       });
-  }, [isConnectedChannel, liveKitConnected, liveKitParticipants, channel.voiceUsers, credentials, isMuted, isDeafened, matrixConnected]);
+  }, [isConnectedChannel, liveKitConnected, liveKitParticipants, channel.id, channel.voiceUsers, credentials, isMuted, isDeafened, matrixConnected]);
 
-  // Carte de survol (rail uniquement) : au survol d'un salon vocal occupé, on
-  // ouvre à droite du rail une lecture confortable — avatars 36px (UserAvatar
-  // complet : anneaux parole/soundboard, badge emoji), pseudos, badges
-  // AFK/micro, clic droit → menu utilisateur. ~140 ms à l'ouverture pour ne
-  // pas flasher au passage de la souris, ~240 ms de grâce à la fermeture pour
-  // laisser le temps de voyager du bouton vers la carte.
+  // Hover card (rail only): hovering an occupied voice room opens a comfortable
+  // reading to the right of the rail: 36 px avatars (full UserAvatar:
+  // speaking/soundboard rings, emoji badge), names, AFK/microphone badges,
+  // right click → user menu. ~140 ms before opening so that it does not flash
+  // when the pointer passes, ~240 ms of grace before closing to leave time to
+  // go from the button to the card.
   const showHoverCard = compact && channel.hasVoice && voiceUsers.length > 0;
   const [hoverCard, setHoverCard] = useState<{ left: number; top: number } | null>(null);
   const hoverOpenTimerRef = useRef<number | null>(null);
@@ -296,14 +283,15 @@ export function ChannelItem({ channel, compact = false }: { channel: Channel; co
     }, 240);
   };
 
-  // Nettoyage : un démontage (changement de salon) ne doit pas laisser un
-  // timer orphelin faire un setState fantôme.
+  // Cleanup: an unmount (change of room) must not leave an orphan timer doing a
+  // ghost setState.
   useEffect(() => () => {
     if (hoverOpenTimerRef.current) window.clearTimeout(hoverOpenTimerRef.current);
     if (hoverCloseTimerRef.current) window.clearTimeout(hoverCloseTimerRef.current);
   }, []);
 
-  // Le même départ pour les salons texte, vocaux et les MP, sans droit admin.
+  // The same way to leave for text rooms, voice rooms and direct messages,
+  // without admin rights.
   const boutonSalon = useRef<HTMLButtonElement>(null);
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number } | null>(null);
   const [confirmerDepart, setConfirmerDepart] = useState(false);
@@ -340,8 +328,8 @@ export function ChannelItem({ channel, compact = false }: { channel: Channel; co
           display: 'flex',
           alignItems: 'center',
           position: 'relative',
-          // Rail : icône seule, centrée (le nom passe en infobulle). Les
-          // salons vocaux occupés gagnent une rangée d'avatars sous l'icône.
+          // Rail: icon alone, centred (the name becomes a tooltip). The
+          // occupied voice rooms get a row of avatars under the icon.
           gap: compact ? 0 : 10,
           justifyContent: compact ? 'center' : undefined,
           padding: compact ? (channel.hasVoice && voiceUsers.length > 0 ? '6px 0' : '9px 0') : '10px 16px',
@@ -359,17 +347,17 @@ export function ChannelItem({ channel, compact = false }: { channel: Channel; co
         }}
       >
         {compact && channel.hasVoice && voiceUsers.length > 0 ? (
-          // Rail + vocal occupé : l'icône du salon surmonte une rangée de
-          // mini-avatars (3 max + « +N ») — on voit qui est là sans déployer.
-          // Anneau vert sur les parleurs quand on est connecté au salon.
+          // Rail + occupied voice room: the icon of the room sits above a row
+          // of mini avatars (3 at most + "+N"): one sees who is there without
+          // unfolding. Green ring on the speakers when connected to the room.
           <span style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 3 }}>
             <ChannelIcon channel={channel} compact />
             <span style={{ display: 'flex', alignItems: 'center' }}>
               {voiceUsers.slice(0, 3).map((u, i) => {
-                // Mêmes états que le mode déployé, adaptés à 16px :
-                //  - anneau jaune pendant un son du soundboard (il prime sur le
-                //    vert, comme UserAvatar), sinon anneau vert du parleur ;
-                //  - AFK : avatar assombri + badge casque barré en coin.
+                // Same states as the unfolded mode, adapted to 16 px:
+                // - yellow ring during a soundboard sound (it wins over green,
+                //   like UserAvatar), otherwise green ring of the speaker;
+                // - AFK: darkened avatar + crossed headset badge in the corner.
                 const ringColor = u.playingSoundEmoji
                   ? 'var(--color-yellow)'
                   : isConnectedChannel && u.speaking ? 'var(--color-green)' : null;
@@ -377,7 +365,7 @@ export function ChannelItem({ channel, compact = false }: { channel: Channel; co
                 return (
                   <span
                     key={u.id}
-                    title={u.deafened ? `${u.name} — AFK (sourdine)` : u.muted ? `${u.name} — micro coupé` : u.name}
+                    title={u.deafened ? `${u.name} — ${t("members.deafened")}` : u.muted ? `${u.name} — ${t("members.micMuted")}` : u.name}
                     style={{ position: 'relative', display: 'inline-flex', flexShrink: 0, marginLeft: i === 0 ? 0 : -7 }}
                   >
                     <span
@@ -409,7 +397,9 @@ export function ChannelItem({ channel, compact = false }: { channel: Channel; co
                         {u.playingSoundEmoji}
                       </span>
                     )}
-                    {badge === 'afk' && (
+                    {(badge === 'afk' || badge === 'muted') && (
+                      // Muted without AFK needs its badge here too: the rail has
+                      // no room for the details of the wide list.
                       <span
                         aria-hidden
                         style={{
@@ -422,27 +412,7 @@ export function ChannelItem({ channel, compact = false }: { channel: Channel; co
                         }}
                       >
                         <span style={{ display: 'flex', transform: 'scale(0.6)' }}>
-                          <HeadphoneIcon muted />
-                        </span>
-                      </span>
-                    )}
-                    {badge === 'muted' && (
-                      // Micro coupé (sans AFK) : même badge que la grande
-                      // liste, indispensable en rail où il n'y a pas de place
-                      // pour le détail.
-                      <span
-                        aria-hidden
-                        style={{
-                          position: 'absolute', bottom: -4, right: -4, zIndex: 2,
-                          width: 14, height: 14, borderRadius: '50%', overflow: 'hidden',
-                          background: 'var(--color-surface-container-highest)',
-                          border: '1.5px solid var(--color-surface-container-low)',
-                          display: 'flex', alignItems: 'center', justifyContent: 'center',
-                          pointerEvents: 'none',
-                        }}
-                      >
-                        <span style={{ display: 'flex', transform: 'scale(0.6)' }}>
-                          <MicIcon muted />
+                          {badge === 'afk' ? <HeadphoneIcon muted /> : <MicIcon muted />}
                         </span>
                       </span>
                     )}
@@ -494,8 +464,8 @@ export function ChannelItem({ channel, compact = false }: { channel: Channel; co
         )}
         {channel.hasVoice && (
           compact ? (
-            // Les mini-avatars ci-dessus portent déjà la présence ; sans
-            // personne dans le salon, l'icône haut-parleur suffit.
+            // The mini avatars above already carry the presence; with nobody in
+            // the room, the speaker icon is enough.
             voiceUsers.length > 0 ? null : (
               <span style={{ position: 'absolute', bottom: 3, right: 8, display: 'flex', color: isConnectedChannel ? 'var(--color-green)' : 'var(--color-outline)' }}>
                 <SpeakerIcon />
@@ -542,9 +512,9 @@ export function ChannelItem({ channel, compact = false }: { channel: Channel; co
         )}
       </button>
 
-      {/* Carte de survol du rail (voir `openHoverCard`) : lecture confortable
-          des occupants — avatars 36px avec leurs états, pseudos, badges.
-          Le portail échappe à l'isolation de la bulle et au défilement de la liste. */}
+      {/* Hover card of the rail (see `openHoverCard`): comfortable reading of who is
+          there, 36 px avatars with their states, names, badges. The portal escapes the
+          isolation of the bubble and the scrolling of the list. */}
       {hoverCard && showHoverCard && createPortal(
         <div
           className="sion-survol-salon"
@@ -580,7 +550,8 @@ export function ChannelItem({ channel, compact = false }: { channel: Channel; co
           {voiceUsers.map((u) => (
             <div
               key={u.id}
-              {...gestesMenuContextuel((x, y) => openUserContextMenu({ userId: u.id, userName: u.name, x, y }))}
+              {...gestesMenuContextuel(() => ouvrirProfil(u))}
+              onClick={() => ouvrirProfil(u)}
               style={{ ...STYLE_SANS_SELECTION, display: 'flex', alignItems: 'center', gap: 10, padding: '5px 6px', borderRadius: 10, cursor: 'default' }}
             >
               <UserAvatar
@@ -594,13 +565,13 @@ export function ChannelItem({ channel, compact = false }: { channel: Channel; co
                 {u.name}
               </span>
               {(u.mobile ?? u.mobileOnly) && (
-                <span title="Sur téléphone" style={{ display: 'flex', flexShrink: 0, color: 'var(--color-on-surface-variant)', opacity: 0.8 }}>
+                <span title={t("members.onPhone")} style={{ display: 'flex', flexShrink: 0, color: 'var(--color-on-surface-variant)', opacity: 0.8 }}>
                   <PhoneIcon />
                 </span>
               )}
               <span style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0, opacity: 0.75 }}>
-                {/* Parité avec la liste déployée : rôle (couronne/bouclier),
-                    badge AFK, micro, casque, qualité réseau — rien ne manque. */}
+                {/* Same information as the unfolded list: role (crown/shield),
+                    AFK badge, microphone, headset, network quality. */}
                 {u.role !== "user" && (
                   <span style={{ display: 'flex', color: roleColor(u.role), flexShrink: 0 }}>{roleIcon(u.role)}</span>
                 )}
@@ -611,7 +582,7 @@ export function ChannelItem({ channel, compact = false }: { channel: Channel; co
                     background: 'var(--color-surface-container)',
                     color: 'var(--color-on-surface-variant)',
                   }}>
-                    AFK
+                    {t("members.groups.afk")}
                   </span>
                 )}
                 <CoupeePourMoi identite={u.id} />
@@ -628,8 +599,8 @@ export function ChannelItem({ channel, compact = false }: { channel: Channel; co
       )}
 
       {/* Voice users — full detail for your connected channel, or when you
-          click another channel to peek at its occupants. Jamais en rail :
-          les noms ne tiennent pas dans 72px, la pastille suffit. */}
+          click another channel to peek at its occupants. Never in the
+          rail: the names do not fit in 72px, the badge is enough. */}
       {!compact && channel.hasVoice && voiceUsers.length > 0 && voiceExpanded && (
         <div id={participantsId} style={{
           display: 'flex',
@@ -645,7 +616,8 @@ export function ChannelItem({ channel, compact = false }: { channel: Channel; co
             return (
               <div
                 key={u.id}
-                {...gestesMenuContextuel((x, y) => openUserContextMenu({ userId: u.id, userName: u.name, x, y }))}
+                {...gestesMenuContextuel(() => ouvrirProfil(u))}
+                onClick={() => ouvrirProfil(u)}
                 onMouseEnter={() => setHoveredUserId(u.id)}
                 onMouseLeave={() => setHoveredUserId(null)}
                 style={{
@@ -664,13 +636,13 @@ export function ChannelItem({ channel, compact = false }: { channel: Channel; co
                   {u.name}
                 </span>
                 {(u.mobile ?? u.mobileOnly) && (
-                  <span title="Sur téléphone" style={{ display: 'flex', flexShrink: 0, color: 'var(--color-on-surface-variant)', opacity: 0.7 }}>
+                  <span title={t("members.onPhone")} style={{ display: 'flex', flexShrink: 0, color: 'var(--color-on-surface-variant)', opacity: 0.7 }}>
                     <PhoneIcon size={11} />
                   </span>
                 )}
                 {u.deafened && (
                   <span
-                    title="AFK (sourdine)"
+                    title={t("members.deafened")}
                     style={{
                       fontSize: 9,
                       fontWeight: 700,
@@ -682,7 +654,7 @@ export function ChannelItem({ channel, compact = false }: { channel: Channel; co
                       flexShrink: 0,
                     }}
                   >
-                    AFK
+                    {t("members.groups.afk")}
                   </span>
                 )}
                 <span style={{ display: 'flex', gap: 4, alignItems: 'center', opacity: 0.5 }}>
@@ -728,8 +700,8 @@ export function ChannelItem({ channel, compact = false }: { channel: Channel; co
       )}
 
       {ctxMenu && <MenuMessage x={ctxMenu.x} y={ctxMenu.y} onClose={closeCtxMenu} actions={[{
-        label: channel.isDM ? t("channels.leaveConversation", { defaultValue: "Quitter cette conversation" })
-          : t("channels.leave", { defaultValue: "Quitter le salon" }),
+        label: channel.isDM ? t("channels.leaveConversation")
+          : t("channels.leave"),
         icon: <LogoutIcon />, tone: "error", action: () => setConfirmerDepart(true),
       }, ...(!channel.isDM && !channel.isSpace && !channel.isSoundboard ? [{
         label: t("conservation.title"), icon: <HistoryIcon />, action: () => setConservationOuverte(true),

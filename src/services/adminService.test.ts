@@ -12,6 +12,24 @@ async function freshService() {
 const jsonResponse = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
+// The core sends the request itself: its proxy keeps only status and errcode.
+vi.mock("./matrixCore", () => {
+  class ErreurApiAdmin extends Error {
+    status: number;
+    errcode?: string;
+    constructor(status: number, errcode?: string) { super(`HTTP ${status}`); this.status = status; this.errcode = errcode; }
+  }
+  return {
+    ErreurApiAdmin,
+    requeteAdmin: async (chemin: string) => {
+      const reponse = await fetch(chemin);
+      const corps = await reponse.json().catch(() => ({})) as { errcode?: string };
+      if (!reponse.ok) throw new ErreurApiAdmin(reponse.status, corps.errcode);
+      return corps;
+    },
+  };
+});
+
 beforeEach(() => {
   vi.restoreAllMocks();
 });

@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { useAppStore } from "../../stores/useAppStore";
-import { copierImage, enregistrerImage } from "../../services/actionsImage";
+import { enregistrerImage } from "../../services/actionsImage";
 
 interface Props {
   url: string;
@@ -12,8 +12,7 @@ interface Props {
   onClose: () => void;
 }
 
-/** Menu du clic droit sur une image du fil. Celui de WebKit ne savait que
- *  copier l'adresse interne et échouait à l'enregistrement (2.0 beta 2). */
+/** Menu shown on a picture of the thread: copy and save. */
 export function MenuImage({ url, nom, x, y, onClose }: Props) {
   const { t } = useTranslation();
   const ref = useRef<HTMLDivElement>(null);
@@ -65,11 +64,6 @@ export function MenuImage({ url, nom, x, y, onClose }: Props) {
         boxShadow: "0 4px 16px rgba(0,0,0,0.3)",
       }}
     >
-      <button style={item} onClick={agir(() => copierImage(url))}
-        onMouseEnter={(e) => (e.currentTarget.style.background = "var(--color-surface-container-highest)")}
-        onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}>
-        {t("chat.copyImage")}
-      </button>
       <button style={item} onClick={agir(() => enregistrerImage(url, nom))}
         onMouseEnter={(e) => (e.currentTarget.style.background = "var(--color-surface-container-highest)")}
         onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}>

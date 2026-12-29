@@ -3,7 +3,6 @@ import { act } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { CarteProfil } from "./CarteProfil";
 import { useAppStore } from "../../stores/useAppStore";
-vi.mock("../../i18n", () => ({ default: { t: (key: string) => key, changeLanguage: vi.fn() } }));
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 const quitter = vi.hoisted(() => vi.fn());
 vi.mock("../../hooks/useVoiceChannel", () => ({ useVoiceChannel: () => ({ leaveVoiceChannel: quitter }), republishVoicePresence: vi.fn() }));

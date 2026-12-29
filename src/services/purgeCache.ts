@@ -1,13 +1,15 @@
 import { invoke } from "@tauri-apps/api/core";
 import { definirLecteurActif } from "./lecteurActif";
-import { clearCache } from "../utils/messageCache";
 
-/** Efface uniquement des données régénérables. La session, les préférences
- * et les magasins de chiffrement restent intacts. */
+/**
+ * Only erases data that can be generated again. The session, the preferences
+ * and the encryption stores stay intact.
+ */
 export async function purgerCachesApplication(): Promise<void> {
   definirLecteurActif(null);
   if ("__TAURI_INTERNALS__" in window) {
     await invoke("purger_caches_medias");
   }
-  await clearCache();
+  // Left behind by the JavaScript Matrix engine (before 3.0); nothing writes it any more.
+  try { indexedDB.deleteDatabase("sion-message-cache"); } catch { /* IndexedDB unavailable */ }
 }

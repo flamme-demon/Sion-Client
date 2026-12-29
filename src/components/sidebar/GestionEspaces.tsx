@@ -12,6 +12,7 @@ import type { UtilisateurAnnuaire } from "../../services/matrixCore";
 import { UserAvatar } from "./UserAvatar";
 import { ChoixLogoEspace } from "./ChoixLogoEspace";
 import { InvitationEspace } from "./InvitationEspace";
+import { PasEncoreDeCompte } from "./PasEncoreDeCompte";
 import { ConservationPanel } from "./ConservationPanel";
 import { ParcourirSalonsEspace } from "./ParcourirSalonsEspace";
 import { DepartEspace } from "./DepartEspace";
@@ -26,7 +27,7 @@ function CaseEspace({ cochee, onChange }: { cochee: boolean; onChange: (cochee: 
 }
 
 const rubriques = [
-  { id: "general", cle: "spaces.general", Icone: SettingsIcon },
+  { id: "general", cle: "settings.tabGeneral", Icone: SettingsIcon },
   { id: "salons", cle: "spaces.rooms", Icone: HashIcon },
   { id: "bibliotheque", cle: "spaces.library", Icone: SoundboardIcon },
   { id: "membres", cle: "spaces.members", Icone: UsersIcon },
@@ -46,7 +47,7 @@ export function GestionEspaces() {
   return <FenetreEspaces key={vue === "ajouter" ? `${vue}:${utilisateur}` : `${vue}:${id}:${utilisateur}`} vue={vue} espaceId={id} />;
 }
 function FenetreEspaces({ vue, espaceId }: { vue: "ajouter" | "gerer"; espaceId: string | null }) {
-  const { t, i18n } = useTranslation(undefined, { bindI18n: "languageChanged loaded" });
+  const { t } = useTranslation();
   const channels = useMatrixStore((s) => s.channels);
   const espace = channels.find((c) => c.id === espaceId && c.isSpace);
   const premier = !channels.some((c) => c.isSpace);
@@ -54,6 +55,7 @@ function FenetreEspaces({ vue, espaceId }: { vue: "ajouter" | "gerer"; espaceId:
   const adhesion = espace?.membership;
   const [onglet, setOnglet] = useState<"creer" | "rejoindre">("rejoindre");
   const rubrique = useEspacesStore((s) => s.rubrique);
+  const nouveauVenu = useEspacesStore((s) => s.nouveauVenu);
   const [nom, setNom] = useState(vue === "gerer" ? espace?.name ?? "" : "");
   const [nomModifie, setNomModifie] = useState(false);
   const [sujet, setSujet] = useState(vue === "gerer" ? espace?.topic ?? "" : "");
@@ -86,10 +88,6 @@ function FenetreEspaces({ vue, espaceId }: { vue: "ajouter" | "gerer"; espaceId:
   const cree = useRef<string | null>(null);
   const fermer = () => { if (!enCours.current) useEspacesStore.getState().ouvrir(null); };
   const candidats = channels.filter((c) => !c.isSpace && !c.isDM && !c.isSoundboard && c.id !== findAdminRoom());
-  useEffect(() => {
-    if (import.meta.env.DEV && i18n && !i18n.exists("spaces.pendingInvitations")) void i18n.reloadResources().catch(() => {});
-  }, [i18n]);
-
   useEffect(() => {
     const origine = document.activeElement as HTMLElement | null;
     fermeture.current?.focus();
@@ -152,6 +150,10 @@ function FenetreEspaces({ vue, espaceId }: { vue: "ajouter" | "gerer"; espaceId:
   });
   const invitesEspace = espace?.membership === "invite";
   const enfants = hierarchie.filter((r) => r.room_id !== espaceId && r.room_type !== "m.space");
+  // "No account yet?" is open to all the members: a server admin creates the
+  // link there, the others ask the admins for it.
+  const pasEncoreDeCompte = espaceId && !invitesEspace
+    ? <section><PasEncoreDeCompte espaceId={espaceId} espaceNom={espace?.name ?? ""} /></section> : null;
   const changerRubrique = (id: RubriqueEspace) => {
     useEspacesStore.getState().ouvrir("gerer", id); setConfirmerDepart(false);
     const contenu = dialog.current?.querySelector<HTMLElement>('.sion-espaces-contenu');
@@ -186,20 +188,20 @@ function FenetreEspaces({ vue, espaceId }: { vue: "ajouter" | "gerer"; espaceId:
         }
       }}>
       <header><span className="sion-espaces-entete-icone" aria-hidden="true">{vue === "gerer" && espace?.icon ? <img src={espace.icon} alt="" /> : <UsersIcon />}</span>
-        <h2 id="titre-espaces">{vue === "ajouter" ? t("spaces.add") : espace?.name ?? t("spaces.title")}</h2>
-        <button className="sion-espaces-fermer" type="button" ref={fermeture} disabled={occupe} aria-label={t("chat.close")} onClick={fermer}><CloseIcon /></button></header>
+        <h2 id="titre-espaces">{vue === "ajouter" ? t("spaces.add") : espace?.name ?? t("admin.actions.sectionSpaces")}</h2>
+        <button className="sion-espaces-fermer" type="button" ref={fermeture} disabled={occupe} aria-label={t("common.close")} onClick={fermer}><CloseIcon /></button></header>
       {erreur && <p role="alert" className="sion-espaces-erreur sion-espaces-retour">{erreur}</p>}
       {info && <p role="status" className="sion-espaces-retour">{info}</p>}
       <fieldset disabled={occupe}>
       {vue === "ajouter" ? <>
         <nav aria-label={t("spaces.add")} className="sion-espaces-tabs">
-          <button type="button" aria-pressed={onglet === "rejoindre"} onClick={() => setOnglet("rejoindre")}>{t("spaces.join")}</button>
+          <button type="button" aria-pressed={onglet === "rejoindre"} onClick={() => setOnglet("rejoindre")}>{t("common.join")}</button>
           <button type="button" aria-pressed={onglet === "creer"} onClick={() => setOnglet("creer")}>{t("spaces.create")}</button>
         </nav>
         {onglet === "rejoindre" ? <form onSubmit={(e) => { e.preventDefault(); void joindre(adresse); }}>
           <p>{t("spaces.joinHelp")}</p><label>{t("spaces.address")}<input required value={adresse} onChange={(e) => setAdresse(e.target.value)} placeholder="https://matrix.to/#/…" /></label>
-          <div className="sion-espaces-actions"><button type="button" className="sion-espaces-annuler" onClick={fermer}>{t("auth.cancel")}</button>
-            <button className="sion-espaces-primaire" type="submit">{t("spaces.join")}</button></div>
+          <div className="sion-espaces-actions"><button type="button" className="sion-espaces-annuler" onClick={fermer}>{t("common.cancel")}</button>
+            <button className="sion-espaces-primaire" type="submit">{t("common.join")}</button></div>
         </form> : <form onSubmit={(e) => { e.preventDefault(); void creer(); }}>
           <label>{t("spaces.name")}<input required value={nomAffiche} onChange={(e) => { setNomModifie(true); setNom(e.target.value); }} maxLength={255} /></label>
           <label>{t("spaces.description")}<textarea value={sujetAffiche} onChange={(e) => { setSujetModifie(true); setSujet(e.target.value); }} /></label>
@@ -210,11 +212,11 @@ function FenetreEspaces({ vue, espaceId }: { vue: "ajouter" | "gerer"; espaceId:
             {reprendre && <><p>{t("spaces.migrationHelp")}</p><div className="sion-espaces-liste">{candidats.map((c) => <label className="sion-espaces-check" key={c.id}><CaseEspace cochee={selection.includes(c.id)} onChange={(cochee) => setSelection((a) => cochee ? [...a, c.id] : a.filter((id) => id !== c.id))} />{c.name}</label>)}</div></>}
           </>}
           {premier && migrationBoard && <label className="sion-espaces-check"><CaseEspace cochee={migrerBoard} onChange={setMigrerBoard} />{t("spaces.migrateLibrary")}</label>}
-          <div className="sion-espaces-actions"><button type="button" className="sion-espaces-annuler" onClick={fermer}>{t("auth.cancel")}</button>
+          <div className="sion-espaces-actions"><button type="button" className="sion-espaces-annuler" onClick={fermer}>{t("common.cancel")}</button>
             <button className="sion-espaces-primaire" type="submit"><PlusIcon />{t("spaces.create")}</button></div>
         </form>}
       </> : invitesEspace ? <><p>{t("spaces.invitation")}</p><button className="sion-espaces-primaire" onClick={() => void joindre(espaces.lienEspace(espaceId!))}>{t("spaces.accept")}</button>
-        <button onClick={() => void action(async () => { await leaveRoom(espaceId!); choisirEspace(null); useEspacesStore.getState().ouvrir(null); })}>{t("spaces.decline")}</button></> : espaceId && <>
+        <button onClick={() => void action(async () => { await leaveRoom(espaceId!); choisirEspace(null); useEspacesStore.getState().ouvrir(null); })}>{t("common.decline")}</button></> : espaceId && <>
         <div className="sion-espaces-organisation">
           <nav className="sion-espaces-menu" role="tablist" aria-label={t("spaces.manage")}
             onKeyDown={(e) => {
@@ -232,18 +234,18 @@ function FenetreEspaces({ vue, espaceId }: { vue: "ajouter" | "gerer"; espaceId:
           </nav>
           <div className="sion-espaces-contenu" role="tabpanel" id={`espace-rubrique-${rubrique}`} aria-labelledby={`espace-onglet-${rubrique}`} tabIndex={0}>
         {rubrique === "conservation" && <ConservationPanel scopeId={espaceId} onBusyChange={(busy) => { enCours.current = busy; setOccupe(busy); }} />}
-        {rubrique === "general" && <section><h3>{t("spaces.general")}</h3>{gestion ? <form onSubmit={(e) => { e.preventDefault(); void action(async () => { await espaces.modifierEspace(espaceId, nomAffiche, sujetAffiche, image); setInfo(t("spaces.saved")); }); }}>
+        {rubrique === "general" && <section><h3>{t("settings.tabGeneral")}</h3>{gestion ? <form onSubmit={(e) => { e.preventDefault(); void action(async () => { await espaces.modifierEspace(espaceId, nomAffiche, sujetAffiche, image); setInfo(t("spaces.saved")); }); }}>
           <label>{t("spaces.name")}<input required value={nomAffiche} onChange={(e) => { setNomModifie(true); setNom(e.target.value); }} /></label>
           <label>{t("spaces.description")}<textarea value={sujetAffiche} onChange={(e) => { setSujetModifie(true); setSujet(e.target.value); }} /></label>
           <ChoixLogoEspace image={image} imageActuelle={espace?.icon} onChange={setImage} />
-          <div className="sion-espaces-actions"><button type="submit" className="sion-espaces-primaire">{t("spaces.save")}</button></div></form>
+          <div className="sion-espaces-actions"><button type="submit" className="sion-espaces-primaire">{t("common.save")}</button></div></form>
           : <div className="sion-espaces-identite">{espace?.icon && <img src={espace.icon} alt={t("spaces.logo")} />}<div><strong>{espace?.name}</strong><p>{espace?.topic || t("spaces.noDescription")}</p></div></div>}</section>}
         {rubrique === "salons" && <><section><h3>{t("spaces.rooms")}</h3><button onClick={() => useEspacesStore.getState().ouvrir("parcourir")}>{t("spaces.browseRooms")}</button>
           <div className="sion-espaces-liste">{enfants.map((r) => {
             const rejoint = channels.some((c) => c.id === r.room_id && c.membership !== "invite");
             const via = hierarchie.find((r) => r.room_id === espaceId)?.children_state?.find((e) => e.state_key === r.room_id)?.content.via ?? [];
             return <div className="sion-espaces-ligne" key={r.room_id}><span>{r.name ?? r.room_id}<small>{t(r.join_rule === "invite" ? "spaces.private" : "spaces.common")}</small></span>
-              {!rejoint && <button onClick={() => void action(async () => { await espaces.rejoindreAvecVia(r.room_id, via); await actualiser(); })}>{t("spaces.join")}</button>}
+              {!rejoint && <button onClick={() => void action(async () => { await espaces.rejoindreAvecVia(r.room_id, via); await actualiser(); })}>{t("common.join")}</button>}
               {gestion && <button onClick={() => void action(async () => { await espaces.retirerSalon(espaceId, r.room_id); await actualiser(); })}>{t("spaces.unlink")}</button>}
             </div>;
           })}</div>{enfants.length === 0 && <p>{t("spaces.noRooms")}</p>}
@@ -260,11 +262,11 @@ function FenetreEspaces({ vue, espaceId }: { vue: "ajouter" | "gerer"; espaceId:
               <div className="sion-espaces-actions"><button type="submit">{t("spaces.link")}</button></div></form></section></>}
         </>}
         {rubrique === "bibliotheque" && <BibliothequeEspace espaceId={espaceId} onBusyChange={(busy) => { enCours.current = busy; setOccupe(busy); }} />}
-        {rubrique === "membres" && <><section><div className="sion-espaces-titre-liste"><h3>{t("spaces.members")}</h3>
-          <button type="button" aria-label={t("spaces.refreshMembers")} onClick={() => void action(actualiser)}><RefreshIcon />{t("spaces.refresh")}</button></div>
+        {rubrique === "membres" && <>{nouveauVenu && pasEncoreDeCompte}<section><div className="sion-espaces-titre-liste"><h3>{t("spaces.members")}</h3>
+          <button type="button" aria-label={t("spaces.refreshMembers")} onClick={() => void action(actualiser)}><RefreshIcon />{t("common.refresh")}</button></div>
           <div className="sion-espaces-liste">{membres.map((m) => <div className="sion-espaces-ligne" key={m.userId}><span>{m.displayName ?? m.userId}<small>{m.userId}</small></span>
           {gestion ? <select aria-label={t("spaces.roleFor", { user: m.displayName ?? m.userId })} value={m.powerLevel >= 100 ? 100 : m.powerLevel >= 50 ? 50 : 0} disabled={!Number.isFinite(m.powerLevel)} onChange={(e) => void action(async () => { const echecs = await espaces.changerRoleEspace(espaceId, m.userId, Number(e.target.value)); await actualiser(); if (echecs.length) throw new Error(t("spaces.rolePartial", { count: echecs.length })); })}>
-            <option value={0}>{t("spaces.member")}</option><option value={50}>{t("spaces.moderator")}</option><option value={100}>{t("spaces.admin")}</option></select> : <small>{t(m.powerLevel >= 100 ? "spaces.admin" : m.powerLevel >= 50 ? "spaces.moderator" : "spaces.member")}</small>}
+            <option value={0}>{t("channels.alreadyMember")}</option><option value={50}>{t("contextMenu.roleModerator")}</option><option value={100}>{t("spaces.admin")}</option></select> : <small>{t(m.powerLevel >= 100 ? "spaces.admin" : m.powerLevel >= 50 ? "contextMenu.roleModerator" : "channels.alreadyMember")}</small>}
         </div>)}</div></section>
         <section className="sion-espaces-invitations"><h3>{t("spaces.pendingInvitations", { count: invitations?.length ?? 0 })}</h3>
           {invitations === null ? <p role="status">{t(erreur ? "spaces.invitationListUnavailable" : "spaces.loadingInvitations")}</p>
@@ -287,6 +289,7 @@ function FenetreEspaces({ vue, espaceId }: { vue: "ajouter" | "gerer"; espaceId:
             await action(async () => { await inviteUser(espaceId, utilisateur); envoyee = true; setInfo(t("spaces.invited")); });
             return envoyee;
           }} /></section>}
+        {rubrique === "membres" && !nouveauVenu && pasEncoreDeCompte}
           </div>
         </div>
       </>}

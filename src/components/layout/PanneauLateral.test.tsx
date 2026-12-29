@@ -89,8 +89,8 @@ it("affiche le titre et un seul bouton Fermer", async () => {
   useLayoutStore.getState().ouvrirPanneau("soundboard");
   await vue.render(<PanneauLateral />);
   expect(vue.container.textContent).toContain("soundboard.title");
-  expect(vue.container.querySelectorAll('[aria-label="chat.close"]')).toHaveLength(1);
-  await vue.click('[aria-label="chat.close"]');
+  expect(vue.container.querySelectorAll('[aria-label="common.close"]')).toHaveLength(1);
+  await vue.click('[aria-label="common.close"]');
   expect(useLayoutStore.getState().panneau).toBeNull();
 });
 it("redimensionne au clavier et ferme avec Échap depuis le corps", async () => {

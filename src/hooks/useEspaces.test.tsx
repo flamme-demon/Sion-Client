@@ -7,7 +7,6 @@ import { useEspacesStore } from "../stores/useEspacesStore";
 
 const appels = vi.hoisted(() => ({ rejoindre: vi.fn() }));
 vi.mock("../services/espacesService", () => ({ rejoindreSalonsCommuns: appels.rejoindre }));
-vi.mock("../i18n", () => ({ default: { t: (cle: string) => cle } }));
 const vue = montage();
 function Test() { useEspaces(); return null; }
 beforeEach(() => { appels.rejoindre.mockReset(); localStorage.clear(); useEspacesStore.setState({ utilisateur: null }); });

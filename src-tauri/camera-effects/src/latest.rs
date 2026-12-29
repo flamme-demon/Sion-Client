@@ -6,8 +6,8 @@ struct State<T> {
     closed: bool,
     dropped: u64,
 }
-/// Une seule image en attente. Le producteur continue à vider la capture
-/// pendant le traitement ; les buffers obsolètes sont recyclés.
+/// A single waiting picture. The producer keeps emptying the capture during the
+/// processing; outdated buffers are recycled.
 pub struct Latest<T> {
     state: Mutex<State<T>>,
     wake: Condvar,

@@ -19,8 +19,10 @@ export class EchecDepartEspace extends Error {
   }
 }
 
-/** Ne quitter que les adhésions présentées et choisies dans la confirmation.
- * L'espace reste rejoint tant qu'un départ de salon a échoué. */
+/**
+ * Only leave the memberships shown and chosen in the confirmation. The space
+ * stays joined as long as leaving a room has failed.
+ */
 export async function quitterEspace(espaceId: string, selection: string[],
   quitterVocal: (salonId: string) => Promise<void>, partagesAutorises: string[] = []) {
   const utilisateur = useMatrixStore.getState().currentUserId;
@@ -45,8 +47,8 @@ export async function quitterEspace(espaceId: string, selection: string[],
   const echecs: Channel[] = [];
   for (const { salon } of plan().filter((p) => choisis.has(p.salon.id))) {
     if (!memeCompte()) return;
-    // Une nouvelle relation apparue pendant le départ ne doit pas faire
-    // quitter silencieusement un salon d'une autre communauté.
+    // A new relation that appeared during the departure must not silently make
+    // the user leave a room of another community.
     const actuel = plan().find((p) => p.salon.id === salon.id);
     if (!actuel || (actuel.partageAvec.length && !partages.has(salon.id))) continue;
     const app = useAppStore.getState();

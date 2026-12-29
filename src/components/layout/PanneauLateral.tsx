@@ -14,11 +14,8 @@ import { ContexteBoard } from "../chat/ContexteBoard";
 import { RechercheEntetePanneau } from "./RechercheEntetePanneau";
 import { usePanneauxVisibles } from "../../hooks/usePanneauxVisibles";
 
-const LIBELLES_COMPTEURS: Partial<Record<PanneauId, { cle: string; un: string; plusieurs: string }>> = {
-  soundboard: { cle: "soundboard.soundCount", un: "{{count}} son", plusieurs: "{{count}} sons" },
-  memeboard: { cle: "memeboard.count", un: "{{count}} mème", plusieurs: "{{count}} mèmes" },
-  members: { cle: "members.count", un: "{{count}} membre", plusieurs: "{{count}} membres" },
-  pinned: { cle: "chat.pinnedMessageCount", un: "{{count}} épinglé", plusieurs: "{{count}} épinglés" },
+const LIBELLES_COMPTEURS: Partial<Record<PanneauId, string>> = {
+  soundboard: "soundboard.soundCount", memeboard: "memeboard.count", members: "members.count", pinned: "chat.pinnedMessageCount",
 };
 
 function Compteur({ id }: { id: PanneauId }) {
@@ -27,7 +24,7 @@ function Compteur({ id }: { id: PanneauId }) {
   const total = useTotal();
   if (total == null) return null;
   const libelle = LIBELLES_COMPTEURS[id];
-  const texte = libelle ? t(libelle.cle, { count: total, defaultValue: total === 1 ? libelle.un : libelle.plusieurs }) : total;
+  const texte = libelle ? t(libelle, { count: total }) : total;
   return <span className="sion-panneau-compteur" style={{ fontSize: 10, padding: '2px 7px', borderRadius: 999, whiteSpace: 'nowrap', flexShrink: 0, color: 'var(--color-on-surface-variant)', background: 'var(--color-surface-container-high)' }}>{texte}</span>;
 }
 
@@ -50,41 +47,41 @@ function CartePanneau({ id, zone }: { id: PanneauId; zone: ZonePanneau }) {
   const Corps = PANNEAU_CORPS[id];
   return <div ref={ref} className="sion-carte-panneau" data-panneau={id}
     onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); fermer(); } }}>
-    <Bulle as="aside" scope={id} aria-label={t(PANNEAU_TITRES[id])} style={{ height: '100%', width: '100%' }}>
+    <Bulle as="aside" aria-label={t(PANNEAU_TITRES[id])} style={{ height: '100%', width: '100%' }}>
       <RechercheEntetePanneau.Provider value={rechercheEnEntete ? enteteRecherche : null}>
       <div className="sion-panneau-entete">
-        <div className="sion-panneau-titre" title={t("layout.dragPanel", { defaultValue: "Glisser pour déplacer le module" })} {...deplacement}>
+        <div className="sion-panneau-titre" title={t("layout.dragPanel")} {...deplacement}>
           <span aria-hidden className="sion-poignee-module">⠿</span><span>{t(PANNEAU_TITRES[id])}</span>
         </div>
         <Compteur id={id} />
         {rechercheEnEntete && <div className="sion-panneau-recherche" ref={setEnteteRecherche} />}
         <select className="sion-position-module" value={zone}
-          aria-label={t("layout.panelPosition", { defaultValue: "Position de {{name}}", name: t(PANNEAU_TITRES[id]) })}
+          aria-label={t("layout.panelPosition", { name: t(PANNEAU_TITRES[id]) })}
           onChange={(e) => {
             const valeur = e.currentTarget.value, s = useLayoutStore.getState();
             if (valeur === "up" || valeur === "down") s.ordonnerPanneau(id, valeur === "up" ? -1 : 1);
             else s.deplacerPanneau(id, valeur as ZonePanneau);
             e.currentTarget.value = zone;
           }}>
-          <option value="left">{t("layout.panelLeft", { defaultValue: "À gauche" })}</option>
-          <option value="right">{t("layout.panelRight", { defaultValue: "À droite" })}</option>
+          <option value="left">{t("layout.panelLeft")}</option>
+          <option value="right">{t("layout.panelRight")}</option>
           <option value="top">{t("layout.zoneTop")}</option>
-          <option value="bottom">{t("layout.panelBottom", { defaultValue: "En bas" })}</option>
-          <optgroup label={t("layout.panelOrder", { defaultValue: "Ordre" })}>
-            <option value="up">{t("layout.panelEarlier", { defaultValue: "Avant" })}</option>
-            <option value="down">{t("layout.panelLater", { defaultValue: "Après" })}</option>
+          <option value="bottom">{t("layout.panelBottom")}</option>
+          <optgroup label={t("layout.panelOrder")}>
+            <option value="up">{t("layout.panelEarlier")}</option>
+            <option value="down">{t("layout.panelLater")}</option>
           </optgroup>
         </select>
-        <button type="button" data-fermer-panneau aria-label={t("chat.close")} title={t("chat.close")} onClick={fermer}><CloseIcon /></button>
+        <button type="button" data-fermer-panneau aria-label={t("common.close")} title={t("common.close")} onClick={fermer}><CloseIcon /></button>
       </div>
       {(id === "soundboard" || id === "memeboard") && <ContexteBoard />}
-      <Suspense fallback={<div style={{ padding: 16, fontSize: 12 }}>{t("chat.loading")}</div>}><Corps /></Suspense>
+      <Suspense fallback={<div style={{ padding: 16, fontSize: 12 }}>{t("common.loading")}</div>}><Corps /></Suspense>
       </RechercheEntetePanneau.Provider>
     </Bulle>
   </div>;
 }
 
-/** Plusieurs bulles empilées sur les côtés, côte à côte en haut et en bas. */
+/** Several bubbles stacked on the sides, side by side at the top and bottom. */
 export function PanneauLateral({ zone = "right" }: { zone?: ZonePanneau }) {
   const { t } = useTranslation();
   const panneaux = usePanneauxVisibles();
@@ -103,7 +100,9 @@ export function PanneauLateral({ zone = "right" }: { zone?: ZonePanneau }) {
   </div>;
 }
 
-/** Un seul aperçu, mesuré dans le même layout que les modules après dépôt. */
+/**
+ * A single preview, measured in the same layout as the modules once dropped.
+ */
 export function CiblesModules() {
   const { t } = useTranslation();
   const deplacement = useLayoutStore((s) => s.panneauEnDeplacement);
@@ -112,7 +111,6 @@ export function CiblesModules() {
   const positions = useLayoutStore((s) => s.positionsPanneaux);
   const gauche = useLayoutStore((s) => s.largeurPanneauGauche);
   const positionEspaces = useLayoutStore((s) => s.positionEspaces);
-  const coteMenu = useLayoutStore((s) => s.sidebarSide);
   const droite = useLayoutStore((s) => s.largeurPanneau);
   const hauteurBas = useLayoutStore((s) => s.hauteurPanneauxBas);
   const hauteurHaut = useLayoutStore((s) => s.hauteurPanneauxHaut);
@@ -154,7 +152,7 @@ export function CiblesModules() {
     if (menu) observateur.observe(menu);
     racine.addEventListener("scroll", mesurer, true);
     return () => { observateur.disconnect(); racine.removeEventListener("scroll", mesurer, true); };
-  }, [deplacement, cible, panneaux, positions, gauche, droite, hauteurBas, hauteurHaut, positionEspaces, coteMenu]);
+  }, [deplacement, cible, panneaux, positions, gauche, droite, hauteurBas, hauteurHaut, positionEspaces]);
 
   if (!deplacement || !cible) return <ModuleEnMain />;
   const ordre = deplacement === "espaces" ? panneaux : ordreApresPlacement(panneaux, deplacement, cible);
@@ -183,16 +181,15 @@ export function CiblesModules() {
     <div className={`sion-apercu-implantation${deplacement === "espaces" ? " sion-apercu-implantation--espaces" : ""}`}>
       {deplacement === "espaces" ? <>
         {navigation("left")}
-        {coteMenu === "left" && <div className="sion-apercu-menu" />}
+        <div className="sion-apercu-menu" />
         <div className="sion-apercu-contenu">{contenu}</div>
-        {coteMenu === "right" && <div className="sion-apercu-menu" />}
         {navigation("right")}
       </> : contenu}
     </div>
-    {/* Seul le rectangle visible est un calque au-dessus des vidéos natives. */}
+    {/* Only the visible rectangle is a layer above the videos. */}
     <div className="sion-apercu-module" ref={apercu} data-apercu-module={deplacement} data-apercu-zone={cible.zone} style={{ position: "absolute" }}>
-      <div className="sion-panneau-entete"><span aria-hidden="true" className="sion-poignee-module">⠿</span><span className="sion-panneau-titre">{t(deplacement === "espaces" ? "spaces.title" : PANNEAU_TITRES[deplacement])}</span></div>
-      <div className="sion-apercu-destination"><strong>{t(LIBELLES_PLACEMENT[cible.zone])}</strong><span>{t("layout.dropPanelHere", { defaultValue: "Relâche pour placer" })}</span></div>
+      <div className="sion-panneau-entete"><span aria-hidden="true" className="sion-poignee-module">⠿</span><span className="sion-panneau-titre">{t(deplacement === "espaces" ? "admin.actions.sectionSpaces" : PANNEAU_TITRES[deplacement])}</span></div>
+      <div className="sion-apercu-destination"><strong>{t(LIBELLES_PLACEMENT[cible.zone])}</strong><span>{t("layout.dropPanelHere")}</span></div>
     </div>
   </div></>;
 }

@@ -4,8 +4,6 @@ import type { AuthCredentials } from "../types/auth";
 const mocks = vi.hoisted(() => ({
   connecter: vi.fn(), reprendre: vi.fn(), etatConnexion: vi.fn(),
 }));
-vi.mock("../services/moteur", () => ({ moteurRust: () => true }));
-vi.mock("../i18n", () => ({ default: { t: (key: string) => key } }));
 vi.mock("./useAdminStore", () => ({ useAdminStore: { getState: () => ({ reset: vi.fn() }) } }));
 vi.mock("../services/sessionPersist", () => ({ mirrorSessionToAppData: vi.fn() }));
 vi.mock("@tauri-apps/plugin-log", () => ({ info: vi.fn(async () => {}) }));
@@ -28,6 +26,8 @@ Object.defineProperty(globalThis, "localStorage", {
 });
 
 const { useAuthStore } = await import("./useAuthStore");
+const { useSettingsStore } = await import("./useSettingsStore");
+const { useRecentEmojisStore } = await import("./useRecentEmojisStore");
 const session: AuthCredentials = {
   homeserverUrl: "https://sionchat.fr", userId: "@alice:sionchat.fr",
   accessToken: "", deviceId: "CURRENT", displayName: "Alice 🌸",
@@ -39,7 +39,7 @@ beforeEach(() => {
   mocks.connecter.mockReset().mockResolvedValue(undefined);
   mocks.reprendre.mockReset().mockResolvedValue(true);
   mocks.etatConnexion.mockReset().mockResolvedValue({
-    etat: "connecte", utilisateur: session.userId, appareil: session.deviceId,
+    etat: "connecte", utilisateur: session.userId, appareil: session.deviceId, navigateur: false,
   });
   useAuthStore.setState({ credentials: null, error: null, isLoading: false, keyringUnavailable: false });
 });
@@ -106,5 +106,24 @@ describe("native authentication after retiring 1.x migration", () => {
     await useAuthStore.getState().restoreSession();
     expect(useAuthStore.getState().credentials).toBeNull();
     expect(mocks.connecter).not.toHaveBeenCalled();
+  });
+});
+
+describe("déconnexion", () => {
+  it("n'emporte ni le vocal automatique ni les réglages de l'ancien compte, et garde ceux du téléphone", () => {
+    useSettingsStore.setState({
+      defaultChannel: "!vocal:sionchat.fr", autoJoinVoice: true, joinMuted: true, language: "fr",
+      volumesParticipants: { "@bob:sionchat.fr": { volume: 0.4, coupe: false } },
+      soundboardPlayCounts: { $son: 3 },
+    });
+    useRecentEmojisStore.getState().add("🐣");
+    useAuthStore.setState({ credentials: session });
+    useAuthStore.getState().logout();
+    expect(useSettingsStore.getState()).toMatchObject({
+      defaultChannel: "", autoJoinVoice: false, volumesParticipants: {}, soundboardPlayCounts: {},
+      joinMuted: true, language: "fr",
+    });
+    expect(useRecentEmojisStore.getState().recent).toEqual([]);
+    expect(useAuthStore.getState().credentials).toBeNull();
   });
 });

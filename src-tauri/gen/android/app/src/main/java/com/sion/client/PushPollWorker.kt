@@ -7,9 +7,9 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 /**
- * Relève périodique du sujet ntfy (WorkManager, toutes les 15 minutes) : le
- * filet de l'écoute continue, quand Android l'a arrêtée. Elle reprend depuis
- * le dernier avis traité, par l'un ou par l'autre (`PushRecus`).
+ * Periodic check of the ntfy topic (WorkManager, every 15 minutes): the safety
+ * net of the continuous listening, when Android stopped it. It resumes from the
+ * last notice handled by either of them (`PushRecus`).
  */
 class PushPollWorker(context: Context, params: WorkerParameters) : Worker(context, params) {
 
@@ -17,9 +17,9 @@ class PushPollWorker(context: Context, params: WorkerParameters) : Worker(contex
         val topicUrl = applicationContext.getSharedPreferences("sion_push", Context.MODE_PRIVATE)
             .getString("topic_url", null) ?: return Result.success()
 
-        // L'écoute continue a disparu (processus tué) : on la relance,
-        // quand Android permet de démarrer un service de premier plan
-        // depuis l'arrière-plan (appli exemptée d'optimisation de batterie).
+        // The continuous listening is gone (process killed): restarted, when
+        // Android allows a foreground service to start from the background
+        // (application exempted from battery optimisation).
         if (!NtfyListenerService.isRunning) {
             try {
                 NtfyListenerService.start(applicationContext, topicUrl)
@@ -27,8 +27,8 @@ class PushPollWorker(context: Context, params: WorkerParameters) : Worker(contex
                 android.util.Log.w("SionPush", "relève : écoute non relancée (${e.javaClass.simpleName})")
             }
         } else {
-            // Écoute en place mais muette (keepalive attendu toutes les 45 s) :
-            // téléphone endormi, son propre délai de lecture ne s'écoule pas.
+            // Listening in place but silent (a keepalive is expected every 45
+            // s): its own read timeout does not run while the phone sleeps.
             NtfyListenerService.relancerSiMuette(3 * 60_000L)
         }
 

@@ -9,7 +9,6 @@ import { act } from "react";
 import { CiblesModules } from "./PanneauLateral";
 import { useApercuPlacementModule } from "./apercuPlacementModule";
 
-vi.mock("../../i18n", () => ({ default: { t: (key: string) => key, changeLanguage: vi.fn() } }));
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 vi.mock("../sidebar/AccountPopover", () => ({ AccountPopover: () => null }));
 vi.mock("../../services/lazyScreens", () => ({ preloadHeavyScreens: vi.fn() }));
@@ -46,7 +45,7 @@ it("les six points annoncent le placement puis déposent la barre au bord droit"
     await act(async () => { poignee.dispatchEvent(event); });
   };
   await pointer("pointerdown", 30, 760);
-  expect(document.querySelector(".sion-module-en-main")?.textContent).toContain("spaces.title");
+  expect(document.querySelector(".sion-module-en-main")?.textContent).toContain("admin.actions.sectionSpaces");
   await pointer("pointermove", 970, 400);
   expect(vue.container.querySelector('[data-apercu-module="espaces"]')?.getAttribute("data-apercu-zone")).toBe("right");
   expect(useLayoutStore.getState().positionEspaces).toBe("bottom");

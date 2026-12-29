@@ -9,8 +9,10 @@ interface Props {
   onClose: () => void;
 }
 
-/** Signaler un message aux administrateurs du serveur : Continuwuity relaie
- *  le signalement dans son salon d'administration. */
+/**
+ * Report a message to the administrators of the server: Continuwuity relays the
+ * report to its administration room.
+ */
 export function ModaleSignalement({ salon, eventId, auteur, onClose }: Props) {
   const { t } = useTranslation();
   const [raison, setRaison] = useState("");
@@ -73,7 +75,7 @@ export function ModaleSignalement({ salon, eventId, auteur, onClose }: Props) {
             {etat === "erreur" && <div style={{ fontSize: 12, color: "var(--color-error)" }}>{t("report.error")}</div>}
             <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
               <button onClick={onClose} style={{ ...bouton, background: "var(--color-surface-container-high)", color: "var(--color-on-surface)" }}>
-                {t("auth.cancel")}
+                {t("common.cancel")}
               </button>
               <button
                 onClick={() => void envoyer()}

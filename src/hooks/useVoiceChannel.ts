@@ -1,36 +1,21 @@
+import i18n from "../i18n";
 import { useCallback } from "react";
 import { useLiveKit } from "./useLiveKit";
 import { useAppStore } from "../stores/useAppStore";
 import { useAuthStore } from "../stores/useAuthStore";
 import { useMatrixStore } from "../stores/useMatrixStore";
 import { useSettingsStore } from "../stores/useSettingsStore";
-import { generateLiveKitToken, getMatrixRTCToken } from "../services/livekitTokenService";
-import { getMatrixClient, getLocalVoiceState, joinRoom, sendCallMemberEvent, removeCallMemberEvent, republishCallMember } from "../services/matrixService";
-import { MatrixKeyProvider } from "../services/matrixRTCE2EE";
+import { joinRoom, sendCallMemberEvent, removeCallMemberEvent, republishCallMember } from "../services/matrixService";
 import { autoriserMicro, startVoiceService, stopVoiceService } from "../services/androidVoiceService";
-import { plateformeLocale } from "../utils/plateforme";
 import { isVoiceNativeAvailable } from "../services/voiceNativeService";
 import { disconnectNativeSession, waitForNativeSessionCleanup } from "../services/nativeVoiceSession";
-import { MatrixRTCSessionEvent } from "matrix-js-sdk/lib/matrixrtc";
-import type { MatrixRTCSession } from "matrix-js-sdk/lib/matrixrtc";
-import { moteurRust } from "../services/moteur";
 import { arreterReconnexion, demarrerReconnexion, salonRejointALaMain } from "../services/reconnexionVocale";
 
-// Module-level tracking — survives component unmount/remount
-let activeRTCSession: MatrixRTCSession | null = null;
-let activeKeyProvider: MatrixKeyProvider | null = null;
-// Room id of the MatrixRTC session currently active, used by cleanup to
-// target the matching matrixService callMemberCache entry. Mirrors
-// `activeRTCSession.room.roomId` but stays readable after we null the
-// session out during cleanup.
-let activeRTCRoomId: string | null = null;
-// Track E2EE reemit resources for cleanup.
-let reemitMembershipHandler: (() => void) | null = null;
-// Moteur Matrix Rust : salon de l'appel tenu par le cœur (appartenance et
-// clés y vivent ; il n'y a pas de MatrixRTCSession côté JS).
+// Outlives the components. Room of the call held by the core (membership and
+// keys live there).
 let activeRustRoomId: string | null = null;
 
-/** Moteur Rust : départ de l'appel publié par le cœur. */
+/** Departure from the call, published by the core. */
 async function quitterAppelRust(): Promise<void> {
   if (!activeRustRoomId) return;
   removeCallMemberEvent(activeRustRoomId);
@@ -54,95 +39,37 @@ let connectingStartedAt = 0;
  *  user re-clicking after a real stall doesn't have to reload the app. */
 const CONNECTING_STALE_AFTER_MS = 15_000;
 
-// Best-effort cleanup on page unload (reload, close tab, OS shutdown).
-// On demande au moteur Rust de fermer la session LiveKit pour que le SFU
-// nous nettoie côté serveur. Sans cet appel, le SFU ne constate notre départ
-// qu'au timeout du socket (~30 s) : les pairs nous voient encore publié.
+// Best-effort cleanup on page unload (reload, close, OS shutdown). The Rust
+// engine is asked to close the LiveKit session so that the SFU cleans up on the
+// server side. Without this call, the SFU only notices the departure at the
+// timeout of the socket (~30 s): the peers would still see the user as
+// published.
 //
 // Both `pagehide` and `beforeunload` are wired:
-//  - `beforeunload` fires on Ctrl+R, tab close, window close (most cases)
-//  - `pagehide` fires on bfcache + on iOS where beforeunload is unreliable
-// Calling disconnect() on both is harmless (idempotent after first call).
+// - `beforeunload` fires on a reload and on closing (most cases)
+// - `pagehide` fires on bfcache and where beforeunload is unreliable
+// Calling disconnect() on both is harmless (idempotent after the first call).
 function gracefulVoiceShutdown(_reason: string) {
-  // Le moteur Rust ne reçoit jamais le disconnect du navigateur : sans cet
-  // appel, le SFU nous garde en fantôme ~30 s (+ micro/ADM vivants jusqu'à la
-  // mort du processus).
+  // The Rust engine never receives the disconnect of the browser: without this
+  // call, the SFU keeps a ghost for ~30 s (+ microphone/ADM alive until the
+  // process dies).
   import("../services/voiceNativeService").then(({ voiceNativeDisconnect }) => {
     voiceNativeDisconnect().catch(() => {});
   }).catch(() => {});
   void quitterAppelRust();
-  if (activeRTCRoomId) {
-    removeCallMemberEvent(activeRTCRoomId);
-    activeRTCRoomId = null;
-  }
-  if (activeRTCSession) {
-    activeRTCSession.leaveRoomSession(2000).catch(() => {});
-    activeRTCSession = null;
-  }
-  if (activeKeyProvider) {
-    activeKeyProvider.disconnect();
-    activeKeyProvider = null;
-  }
-  reemitMembershipHandler = null;
 }
 
-// L'overlay de curseurs est une fenêtre native hors webview : ce module n'est
-// chargé que dans la fenêtre principale, les hooks de fermeture sont sûrs.
+// This module is only loaded in the main window: the closing hooks are safe.
 window.addEventListener("beforeunload", () => gracefulVoiceShutdown("beforeunload"));
 window.addEventListener("pagehide", () => gracefulVoiceShutdown("pagehide"));
-
-// Tauri-specific: when the user closes the window via the X / app updater /
-// OS shutdown, the Rust side intercepts the close and emits this event,
-// then waits ~1.5s before destroying the window. That gives us a deterministic
-// window for the LiveKit leave to flush — much more reliable than browser
-// `beforeunload` alone.
-if ((window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__) {
-  import("@tauri-apps/api/event").then(({ listen }) => {
-    listen("sion-graceful-shutdown", () => gracefulVoiceShutdown("tauri-close"));
-  }).catch(() => { /* not in Tauri */ });
-}
-
-async function cleanupActiveSession() {
-  await quitterAppelRust();
-  if (reemitMembershipHandler && activeRTCSession) {
-    activeRTCSession.off(MatrixRTCSessionEvent.MembershipsChanged, reemitMembershipHandler);
-    reemitMembershipHandler = null;
-  }
-
-  // Drop the matrixService cache entry before leaveRoomSession so any
-  // in-flight debounced publishLocalVoiceState during the leave transition
-  // hits an empty cache and no-ops — we don't want a stale rewrite to
-  // race leaveRoomSession's empty-state write.
-  if (activeRTCRoomId) {
-    removeCallMemberEvent(activeRTCRoomId);
-    activeRTCRoomId = null;
-  }
-
-  if (activeRTCSession) {
-    try {
-      await activeRTCSession.leaveRoomSession();
-    } catch (err) {
-      console.warn("[Sion] Failed to leave MatrixRTC session:", err);
-    }
-    activeRTCSession = null;
-  }
-  if (activeKeyProvider) {
-    activeKeyProvider.disconnect();
-    activeKeyProvider = null;
-  }
-}
 
 /**
  * Full voice cleanup for kick: LiveKit disconnect + MatrixRTC leave + state reset.
  * Exported for use outside React components (e.g. store listeners).
  */
 export async function cleanupVoiceOnKick() {
-  await cleanupActiveSession();
+  await quitterAppelRust();
   await disconnectNativeSession();
-  // L'overlay de curseurs (partage local) ne se ferme pas tout seul.
-  import("../services/cursorOverlayService").then(({ closeCursorOverlay }) => {
-    closeCursorOverlay().catch(() => {});
-  }).catch(() => {});
   useAppStore.getState().disconnectVoice();
 }
 
@@ -165,17 +92,15 @@ export async function republishVoicePresence(): Promise<boolean> {
   } catch (err) {
     console.warn("[Sion] republishVoicePresence: call.member rewrite failed:", err);
   }
-  if (activeRTCSession) {
-    try { activeRTCSession.reemitEncryptionKeys(); } catch { /* session ended */ }
-  }
-  return rooms > 0 || activeRTCSession !== null;
+  return rooms > 0;
 }
 
 async function onNativeSessionDisconnected(reprendre: boolean) {
-  // Lus AVANT `disconnectVoice`, qui remet micro et sourdine à zéro.
+  // Read BEFORE `disconnectVoice`, which resets the microphone and the deafened
+  // state.
   const { connectedVoiceChannel: salon, isMuted, isDeafened } = useAppStore.getState();
   try {
-    await cleanupActiveSession();
+    await quitterAppelRust();
   } finally {
     stopVoiceService();
     useAppStore.getState().disconnectVoice();
@@ -183,34 +108,36 @@ async function onNativeSessionDisconnected(reprendre: boolean) {
   }
 }
 
-// Les joins sont sérialisés : un double-clic ou un auto-join + clic ne
-// doivent jamais ouvrir deux sessions en parallèle (micro fantôme côté
-// natif — cf. connect idempotent côté Rust, ici on évite même la course).
+// The joins are serialised: a double click or an auto-join + click must never
+// open two sessions in parallel (ghost microphone on the native side; the
+// connection is idempotent in Rust, this avoids the race itself).
 let joinChain: Promise<void> = Promise.resolve();
 
-/** Un départ de salon doit attendre qu'une entrée en vocal déjà engagée
- * soit terminée, puis raccrocher avant de quitter l'adhésion Matrix. */
+/**
+ * Leaving a room must wait until a voice connection already started has ended,
+ * then hang up before leaving the Matrix membership.
+ */
 export async function attendreConnexionsVocales(): Promise<void> {
   await joinChain;
 }
 
 export function useVoiceChannel() {
-  // Rejoindre Matrix est une commande : aucun abonnement aux messages ou
-  // aux salons n'est nécessaire pour les boutons qui déclenchent l'appel.
+  // Joining is a command: the buttons that start the call need no subscription
+  // to the messages or to the rooms.
   const { connectNative, disconnectNative } = useLiveKit();
   const setConnectedVoice = useAppStore((s) => s.setConnectedVoice);
   const disconnectVoice = useAppStore((s) => s.disconnectVoice);
   const credentials = useAuthStore((s) => s.credentials);
   const joinMuted = useSettingsStore((s) => s.joinMuted);
 
-  // Toujours true : on tente MatrixRTC en premier, puis les credentials manuels
+  // Always true: MatrixRTC is tried first, then the manual credentials
   const hasLiveKitConfig = true;
 
   const leaveCurrentVoiceChannel = useCallback(async () => {
     const currentChannel = useAppStore.getState().connectedVoiceChannel;
     if (!currentChannel) return;
 
-    await cleanupActiveSession();
+    await quitterAppelRust();
     await disconnectNative();
     disconnectVoice();
   }, [disconnectNative, disconnectVoice]);
@@ -218,7 +145,7 @@ export function useVoiceChannel() {
   const joinVoiceChannelInner = useCallback(
     async (matrixRoomId: string) => {
       await waitForNativeSessionCleanup();
-      // Déconnecter le canal vocal actif avant d'en rejoindre un autre
+      // Disconnect the active voice room before joining another one
       const currentChannel = useAppStore.getState().connectedVoiceChannel;
       if (currentChannel) {
         if (currentChannel === matrixRoomId) {
@@ -252,13 +179,12 @@ export function useVoiceChannel() {
       }
 
       // Systematic cleanup of any lingering session (e.g. a previous join
-      // that failed between `session.joinRoomSession()` and `connect()` —
-      // see the ghost-leak fix below). Without this, the new join stacks
+      // that failed between the published membership and `connect()`). Without this, the new join stacks
       // on top of an orphan and we re-create a second membership event in
       // the same room, leaving peers with a double-reference participant.
-      if (activeRTCSession || activeRustRoomId) {
-        console.warn("[Sion] joinVoiceChannel found a lingering RTC session — cleaning up before new join");
-        await cleanupActiveSession();
+      if (activeRustRoomId) {
+        console.warn("[Sion] joinVoiceChannel found a lingering call — cleaning up before new join");
+        await quitterAppelRust();
       }
 
       useAppStore.getState().setConnectingVoice(matrixRoomId);
@@ -266,262 +192,67 @@ export function useVoiceChannel() {
       connectingStartedAt = performance.now();
       try {
 
-      if (moteurRust()) {
-        // Moteur Matrix Rust (étape 3) : le cœur trouve le service, obtient
-        // le jeton, publie l'appartenance et échange les clés, qu'il remet
-        // lui-même au moteur vocal natif.
-        // Android : sans le micro, WebRTC ne démarre pas sa capture — et le
-        // service d'appel (type « micro ») serait refusé par le système.
-        // Durée de chaque étape, au journal : entre la présence publiée (les
-        // autres nous voient dans le salon) et LiveKit connecté (ils nous
-        // entendent), un retard se voit — 20 s chez Narkow le 01/10.
-        const t0 = performance.now();
-        const etape = (quoi: string) => {
-          const ms = Math.round(performance.now() - t0);
-          void import("@tauri-apps/plugin-log").then(({ info }) => info(`[Sion][voix] entrée : ${quoi} +${ms} ms`)).catch(() => {});
-        };
-        if (!(await autoriserMicro())) {
-          throw new Error("autorisation du micro refusée");
-        }
-        const core = await import("../services/matrixCore");
-        const connexion = await core.rejoindreVoix(matrixRoomId);
-        etape("jeton LiveKit obtenu, présence publiée");
-        activeRustRoomId = matrixRoomId;
-        // Cible des réécritures mute / sourdine (`publishLocalVoiceState`).
-        sendCallMemberEvent(matrixRoomId, "", "");
-        await joinRoom(matrixRoomId);
-        etape("salon rejoint");
-        if (!(await isVoiceNativeAvailable())) {
-          throw new Error("moteur vocal natif indisponible (build sans --features native-voice)");
-        }
-        const displayName = credentials?.displayName || credentials?.userId || useMatrixStore.getState().currentUserId || "";
-        await connectNative(connexion.url, connexion.jeton, matrixRoomId, displayName, connexion.chiffre, onNativeSessionDisconnected);
-        etape("LiveKit connecté, micro publié");
-        if (connexion.chiffre) {
-          // Clés arrivées avant la connexion : refusées par un moteur absent.
-          const n = await core.rejouerClesVoix();
-          console.info(`[Sion][voix-native][E2EE] ${n} clé(s) du cœur remise(s) après connect (${connexion.identite})`);
-        }
-        setConnectedVoice(matrixRoomId);
-        useAppStore.getState().setConnectingVoice(null);
-        connectingStartedAt = 0;
-        connectingRoomId = null;
-        const nomSalon = useMatrixStore.getState().channels.find((c) => c.id === matrixRoomId)?.name || "Voice";
-        startVoiceService(nomSalon, false, false);
-        const mobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
-        if (joinMuted || mobile) {
-          await new Promise((r) => setTimeout(r, 500));
-          if (!useAppStore.getState().isMuted) useAppStore.getState().toggleMute();
-        }
-        return;
+      // The core finds the service, gets the token, publishes the membership
+      // and exchanges the keys, which it hands to the native voice engine
+      // itself. Android: without the microphone, WebRTC does not start its
+      // capture, and the call service ("microphone" type) would be refused by
+      // the system. The duration of each step goes to the log: a delay between
+      // the published presence (the others see the user in the room) and
+      // LiveKit connected (they hear the user) then shows.
+      const t0 = performance.now();
+      const etape = (quoi: string) => {
+        const ms = Math.round(performance.now() - t0);
+        void import("@tauri-apps/plugin-log").then(({ info }) => info(`[Sion][voix] entrée : ${quoi} +${ms} ms`)).catch(() => {});
+      };
+      if (!(await autoriserMicro())) {
+        throw new Error(i18n.t("controls.micPermissionDenied"));
       }
-
-      // 1. Essayer MatrixRTC (foci_preferred dans org.matrix.msc3401.call)
-      const client = getMatrixClient();
-      if (client) {
-        const rtcResult = await getMatrixRTCToken(client, matrixRoomId);
-        if (rtcResult) {
-          // Always use MatrixRTC SDK to join — it manages call.member state events
-          // and the MembershipManager properly.
-          const matrixRoom = client.getRoom(matrixRoomId);
-          let keyProvider: MatrixKeyProvider | undefined;
-
-          if (matrixRoom) {
-            const session = client.matrixRTC.getRoomSession(matrixRoom);
-            const isEncrypted = matrixRoom.hasEncryptionStateEvent();
-
-            if (isEncrypted) {
-              // Force download device keys for all room members before E2EE setup
-              // This ensures the crypto SDK knows all devices for key distribution
-              try {
-                const members = matrixRoom.getJoinedMembers().map(m => m.userId);
-                const crypto = client.getCrypto();
-                if (crypto) {
-                  await crypto.getUserDeviceInfo(members, true);
-                }
-              } catch (e) {
-                console.warn("[Sion] Failed to download device keys:", e);
-              }
-
-              keyProvider = new MatrixKeyProvider();
-              keyProvider.setRTCSession(session);
-            }
-
-            const fociPreferred = [{
-              type: "livekit" as const,
-              livekit_service_url: rtcResult.serviceUrl,
-              livekit_alias: rtcResult.livekitAlias,
-            }];
-
-            session.joinRoomSession(fociPreferred, undefined, {
-              // The MembershipManager re-publishes before expiry to keep the
-              // membership alive while we're in the call.
-              membershipEventExpiryMs: 3_600_000, // 1 hour — avoid frequent renewals that disrupt audio in background
-              // NB: to-device key transport is the default (and only) path since
-              // matrix-js-sdk 41.6.0 — the former `useExperimentalToDeviceTransport`
-              // opt-in was removed, ToDeviceKeyTransport is now wired unconditionally.
-              ...(isEncrypted ? { manageMediaKeys: true } : {}),
-            });
-
-            // MSC4143 `call.member` content piggyback for cross-channel
-            // mute/deafen visibility. matrix-js-sdk v41 doesn't expose a
-            // public hook to inject fields into MembershipManager's content
-            // generator, but `makeMyMembership` is `protected` and
-            // monkey-patchable on the session's MembershipManager instance.
-            // Wrapping it here makes every SDK-scheduled renewal (kept alive
-            // by the ActionScheduler at ~expiry/2) carry our two Sion
-            // fields. Between renewals, `publishLocalVoiceState` in
-            // matrixService writes directly so toggles stay reactive. The
-            // patch is instance-scoped — it dies with the session when we
-            // null out `activeRTCSession` in cleanup.
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            const mm = (session as any).membershipManager;
-            if (mm && typeof mm.makeMyMembership === "function") {
-              const original = mm.makeMyMembership.bind(mm);
-              mm.makeMyMembership = (expires: number) => {
-                const base = original(expires);
-                const vs = getLocalVoiceState();
-                return { ...base, sion_muted: vs.muted, sion_deafened: vs.deafened, sion_platform: plateformeLocale() };
-              };
-            } else {
-              console.warn("[Sion] MembershipManager.makeMyMembership not found — cross-channel voice state limited to fast-path only; SDK renewals will clobber");
-            }
-
-            // Register the room in matrixService so `publishLocalVoiceState`
-            // (mute/deafen toggles) has a target to rewrite. The initial
-            // call.member write is handled by `joinRoomSession` above — we
-            // only populate the cache here.
-            sendCallMemberEvent(matrixRoomId, rtcResult.serviceUrl, rtcResult.livekitAlias);
-
-            activeRTCSession = session;
-            activeRTCRoomId = matrixRoomId;
-            activeKeyProvider = keyProvider || null;
-
-            // We deliberately do NOT register an E2EE recovery callback.
-            // Element Call's proven approach is to trust LiveKit's ratchet
-            // window (set in MatrixKeyProvider) + matrix-js-sdk's to-device
-            // retries. Any application-level recovery that rejoins the
-            // MatrixRTC session creates a feedback loop: rejoin → peer
-            // rotates key → brief drift → new MissingKey → new rejoin.
-          }
-
-          await joinRoom(matrixRoomId);
-
-          // Moteur voix unique : Rust. Sans la feature `native-voice` compilée,
-          // aucun moteur de secours JS n'existe plus — on échoue clairement.
-          if (!(await isVoiceNativeAvailable())) {
-            throw new Error("moteur vocal natif indisponible (build sans --features native-voice)");
-          }
-          const encryptedHere = client.getRoom(matrixRoomId)?.hasEncryptionStateEvent() ?? false;
-          if (encryptedHere) {
-            // Pont E2EE natif : chaque clé MatrixRTC (pairs + la nôtre) est
-            // transférée au provider Rust, qui déchiffre les frames (voix).
-            if (keyProvider) {
-              const { bytesToB64, setVoiceNativeE2EEKey } =
-                await import("../services/voiceNativeService");
-              keyProvider.setNativeForwarder((identity, keyIndex, key) => {
-                setVoiceNativeE2EEKey(identity, keyIndex, bytesToB64(key)).catch((err) => {
-                  console.error(`[Sion][E2EE] transfert clé native ${identity}:`, err);
-                });
-              });
-              console.info("[Sion][voix-native][E2EE] pont E2EE branché (clés MatrixRTC → Rust)");
-            } else {
-              console.warn("[Sion][voix-native][E2EE] pas de keyProvider — audio distant muet en salon chiffré");
-            }
-          }
-          const myId = client.getUserId() ?? "";
-          const displayName =
-            credentials?.displayName
-            || client.getUser(myId)?.displayName
-            || credentials?.userId
-            || myId;
-          await connectNative(rtcResult.url, rtcResult.token, matrixRoomId, displayName, encryptedHere, onNativeSessionDisconnected);
-          // Clés arrivées AVANT le connect (reemit au attach) : le
-          // forwarder n'était pas posé — on rejoue tout le connu.
-          if (encryptedHere && keyProvider) {
-            const flushed = keyProvider.flushKeysToNative();
-            console.info(`[Sion][voix-native][E2EE] ${flushed} clé(s) rejouée(s) après connect`);
-          }
-
-          // Reemit MatrixRTC sur changement de membres : un pair qui rejoint
-          // ou qui tourne sa clé redéclenche la distribution vers le Rust.
-          if (activeRTCSession && activeKeyProvider) {
-            const rtcSession = activeRTCSession;
-            reemitMembershipHandler = () => {
-              try { rtcSession.reemitEncryptionKeys(); } catch { /* session ended */ }
-            };
-            rtcSession.on(MatrixRTCSessionEvent.MembershipsChanged, reemitMembershipHandler);
-          }
-
-          setConnectedVoice(matrixRoomId);
-          useAppStore.getState().setConnectingVoice(null);
-          connectingStartedAt = 0;
-          connectingRoomId = null;
-          // Start Android foreground service
-          const channelName = useMatrixStore.getState().channels.find(c => c.id === matrixRoomId)?.name || "Voice";
-          startVoiceService(channelName, false, false);
-          const isMobileDevice = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
-          if (joinMuted || isMobileDevice) {
-            // Attendre que le track audio soit publié avant de muter
-            await new Promise((r) => setTimeout(r, 500));
-            if (!useAppStore.getState().isMuted) {
-              useAppStore.getState().toggleMute();
-            }
-          }
-          return;
-        }
-      }
-
-      // 2. Fallback : credentials LiveKit manuels
-      if (!credentials?.livekitUrl || !credentials?.livekitApiKey || !credentials?.livekitApiSecret) {
-        console.warn("[Sion] Connexion vocale impossible : pas de MatrixRTC ni de credentials LiveKit configurés");
-        useAppStore.getState().setConnectingVoice(null);
-        connectingStartedAt = 0;
-        connectingRoomId = null;
-        return;
-      }
-
-      const token = await generateLiveKitToken(
-        credentials.livekitApiKey,
-        credentials.livekitApiSecret,
-        matrixRoomId,
-        credentials.displayName || credentials.userId,
-      );
-
+      const core = await import("../services/matrixCore");
+      const connexion = await core.rejoindreVoix(matrixRoomId);
+      etape("jeton LiveKit obtenu, présence publiée");
+      activeRustRoomId = matrixRoomId;
+      // Target of the mute / deafened rewrites (`publishLocalVoiceState`).
+      sendCallMemberEvent(matrixRoomId);
       await joinRoom(matrixRoomId);
+      etape("salon rejoint");
       if (!(await isVoiceNativeAvailable())) {
-        throw new Error("moteur vocal natif indisponible (build sans --features native-voice)");
+        throw new Error(i18n.t("voice.engineUnavailable"));
       }
-      await connectNative(credentials.livekitUrl, token, matrixRoomId, credentials.displayName || credentials.userId, false, onNativeSessionDisconnected);
+      const displayName = credentials?.displayName || credentials?.userId || useMatrixStore.getState().currentUserId || "";
+      await connectNative(connexion.url, connexion.jeton, matrixRoomId, displayName, connexion.chiffre, onNativeSessionDisconnected);
+      etape("LiveKit connecté, micro publié");
+      if (connexion.chiffre) {
+        // Keys that arrived before the connection: refused by a missing engine.
+        const n = await core.rejouerClesVoix();
+        console.info(`[Sion][voix-native][E2EE] ${n} clé(s) du cœur remise(s) après connect (${connexion.identite})`);
+      }
       setConnectedVoice(matrixRoomId);
       useAppStore.getState().setConnectingVoice(null);
       connectingStartedAt = 0;
       connectingRoomId = null;
-      // Start Android foreground service
-      const channelName2 = useMatrixStore.getState().channels.find(c => c.id === matrixRoomId)?.name || "Voice";
-      startVoiceService(channelName2, false, false);
-      const isMobileDevice = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
-      if (joinMuted || isMobileDevice) {
-        if (!useAppStore.getState().isMuted) {
-          useAppStore.getState().toggleMute();
-        }
+      const nomSalon = useMatrixStore.getState().channels.find((c) => c.id === matrixRoomId)?.name || "Voice";
+      startVoiceService(nomSalon, false, false);
+      const mobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+      if (joinMuted || mobile) {
+        await new Promise((r) => setTimeout(r, 500));
+        if (!useAppStore.getState().isMuted) useAppStore.getState().toggleMute();
       }
+      return;
       } catch (err) {
         await disconnectNativeSession().catch((cleanupError) => {
           console.warn("[Sion] native cleanup after join failure:", cleanupError);
         });
-        // If we got as far as session.joinRoomSession() but then something
-        // later (joinRoom / LiveKit connect / ...) threw, the MatrixRTC
-        // membership is already published on the server. Without this
+        // If something threw after `rejoindreVoix` (joinRoom / LiveKit
+        // connect / ...), our membership is already published on the server. Without this
         // cleanup, the other participants keep seeing us as a ghost member
         // for the full TTL (currently 1 h) — they open peer connections,
         // push to-device E2EE keys to a dead device, and show a phantom
         // participant in the member list.
-        if (activeRTCSession || activeRustRoomId) {
+        if (activeRustRoomId) {
           try {
-            await cleanupActiveSession();
+            await quitterAppelRust();
           } catch (cleanupErr) {
-            console.warn("[Sion] cleanupActiveSession after join failure also failed:", cleanupErr);
+            console.warn("[Sion] call cleanup after join failure also failed:", cleanupErr);
           }
         }
         useAppStore.getState().setConnectingVoice(null);
@@ -544,7 +275,7 @@ export function useVoiceChannel() {
     async (_matrixRoomId: string) => {
       arreterReconnexion();
       stopVoiceService();
-      await cleanupActiveSession();
+      await quitterAppelRust();
       await disconnectNative();
       disconnectVoice();
     },

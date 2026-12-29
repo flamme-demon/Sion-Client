@@ -4,8 +4,8 @@ buildscript {
         mavenCentral()
     }
     dependencies {
-        classpath("com.android.tools.build:gradle:9.4.1")
-        classpath("org.jetbrains.kotlin:kotlin-gradle-plugin:2.4.21")
+        classpath("com.android.tools.build:gradle:9.5.3")
+        classpath("org.jetbrains.kotlin:kotlin-gradle-plugin:2.5.0")
     }
 }
 
@@ -13,8 +13,8 @@ allprojects {
     repositories {
         google()
         mavenCentral()
-        // Composant Kotlin de `rustls-platform-verifier` (vérification TLS du
-        // moteur Matrix Rust), publié par ses auteurs sur GitHub.
+        // Kotlin component of `rustls-platform-verifier` (TLS verification of
+        // the Matrix core), published by its authors on GitHub.
         maven {
             url = uri("https://github.com/rustls/rustls-platform-verifier/raw/maven-archive/android-release-support/maven/")
         }

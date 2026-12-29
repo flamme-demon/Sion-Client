@@ -8,8 +8,8 @@ pub struct Mode {
     pub fps: f32,
 }
 fn score(mode: &Mode) -> (u32, u32, bool) {
-    // La cadence réelle prime sur la résolution, puis la compression USB
-    // départage les formats de même qualité.
+    // The real frame rate comes before the resolution, then USB compression
+    // decides between formats of the same quality.
     (
         (mode.fps.min(30.0) * 100.0) as u32,
         mode.width * mode.height,
@@ -20,8 +20,8 @@ fn best(modes: impl IntoIterator<Item = Mode>) -> Option<Mode> {
     modes.into_iter().max_by_key(score)
 }
 
-// Structures V4L2 de videodev2.h, uniquement des champs u32 : mêmes tailles
-// sur les architectures Linux prises en charge. Aucun ioctl de configuration.
+// V4L2 structures of videodev2.h, u32 fields only: same sizes on the supported
+// Linux architectures. No ioctl that configures anything.
 #[repr(C)]
 #[derive(Default)]
 struct Format {
@@ -58,8 +58,8 @@ unsafe extern "C" {
 }
 fn query<T>(file: &File, number: u32, data: &mut T) -> bool {
     let request = 0xc0005600u32 | (std::mem::size_of::<T>() as u32) << 16 | number;
-    // SAFETY: les structures #[repr(C)] sont celles du ioctl, initialisées
-    // à zéro ; le descripteur reste ouvert pendant cette lecture.
+    // SAFETY: the #[repr(C)] structures are those of the ioctl, zeroed; the
+    // descriptor stays open during this read.
     unsafe {
         ioctl(
             file.as_raw_fd(),

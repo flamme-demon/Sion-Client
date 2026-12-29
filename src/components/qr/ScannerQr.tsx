@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import jsQR from "jsqr";
@@ -10,22 +10,24 @@ export interface QrLu {
   octets: number[];
 }
 
-/** Côté de l'image analysée : jsQR décode en pur JS, une image plus grande
- *  ralentirait sans rien gagner (le QR occupe le centre de la vue). */
+/**
+ * Side of the analysed picture: jsQR decodes in pure JS, a larger picture would
+ * slow it down for nothing (the QR code takes the centre of the view).
+ */
 const COTE_ANALYSE = 640;
 const INTERVALLE_MS = 120;
-/** Sans image passé ce délai, la caméra est muette : on essaie la suivante. */
+/** Without a picture after this delay, the camera is mute: try the next one. */
 const DELAI_IMAGE_MS = 4000;
 
 /**
- * Scanner de QR code : caméra arrière + décodage jsQR, en JavaScript pur —
- * aucun service Google (ni ML Kit, ni `BarcodeDetector`, absent de toute
- * façon du WebView Android). `onLu` rend `null` si le QR est accepté (le
- * scanner se ferme), sinon le message à afficher en continuant de scanner.
+ * QR code scanner: rear camera + jsQR decoding, in pure JavaScript, without any
+ * Google service (neither ML Kit nor `BarcodeDetector`, which the Android
+ * WebView lacks anyway). `onLu` returns `null` when the QR code is accepted
+ * (the scanner closes), otherwise the message to show while scanning goes on.
  */
 export function ScannerQr({ titre, aide, onLu, onFermer }: {
   titre: string;
-  aide?: string;
+  aide?: ReactNode;
   onLu: (lu: QrLu) => string | null | Promise<string | null>;
   onFermer: () => void;
 }) {
@@ -47,11 +49,12 @@ export function ScannerQr({ titre, aide, onLu, onFermer }: {
     let minuteur: ReturnType<typeof setTimeout> | undefined;
     let garde: ReturnType<typeof setTimeout> | undefined;
     let fini = false;
-    // Caméras dans l'ordre d'essai, celle en cours, essais automatiques faits.
+    // Cameras in the order of the attempts, the current one, automatic attempts
+    // made.
     let ordre: string[] = [];
     let rang = 0;
     let essais = 0;
-    // Le même QR refusé n'est pas re-signalé à chaque image.
+    // The same refused QR code is not reported again at each picture.
     let dernierRefus = "";
     const toile = document.createElement("canvas");
     const contexte = toile.getContext("2d", { willReadFrequently: true });
@@ -67,7 +70,7 @@ export function ScannerQr({ titre, aide, onLu, onFermer }: {
       return !!v && v.readyState >= 2 && v.videoWidth > 0 && v.currentTime > 0;
     };
 
-    // Caméra muette : la suivante, une fois chacune au plus.
+    // Mute camera: the next one, each at most once.
     const essayerSuivante = () => {
       if (fini) return;
       if (ordre.length > 1 && essais < ordre.length) {
@@ -82,15 +85,15 @@ export function ScannerQr({ titre, aide, onLu, onFermer }: {
       clearTimeout(garde);
       flux?.getTracks().forEach((p) => p.stop());
       flux = null;
-      // Sans caméra précise (première ouverture, pour l'autorisation et les
-      // libellés) : celle par défaut. « Caméra arrière » ouvrait sur un
-      // Xiaomi la n° 5, muette — et `getUserMedia` ne répondait JAMAIS.
+      // Without a given camera (first opening, for the permission and the
+      // labels): the default one. On some phones, "rear camera" opened a mute
+      // one, and `getUserMedia` NEVER answered.
       const demande = navigator.mediaDevices.getUserMedia({
         video: deviceId ? { deviceId: { exact: deviceId }, width: { ideal: 1280 }, height: { ideal: 720 } } : true,
         audio: false,
       });
-      // Une caméra précise a un délai (la première attend, elle, la réponse
-      // à la demande d'autorisation).
+      // A given camera has a time limit (the first one waits for the answer to
+      // the permission request).
       const f = deviceId
         ? await Promise.race([demande, new Promise<null>((r) => setTimeout(() => r(null), DELAI_IMAGE_MS))])
         : await demande;
@@ -128,7 +131,10 @@ export function ScannerQr({ titre, aide, onLu, onFermer }: {
         toile.height = h;
         contexte.drawImage(video, 0, 0, l, h);
         const code = jsQR(contexte.getImageData(0, 0, l, h).data, l, h, { inversionAttempts: "dontInvert" });
-        if (code && code.data !== dernierRefus) {
+        // Compared by its bytes: a binary QR code (verification, sign-in of a
+        // computer) may have no readable text.
+        const empreinte = code?.binaryData.join() ?? "";
+        if (code && empreinte && empreinte !== dernierRefus) {
           setOccupe(true);
           const refus = await Promise.resolve(onLuRef.current({ texte: code.data, octets: code.binaryData }))
             .catch((e: unknown) => String(e));
@@ -139,15 +145,15 @@ export function ScannerQr({ titre, aide, onLu, onFermer }: {
             onFermerRef.current();
             return;
           }
-          dernierRefus = code.data;
+          dernierRefus = empreinte;
           setMessage(refus);
         }
       }
       minuteur = setTimeout(() => void analyser(), INTERVALLE_MS);
     };
 
-    // Lu par une fonction : `flux` change dans `brancher`, hors de portée du
-    // suivi de types de TypeScript.
+    // Read through a function: `flux` changes in `brancher`, out of reach of
+    // the type narrowing of TypeScript.
     const fluxOuvert = (): MediaStream | null => flux;
 
     const cameras = async () =>
@@ -155,8 +161,8 @@ export function ScannerQr({ titre, aide, onLu, onFermer }: {
 
     (async () => {
       if (!navigator.mediaDevices?.getUserMedia) throw new Error("getUserMedia indisponible");
-      // Les libellés des caméras ne sont donnés qu'une fois la caméra
-      // autorisée : sans eux, une première ouverture « caméra arrière ».
+      // The labels of the cameras are only given once the camera is allowed:
+      // without them, a first "rear camera" opening.
       let liste = await cameras();
       let actuelle: string | undefined;
       if (!liste.some((c) => c.label)) {
@@ -167,7 +173,7 @@ export function ScannerQr({ titre, aide, onLu, onFermer }: {
       }
       ordre = ordreCameras(liste);
       setPlusieurs(ordre.length > 1);
-      // La principale en tête ; rouverte si ce n'est pas celle déjà ouverte.
+      // The main one first; opened again if it is not the one already open.
       rang = 0;
       if (ordre.length > 0 && ordre[0] !== actuelle) await brancher(ordre[0]);
       else if (ordre.length === 0 && !fluxOuvert()) await brancher();
@@ -186,7 +192,7 @@ export function ScannerQr({ titre, aide, onLu, onFermer }: {
     <div
       data-overlay
       style={{
-        position: "fixed", inset: 0, zIndex: 10000, background: "#000", // theme-exempt : vue caméra
+        position: "fixed", inset: 0, zIndex: 10000, background: "#000", // theme-exempt: camera view
         display: "flex", flexDirection: "column",
       }}
     >
@@ -196,7 +202,7 @@ export function ScannerQr({ titre, aide, onLu, onFermer }: {
         playsInline
         style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "cover" }}
       />
-      {/* Cadre de visée */}
+      {/* Aiming frame */}
       <div style={{
         position: "absolute", left: "50%", top: "50%", width: "min(70vw, 70vh, 320px)", aspectRatio: "1",
         transform: "translate(-50%, -50%)", borderRadius: 24,
@@ -204,15 +210,15 @@ export function ScannerQr({ titre, aide, onLu, onFermer }: {
       }} />
       <div style={{
         position: "relative", display: "flex", alignItems: "center", gap: 12,
-        padding: "calc(env(safe-area-inset-top, 0px) + 16px) 16px 16px", color: "#fff", // theme-exempt : sur l'image
+        padding: "calc(env(safe-area-inset-top, 0px) + 16px) 16px 16px", color: "#fff", // theme-exempt: over the picture
       }}>
         <span style={{ flex: 1, fontSize: 16, fontWeight: 600 }}>{titre}</span>
         <button
           onClick={onFermer}
-          aria-label={t("auth.cancel")}
+          aria-label={t("common.cancel")}
           style={{
             width: 40, height: 40, borderRadius: 20, border: "none", cursor: "pointer",
-            background: "rgba(255,255,255,0.15)", color: "#fff", // theme-exempt : sur l'image
+            background: "rgba(255,255,255,0.15)", color: "#fff", // theme-exempt: over the picture
             display: "flex", alignItems: "center", justifyContent: "center",
           }}
         >
@@ -222,7 +228,7 @@ export function ScannerQr({ titre, aide, onLu, onFermer }: {
       <div style={{ flex: 1 }} />
       <div style={{
         position: "relative", padding: "16px 20px calc(env(safe-area-inset-bottom, 0px) + 24px)",
-        color: "#fff", textAlign: "center", fontSize: 14, lineHeight: 1.45, // theme-exempt : sur l'image
+        color: "#fff", textAlign: "center", fontSize: 14, lineHeight: 1.45, // theme-exempt: over the picture
       }}>
         {message
           ? <div style={{ background: "rgba(179,38,30,0.85)", borderRadius: 12, padding: "10px 14px" }}>{message}</div>
@@ -232,7 +238,7 @@ export function ScannerQr({ titre, aide, onLu, onFermer }: {
             onClick={() => changerRef.current()}
             style={{
               marginTop: 12, padding: "10px 18px", borderRadius: 20, border: "none", cursor: "pointer",
-              background: "rgba(255,255,255,0.15)", color: "#fff", fontSize: 14, fontFamily: "inherit", // theme-exempt : sur l'image
+              background: "rgba(255,255,255,0.15)", color: "#fff", fontSize: 14, fontFamily: "inherit", // theme-exempt: over the picture
             }}
           >
             {t("qr.switchCamera")}
