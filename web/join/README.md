@@ -20,8 +20,8 @@ matrix.to : `https://join.sionchat.fr/#/<adresse>[/<événement>]?via=…`.
   porte l'empreinte du certificat des APK publiés (celle que vérifie
   `build-scripts/verifier-cle-android.sh`). Le workflow publie ce dossier
   caché (`include-hidden-files`).
-- Les téléchargements viennent de la dernière version publiée sur GitHub,
-  bêta comprise : voir `WITH_PRERELEASES` dans `app.js`.
+- Les téléchargements viennent de la dernière version stable publiée sur
+  GitHub (`WITH_PRERELEASES` dans `app.js` ajoute les bêtas).
 
 Aperçu local, avec les données d'exemple de `preview/sample.js` et sans
 réseau pour l'aperçu :

@@ -19,9 +19,9 @@
   const REPO = 'flamme-demon/Sion-Client';
   const RELEASES = `https://github.com/${REPO}/releases`;
   const DOWNLOADS = `${RELEASES}/download/`;
-  // Sion 3.0, the first version that opens these links, is still in beta: the
-  // page offers the latest version, betas included.
-  const WITH_PRERELEASES = true;
+  // Stable versions only: Sion 3.0.0, the first one that opens these links, is
+  // out.
+  const WITH_PRERELEASES = false;
   const MAX_SERVERS = 8;
   const SAMPLE = window.SION_JOIN_SAMPLE || null;
   // inscription.html, a copy of index.html served at /inscription.
@@ -424,7 +424,7 @@
 
   async function latestRelease() {
     if (SAMPLE) return SAMPLE.release || null;
-    const list = await get(`https://api.github.com/repos/${REPO}/releases?per_page=10`, 8000);
+    const list = await get(`https://api.github.com/repos/${REPO}/releases?per_page=30`, 8000);
     for (const rel of Array.isArray(list) ? list : []) {
       if (!rel || rel.draft || (rel.prerelease && !WITH_PRERELEASES)) continue;
       const files = {};
