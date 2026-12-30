@@ -114,23 +114,18 @@ fn main() {
         }
     }
 
-    // For Windows, only the module gets these arguments: the smoke example, which
-    // does not link FFmpeg, crashed at startup on a real Windows (not on Wine)
-    // with this second copy of the MinGW runtime.
-    let link_arg = if windows { "cargo:rustc-link-arg-cdylib" } else { "cargo:rustc-link-arg" };
-
     // Group of archives at the end of the line: FFmpeg and its third parties
     // refer to each other in both directions.
-    println!("{link_arg}=-Wl,--start-group");
+    println!("cargo:rustc-link-arg=-Wl,--start-group");
     for archive in &archives {
-        println!("{link_arg}={}", archive.display());
+        println!("cargo:rustc-link-arg={}", archive.display());
     }
-    println!("{link_arg}=-Wl,--end-group");
+    println!("cargo:rustc-link-arg=-Wl,--end-group");
     for library in &dynamic {
-        println!("{link_arg}=-l{library}");
+        println!("cargo:rustc-link-arg=-l{library}");
     }
     for argument in &raw_args {
-        println!("{link_arg}={argument}");
+        println!("cargo:rustc-link-arg={argument}");
     }
 
     if windows && target_env == "gnu" {
@@ -141,7 +136,7 @@ fn main() {
         // kernel32 (GetThreadGroupAffinity) are linked. The system import
         // libraries come AFTER the static archives that refer to them (ld does
         // not read an archive twice).
-        println!("{link_arg}=-static-libgcc");
+        println!("cargo:rustc-link-arg=-static-libgcc");
         // `-l:libX.a` forces the static archive: with `-lX`, GNU ld prefers
         // `libX.dll.a` (import) even under -Bstatic for PE targets, hence an
         // import of libwinpthread-1.dll.
@@ -150,19 +145,19 @@ fn main() {
         // of Ubuntu (GCC 13), libstdc++ calls __gthr_win32_* (libgcc.a) and
         // __emutls_get_address (libgcc_eh.a), and libmingw32 calls signal()
         // from msvcrt. In a plain list those references stayed undefined.
-        println!("{link_arg}=-Wl,--start-group");
-        println!("{link_arg}=-l:libstdc++.a");
-        println!("{link_arg}=-l:libwinpthread.a");
-        println!("{link_arg}=-lmingwex");
-        println!("{link_arg}=-lmsvcrt");
-        println!("{link_arg}=-lmingw32");
-        println!("{link_arg}=-l:libgcc.a");
+        println!("cargo:rustc-link-arg=-Wl,--start-group");
+        println!("cargo:rustc-link-arg=-l:libstdc++.a");
+        println!("cargo:rustc-link-arg=-l:libwinpthread.a");
+        println!("cargo:rustc-link-arg=-lmingwex");
+        println!("cargo:rustc-link-arg=-lmsvcrt");
+        println!("cargo:rustc-link-arg=-lmingw32");
+        println!("cargo:rustc-link-arg=-l:libgcc.a");
         // __emutls_get_address (emulated TLS of libstdc++) is in libgcc_eh.a
         // with MinGW, not in libgcc.a.
-        println!("{link_arg}=-l:libgcc_eh.a");
-        println!("{link_arg}=-lkernel32");
-        println!("{link_arg}=-luser32");
-        println!("{link_arg}=-Wl,--end-group");
+        println!("cargo:rustc-link-arg=-l:libgcc_eh.a");
+        println!("cargo:rustc-link-arg=-lkernel32");
+        println!("cargo:rustc-link-arg=-luser32");
+        println!("cargo:rustc-link-arg=-Wl,--end-group");
     }
 }
 
